@@ -3,6 +3,7 @@ from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
 import ctypes
+import os
 from ctypes import wintypes
 import cv2
 import numpy as np
@@ -365,6 +366,8 @@ class ControlPanel(QMainWindow):
             self.windows_combo.addItem('Живой захват доступен в Windows')
             return
         for snapshot in self.api.windows():
+            if snapshot.pid==os.getpid():
+                continue
             self.windows_combo.addItem(f'{snapshot.title} · {snapshot.rect.width}×{snapshot.rect.height}',snapshot)
         for i in range(self.windows_combo.count()):
             if 'deadlock' in self.windows_combo.itemText(i).lower():
@@ -373,6 +376,8 @@ class ControlPanel(QMainWindow):
     def capture_window(self):
         if not self.api or not self.windows_combo.currentData():
             self.status.setText('Выберите окно игры в списке.');return
+        if self.windows_combo.currentData().pid==os.getpid():
+            self.status.setText('Нельзя выбрать собственное окно помощника. Выберите Deadlock.');return
         hwnd=self.windows_combo.currentData().hwnd
         self.hide()
         def capture():
@@ -381,6 +386,8 @@ class ControlPanel(QMainWindow):
                 snapshot=self.api.snapshot(hwnd)
                 if not snapshot or snapshot.minimized:
                     raise ValueError('Разверните окно игры и повторите снимок.')
+                if snapshot.pid==os.getpid():
+                    raise ValueError('Нельзя захватывать собственное окно помощника.')
                 r=snapshot.rect
                 with mss.mss() as capture_api:
                     image=np.asarray(capture_api.grab(dict(left=r.left,top=r.top,width=r.width,height=r.height)))[:,:,:3].copy()

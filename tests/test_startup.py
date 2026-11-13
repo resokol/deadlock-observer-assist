@@ -47,3 +47,24 @@ def test_replay_emits_measured_report_without_invented_accuracy(tmp_path):
     assert data['frames_analyzed']>10
     assert data['events'] and data['events'][0]['kind']=='CONTACT'
     assert 'accuracy' not in data and data['limitations']
+
+
+def test_replay_reports_two_distinct_regions_after_group_splits(tmp_path):
+    p=Profile(roi=Rect(0,0,200,200),target_size=(200,200),teams=[TeamColor(1,20),TeamColor(2,100)])
+    path=tmp_path/'profile.json';p.save(path)
+    video=tmp_path/'split.avi'
+    writer=cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*'MJPG'),15,(200,200))
+    assert writer.isOpened()
+    for i in range(40):
+        hsv=np.zeros((200,200,3),np.uint8)
+        positions=[80,90,110,120] if i<20 else [70,80,120,130]
+        for n,x in enumerate(positions):
+            cv2.circle(hsv,(x,100),3,(20 if n%2==0 else 100,255,255),-1)
+        writer.write(cv2.cvtColor(hsv,cv2.COLOR_HSV2BGR))
+    writer.release()
+    report=tmp_path/'report.json'
+    result=run('--profile',path,'--replay',video,'--report',report)
+    assert result.returncode==0,result.stderr
+    events=json.loads(report.read_text())['events']
+    assert len(events)>=2
+    assert len({e['id'] for e in events})==len(events)

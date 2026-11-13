@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication
 from observer_assist.ui import ControlPanel, CalibrationCanvas, OverlayWindow
 from observer_assist.profile import Profile, Rect
 from observer_assist.events import InterestEvent
+from observer_assist.capture import WindowSnapshot
 
 
 @pytest.fixture(scope='module')
@@ -48,4 +49,19 @@ def test_stop_button_updates_status_and_clears_visible_events(app):
     assert not panel.state.analysis_enabled
     assert 'выключен' in panel.status.text().lower()
     assert panel.overlay.events==[]
+    panel.close()
+
+
+def test_source_picker_excludes_own_process_before_selecting_game(app):
+    own=WindowSnapshot(10,os.getpid(),Rect(0,0,1160,850),96,True,False,'Deadlock Observer Assist')
+    game=WindowSnapshot(11,os.getpid()+100,Rect(0,0,1920,1080),96,True,False,'Deadlock')
+    class Api:
+        def windows(self):return [own,game]
+    panel=ControlPanel(api=None);panel.api=Api();panel.refresh_windows()
+    assert panel.windows_combo.count()==1
+    assert panel.windows_combo.currentData().hwnd==11
+    panel.windows_combo.clear();panel.windows_combo.addItem('Old own window',own)
+    panel.capture_window()
+    assert panel.baseline is None
+    assert 'собственное' in panel.status.text().lower()
     panel.close()
