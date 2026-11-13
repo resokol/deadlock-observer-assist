@@ -1,0 +1,51 @@
+import os
+os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+from observer_assist.ui import ControlPanel, CalibrationCanvas, OverlayWindow
+from observer_assist.profile import Profile, Rect
+from observer_assist.events import InterestEvent
+
+
+@pytest.fixture(scope='module')
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def test_panel_buttons_control_real_state_independently_without_game(app):
+    panel=ControlPanel(api=None)
+    assert not panel.state.analysis_enabled
+    old=panel.state.overlay_visible
+    panel.overlay_button.click()
+    assert panel.state.overlay_visible is not old
+    assert not panel.state.analysis_enabled
+    panel.analysis_button.click()
+    assert not panel.state.analysis_enabled
+    assert panel.status.text()
+    panel.close()
+
+
+def test_canvas_maps_scaled_image_and_overlay_can_render_events(app,tmp_path):
+    p=Profile(roi=Rect(20,20,60,60),target_size=(100,100))
+    canvas=CalibrationCanvas(p)
+    canvas.resize(600,400)
+    canvas.set_image(np.zeros((100,100,3),np.uint8))
+    assert canvas.image_point(300,200)==(50,50)
+    assert canvas.image_point(5,100) is None
+    overlay=OverlayWindow()
+    overlay.resize(300,300)
+    overlay.set_events([InterestEvent(1,'CONTACT',.5,.5,.1,3,'Возможный контакт',frozenset({1,2}),0,1)])
+    assert overlay.grab().save(str(tmp_path/'overlay.png'))
+    overlay.close()
+
+
+def test_stop_button_updates_status_and_clears_visible_events(app):
+    panel=ControlPanel(api=None)
+    panel.state.toggle_analysis()
+    panel.status.setText('Анализ работает')
+    panel.analysis_button.click()
+    assert not panel.state.analysis_enabled
+    assert 'выключен' in panel.status.text().lower()
+    assert panel.overlay.events==[]
+    panel.close()

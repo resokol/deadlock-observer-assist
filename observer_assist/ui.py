@@ -1,0 +1,562 @@
+from copy import deepcopy
+from pathlib import Path
+from threading import Event, Thread
+from time import monotonic
+import ctypes
+from ctypes import wintypes
+import cv2
+import numpy as np
+from PySide6.QtCore import Qt, QRectF, QTimer, Signal, QAbstractNativeEventFilter
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QFont
+from PySide6.QtWidgets import (QApplication, QWidget, QMainWindow, QVBoxLayout,
+    QHBoxLayout, QLabel, QPushButton, QComboBox, QFileDialog, QGroupBox, QFormLayout,
+    QSpinBox, QLineEdit, QTabWidget, QInputDialog, QScrollArea, QSplitter)
+from .capture import MssSource, desktop_roi, physical_to_logical
+from .profile import Profile, Rect, TeamColor, Objective
+from .state import ControlState
+from .hotkeys import HotkeyManager
+from .session import AnalysisSession
+from .vision import detect
+
+
+COLORS = {'CONTACT':'#F6BD60','INTERCEPT':'#58D6CD','OBJECTIVE':'#C5A4F6'}
+NAMES = {'CONTACT':'Контакт','INTERCEPT':'Перехват','OBJECTIVE':'Объект'}
+
+
+def qimage(bgr):
+    rgb=cv2.cvtColor(np.ascontiguousarray(bgr[:,:,:3]),cv2.COLOR_BGR2RGB)
+    return QImage(rgb.data,rgb.shape[1],rgb.shape[0],rgb.strides[0],QImage.Format.Format_RGB888).copy()
+
+
+class CalibrationCanvas(QWidget):
+    changed=Signal()
+
+    def __init__(self,profile):
+        super().__init__()
+        self.profile=profile
+        self.frame=None
+        self.mode='roi'
+        self.start=None
+        self.end=None
+        self.detections=[]
+        self.setMinimumSize(420,300)
+        self.setMouseTracking(True)
+        self.setAccessibleName('Снимок игры для калибровки миникарты')
+
+    def set_image(self,image):
+        self.frame=image.copy()
+        self._image=qimage(image)
+        self.detections=[]
+        self.update()
+
+    def image_rect(self):
+        if self.frame is None:
+            return QRectF()
+        h,w=self.frame.shape[:2]
+        scale=min(self.width()/w,self.height()/h)
+        return QRectF((self.width()-w*scale)/2,(self.height()-h*scale)/2,w*scale,h*scale)
+
+    def image_point(self,x,y):
+        r=self.image_rect()
+        if self.frame is None or not r.contains(x,y):
+            return None
+        return (min(self.frame.shape[1]-1,int((x-r.x())/r.width()*self.frame.shape[1])),
+                min(self.frame.shape[0]-1,int((y-r.y())/r.height()*self.frame.shape[0])))
+
+    def _display_rect(self,x,y,w,h):
+        r=self.image_rect()
+        ih,iw=self.frame.shape[:2]
+        return QRectF(r.x()+x/iw*r.width(),r.y()+y/ih*r.height(),w/iw*r.width(),h/ih*r.height())
+
+    def paintEvent(self,event):
+        p=QPainter(self)
+        p.fillRect(self.rect(),QColor('#101519'))
+        if self.frame is None:
+            p.setPen(QColor('#BBC5CA'))
+            p.drawText(self.rect(),Qt.AlignmentFlag.AlignCenter,'Сделайте снимок окна игры\nили откройте кадр / видео')
+            return
+        p.drawImage(self.image_rect(),self._image)
+        roi=self.profile.roi
+        p.setPen(QPen(QColor('#FFFFFF'),2,Qt.PenStyle.DashLine))
+        p.drawRect(self._display_rect(roi.left,roi.top,roi.width,roi.height))
+        p.setPen(QPen(QColor('#E7A1A1'),2))
+        for x,y,w,h in self.profile.exclusions:
+            p.drawRect(self._display_rect(roi.left+x*roi.width,roi.top+y*roi.height,w*roi.width,h*roi.height))
+        p.setPen(QPen(QColor(COLORS['OBJECTIVE']),2))
+        for o in self.profile.objectives:
+            r=self._display_rect(roi.left+o.x*roi.width-4,roi.top+o.y*roi.height-4,8,8)
+            p.drawRect(r)
+        for d in self.detections:
+            p.setPen(QPen(QColor('#F6BD60' if d.team==1 else '#58D6CD'),2))
+            r=self._display_rect(roi.left+d.x*roi.width-7,roi.top+d.y*roi.height-7,14,14)
+            p.drawEllipse(r)
+        if self.start and self.end:
+            x,y=self.start;xx,yy=self.end
+            p.setPen(QPen(QColor('#58D6CD'),2))
+            p.drawRect(self._display_rect(min(x,xx),min(y,yy),abs(xx-x),abs(yy-y)))
+
+    def mousePressEvent(self,event):
+        point=self.image_point(event.position().x(),event.position().y())
+        if event.button()!=Qt.MouseButton.LeftButton or point is None:
+            return
+        if self.mode in ('roi','exclude'):
+            self.start=self.end=point
+        elif self.mode in ('team1','team2'):
+            r=self.profile.roi
+            if not (r.left<=point[0]<r.left+r.width and r.top<=point[1]<r.top+r.height):
+                return
+            h,s,v=map(int,cv2.cvtColor(self.frame,cv2.COLOR_BGR2HSV)[point[1],point[0]])
+            if s<40 or v<40:
+                self.setToolTip('Выберите насыщенный цветной край значка героя')
+                return
+            team=int(self.mode[-1])
+            color=TeamColor(team,h,saturation_min=max(40,s-70),value_min=max(40,v-90))
+            self.profile.teams=[t for t in self.profile.teams if t.team!=team]+[color]
+            self.profile.teams.sort(key=lambda t:t.team)
+            self.changed.emit()
+        elif self.mode=='objective':
+            r=self.profile.roi
+            x,y=(point[0]-r.left)/max(1,r.width),(point[1]-r.top)/max(1,r.height)
+            if not (0<=x<=1 and 0<=y<=1):
+                return
+            name,ok=QInputDialog.getText(self,'Объект','Название объекта:')
+            if ok and name.strip():
+                self.profile.objectives.append(Objective(name.strip(),x,y))
+                self.changed.emit()
+        self.update()
+
+    def mouseMoveEvent(self,event):
+        if self.start:
+            point=self.image_point(event.position().x(),event.position().y())
+            if point:
+                self.end=point
+                self.update()
+
+    def mouseReleaseEvent(self,event):
+        if not self.start or not self.end:
+            return
+        x,y=self.start;xx,yy=self.end
+        self.start=self.end=None
+        x,y,w,h=min(x,xx),min(y,yy),abs(xx-x),abs(yy-y)
+        if self.mode=='roi' and w>=20 and h>=20:
+            self.profile.roi=Rect(x,y,w,h)
+            self.profile.exclusions=[]
+            self.profile.objectives=[]
+        elif self.mode=='exclude':
+            r=self.profile.roi
+            if w<1 or h<1 or not r.contains(Rect(x,y,w,h)):
+                return
+            self.profile.exclusions.append(((x-r.left)/r.width,(y-r.top)/r.height,w/r.width,h/r.height))
+        self.changed.emit()
+        self.update()
+
+
+class OverlayWindow(QWidget):
+    def __init__(self):
+        flags=(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+               | Qt.WindowType.Tool | Qt.WindowType.WindowTransparentForInput
+               | Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(None,flags)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.events=[]
+
+    def set_events(self,events):
+        self.events=list(events)
+        self.update()
+
+    def paintEvent(self,event):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setClipRect(self.rect())
+        p.setFont(QFont('Segoe UI',10,QFont.Weight.DemiBold))
+        for e in self.events:
+            color=QColor(COLORS[e.kind])
+            p.setPen(QPen(color,2.5,Qt.PenStyle.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QRectF((e.x-e.radius)*self.width(),(e.y-e.radius)*self.height(),
+                                 2*e.radius*self.width(),2*e.radius*self.height()))
+            text=p.fontMetrics().elidedText(NAMES[e.kind],Qt.TextElideMode.ElideRight,max(20,self.width()-12))
+            width=p.fontMetrics().horizontalAdvance(text)+12
+            x=max(2,min(self.width()-width-2,e.x*self.width()-width/2))
+            y=max(2,min(self.height()-24,(e.y-e.radius)*self.height()-23))
+            box=QRectF(x,y,width,22)
+            p.fillRect(box,QColor('#101519'))
+            p.setPen(color)
+            p.drawText(box,Qt.AlignmentFlag.AlignCenter,text)
+
+
+class NativeHotkeys(QAbstractNativeEventFilter):
+    def __init__(self,manager,callback):
+        super().__init__()
+        self.manager,self.callback=manager,callback
+
+    def nativeEventFilter(self,event_type,message):
+        if bytes(event_type) in (b'windows_generic_MSG',b'windows_dispatcher_MSG'):
+            msg=wintypes.MSG.from_address(int(message))
+            if msg.message==0x0312:
+                action=self.manager.actions.get(int(msg.wParam))
+                if action:
+                    self.callback(action)
+                    return True,0
+        return False,0
+
+
+class AnalysisWorker(Thread):
+    def __init__(self,session,fps):
+        super().__init__(daemon=True,name='minimap-analysis')
+        self.session,self.fps=session,fps
+        self.stop_event=Event()
+
+    def run(self):
+        try:
+            while not self.stop_event.is_set():
+                started=monotonic()
+                self.session.tick(started)
+                self.stop_event.wait(max(.005,1/self.fps-(monotonic()-started)))
+        except Exception as exc:
+            self.session.state.invalidate()
+            if self.session.state.snapshot()[0]:
+                self.session.state.toggle_analysis()
+            self.session.status=f'Ошибка анализа: {exc}'
+        finally:
+            self.session.close()
+
+    def stop(self):
+        self.stop_event.set()
+        self.join(timeout=2)
+        return not self.is_alive()
+
+
+STYLE='''
+QWidget { background: #171D22; color: #E8EDF0; font: 10pt "Segoe UI"; }
+QLabel#title { font-size: 23pt; font-weight: 600; }
+QLabel#subtle { color: #B2C0C8; }
+QPushButton { background: #29343D; border: 1px solid #465661; border-radius: 5px; padding: 8px 12px; }
+QPushButton:hover { background: #354551; }
+QPushButton:focus { border: 2px solid #89DDD5; }
+QPushButton:disabled { color: #8B969E; background: #20282E; border-color: #354049; }
+QPushButton#primary { background: #92DAD2; color: #112520; font-weight: 600; }
+QLineEdit,QSpinBox,QComboBox { padding: 6px; background: #101519; border: 1px solid #51626E; border-radius: 4px; }
+QLineEdit:focus,QSpinBox:focus,QComboBox:focus { border-color: #92DAD2; }
+QGroupBox { margin-top: 16px; padding-top: 18px; border: 1px solid #35434D; border-radius: 6px; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }
+QTabBar::tab { padding: 10px 18px; background: #20292F; }
+QTabBar::tab:selected { background: #354551; }
+QTabWidget::pane { border: 1px solid #35434D; }
+'''
+
+
+class ControlPanel(QMainWindow):
+    def __init__(self,api=None,profile=None):
+        super().__init__()
+        self.api=api
+        self.profile=profile or Profile()
+        self.state=ControlState()
+        self.worker=None
+        self.baseline=None
+        self.overlay=OverlayWindow()
+        self.capture_excluded=False
+        self.hotkeys=HotkeyManager(api) if api else None
+        self.setWindowTitle('Deadlock Observer Assist · экспериментальный прототип')
+        self.resize(1160,850)
+        self.setMinimumSize(850,650)
+        self.setStyleSheet(STYLE)
+        root=QWidget(); self.setCentralWidget(root)
+        layout=QVBoxLayout(root); layout.setContentsMargins(24,20,24,20); layout.setSpacing(16)
+        title=QLabel('Deadlock Observer Assist');title.setObjectName('title');layout.addWidget(title)
+        desc=QLabel('Подсказки на миникарте · переключение камеры остаётся за обсервером')
+        desc.setObjectName('subtle');desc.setWordWrap(True);layout.addWidget(desc)
+        controls=QHBoxLayout()
+        self.analysis_button=QPushButton('Включить анализ');self.analysis_button.setObjectName('primary')
+        self.overlay_button=QPushButton('Скрыть оверлей')
+        controls.addWidget(self.analysis_button);controls.addWidget(self.overlay_button);controls.addStretch()
+        layout.addLayout(controls)
+        self.status=QLabel('Сначала выберите окно игры и откалибруйте миникарту.')
+        self.status.setWordWrap(True);self.status.setMinimumHeight(40);layout.addWidget(self.status)
+        self.tabs=QTabWidget();layout.addWidget(self.tabs,1)
+        self._make_calibration()
+        self._make_settings()
+        self.analysis_button.clicked.connect(self.toggle_analysis)
+        self.overlay_button.clicked.connect(self.toggle_overlay)
+        if self.hotkeys:
+            self.native_filter=NativeHotkeys(self.hotkeys,self.hotkey_action)
+            QApplication.instance().installNativeEventFilter(self.native_filter)
+            try:
+                self.apply_hotkeys()
+            except ValueError as exc:
+                self.status.setText(str(exc))
+        self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(100)
+        self.refresh_windows()
+
+    def _make_calibration(self):
+        page=QWidget();box=QVBoxLayout(page)
+        source=QHBoxLayout()
+        self.windows_combo=QComboBox();self.windows_combo.setMinimumWidth(220)
+        source.addWidget(self.windows_combo,1)
+        refresh=QPushButton('Обновить');refresh.clicked.connect(self.refresh_windows);source.addWidget(refresh)
+        shot=QPushButton('Снимок окна');shot.clicked.connect(self.capture_window);source.addWidget(shot)
+        load=QPushButton('Открыть кадр / видео');load.clicked.connect(self.open_image);source.addWidget(load)
+        box.addLayout(source)
+        hint=QLabel('Выделите миникарту, затем укажите цветной край значка каждой команды. Нужна проверка на вашем HUD.')
+        hint.setWordWrap(True);box.addWidget(hint)
+        tools=QHBoxLayout()
+        for label,mode in [('Область карты','roi'),('Цвет команды 1','team1'),('Цвет команды 2','team2'),
+                           ('Исключить область','exclude'),('Добавить объект','objective')]:
+            button=QPushButton(label)
+            button.clicked.connect(lambda checked=False,m=mode:self.set_mode(m))
+            tools.addWidget(button)
+        box.addLayout(tools)
+        split=QSplitter()
+        self.canvas=CalibrationCanvas(self.profile)
+        self.canvas.changed.connect(self.calibration_changed)
+        split.addWidget(self.canvas)
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumWidth(240);scroll.setMaximumWidth(300)
+        side=QWidget();sidebox=QVBoxLayout(side);self.team_controls={}
+        for team in (1,2):
+            group=QGroupBox(f'Команда {team}');form=QFormLayout(group)
+            controls={}
+            for field,label,lo,hi in [('hue','Тон H',0,179),('tolerance','Допуск H',1,30),
+                    ('saturation_min','Мин. насыщенность',1,255),('value_min','Мин. яркость',1,255),
+                    ('min_area','Мин. площадь',1,10000),('max_area','Макс. площадь',1,10000),
+                    ('min_size','Мин. размер',1,200),('max_size','Макс. размер',1,200)]:
+                spin=QSpinBox();spin.setRange(lo,hi)
+                spin.valueChanged.connect(lambda value,t=team,f=field:self.set_team_field(t,f,value))
+                form.addRow(label,spin);controls[field]=spin
+            self.team_controls[team]=controls
+            sidebox.addWidget(group)
+        sidebox.addStretch();scroll.setWidget(side);split.addWidget(scroll);split.setStretchFactor(0,1)
+        box.addWidget(split,1)
+        buttons=QHBoxLayout()
+        for text,callback in [('Проверить значки',self.preview),('Убрать последнюю маску',self.undo_mask),
+                              ('Убрать последний объект',self.undo_objective)]:
+            b=QPushButton(text);b.clicked.connect(callback);buttons.addWidget(b)
+        box.addLayout(buttons)
+        self.preview_label=QLabel('Калибровка ещё не проверена');self.preview_label.setWordWrap(True);box.addWidget(self.preview_label)
+        self.calibration_page=page
+        self.tabs.addTab(page,'Миникарта и калибровка')
+        self.sync_team_controls()
+
+    def _make_settings(self):
+        page=QWidget();box=QVBoxLayout(page);form=QFormLayout()
+        self.fps_spin=QSpinBox();self.fps_spin.setRange(5,30);self.fps_spin.setValue(self.profile.fps)
+        self.overlay_key=QLineEdit(self.profile.overlay_key);self.analysis_key=QLineEdit(self.profile.analysis_key)
+        form.addRow('Частота анализа, кадров/с',self.fps_spin)
+        form.addRow('Скрыть / показать оверлей',self.overlay_key)
+        form.addRow('Выключить / включить анализ',self.analysis_key)
+        box.addLayout(form)
+        note=QLabel('Скрытие оверлея сохраняет анализ. Остановка анализа прекращает захват и очищает подсказки.\n\n'
+                    'В Stream Deck используйте действие Hotkey с теми же сочетаниями. Клавиши выбора игроков программа не регистрирует.\n\n'
+                    'Янтарный — возможный контакт; бирюзовый — возможный перехват; фиолетовый — интерес у отмеченного объекта.\n'
+                    'Прогнозы эвристические: миникарта не показывает все препятствия, высоту и намерения игроков.')
+        note.setWordWrap(True);box.addWidget(note)
+        for label,callback in [('Применить настройки',self.apply_settings),('Сохранить профиль…',self.save_profile),
+                               ('Загрузить профиль…',self.load_profile)]:
+            b=QPushButton(label);b.clicked.connect(callback);box.addWidget(b)
+        box.addStretch();self.settings_page=page;self.tabs.addTab(page,'Настройки и профиль')
+
+    def refresh_windows(self):
+        self.windows_combo.clear()
+        if not self.api:
+            self.windows_combo.addItem('Живой захват доступен в Windows')
+            return
+        for snapshot in self.api.windows():
+            self.windows_combo.addItem(f'{snapshot.title} · {snapshot.rect.width}×{snapshot.rect.height}',snapshot)
+        for i in range(self.windows_combo.count()):
+            if 'deadlock' in self.windows_combo.itemText(i).lower():
+                self.windows_combo.setCurrentIndex(i);break
+
+    def capture_window(self):
+        if not self.api or not self.windows_combo.currentData():
+            self.status.setText('Выберите окно игры в списке.');return
+        hwnd=self.windows_combo.currentData().hwnd
+        self.hide()
+        def capture():
+            try:
+                import mss
+                snapshot=self.api.snapshot(hwnd)
+                if not snapshot or snapshot.minimized:
+                    raise ValueError('Разверните окно игры и повторите снимок.')
+                r=snapshot.rect
+                with mss.mss() as capture_api:
+                    image=np.asarray(capture_api.grab(dict(left=r.left,top=r.top,width=r.width,height=r.height)))[:,:,:3].copy()
+                self.baseline=snapshot
+                self.set_frame(image,snapshot.dpi)
+                self.status.setText('Снимок получен. Выделите миникарту и настройте цвета команд.')
+            except Exception as exc:
+                self.status.setText(f'Снимок не получен: {exc}')
+            finally:
+                self.show()
+        QTimer.singleShot(400,capture)
+
+    def set_frame(self,frame,dpi=None):
+        size=(frame.shape[1],frame.shape[0])
+        if size!=tuple(self.profile.target_size):
+            self.profile.roi=Rect(0,0,0,0);self.profile.exclusions=[];self.profile.objectives=[]
+        self.profile.target_size=size
+        if dpi is not None:
+            self.profile.dpi=dpi
+        self.canvas.set_image(frame)
+        self.state.invalidate()
+
+    def open_image(self):
+        path,_=QFileDialog.getOpenFileName(self,'Кадр или запись наблюдения','','Медиа (*.png *.jpg *.jpeg *.bmp *.mp4 *.mkv *.avi)')
+        if not path:return
+        frame=cv2.imread(path)
+        if frame is None:
+            cap=cv2.VideoCapture(path);ok,frame=cap.read();cap.release()
+            if not ok:frame=None
+        if frame is None:
+            self.status.setText('Не удалось прочитать кадр или видео.');return
+        self.baseline=None
+        self.set_frame(frame)
+        self.status.setText('Открыт файл для калибровки. Для живого анализа затем выберите окно и сделайте снимок.')
+
+    def set_mode(self,mode):
+        self.canvas.mode=mode
+        self.preview_label.setText({'roi':'Протяните прямоугольник вокруг миникарты.',
+            'exclude':'Выделите внутри карты статичную деталь, которую нужно игнорировать.',
+            'objective':'Нажмите на объект внутри карты.',
+            'team1':'Нажмите на цветной край значка героя команды 1.',
+            'team2':'Нажмите на цветной край значка героя команды 2.'}[mode])
+
+    def sync_team_controls(self):
+        for team,controls in self.team_controls.items():
+            value=next((t for t in self.profile.teams if t.team==team),None)
+            for field,spin in controls.items():
+                spin.blockSignals(True);spin.setValue(getattr(value,field) if value else spin.minimum())
+                spin.setEnabled(value is not None);spin.blockSignals(False)
+
+    def set_team_field(self,team,field,value):
+        marker=next((t for t in self.profile.teams if t.team==team),None)
+        if marker:
+            setattr(marker,field,value);self.state.invalidate();self.canvas.detections=[];self.canvas.update()
+
+    def calibration_changed(self):
+        self.state.invalidate();self.canvas.detections=[];self.sync_team_controls();self.canvas.update()
+        r=self.profile.roi
+        self.preview_label.setText(f'Область: {r.width}×{r.height}. Масок: {len(self.profile.exclusions)}. Объектов: {len(self.profile.objectives)}.')
+
+    def undo_mask(self):
+        if self.profile.exclusions:self.profile.exclusions.pop();self.calibration_changed()
+
+    def undo_objective(self):
+        if self.profile.objectives:self.profile.objectives.pop();self.calibration_changed()
+
+    def preview(self):
+        try:
+            self.profile.validate()
+            if self.canvas.frame is None:raise ValueError('Сначала откройте снимок')
+            r=self.profile.roi
+            self.canvas.detections=detect(self.canvas.frame[r.top:r.top+r.height,r.left:r.left+r.width],self.profile)
+            counts=[sum(d.team==team for d in self.canvas.detections) for team in (1,2)]
+            self.preview_label.setText(f'На снимке найдено: команда 1 — {counts[0]}, команда 2 — {counts[1]}. '
+                'Сверьте кружки с героями; исключите ложные объекты и настройте размеры/цвет.')
+            self.canvas.update()
+        except ValueError as exc:self.preview_label.setText(str(exc))
+
+    def apply_hotkeys(self):
+        if self.hotkeys:
+            self.hotkeys.register({'overlay':self.profile.overlay_key,'analysis':self.profile.analysis_key})
+
+    def apply_settings(self):
+        before=deepcopy(self.profile)
+        try:
+            self.profile.fps=self.fps_spin.value()
+            self.profile.overlay_key=self.overlay_key.text().strip()
+            self.profile.analysis_key=self.analysis_key.text().strip()
+            # Hotkeys can be configured before map calibration is complete.
+            from .hotkeys import parse_hotkey
+            if parse_hotkey(self.profile.overlay_key)==parse_hotkey(self.profile.analysis_key):
+                raise ValueError('Назначьте разные сочетания клавиш')
+            self.apply_hotkeys();self.state.invalidate()
+            self.status.setText('Настройки применены.')
+        except ValueError as exc:
+            self.profile.fps=before.fps;self.profile.overlay_key=before.overlay_key;self.profile.analysis_key=before.analysis_key
+            try:self.apply_hotkeys()
+            except ValueError:pass
+            self.status.setText(str(exc))
+
+    def save_profile(self):
+        path,_=QFileDialog.getSaveFileName(self,'Сохранить профиль','profile.json','Профиль (*.json)')
+        if path:
+            try:
+                self.profile.save(Path(path));self.status.setText('Профиль сохранён.')
+            except (ValueError,OSError) as exc:self.status.setText(str(exc))
+
+    def load_profile(self):
+        path,_=QFileDialog.getOpenFileName(self,'Загрузить профиль','','Профиль (*.json)')
+        if not path:return
+        try:
+            profile=Profile.load(Path(path))
+            previous=self.profile
+            self.profile=profile
+            try:self.apply_hotkeys()
+            except ValueError:
+                self.profile=previous;self.apply_hotkeys();raise
+            self.canvas.profile=profile;self.baseline=None;self.canvas.frame=None;self.canvas.detections=[]
+            self.fps_spin.setValue(profile.fps);self.overlay_key.setText(profile.overlay_key);self.analysis_key.setText(profile.analysis_key)
+            self.calibration_changed()
+            self.status.setText('Профиль загружен. Выберите окно игры и перепроверьте снимок.')
+        except (ValueError,OSError) as exc:self.status.setText(str(exc))
+
+    def hotkey_action(self,action):
+        if action=='overlay':self.toggle_overlay()
+        elif action=='analysis':self.toggle_analysis()
+
+    def toggle_overlay(self):
+        self.state.toggle_overlay();self.refresh()
+
+    def toggle_analysis(self):
+        if self.state.snapshot()[0]:
+            self.state.toggle_analysis();self.overlay.set_events([]);self.refresh()
+            self.status.setText('Анализ выключен. Захват остановлен, подсказки очищены.');return
+        try:
+            if not self.api:raise ValueError('Живой анализ запускается в Windows 10–11.')
+            self.profile.validate()
+            if not self.baseline:raise ValueError('Сделайте снимок выбранного окна игры перед запуском.')
+            if (self.baseline.rect.width,self.baseline.rect.height)!=tuple(self.profile.target_size) or self.baseline.dpi!=self.profile.dpi:
+                raise ValueError('Размер или DPI профиля не совпадает с окном. Перепроверьте калибровку.')
+            if self.worker and not self.worker.stop():
+                raise ValueError('Предыдущая обработка ещё завершается. Повторите включение чуть позже.')
+            rect=desktop_roi(self.baseline,self.profile)
+            monitor,name=self.api.monitor(self.baseline.hwnd)
+            screen=next((s for s in QApplication.screens() if s.name()==name),None)
+            if screen is None:raise ValueError('Не удалось сопоставить монитор игры. Перезапустите приложение.')
+            g=screen.geometry()
+            self.overlay.setGeometry(*physical_to_logical(rect,monitor,(g.x(),g.y()),screen.devicePixelRatio()))
+            self.overlay.show()
+            self.capture_excluded=self.api.exclude_overlay(int(self.overlay.winId()))
+            if not self.capture_excluded:
+                self.overlay.hide()
+                raise ValueError('Windows не подтвердила исключение оверлея из захвата. Нужна Windows 10 2004+ или Windows 11.')
+            profile=deepcopy(self.profile);baseline=self.baseline;api=self.api;ignored={int(self.overlay.winId())}
+            session=AnalysisSession(self.state,profile,lambda:MssSource(api,baseline,profile,ignored,True),clock=monotonic)
+            self.worker=AnalysisWorker(session,profile.fps)
+            self.state.toggle_analysis();self.worker.start();self.refresh()
+            self.status.setText('Запуск анализа. Панель можно убрать с области миникарты.')
+        except (ValueError,RuntimeError,OSError) as exc:self.status.setText(str(exc))
+
+    def refresh(self):
+        enabled,visible,_,events=self.state.snapshot()
+        self.analysis_button.setText('Остановить анализ' if enabled else 'Включить анализ')
+        self.overlay_button.setText('Скрыть оверлей' if visible else 'Показать оверлей')
+        self.calibration_page.setEnabled(not enabled);self.settings_page.setEnabled(not enabled)
+        if self.worker:
+            session=self.worker.session
+            if enabled and session.last_success is not None and monotonic()-session.last_success>1:
+                self.state.invalidate();events=[]
+            if enabled or session.status.startswith('Ошибка'):
+                self.status.setText(session.status)
+        self.overlay.set_events(events if enabled and visible else [])
+        self.overlay.setVisible(bool(enabled and visible and self.capture_excluded))
+
+    def closeEvent(self,event):
+        self.timer.stop()
+        if self.state.snapshot()[0]:self.state.toggle_analysis()
+        if self.worker:self.worker.stop()
+        if self.hotkeys:
+            self.hotkeys.unregister()
+            QApplication.instance().removeNativeEventFilter(self.native_filter)
+        self.overlay.close();event.accept()

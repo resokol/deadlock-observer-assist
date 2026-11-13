@@ -21,3 +21,28 @@ def parse_hotkey(text):
     if mods == 0:
         raise ValueError("Добавьте модификатор, чтобы не перехватывать клавиши игры")
     return mods, vk
+
+
+class HotkeyManager:
+    def __init__(self, backend):
+        self.backend = backend
+        self.actions = {}
+
+    def register(self, bindings):
+        parsed = [(action, parse_hotkey(key)) for action,key in bindings.items()]
+        if len({keys for _,keys in parsed}) != len(parsed):
+            raise ValueError("Действиям нужны разные сочетания клавиш")
+        self.unregister()
+        try:
+            for i,(action,(mods,vk)) in enumerate(parsed,1):
+                if not self.backend.register(i, mods | 0x4000, vk):
+                    raise ValueError(f"Сочетание для «{action}» занято. Выберите другое.")
+                self.actions[i] = action
+        except Exception:
+            self.unregister()
+            raise
+
+    def unregister(self):
+        for i in list(self.actions):
+            self.backend.unregister(i)
+        self.actions.clear()
