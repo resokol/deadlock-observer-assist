@@ -10,7 +10,7 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 goto failed
 ".venv\Scripts\python.exe" -m pytest -q
 if errorlevel 1 goto failed
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --name DeadlockObserverAssist launcher.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --windowed --collect-data observer_assist --name DeadlockObserverAssist launcher.py
 if errorlevel 1 goto failed
 echo Готово: dist\DeadlockObserverAssist\DeadlockObserverAssist.exe
 echo Переносите папку DeadlockObserverAssist целиком.

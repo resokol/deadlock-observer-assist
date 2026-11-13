@@ -32,6 +32,7 @@ class TeamColor:
     max_area: int = 240
     min_size: int = 3
     max_size: int = 24
+    radius: float = 0
 
 
 @dataclass
@@ -56,6 +57,7 @@ class Profile:
     analysis_key: str = "Ctrl+Alt+F10"
     contact_radius: float = .14
     approach_radius: float = .25
+    marker_mode: str = 'components'
 
     def validate(self):
         from .hotkeys import parse_hotkey
@@ -74,8 +76,13 @@ class Profile:
                 if (not 0 <= t.hue <= 179 or not 1 <= t.tolerance <= 30
                         or not 1 <= t.saturation_min <= 255 or not 1 <= t.value_min <= 255
                         or not 1 <= t.min_area <= t.max_area <= 10000
-                        or not 1 <= t.min_size <= t.max_size <= 200):
+                        or not 1 <= t.min_size <= t.max_size <= 200
+                        or not 0 <= t.radius <= 200):
                     raise ValueError("Проверьте цвет и размер значков команд")
+            if self.marker_mode not in ('components','portraits'):
+                raise ValueError('Неизвестный способ распознавания значков')
+            if self.marker_mode=='portraits' and any(t.radius<2 for t in self.teams):
+                raise ValueError('Не определён размер портретов героев')
             a, b = parse_hotkey(self.overlay_key), parse_hotkey(self.analysis_key)
             if a == b:
                 raise ValueError("Для видимости и анализа нужны разные клавиши")

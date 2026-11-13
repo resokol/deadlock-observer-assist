@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 from observer_assist.ui import ControlPanel, CalibrationCanvas, OverlayWindow
 from observer_assist.profile import Profile, Rect
+from observer_assist.profile import TeamColor
 from observer_assist.events import InterestEvent
 from observer_assist.capture import WindowSnapshot
 
@@ -64,4 +65,61 @@ def test_source_picker_excludes_own_process_before_selecting_game(app):
     panel.capture_window()
     assert panel.baseline is None
     assert 'собственное' in panel.status.text().lower()
+    panel.close()
+
+
+def test_simple_start_is_default_and_advanced_controls_are_optional(app):
+    panel=ControlPanel(api=None)
+    assert panel.tabs.currentWidget() is panel.quick_page
+    assert not panel.tabs.isTabVisible(1)
+    assert not panel.tabs.isTabVisible(2)
+    panel.advanced_button.click()
+    assert panel.tabs.isTabVisible(1)
+    assert panel.tabs.currentWidget() is panel.calibration_page
+    panel.advanced_button.click()
+    assert panel.tabs.currentWidget() is panel.quick_page
+    panel.close()
+
+
+def test_failed_auto_calibration_never_enables_analysis(app):
+    panel=ControlPanel(api=None)
+    panel.set_frame(np.zeros((591,1280,3),np.uint8))
+    panel.run_auto_setup()
+    assert not panel.state.analysis_enabled
+    assert not panel.analysis_button.isEnabled()
+    assert 'карт' in panel.quick_status.text().lower()
+    panel.close()
+
+
+def test_confirmed_auto_settings_save_locally_and_new_frame_invalidates_confirmation(app,tmp_path):
+    from observer_assist.autocalibration import CalibrationResult
+    path=tmp_path/'saved.json'
+    profile=Profile(roi=Rect(0,0,100,100),target_size=(100,100),teams=[TeamColor(1,20),TeamColor(2,110)])
+    panel=ControlPanel(api=None,profile=profile,config_path=path)
+    panel.auto_attempted=True
+    panel.auto_result=CalibrationResult(profile,[],{},'Preview',True)
+    panel.quick_confirm.setEnabled(True)
+    assert not path.exists()
+    panel.quick_confirm.setChecked(True)
+    assert Profile.load(path)==profile
+    panel.set_frame(np.zeros((100,100,3),np.uint8));panel.refresh()
+    assert not panel.quick_confirm.isChecked()
+    assert not panel.analysis_button.isEnabled()
+    assert panel.auto_result is None
+    panel.close()
+
+
+@pytest.mark.parametrize('change',['color','region'])
+def test_adjusting_automatic_profile_requires_a_new_check(app,change):
+    from observer_assist.autocalibration import CalibrationResult
+    profile=Profile(roi=Rect(0,0,100,100),target_size=(100,100),marker_mode='portraits',
+                    teams=[TeamColor(1,20,radius=6),TeamColor(2,110,radius=6)])
+    panel=ControlPanel(api=None,profile=profile)
+    panel.auto_attempted=True;panel.auto_result=CalibrationResult(profile,[],{},'Preview',True)
+    panel.quick_confirm.setEnabled(True);panel.quick_confirm.setChecked(True)
+    if change=='color':panel.set_team_field(1,'hue',25)
+    else:panel.calibration_changed()
+    panel.refresh()
+    assert not panel.analysis_button.isEnabled()
+    assert not panel.quick_confirm.isChecked()
     panel.close()
