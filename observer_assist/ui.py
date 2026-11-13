@@ -312,10 +312,13 @@ class ControlPanel(QMainWindow):
         self.canvas=CalibrationCanvas(self.profile)
         self.canvas.changed.connect(self.calibration_changed)
         split.addWidget(self.canvas)
-        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumWidth(240);scroll.setMaximumWidth(300)
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumWidth(270);scroll.setMaximumWidth(320)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         side=QWidget();sidebox=QVBoxLayout(side);self.team_controls={}
         for team in (1,2):
             group=QGroupBox(f'Команда {team}');form=QFormLayout(group)
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             controls={}
             for field,label,lo,hi in [('hue','Тон H',0,179),('tolerance','Допуск H',1,30),
                     ('saturation_min','Мин. насыщенность',1,255),('value_min','Мин. яркость',1,255),
@@ -548,7 +551,11 @@ class ControlPanel(QMainWindow):
             if enabled and session.last_success is not None and monotonic()-session.last_success>1:
                 self.state.invalidate();events=[]
             if enabled or session.status.startswith('Ошибка'):
-                self.status.setText(session.status)
+                detail=session.status
+                if enabled and session.last_success is not None:
+                    age=max(0,round((monotonic()-session.last_success)*1000))
+                    detail+=f' · возраст кадра {age} мс · значков {len(session.detections)}'
+                self.status.setText(detail)
         self.overlay.set_events(events if enabled and visible else [])
         self.overlay.setVisible(bool(enabled and visible and self.capture_excluded))
 
