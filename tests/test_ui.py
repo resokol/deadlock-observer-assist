@@ -123,3 +123,62 @@ def test_adjusting_automatic_profile_requires_a_new_check(app,change):
     assert not panel.analysis_button.isEnabled()
     assert not panel.quick_confirm.isChecked()
     panel.close()
+
+
+def test_switching_selected_window_invalidates_previous_capture_and_approval(app):
+    from observer_assist.autocalibration import CalibrationResult
+    profile=Profile(roi=Rect(0,0,100,100),target_size=(100,100),marker_mode='portraits',
+                    teams=[TeamColor(1,20,radius=6),TeamColor(2,110,radius=6)])
+    panel=ControlPanel(api=None,profile=profile)
+    a=WindowSnapshot(10,20,Rect(0,0,100,100),96,True,False,'Deadlock A')
+    b=WindowSnapshot(11,21,Rect(200,0,100,100),96,True,False,'Deadlock B')
+    panel.windows_combo.clear();panel.windows_combo.addItem('A',a);panel.windows_combo.addItem('B',b)
+    panel.baseline=a;panel.auto_result=CalibrationResult(profile,[],{},'Preview',True)
+    panel.quick_confirm.setEnabled(True);panel.quick_confirm.setChecked(True)
+    panel.windows_combo.setCurrentIndex(1);panel.refresh()
+    assert panel.baseline is None
+    assert not panel.quick_confirm.isChecked()
+    assert not panel.analysis_button.isEnabled()
+    panel.close()
+
+
+def test_edited_portrait_profile_can_be_previewed_and_reconfirmed_without_reset(app):
+    import cv2
+    profile=Profile(roi=Rect(0,0,100,100),target_size=(100,100),marker_mode='portraits',
+                    teams=[TeamColor(1,20,radius=8),TeamColor(2,110,radius=8)],
+                    exclusions=[(.85,.85,.1,.1)])
+    hsv=np.zeros((100,100,3),np.uint8)
+    for x,hue in [(25,20),(75,110)]:
+        cv2.circle(hsv,(x,50),8,(hue,180,200),2)
+        hsv[46:54,x-4:x+4]=(5,60,160);hsv[48:51,x-3:x]=(0,0,230)
+    panel=ControlPanel(api=None,profile=profile)
+    panel.set_frame(cv2.cvtColor(hsv,cv2.COLOR_HSV2BGR))
+    panel.calibration_changed();panel.preview()
+    assert panel.auto_result is not None and panel.auto_result.plausible
+    assert panel.quick_confirm.isEnabled()
+    assert panel.profile.exclusions==[(.85,.85,.1,.1)]
+    assert panel.profile.teams[0].hue==20
+    panel.quick_confirm.setChecked(True)
+    assert panel.analysis_button.isEnabled()
+    panel.close()
+
+
+def test_autosave_failure_does_not_leave_an_unstarted_worker(app,tmp_path,monkeypatch):
+    profile=Profile(roi=Rect(0,0,100,100),target_size=(100,100),teams=[TeamColor(1,20),TeamColor(2,110)])
+    panel=ControlPanel(api=None,profile=profile,config_path=tmp_path/'saved.json')
+    class Api:
+        def monitor(self,hwnd):return Rect(0,0,1920,1080),app.primaryScreen().name()
+        def exclude_overlay(self,hwnd):return True
+    panel.api=Api();panel.baseline=WindowSnapshot(10,20,Rect(0,0,100,100),96,True,False,'Deadlock')
+    def denied(*_):raise OSError('no write permission')
+    monkeypatch.setattr(Profile,'save',denied)
+    try:
+        panel.toggle_analysis()
+        assert panel.worker is None
+        assert not panel.state.analysis_enabled
+        panel.toggle_analysis()
+        assert 'join' not in panel.status.text()
+    finally:
+        # Only the unfixed version leaves a thread that never started.
+        if panel.worker is not None and panel.worker.ident is None:panel.worker=None
+        panel.close()

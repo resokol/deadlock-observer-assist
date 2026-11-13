@@ -8,7 +8,7 @@ from ctypes import wintypes
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, QRectF, QTimer, Signal, QAbstractNativeEventFilter
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QFont, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QFont
 from PySide6.QtWidgets import (QApplication, QWidget, QMainWindow, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QComboBox, QFileDialog, QGroupBox, QFormLayout,
     QSpinBox, QLineEdit, QTabWidget, QInputDialog, QScrollArea, QSplitter, QCheckBox)
@@ -188,6 +188,31 @@ class OverlayWindow(QWidget):
             p.drawText(box,Qt.AlignmentFlag.AlignCenter,text)
 
 
+class MinimapPreview(QWidget):
+    def __init__(self):
+        super().__init__()
+        self._image=None
+        self.setMinimumHeight(180)
+        self.setAccessibleName('Увеличенная миникарта для проверки распознавания')
+
+    def set_image(self,image):
+        self._image=qimage(image);self.update()
+
+    def clear(self):
+        self._image=None;self.update()
+
+    def paintEvent(self,event):
+        p=QPainter(self);p.fillRect(self.rect(),QColor('#101519'))
+        if self._image is None:
+            p.setPen(QColor('#BBC5CA'))
+            p.drawText(self.rect(),Qt.AlignmentFlag.AlignCenter,'Здесь появится увеличенная миникарта')
+            return
+        scale=min(max(1,self.width()-20)/self._image.width(),max(1,self.height()-20)/self._image.height())
+        w,h=self._image.width()*scale,self._image.height()*scale
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(QRectF((self.width()-w)/2,(self.height()-h)/2,w,h),self._image)
+
+
 class NativeHotkeys(QAbstractNativeEventFilter):
     def __init__(self,manager,callback):
         super().__init__()
@@ -239,6 +264,7 @@ QPushButton:hover { background: #354551; }
 QPushButton:focus { border: 2px solid #89DDD5; }
 QPushButton:disabled { color: #8B969E; background: #20282E; border-color: #354049; }
 QPushButton#primary { background: #92DAD2; color: #112520; font-weight: 600; }
+QPushButton#primary:disabled { background: #29343D; color: #8B969E; border-color: #354049; }
 QLineEdit,QSpinBox,QComboBox { padding: 6px; background: #101519; border: 1px solid #51626E; border-radius: 4px; }
 QLineEdit:focus,QSpinBox:focus,QComboBox:focus { border-color: #92DAD2; }
 QGroupBox { margin-top: 16px; padding-top: 18px; border: 1px solid #35434D; border-radius: 6px; }
@@ -316,10 +342,7 @@ class ControlPanel(QMainWindow):
         box.addLayout(row)
         self.quick_status=QLabel('Начните с автоматической настройки. Параметры цветов вводить не нужно.')
         self.quick_status.setWordWrap(True);box.addWidget(self.quick_status)
-        self.quick_preview=QLabel('Здесь появится увеличенная миникарта')
-        self.quick_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.quick_preview.setMinimumHeight(260)
-        self.quick_preview.setStyleSheet('background:#101519; color:#BBC5CA; padding:12px;')
+        self.quick_preview=MinimapPreview()
         box.addWidget(self.quick_preview,1)
         self.quick_confirm=QCheckBox('Кружки отмечают героев, а не объекты карты')
         self.quick_confirm.setEnabled(False)
@@ -369,23 +392,26 @@ class ControlPanel(QMainWindow):
             if self.canvas.frame is None:raise ValueError('Сначала откройте кадр игры.')
             result=autocalibrate(self.canvas.frame,self.profile,roi_hint)
             self.profile=result.profile;self.canvas.profile=self.profile
-            self.auto_result=result;self.sync_team_controls();self.canvas.update()
-            r=self.profile.roi
-            mini=self.canvas.frame[r.top:r.top+r.height,r.left:r.left+r.width].copy()
-            if result.plausible:
-                for d in result.detections:
-                    cv2.circle(mini,(round(d.x*r.width),round(d.y*r.height)),max(3,round(r.width*.035)),
-                               (96,189,246) if d.team==1 else (205,214,88),1)
-            self.quick_preview.setPixmap(QPixmap.fromImage(qimage(mini)).scaled(440,360,Qt.AspectRatioMode.KeepAspectRatio,
-                                                                              Qt.TransformationMode.SmoothTransformation))
-            self.quick_status.setText(result.message)
-            self.quick_confirm.setEnabled(result.plausible)
-            self.status.setText('Карта определена автоматически. Подсказки ещё не включены.')
-            self.tabs.setCurrentIndex(0)
+            self.present_calibration_result(result)
         except (ValueError,cv2.error) as exc:
             self.quick_status.setText(str(exc));self.status.setText('Автонастройка не прошла проверку.')
             self.quick_preview.clear()
         self.refresh()
+
+    def present_calibration_result(self,result):
+        self.auto_attempted=True;self.auto_result=result
+        self.quick_confirm.setChecked(False);self.quick_confirm.setEnabled(result.plausible)
+        self.sync_team_controls();self.canvas.update()
+        r=self.profile.roi
+        mini=self.canvas.frame[r.top:r.top+r.height,r.left:r.left+r.width].copy()
+        if result.plausible:
+            for d in result.detections:
+                cv2.circle(mini,(round(d.x*r.width),round(d.y*r.height)),max(3,round(r.width*.035)),
+                           (96,189,246) if d.team==1 else (205,214,88),1)
+        self.quick_preview.set_image(mini)
+        self.quick_status.setText(result.message)
+        self.status.setText('Карта определена. Подсказки ещё не включены.')
+        self.tabs.setCurrentIndex(0);self.refresh()
 
     def auto_from_region(self):
         self.run_auto_setup(self.profile.roi)
@@ -400,6 +426,7 @@ class ControlPanel(QMainWindow):
         page=QWidget();box=QVBoxLayout(page)
         source=QHBoxLayout()
         self.windows_combo=QComboBox();self.windows_combo.setMinimumWidth(220)
+        self.windows_combo.currentIndexChanged.connect(self.source_changed)
         source.addWidget(self.windows_combo,1)
         refresh=QPushButton('Обновить');refresh.clicked.connect(self.refresh_windows);source.addWidget(refresh)
         shot=QPushButton('Снимок окна');shot.clicked.connect(self.capture_window);source.addWidget(shot)
@@ -468,9 +495,12 @@ class ControlPanel(QMainWindow):
         box.addStretch();self.settings_page=page;self.tabs.addTab(page,'Настройки и профиль')
 
     def refresh_windows(self):
+        previous=self.windows_combo.currentData()
+        self.windows_combo.blockSignals(True)
         self.windows_combo.clear()
         if not self.api:
             self.windows_combo.addItem('Живой захват доступен в Windows')
+            self.windows_combo.blockSignals(False)
             return
         for snapshot in self.api.windows():
             if snapshot.pid==os.getpid():
@@ -479,6 +509,23 @@ class ControlPanel(QMainWindow):
         for i in range(self.windows_combo.count()):
             if 'deadlock' in self.windows_combo.itemText(i).lower():
                 self.windows_combo.setCurrentIndex(i);break
+        if previous:
+            for i in range(self.windows_combo.count()):
+                s=self.windows_combo.itemData(i)
+                if (s.hwnd,s.pid)==(previous.hwnd,previous.pid):
+                    self.windows_combo.setCurrentIndex(i);break
+        self.windows_combo.blockSignals(False)
+        self.source_changed()
+
+    def source_changed(self,*_):
+        selected=self.windows_combo.currentData()
+        if self.baseline is None and self.auto_result is None:return
+        if selected and self.baseline and (selected.hwnd,selected.pid)==(self.baseline.hwnd,self.baseline.pid):return
+        if self.state.snapshot()[0]:self.state.toggle_analysis()
+        self.state.invalidate();self.baseline=None;self.auto_result=None
+        self.quick_confirm.setChecked(False);self.quick_confirm.setEnabled(False)
+        self.quick_status.setText('Окно изменилось. Сделайте новый снимок и повторите настройку.')
+        self.refresh()
 
     def capture_window(self):
         if not self.api or not self.windows_combo.currentData():
@@ -582,6 +629,13 @@ class ControlPanel(QMainWindow):
             self.preview_label.setText(f'На снимке найдено: команда 1 — {counts[0]}, команда 2 — {counts[1]}. '
                 'Сверьте кружки с героями; исключите ложные объекты и настройте размеры/цвет.')
             self.canvas.update()
+            if self.profile.marker_mode=='portraits':
+                from .autocalibration import CalibrationResult
+                plausible=all(1<=count<=6 for count in counts)
+                message=(f'Проверка исправленной настройки: {counts[0]} и {counts[1]} кандидатов. Сверьте кружки.'
+                         if plausible else 'Исправленная настройка не прошла проверку. Анализ заблокирован.')
+                self.present_calibration_result(CalibrationResult(self.profile,list(self.canvas.detections),
+                                                                  {'manual_preview':True},message,plausible))
         except ValueError as exc:self.preview_label.setText(str(exc))
 
     def apply_hotkeys(self):
@@ -663,9 +717,9 @@ class ControlPanel(QMainWindow):
                 raise ValueError('Windows не подтвердила исключение оверлея из захвата. Нужна Windows 10 2004+ или Windows 11.')
             profile=deepcopy(self.profile);baseline=self.baseline;api=self.api;ignored={int(self.overlay.winId())}
             session=AnalysisSession(self.state,profile,lambda:MssSource(api,baseline,profile,ignored,True),clock=monotonic)
-            self.worker=AnalysisWorker(session,profile.fps)
             if self.config_path:
                 self.profile.save(self.config_path)
+            self.worker=AnalysisWorker(session,profile.fps)
             self.state.toggle_analysis();self.worker.start();self.refresh()
             self.status.setText('Запуск анализа. Панель можно убрать с области миникарты.')
         except (ValueError,RuntimeError,OSError) as exc:self.status.setText(str(exc))

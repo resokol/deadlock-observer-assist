@@ -1,0 +1,30 @@
+{
+  "input_name": "15665.jpg",
+  "input_sha256": "da0e3bdcd4eef643e2d1cbd8710f6483cf503d36389a3ef4357855653be41565",
+  "dimensions": [
+    1280,
+    591
+  ],
+  "map": {
+    "left": 940,
+    "top": 351,
+    "width": 215,
+    "height": 230
+  },
+  "map_match": {
+    "inliers": 225,
+    "matches": 228,
+    "coverage": [
+      0.7725051525027253,
+      0.8455207492994226
+    ]
+  },
+  "candidate_counts": [
+    13,
+    8
+  ],
+  "automatic_start_allowed": false,
+  "plausibility_check_passed": false,
+  "message": "Карта найдена, но герои не распознаны надёжно. Автоматический запуск заблокирован. Откройте исходный кадр 1920×1080 без уменьшения или используйте дополнительную настройку.",
+  "scope": "This very image, not an independent match or video."
+}
