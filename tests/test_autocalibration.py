@@ -35,3 +35,15 @@ def test_auto_setup_returns_preview_and_distinct_team_colors():
     assert result.profile.target_size==(1280,591)
     assert result.map_details['inliers']>=10
     assert result.message
+
+
+def test_original_reference_locates_second_independent_real_minimap():
+    # Different match moment, different scale, no added black sidebars. Only
+    # the map crop is retained; the shipped locator still uses image one.
+    crop=cv2.imread(str(Path(__file__).parent/'fixtures/second-minimap.png'))
+    frame=np.zeros((719,1280,3),np.uint8)
+    frame[420:712,996:1278]=crop
+    rect,details=locate_minimap(frame)
+    assert 995<=rect.left<=1020 and 415<=rect.top<=440
+    assert 245<=rect.width<=280 and 260<=rect.height<=300
+    assert details['inliers']>=10

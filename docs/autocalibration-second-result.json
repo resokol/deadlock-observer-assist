@@ -1,0 +1,29 @@
+{
+  "input_name": "15666.jpg",
+  "input_sha256": "cc356072b9f9eec2cf721aa9d6e5ef46055e395548e91a62e552111edc6e065c",
+  "dimensions": [
+    1280,
+    719
+  ],
+  "map": {
+    "left": 1006,
+    "top": 426,
+    "width": 262,
+    "height": 281
+  },
+  "map_match": {
+    "inliers": 19,
+    "matches": 29,
+    "coverage": [
+      0.4060877245525981,
+      0.7593230537746264
+    ]
+  },
+  "candidate_counts": [
+    8,
+    6
+  ],
+  "plausibility_check_passed": false,
+  "automatic_start_allowed": false,
+  "scope": "Second real screenshot; original first-image reference unchanged. Still images do not validate motion or fight forecasting."
+}
