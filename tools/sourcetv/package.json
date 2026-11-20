@@ -1,0 +1,7 @@
+{
+  "name": "deadlock-observer-sourcetv",
+  "private": true,
+  "dependencies": {
+    "@deademx/deadlock": "5.0.0"
+  }
+}

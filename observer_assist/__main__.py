@@ -1,4 +1,5 @@
 import argparse
+from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import sys
@@ -22,6 +23,9 @@ def analyze_video(path,profile):
             if e.id not in events:
                 events[e.id]={'id':e.id,'kind':e.kind,'first_visible':now,'last_visible':now,
                               'x':e.x,'y':e.y,'reason':e.reason}
+                if e.eta_seconds is not None:
+                    events[e.id]['eta_seconds']=round(e.eta_seconds,2)
+                    events[e.id]['risk']=e.risk
             events[e.id]['last_visible']=now
     if not frames:
         raise ValueError('В видео нет доступных кадров')
@@ -33,13 +37,29 @@ def analyze_video(path,profile):
 
 
 def main(argv=None):
+    from .broadcast import Broadcast, BroadcastServer, PORT, detect_vmix_address, load_token
+    from .panorama import DEFAULT_PORTRAIT_KEYS
+
     parser=argparse.ArgumentParser(description='Deadlock Observer Assist — экспериментальный локальный помощник')
     parser.add_argument('--profile',type=Path,help='JSON-профиль калибровки')
     parser.add_argument('--replay',type=Path,help='Проверить видеозапись без запуска GUI')
     parser.add_argument('--report',type=Path,help='Сохранить JSON-отчёт проверки')
+    parser.add_argument('--panorama-log',type=Path,help='Локальный console.log Deadlock с дополнением Panorama')
+    parser.add_argument('--vmix-host',type=IPv4Address,
+                        help='IPv4-адрес помощника для vMix. По умолчанию определяется автоматически.')
+    parser.add_argument('--vmix-port',default=PORT,type=int,help=f'Порт источников vMix, по умолчанию {PORT}')
+    parser.add_argument('--sourcetv-worker',type=Path,help='Локальный обработчик SourceTV для обновления K/D/A в vMix')
+    parser.add_argument('--hero-icons',type=Path,help='Папка с локальными эталонами значков героев')
+    parser.add_argument('--portrait-keys',default=''.join(DEFAULT_PORTRAIT_KEYS),
+                        help='Клавиши портретов слева направо: 1234567890-=')
     args=parser.parse_args(argv)
     try:
         profile=Profile.load(args.profile) if args.profile else None
+        if (args.vmix_host and args.vmix_host.is_unspecified) or not 1 <= args.vmix_port <= 65535:
+            raise ValueError('Для vMix укажите адрес сетевого интерфейса и порт от 1 до 65535.')
+        if (not args.portrait_keys or len(set(args.portrait_keys)) != len(args.portrait_keys)
+                or any(key not in DEFAULT_PORTRAIT_KEYS for key in args.portrait_keys)):
+            raise ValueError('Для портретов используйте разные клавиши из набора 1234567890-=')
         if args.replay:
             if profile is None:
                 raise ValueError('Для проверки видео укажите --profile')
@@ -66,13 +86,36 @@ def main(argv=None):
     set_dpi_awareness()
     from PySide6.QtWidgets import QApplication
     from .ui import ControlPanel
+    from .hero_icons import HeroIcons
     app=QApplication(sys.argv[:1])
     error=None
     try:
         api=WindowsApi()
     except (RuntimeError,OSError,AttributeError) as exc:
         api=None;error=str(exc)
-    panel=ControlPanel(api=api,profile=profile,config_path=config_path)
+    icons_dir=args.hero_icons or config_path.parent/'hero-minimap-assets'
+    icons=None
+    if args.panorama_log and (icons_dir/'catalog.json').is_file():
+        try:
+            icons=HeroIcons.from_cache(icons_dir)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            print(f'Не удалось прочитать эталоны значков: {exc}',file=sys.stderr)
+    broadcast = None
+    broadcast_error = None
+    if args.panorama_log:
+        try:
+            source_tv = None
+            if args.sourcetv_worker:
+                from .sourcetv import SourceTV
+                source_tv = SourceTV(args.sourcetv_worker, args.panorama_log)
+            feed = Broadcast(args.panorama_log, source_tv=source_tv)
+            host = args.vmix_host or detect_vmix_address()
+            broadcast = BroadcastServer(feed, str(host), args.vmix_port, load_token(config_path.parent))
+        except (OSError, ValueError) as exc:
+            broadcast_error = f'Источники vMix недоступны. {exc}'
+    panel=ControlPanel(api=api,profile=profile,config_path=config_path,
+                       panorama_log=args.panorama_log, portrait_keys=args.portrait_keys, hero_icons=icons,
+                       broadcast=broadcast, broadcast_error=broadcast_error)
     if error:
         panel.status.setText(error+' Здесь доступны калибровка по файлу и проверка записи.')
     elif saved_error:panel.status.setText(saved_error)

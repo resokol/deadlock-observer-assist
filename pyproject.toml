@@ -19,7 +19,7 @@ deadlock-observer = "observer_assist.__main__:main"
 include = ["observer_assist*"]
 
 [tool.setuptools.package-data]
-observer_assist = ["assets/*.png"]
+observer_assist = ["assets/*.png", "broadcast_assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

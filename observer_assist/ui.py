@@ -1,4 +1,5 @@
 from copy import deepcopy
+from math import ceil
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
@@ -7,12 +8,13 @@ import os
 from ctypes import wintypes
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, QRectF, QTimer, Signal, QAbstractNativeEventFilter
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QFont
+from PySide6.QtCore import Qt, QRectF, QTimer, Signal, QAbstractNativeEventFilter, QRegularExpression
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QFont, QRegularExpressionValidator
 from PySide6.QtWidgets import (QApplication, QWidget, QMainWindow, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QComboBox, QFileDialog, QGroupBox, QFormLayout,
     QSpinBox, QLineEdit, QTabWidget, QInputDialog, QScrollArea, QSplitter, QCheckBox)
-from .capture import MssSource, desktop_roi, physical_to_logical
+from .capture import MssSource, desktop_roi, physical_to_logical, validate_snapshot
+from .panorama import DEFAULT_PORTRAIT_KEYS, MAX_AGE, PanoramaSession, export_stats
 from .profile import Profile, Rect, TeamColor, Objective
 from .state import ControlState
 from .hotkeys import HotkeyManager
@@ -20,8 +22,9 @@ from .session import AnalysisSession
 from .vision import detect
 
 
-COLORS = {'CONTACT':'#F6BD60','INTERCEPT':'#58D6CD','OBJECTIVE':'#C5A4F6'}
-NAMES = {'CONTACT':'Контакт','INTERCEPT':'Перехват','OBJECTIVE':'Объект'}
+COLORS = {'APPROACH':'#F6BD60','CONTACT':'#DCE3EA','INTERCEPT':'#58D6CD','OBJECTIVE':'#C5A4F6'}
+NAMES = {'APPROACH':'Сближение','CONTACT':'Контакт','INTERCEPT':'Перехват','OBJECTIVE':'Объект'}
+RISK_NAMES = {'low':'низкий','medium':'средний','high':'высокий'}
 
 
 def qimage(bgr):
@@ -162,9 +165,13 @@ class OverlayWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.events=[]
+        self.player_stats=None
+        self.show_idle=False
 
-    def set_events(self,events):
+    def set_events(self,events,player_stats=None,*,show_idle=False):
         self.events=list(events)
+        self.player_stats=player_stats
+        self.show_idle=show_idle and not self.events and player_stats is None
         self.update()
 
     def paintEvent(self,event):
@@ -172,20 +179,64 @@ class OverlayWindow(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setClipRect(self.rect())
         p.setFont(QFont('Segoe UI',10,QFont.Weight.DemiBold))
-        for e in self.events:
-            color=QColor(COLORS[e.kind])
-            p.setPen(QPen(color,2.5,Qt.PenStyle.DashLine))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(QRectF((e.x-e.radius)*self.width(),(e.y-e.radius)*self.height(),
-                                 2*e.radius*self.width(),2*e.radius*self.height()))
-            text=p.fontMetrics().elidedText(NAMES[e.kind],Qt.TextElideMode.ElideRight,max(20,self.width()-12))
-            width=p.fontMetrics().horizontalAdvance(text)+12
-            x=max(2,min(self.width()-width-2,e.x*self.width()-width/2))
-            y=max(2,min(self.height()-24,(e.y-e.radius)*self.height()-23))
-            box=QRectF(x,y,width,22)
+        if self.show_idle:
+            title='Анализ активен'
+            width=p.fontMetrics().horizontalAdvance(title)+16
+            box=QRectF(6,6,width,22)
             p.fillRect(box,QColor('#101519'))
-            p.setPen(color)
+            p.setPen(QColor('#DCE3EA'))
+            p.drawText(box,Qt.AlignmentFlag.AlignCenter,title)
+            return
+        stats_box=QRectF(4,4,self.width()-8,42)
+        occupied=[stats_box] if self.player_stats else []
+        labels=[]
+        for event in self.events:
+            title=NAMES[event.kind]
+            if event.eta_seconds is not None:
+                title+=f' · ≈{ceil(event.eta_seconds)} с'
+            if event.risk:
+                title+=f' · {RISK_NAMES[event.risk]} риск'
+            if event.shortcut:
+                title=f'[{event.shortcut}] {title}'
+            text=p.fontMetrics().elidedText(title,Qt.TextElideMode.ElideRight,max(20,self.width()-12))
+            width=p.fontMetrics().horizontalAdvance(text)+12
+            x=max(2,min(self.width()-width-2,event.x*self.width()-width/2))
+            ys=((event.y-event.radius)*self.height()-24,
+                (event.y+event.radius)*self.height()+2,event.y*self.height()-11)
+            boxes=[QRectF(x,max(2,min(self.height()-24,y)),width,22) for y in ys]
+            box=next((candidate for candidate in boxes
+                      if not any(candidate.intersects(other) for other in occupied)),None)
+            if box is None:
+                continue
+            occupied.append(box)
+            labels.append((event,box,text))
+        for event,_,_ in reversed(labels):
+            color=QColor(COLORS[event.kind])
+            line=Qt.PenStyle.DashLine if event.eta_seconds is not None else Qt.PenStyle.SolidLine
+            p.setPen(QPen(QColor('#101519'),4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            ring=QRectF((event.x-event.radius)*self.width(),(event.y-event.radius)*self.height(),
+                       2*event.radius*self.width(),2*event.radius*self.height())
+            p.drawEllipse(ring)
+            p.setPen(QPen(color,2,line))
+            p.drawEllipse(ring)
+            if event.eta_seconds is not None:
+                p.setBrush(color)
+                p.drawEllipse(QRectF(event.x*self.width()-2,event.y*self.height()-2,4,4))
+        for event,box,text in labels:
+            p.fillRect(box,QColor('#101519'))
+            p.setPen(QColor(COLORS[event.kind]))
             p.drawText(box,Qt.AlignmentFlag.AlignCenter,text)
+        if self.player_stats:
+            player=self.player_stats
+            name=' · '.join(value for value in (player.player,player.hero) if value)
+            detail=' / '.join(value or '—' for value in (player.kills,player.deaths,player.assists))
+            detail=f'K/D/A {detail}' + (f' · Души {player.souls}' if player.souls else '')
+            p.fillRect(stats_box,QColor('#101519'))
+            p.setPen(QColor('#E8EDF0'))
+            for row, value in enumerate((name,detail)):
+                text=p.fontMetrics().elidedText(value,Qt.TextElideMode.ElideRight,max(20,self.width()-20))
+                p.drawText(QRectF(10,5+row*20,self.width()-20,20),Qt.AlignmentFlag.AlignVCenter,text)
 
 
 class MinimapPreview(QWidget):
@@ -276,7 +327,8 @@ QTabWidget::pane { border: 1px solid #35434D; }
 
 
 class ControlPanel(QMainWindow):
-    def __init__(self,api=None,profile=None,config_path=None):
+    def __init__(self,api=None,profile=None,config_path=None,panorama_log=None,portrait_keys=DEFAULT_PORTRAIT_KEYS,
+                 hero_icons=None,broadcast=None,broadcast_error=None):
         super().__init__()
         self.api=api
         self.profile=profile or Profile()
@@ -285,6 +337,14 @@ class ControlPanel(QMainWindow):
         self.baseline=None
         self.overlay=OverlayWindow()
         self.capture_excluded=False
+        self.panorama_log=panorama_log
+        self.portrait_keys=tuple(portrait_keys)
+        self.hero_icons=hero_icons
+        self.broadcast=broadcast
+        self.stats_frame=None
+        self._selected_portrait=None
+        self._stats_until=0
+        self._panorama_geometry=None
         self.config_path=Path(config_path) if config_path else None
         self.auto_result=None
         self.auto_attempted=self.profile.marker_mode=='portraits'
@@ -308,7 +368,52 @@ class ControlPanel(QMainWindow):
         self.advanced_button.clicked.connect(self.toggle_advanced)
         controls.addWidget(self.advanced_button)
         layout.addLayout(controls)
+        if self.panorama_log:
+            match_row=QHBoxLayout()
+            match_label=QLabel('ID матча')
+            self.match_id_edit=QLineEdit()
+            self.match_id_edit.setAccessibleName('ID матча')
+            self.match_id_edit.setPlaceholderText('Например, 100000001')
+            self.match_id_edit.setToolTip('Номер появится в графике vMix и в имени файла CSV.')
+            self.match_id_edit.setValidator(QRegularExpressionValidator(
+                QRegularExpression(r'[0-9]{0,20}'),self.match_id_edit))
+            self.match_id_edit.setClearButtonEnabled(True)
+            self.match_id_edit.setMaximumWidth(245)
+            match_label.setBuddy(self.match_id_edit)
+            match_row.addWidget(match_label)
+            match_row.addWidget(self.match_id_edit)
+            match_row.addStretch()
+            layout.addLayout(match_row)
+            panorama_controls=QHBoxLayout()
+            self.live_stats=QCheckBox('Карточка игрока в vMix' if broadcast else 'Карточка при выборе игрока')
+            self.live_stats.setChecked(True)
+            self.export_button=QPushButton('Выгрузить итоги в CSV…')
+            self.export_button.setEnabled(False)
+            self.export_button.clicked.connect(self.export_final_stats)
+            for widget in (self.live_stats,self.export_button):
+                panorama_controls.addWidget(widget)
+            layout.addLayout(panorama_controls)
+            if broadcast:
+                vmix_controls=QHBoxLayout()
+                vmix_controls.addWidget(QLabel('vMix'))
+                for page, title in (('player', 'Ссылка на карточку'), ('final', 'Ссылка на итоги')):
+                    copy=QPushButton(title)
+                    copy.setToolTip(broadcast.url(page))
+                    copy.clicked.connect(lambda checked=False, button=copy, route=page, label=title:
+                                         self.copy_broadcast_url(button, route, label))
+                    vmix_controls.addWidget(copy)
+                self.vmix_publish=QPushButton('Показать статистику')
+                self.vmix_publish.setToolTip('Показывает статистику текущего матча в vMix и обновляет её по мере поступления данных.')
+                self.vmix_publish.setEnabled(False)
+                self.vmix_publish.clicked.connect(self.publish_broadcast_stats)
+                vmix_controls.addWidget(self.vmix_publish)
+                vmix_controls.addStretch()
+                layout.addLayout(vmix_controls)
+            elif broadcast_error:
+                message=QLabel(broadcast_error);message.setWordWrap(True);layout.addWidget(message)
         self.status=QLabel('Сначала выберите окно игры и откалибруйте миникарту.')
+        if self.panorama_log:
+            self.status.setText('Откройте Custom Match или реплей в режиме наблюдателя и включите анализ.')
         self.status.setWordWrap(True);self.status.setMinimumHeight(40);layout.addWidget(self.status)
         self.tabs=QTabWidget();layout.addWidget(self.tabs,1)
         self._make_quick()
@@ -330,6 +435,15 @@ class ControlPanel(QMainWindow):
 
     def _make_quick(self):
         page=QWidget();box=QVBoxLayout(page);box.setContentsMargins(20,20,20,20);box.setSpacing(16)
+        if self.panorama_log:
+            intro=QLabel('Panorama определяет положение миникарты и видимых игроков по HUD Deadlock.')
+            intro.setWordWrap(True)
+            box.addWidget(intro)
+            keys=QLabel(f'Клавиши Deadlock для портретов слева направо — {" ".join(self.portrait_keys)}')
+            keys.setWordWrap(True)
+            box.addWidget(keys)
+            box.addStretch(1)
+            # The existing calibration controls remain available in advanced settings.
         intro=QLabel('Откройте матч в наблюдателе. Программа попробует найти карту и настроить распознавание.')
         intro.setWordWrap(True);box.addWidget(intro)
         row=QHBoxLayout()
@@ -353,6 +467,10 @@ class ControlPanel(QMainWindow):
         note=QLabel('Скрыть слой — Ctrl+Alt+F9. Остановить анализ — Ctrl+Alt+F10.\n'
                     'Если распознавание не прошло проверку, прогнозы не включаются.')
         note.setWordWrap(True);note.setObjectName('subtle');box.addWidget(note)
+        if self.panorama_log:
+            for widget in (intro,self.auto_button,self.auto_file_button,self.quick_status,self.quick_preview,
+                           self.quick_confirm,fallback,note):
+                widget.hide()
         self.quick_page=page;self.tabs.addTab(page,'Начало')
 
     def toggle_advanced(self):
@@ -693,7 +811,13 @@ class ControlPanel(QMainWindow):
     def toggle_analysis(self):
         if self.state.snapshot()[0]:
             self.state.toggle_analysis();self.overlay.set_events([]);self.refresh()
-            self.status.setText('Анализ выключен. Захват остановлен, подсказки очищены.');return
+            self.status.setText('Анализ выключен. Подсказки очищены.');return
+        if self.panorama_log:
+            try:
+                self.start_panorama()
+            except (ValueError,RuntimeError,OSError) as exc:
+                self.status.setText(str(exc))
+            return
         try:
             if self.auto_attempted and (not self.auto_result or not self.auto_result.plausible or not self.quick_confirm.isChecked()):
                 raise ValueError('Автонастройка ещё не подтверждена. Проверьте карту и кружки перед запуском.')
@@ -705,11 +829,7 @@ class ControlPanel(QMainWindow):
             if self.worker and not self.worker.stop():
                 raise ValueError('Предыдущая обработка ещё завершается. Повторите включение чуть позже.')
             rect=desktop_roi(self.baseline,self.profile)
-            monitor,name=self.api.monitor(self.baseline.hwnd)
-            screen=next((s for s in QApplication.screens() if s.name()==name),None)
-            if screen is None:raise ValueError('Не удалось сопоставить монитор игры. Перезапустите приложение.')
-            g=screen.geometry()
-            self.overlay.setGeometry(*physical_to_logical(rect,monitor,(g.x(),g.y()),screen.devicePixelRatio()))
+            self.move_overlay_to_map(rect)
             self.overlay.show()
             self.capture_excluded=self.api.exclude_overlay(int(self.overlay.winId()))
             if not self.capture_excluded:
@@ -724,17 +844,145 @@ class ControlPanel(QMainWindow):
             self.status.setText('Запуск анализа. Панель можно убрать с области миникарты.')
         except (ValueError,RuntimeError,OSError) as exc:self.status.setText(str(exc))
 
+    def move_overlay_to_map(self,rect):
+        monitor,_=self.api.monitor(self.baseline.hwnd)
+        for screen in QApplication.screens():
+            g=screen.geometry()
+            scale=screen.devicePixelRatio()
+            # On Windows Qt keeps physical desktop origins and uses logical sizes.
+            if ((g.x(),g.y())==(monitor.left,monitor.top)
+                    and abs(round(g.width()*scale)-monitor.width)<=1
+                    and abs(round(g.height()*scale)-monitor.height)<=1):
+                self.overlay.setGeometry(*physical_to_logical(rect,monitor,(g.x(),g.y()),scale))
+                return
+        raise RuntimeError('Не удалось определить экран для оверлея.')
+
+    def start_panorama(self):
+        if not self.api:
+            raise ValueError('Оверлей Panorama запускается в Windows 10–11.')
+        games=[window for window in self.api.windows() if window.title.strip().casefold()=='deadlock']
+        if len(games)!=1:
+            raise ValueError('Откройте одно окно Deadlock и включите анализ снова.')
+        if self.worker and not self.worker.stop():
+            raise ValueError('Предыдущая обработка ещё завершается.')
+        self.baseline=games[0]
+        self._panorama_geometry=None
+        self._selected_portrait=None
+        self._stats_until=0
+        self.overlay.set_events([])
+        self.overlay.show()
+        self.capture_excluded=self.api.exclude_overlay(int(self.overlay.winId()))
+        self.overlay.hide()
+        if not self.capture_excluded:
+            raise ValueError('Windows не подтвердила исключение оверлея из захвата.')
+        profile=deepcopy(self.profile)
+        baseline,api,overlay=self.baseline,self.api,int(self.overlay.winId())
+        session=PanoramaSession(self.state,profile,self.panorama_log,self.portrait_keys,
+            hero_icons=self.hero_icons, minimap_source=lambda: MssSource(api,baseline,profile,{overlay},True))
+        self.worker=AnalysisWorker(session,15)
+        self.state.toggle_analysis()
+        self.worker.start()
+        self.refresh()
+
+    def panorama_frame(self,session,now):
+        frame=session.frame
+        seen=session.last_success
+        if frame is not None and seen is not None and now-seen<=MAX_AGE:
+            return frame
+        return None
+
+    def export_final_stats(self):
+        frame=self.stats_frame
+        if frame is None:
+            return
+        final=frame.state=='final'
+        title='Итоговая статистика' if final else 'Последние данные матча'
+        match_id=frame.match_id or (self.match_id_edit.text() if self.match_id_edit.hasAcceptableInput() else '')
+        prefix=f'deadlock-{match_id}' if match_id else 'deadlock'
+        suffix='final' if final else 'last-observed'
+        filename=f'{prefix}-{suffix}.csv'
+        path,_=QFileDialog.getSaveFileName(self,title,filename,'CSV (*.csv)')
+        if not path:
+            return
+        try:
+            export_stats(path,frame.roster)
+            self.status.setText(f'{title} · CSV сохранён.')
+        except (ValueError,OSError) as exc:
+            self.status.setText(f'Не удалось сохранить CSV. {exc}')
+
+    def copy_broadcast_url(self, button, route, label):
+        QApplication.clipboard().setText(self.broadcast.url(route))
+        button.setText('Ссылка скопирована')
+        QTimer.singleShot(1200, button, lambda: button.setText(label))
+
+    def publish_broadcast_stats(self):
+        if self.broadcast.feed.publish(self.match_id_edit.text()):
+            self.vmix_publish.setText('Статистика отправлена')
+            QTimer.singleShot(1200, self.vmix_publish, lambda: self.vmix_publish.setText('Показать статистику'))
+
+    def render_panorama(self,enabled,visible,events):
+        session=self.worker.session if self.worker else None
+        stats_frame=session.stats_frame if session else None
+        if self.broadcast:
+            self.broadcast.feed.poll(self.match_id_edit.text(), self.live_stats.isChecked())
+            if broadcast_stats := self.broadcast.feed.stats_frame:
+                self.vmix_publish.setEnabled(True)
+                if stats_frame is None or broadcast_stats.time >= stats_frame.time:
+                    stats_frame=broadcast_stats
+        if stats_frame:
+            self.stats_frame=stats_frame
+            text='Выгрузить итоги в CSV…' if self.stats_frame.state=='final' else 'Выгрузить последние данные в CSV…'
+            self.export_button.setText(text)
+            self.export_button.setEnabled(True)
+        now=monotonic()
+        frame=self.panorama_frame(session,now) if enabled and session else None
+        roi=frame.desktop_map(self.baseline.rect) if frame else None
+        if frame is None:
+            self._selected_portrait=None
+            self._stats_until=0
+        stats=None
+        if visible and roi and self.capture_excluded:
+            validity=validate_snapshot(self.baseline,self.api.snapshot(self.baseline.hwnd),roi,
+                self.api.occluders(self.baseline.hwnd,{int(self.overlay.winId())}))
+            if validity.valid:
+                if self._panorama_geometry!=roi:
+                    try:
+                        self.move_overlay_to_map(roi)
+                        self._panorama_geometry=roi
+                    except (RuntimeError,OSError) as exc:
+                        self.status.setText(str(exc))
+                        self.overlay.hide()
+                        return
+                selected=[row for row in frame.roster if row.selected] if not self.broadcast else []
+                if len(selected)==1:
+                    player=selected[0]
+                    identity=(frame.session,player.portrait,player.player)
+                    if self._selected_portrait!=identity:
+                        self._selected_portrait=identity
+                        self._stats_until=now+3
+                    if self.live_stats.isChecked() and now<self._stats_until and (player.player or player.hero):
+                        stats=player
+                else:
+                    self._selected_portrait=None
+                self.overlay.set_events(events,stats,show_idle=True)
+                self.overlay.show()
+                return
+            self.status.setText(validity.reason)
+        self.overlay.set_events([])
+        self.overlay.hide()
+
     def refresh(self):
         enabled,visible,_,events=self.state.snapshot()
         self.analysis_button.setText('Остановить анализ' if enabled else 'Включить анализ')
-        ready=(not self.auto_attempted or bool(self.auto_result and self.auto_result.plausible and self.quick_confirm.isChecked()))
-        self.analysis_button.setEnabled(enabled or ready)
+        ready=(self.panorama_log or not self.auto_attempted
+               or bool(self.auto_result and self.auto_result.plausible and self.quick_confirm.isChecked()))
+        self.analysis_button.setEnabled(bool(enabled or ready))
         self.overlay_button.setText('Скрыть оверлей' if visible else 'Показать оверлей')
         self.calibration_page.setEnabled(not enabled);self.settings_page.setEnabled(not enabled)
         self.quick_page.setEnabled(not enabled)
         if self.worker:
             session=self.worker.session
-            if enabled and session.last_success is not None and monotonic()-session.last_success>1:
+            if not self.panorama_log and enabled and session.last_success is not None and monotonic()-session.last_success>1:
                 self.state.invalidate();events=[]
             if enabled or session.status.startswith('Ошибка'):
                 detail=session.status
@@ -742,6 +990,9 @@ class ControlPanel(QMainWindow):
                     age=max(0,round((monotonic()-session.last_success)*1000))
                     detail+=f' · возраст кадра {age} мс · значков {len(session.detections)}'
                 self.status.setText(detail)
+        if self.panorama_log:
+            self.render_panorama(enabled,visible,events)
+            return
         self.overlay.set_events(events if enabled and visible else [])
         self.overlay.setVisible(bool(enabled and visible and self.capture_excluded))
 
@@ -749,6 +1000,9 @@ class ControlPanel(QMainWindow):
         self.timer.stop()
         if self.state.snapshot()[0]:self.state.toggle_analysis()
         if self.worker:self.worker.stop()
+        if self.broadcast:
+            self.broadcast.close()
+            self.broadcast.feed.close()
         if self.hotkeys:
             self.hotkeys.unregister()
             QApplication.instance().removeNativeEventFilter(self.native_filter)

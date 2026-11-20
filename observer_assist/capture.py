@@ -68,8 +68,9 @@ class MssSource:
         self.ignored = set(ignored)
         self._mss = mss.mss()
 
-    def grab(self):
-        roi = desktop_roi(self.baseline,self.profile)
+    def grab(self, roi=None):
+        if roi is None:
+            roi = desktop_roi(self.baseline,self.profile)
         current = self.api.snapshot(self.baseline.hwnd)
         validity = validate_snapshot(self.baseline,current,roi,
                                      self.api.occluders(self.baseline.hwnd,self.ignored))

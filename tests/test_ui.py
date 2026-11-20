@@ -2,12 +2,15 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from PySide6.QtCore import QRect
+from PySide6.QtWidgets import QApplication, QCheckBox, QFileDialog
 from observer_assist.ui import ControlPanel, CalibrationCanvas, OverlayWindow
 from observer_assist.profile import Profile, Rect
 from observer_assist.profile import TeamColor
 from observer_assist.events import InterestEvent
 from observer_assist.capture import WindowSnapshot
+from observer_assist.panorama import HudFrame, Portrait
 
 
 @pytest.fixture(scope='module')
@@ -28,6 +31,39 @@ def test_panel_buttons_control_real_state_independently_without_game(app):
     panel.close()
 
 
+def test_match_id_field_is_editable_during_analysis_and_names_csv(app,tmp_path,monkeypatch):
+    panel=ControlPanel(panorama_log=tmp_path/'console.log')
+    panel.state.toggle_analysis()
+    panel.refresh()
+    assert panel.match_id_edit.isEnabled()
+    QTest.keyClicks(panel.match_id_edit,'100000001x')
+    assert panel.match_id_edit.text()=='100000001'
+
+    roster=tuple(Portrait(i,'Player','Hero','1','2','3','40k',None,False) for i in range(1,9))
+    panel.stats_frame=HudFrame('sample','session',100,None,(),roster)
+    proposed=[]
+
+    def save_dialog(parent,title,filename,file_filter):
+        proposed.append(filename)
+        return str(tmp_path/filename),file_filter
+
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',save_dialog)
+    panel.export_final_stats()
+    panel.match_id_edit.clear()
+    panel.export_final_stats()
+    assert proposed==['deadlock-100000001-last-observed.csv','deadlock-last-observed.csv']
+    assert all((tmp_path/filename).is_file() for filename in proposed)
+    panel.close()
+
+
+def test_panorama_leaves_camera_keys_to_deadlock(app,tmp_path):
+    panel=ControlPanel(panorama_log=tmp_path/'console.log')
+    try:
+        assert [box.text() for box in panel.findChildren(QCheckBox) if 'камеру по клавишам' in box.text()] == []
+    finally:
+        panel.close()
+
+
 def test_canvas_maps_scaled_image_and_overlay_can_render_events(app,tmp_path):
     p=Profile(roi=Rect(20,20,60,60),target_size=(100,100))
     canvas=CalibrationCanvas(p)
@@ -40,6 +76,42 @@ def test_canvas_maps_scaled_image_and_overlay_can_render_events(app,tmp_path):
     overlay.set_events([InterestEvent(1,'CONTACT',.5,.5,.1,3,'Возможный контакт',frozenset({1,2}),0,1)])
     assert overlay.grab().save(str(tmp_path/'overlay.png'))
     overlay.close()
+
+
+def test_overlay_marks_the_projected_contact_point(app):
+    overlay=OverlayWindow()
+    overlay.resize(240,240)
+    overlay.set_events([InterestEvent(1,'APPROACH',.65,.50,.1,3,'Прогноз сближения',
+                                     frozenset({1,2}),0,1,shortcut='2',eta_seconds=2)])
+    rendered=overlay.grab().toImage()
+    assert rendered.pixelColor(156,120).name()=='#f6bd60'
+    overlay.close()
+
+
+def test_live_overlay_uses_monitor_geometry_and_shows_idle_status(app,tmp_path,monkeypatch):
+    from time import monotonic
+    from types import SimpleNamespace
+
+    panel=ControlPanel(panorama_log=tmp_path/'console.log')
+    game=WindowSnapshot(11,100,Rect(2560,0,1920,1080),120,True,False,'Deadlock')
+    monitor=Rect(2560,0,1920,1080)
+    screen=SimpleNamespace(name=lambda:'Vendor display',
+                           geometry=lambda:QRect(2560,0,1536,864),devicePixelRatio=lambda:1.25)
+    monkeypatch.setattr(QApplication,'screens',lambda:[screen])
+    panel.api=SimpleNamespace(snapshot=lambda hwnd:game,monitor=lambda hwnd:(monitor,'\\\\.\\DISPLAY2'),
+                              occluders=lambda hwnd,ignored:[])
+    panel.baseline=game
+    panel.capture_excluded=True
+    frame=HudFrame('sample','session',100,(.75,.5,.25,.5),(),())
+    session=SimpleNamespace(frame=frame,last_success=monotonic(),stats_frame=None)
+    panel.worker=SimpleNamespace(session=session,stop=lambda:True)
+    panel.render_panorama(True,True,[])
+    assert panel.overlay.isVisible()
+    assert panel.overlay.geometry().getRect()==(3712,432,384,432)
+    assert not panel.overlay.grab().toImage().pixelColor(12,12).alpha()==0
+    panel.render_panorama(True,False,[])
+    assert not panel.overlay.isVisible()
+    panel.close()
 
 
 def test_stop_button_updates_status_and_clears_visible_events(app):
