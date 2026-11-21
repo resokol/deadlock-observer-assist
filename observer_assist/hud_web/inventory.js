@@ -12,16 +12,24 @@ function itemId(item, catalog) {
     return item.id ?? catalog?.abilityNames?.[name];
 }
 
+function hasIdentity(item) {
+    return Boolean(item?.name || item?.image || item?.icon || item?.id);
+}
+
 export function inventory(reported = [], equipped, catalog) {
     const slots = Array(ITEM_SLOTS).fill(null);
     const known = new Set();
+    const reportedIds = new Set();
     const loose = [];
     const live = new Map();
     for (const [index, item] of (reported ?? []).entries()) {
-        if (!item || !(item.name || item.image || item.icon || item.id || item.cooldown > 0)) continue;
+        const identified = hasIdentity(item);
+        if (!identified && !(item?.cooldown > 0)) continue;
+        const id = itemId(item, catalog);
+        if (id != null) reportedIds.add(String(id));
         const where = binding(item, reported.length === HOTKEYS.length ? index : -1);
         if (where >= 0 && where < ITEM_SLOTS && !live.has(where)) live.set(where, item);
-        else loose.push(item);
+        else if (identified) loose.push(item);
     }
     const owned = (equipped ?? []).filter(item => catalog?.itemIds?.has(String(item.id)));
     const active = new Map();
@@ -42,10 +50,11 @@ export function inventory(reported = [], equipped, catalog) {
         const visible = live.get(index);
         const ids = active.get(index);
         const id = ids?.size === 1 ? ids.values().next().value : undefined;
-        if (!visible && id == null) continue;
         // Prefer Panorama's identity when the replay is behind a purchase or a reassignment.
-        const liveId = visible && itemId(visible, catalog);
-        const fallbackId = visible?.name || visible?.image || visible?.icon ? undefined : id;
+        const identified = hasIdentity(visible);
+        const liveId = identified ? itemId(visible, catalog) : undefined;
+        const fallbackId = identified || reportedIds.has(id) ? undefined : id;
+        if (!identified && fallbackId == null) continue;
         place(index, { ...(index < HOTKEYS.length && { key: HOTKEYS[index] }), ...visible, id: liveId ?? fallbackId });
     }
     const passive = owned.filter(item => item.slot < 4 || item.slot >= 8);

@@ -13,6 +13,8 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     let hp = '60';
     let signature = 'A ability';
     let item = 'A item';
+    let abilityClasses = [];
+    let itemClasses = ['NoAbility'];
     let sample;
     let interval;
     const lines = [];
@@ -21,9 +23,14 @@ test('clears a changing camera then sends the new player with HP and loadout in 
         FindChildrenWithClassTraverse: key => values(key) ? [{text: values(key)}] : [],
         FindChildTraverse: () => null,
     });
-    const loadout = name => {
+    const loadout = (name, classes, binding, cooldown) => {
         const label = {paneltype: 'Label', text: name(), IsValid: () => true};
-        const slot = {...labels(key => key === 'ability_name' && name()), GetChildCount: () => 1, GetChild: () => label};
+        const slot = {
+            ...labels(key => ({ability_name: name(), cooldown_timer: cooldown})[key]),
+            BHasClass: key => classes().includes(key),
+            FindChildTraverse: id => id === 'KeyboardLetter' ? {text: binding} : null,
+            GetChildCount: () => 1, GetChild: () => label,
+        };
         return {
             IsValid: () => true, GetChildCount: () => 1, GetChild: () => slot,
             FindChildrenWithClassTraverse: key => key === 'ability_container' ? [slot] : [],
@@ -37,8 +44,8 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     vm.runInNewContext(script, {Date: {now: () => now}, $: {
         GetContextPanel: () => ({
             IsValid: () => true,
-            FindChildTraverse: id => id === 'hud_signature' ? loadout(() => signature) :
-                id === 'ActiveAbilitiesMenu' ? loadout(() => item) : panels[id],
+            FindChildTraverse: id => id === 'hud_signature' ? loadout(() => signature, () => abilityClasses, '1', '30') :
+                id === 'ActiveAbilitiesMenu' ? loadout(() => item, () => itemClasses, 'Z', '89') : panels[id],
         }),
         Schedule: (delay, callback) => { interval = delay; sample = callback; },
         Msg: message => lines.push(message),
@@ -58,7 +65,10 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     }
 
     tick();
-    assert.equal(tick().selected.player, 'A');
+    const first = tick().selected;
+    assert.equal(first.player, 'A');
+    assert.equal(first.abilitySlots[0].cooldown, null, 'the native label retains 30 after the cooldown ends');
+    assert.equal(first.itemSlots.length, 0, 'NoAbility slots can retain a binding and a hidden timer');
     player = 'B';
     const changing = tick();
     assert.equal(changing?.switching, true);
@@ -67,13 +77,19 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     hp = '35';
     signature = 'B ability';
     item = 'B item';
+    abilityClasses = ['cooling_down'];
+    itemClasses = ['cooling_down'];
     const frame = tick();
     assert.equal(frame.selection, 2);
     assert.equal(frame.selected.player, 'B');
     assert.equal(frame.selected.hp, 35);
     assert.equal(frame.selected.abilitySlots[0].name, signature);
     assert.equal(frame.selected.itemSlots[0].name, item);
+    assert.equal(frame.selected.abilitySlots[0].cooldown, 30);
+    assert.equal(frame.selected.itemSlots[0].cooldown, 89);
     assert.equal(frame.selected.abilities[0].text, signature);
     assert.equal(frame.selected.items[0].text, item);
     assert.equal(interval, 0.025);
+    itemClasses = ['cooling_down', 'channeling'];
+    assert.equal(tick().selected.itemSlots[0].cooldown, null);
 });

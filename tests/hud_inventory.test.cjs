@@ -37,3 +37,24 @@ test('keeps current cooldowns, distinct passive items and up to twelve purchases
     const withOverflow = inventory([], passives, { itemIds: new Set(passives.map(item => String(item.id))) });
     assert.equal(withOverflow.filter(Boolean).length, 12);
 });
+
+test('ignores unidentified cooldown placeholders from older Panorama packs', async () => {
+    const { inventory } = await modulePromise;
+    const reported = ['Z', 'X', 'C', 'V'].map((key, index) => ({ key, cooldown: [89, 61, 12, 28][index] }));
+    const owned = Array.from({ length: 11 }, (_, index) => ({ slot: 23, id: 100 + index }));
+    const slots = inventory(reported, owned, { itemIds: new Set(owned.map(item => String(item.id))) });
+    assert.deepEqual(slots.filter(Boolean).map(item => item.id).sort(), owned.map(item => item.id));
+    assert.equal(slots.length, 12);
+    assert.ok(slots.every(item => !item?.cooldown));
+    const active = inventory(reported, [{ slot: 5, id: 100 }], { itemIds: new Set(['100']) });
+    assert.equal(active[1].cooldown, 61);
+    assert.equal(active.filter(Boolean).length, 1);
+});
+
+test('keeps the live binding and cooldown when SourceTV lists the item in its previous slot', async () => {
+    const { inventory } = await modulePromise;
+    const slots = inventory([{ key: 'C', id: 100, cooldown: 9 }], [{ slot: 4, id: 100 }],
+        { itemIds: new Set(['100']) });
+    assert.equal(slots[0], null);
+    assert.equal(slots[2].cooldown, 9);
+});

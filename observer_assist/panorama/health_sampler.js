@@ -295,10 +295,13 @@
         const slots = panel.FindChildrenWithClassTraverse('ability_container');
         for (const slot of slots) {
             if (result.length >= limit) break;
-            if (!slot.IsValid() || slot.visible === false) continue;
+            if (!slot.IsValid() || slot.visible === false || slot.BHasClass?.('NoAbility')) continue;
             const name = labelText(firstLabel(slot, 'ability_name'));
             const keyboard = labelText(slot.FindChildTraverse('KeyboardLetter'));
-            const text = labelText(firstLabel(slot, 'cooldown_timer'));
+            // Panorama keeps the last timer text when the native CSS hides it.
+            const showingCooldown = slot.BHasClass?.('cooling_down') &&
+                !['active', 'toggled_on', 'channeling'].some(state => slot.BHasClass(state));
+            const text = showingCooldown ? labelText(firstLabel(slot, 'cooldown_timer')) : null;
             const seconds = text && /^\d{1,3}(?:[.,]\d{1,2})?$/.test(text) ? Number(text.replace(',', '.')) : null;
             let image = null;
             const artwork = slot.FindChildTraverse('ability_image');
