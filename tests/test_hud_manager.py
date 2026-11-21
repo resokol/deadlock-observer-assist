@@ -1,0 +1,431 @@
+import json
+import os
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+import pytest
+from PySide6.QtCore import QRect, QSettings
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from observer_assist import minimap_local, panorama_mount, steam, win32
+from observer_assist.capture import WindowSnapshot
+from observer_assist.hud_desktop import screen_id
+from observer_assist.hud_library import PlayerAliasesDialog
+from observer_assist.hud_manager import HudManager
+from observer_assist.panorama_health import MinimapMarker, PanoramaHealthLog
+from observer_assist.profile import Rect
+
+
+@pytest.mark.parametrize('selective, extra', [
+    (False, []),
+    (True, ['-condebug']),
+])
+def test_only_selective_launch_enables_console_log(monkeypatch, tmp_path, selective, extra):
+    exe = tmp_path / 'Steam Client' / 'steam.exe'
+    start = Mock()
+    monkeypatch.setattr(steam, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(steam, 'find_steam', lambda: exe)
+    monkeypatch.setattr(steam, 'find_deadlock_citadel', lambda: tmp_path)
+    mount = Mock(return_value=tmp_path / 'pak88_dir.vpk')
+    monkeypatch.setattr(panorama_mount, 'mount', mount)
+    monkeypatch.setattr(steam, 'is_deadlock_running', lambda: False)
+    monkeypatch.setattr(steam.subprocess, 'Popen', start)
+
+    steam.launch_deadlock(selective)
+
+    start.assert_called_once_with([str(exe), '-applaunch', '1422450', *extra], cwd=exe.parent)
+    assert mount.called is selective
+
+
+def test_already_running_game_is_left_alone(monkeypatch):
+    monkeypatch.setattr(steam, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(steam, 'is_deadlock_running', lambda: True)
+    start = Mock()
+    monkeypatch.setattr(steam.subprocess, 'Popen', start)
+
+    with pytest.raises(RuntimeError, match='уже запущен'):
+        steam.launch_deadlock(True)
+
+    start.assert_not_called()
+
+
+@pytest.mark.parametrize('selective, label, pack', [
+    (False, 'overlay', 'normal-overlay.vpk'),
+    (True, 'replace', 'minimap-replace.vpk'),
+    (True, 'local', 'minimap-local.vpk'),
+    (True, 'replace', 'minimap-logo-replace.vpk'),
+    (True, 'local', 'minimap-logo-local.vpk'),
+    (False, 'local', 'normal-local.vpk'),
+    (True, 'local', 'minimap-logo-fast-local.vpk'),
+    (True, 'off', 'minimap-logo-fast.vpk'),
+    (True, 'local', 'minimap-logo-fast-pause-local.vpk'),
+    (True, 'off', 'minimap-logo-fast-pause.vpk'),
+    (True, 'local', 'minimap-logo-fast-pause-rift-local.vpk'),
+    (True, 'local', 'minimap-logo-fast-pause-rift-midboss-local.vpk'),
+    (False, 'off', 'normal-fast-rift.vpk'),
+    (False, 'off', 'normal-fast-rift-midboss.vpk'),
+    (False, 'off', 'normal-fast.vpk'),
+    (False, 'overlay', 'normal-fast-overlay.vpk'),
+])
+def test_launch_mounts_the_number_variant_and_can_restore_it(monkeypatch, tmp_path, selective, label, pack):
+    normal = tmp_path / 'normal.vpk'
+    normal.write_bytes(b'normal')
+    (tmp_path / pack).write_bytes(b'custom')
+    mounted = tmp_path / 'addons' / 'pak88_dir.vpk'
+    mounted.parent.mkdir()
+    if '-midboss' in pack:
+        (tmp_path / pack.replace('-midboss', '')).write_bytes(b'legacy')
+        mounted.write_bytes(b'legacy')
+    elif '-rift' in pack:
+        (tmp_path / pack.replace('-rift', '')).write_bytes(b'legacy')
+        mounted.write_bytes(b'legacy')
+    elif '-pause' in pack:
+        (tmp_path / pack.replace('-pause', '')).write_bytes(b'legacy')
+        mounted.write_bytes(b'legacy')
+    elif '-fast' in pack and pack != 'normal-fast.vpk':
+        (tmp_path / pack.replace('-fast', '')).write_bytes(b'legacy')
+        mounted.write_bytes(b'legacy')
+    elif pack.startswith('minimap-logo-') and '-fast' not in pack:
+        (tmp_path / pack.replace('-logo', '')).write_bytes(b'legacy')
+        mounted.write_bytes(b'legacy')
+    else:
+        mounted.write_bytes(b'normal')
+    steam_path = tmp_path / 'steam.exe'
+    start = Mock()
+    monkeypatch.setattr(panorama_mount, 'packs', lambda: (normal, tmp_path / 'minimap.vpk'))
+    monkeypatch.setattr(steam, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(steam, 'find_steam', lambda: steam_path)
+    monkeypatch.setattr(steam, 'find_deadlock_citadel', lambda: tmp_path)
+    monkeypatch.setattr(steam, 'is_deadlock_running', lambda: False)
+    monkeypatch.setattr(steam.subprocess, 'Popen', start)
+    monkeypatch.setattr(steam.subprocess, 'DETACHED_PROCESS', 8, raising=False)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+
+    steam.launch_deadlock(selective, panorama_health=True, minimap_numbers=label)
+
+    assert mounted.read_bytes() == b'custom'
+    assert start.call_args_list[0].args[0][-2:] == [str(mounted), pack]
+    assert start.call_args_list[1].args[0] == [str(steam_path), '-applaunch', '1422450', '-condebug']
+    panorama_mount.restore(mounted, 'minimap-overlay.vpk')
+    assert mounted.read_bytes() == b'custom'
+    panorama_mount.restore(mounted, pack)
+    assert mounted.read_bytes() == b'normal'
+
+
+@pytest.fixture
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return QSettings(str(tmp_path / 'manager.ini'), QSettings.Format.IniFormat)
+
+
+def test_monitor_picker_applies_without_restart_and_restores_selection(app, settings, tmp_path):
+    manager = HudManager(settings=settings, hud_directory=tmp_path / 'huds')
+    screen = screen_id(app.screens()[0])
+    overlay = Mock()
+    manager._desktop_hud = overlay
+    try:
+        picker = manager.hud_library.desktop_monitor
+        assert picker.currentData() == ''
+        picker.setCurrentIndex(picker.findData(screen))
+        overlay.set_monitor.assert_called_once_with(screen)
+        assert settings.value('desktopHudMonitor') == screen
+    finally:
+        manager.close()
+    reopened = HudManager(settings=settings, hud_directory=tmp_path / 'huds')
+    try:
+        assert reopened.hud_library.desktop_monitor.currentData() == screen
+    finally:
+        reopened.close()
+
+
+def test_alias_dialog_applies_and_persists_aliases(app, settings, tmp_path, monkeypatch):
+    manager = HudManager(settings=settings, hud_directory=tmp_path / 'huds')
+    server = manager._start_overlay_server()
+    server.publish({'teams': [{'side': 2, 'players': [{'name': 'MatchNick'}]}]})
+
+    def save(dialog):
+        assert dialog.table.item(0, 0).text() == 'MatchNick'
+        dialog.table.item(0, 1).setText('Эфир')
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(PlayerAliasesDialog, 'exec', save)
+    try:
+        manager.hud_library.edit_player_aliases()
+        assert server._state('deadlock-default', False)['telemetry']['teams'][0]['players'][0]['displayName'] == 'Эфир'
+        assert json.loads(settings.value('hudPlayerAliases')) == {'MatchNick': 'Эфир'}
+    finally:
+        manager.close()
+
+
+@pytest.fixture
+def observer_without_live_game(monkeypatch, tmp_path):
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setattr(win32, 'WindowsApi', Mock(side_effect=RuntimeError('Тест без игры')))
+
+
+def test_manager_passes_the_selected_mode_and_remembers_it(app, settings, monkeypatch):
+    start = Mock()
+    monkeypatch.setattr(steam, 'launch_deadlock', start)
+    window = HudManager(settings)
+    try:
+        assert not window.selective_hud.isChecked()
+        window.selective_hud.click()
+        window.launch_button.click()
+        start.assert_called_once_with(True)
+        assert 'Steam' in window.status.text()
+    finally:
+        window.close()
+
+    reopened = HudManager(settings)
+    try:
+        assert reopened.selective_hud.isChecked()
+    finally:
+        reopened.close()
+
+
+def test_manager_remembers_the_minimap_number_mode(app, settings, monkeypatch):
+    start = Mock()
+    monkeypatch.setattr(steam, 'launch_deadlock', start)
+    window = HudManager(settings)
+    try:
+        assert window.minimap_numbers.currentData() == 'off'
+        window.minimap_numbers.setCurrentIndex(window.minimap_numbers.findData('replace'))
+        window.minimap_for_observer.setChecked(False)
+        window.launch_button.click()
+        start.assert_called_once_with(False, minimap_numbers='replace')
+    finally:
+        window.close()
+
+    reopened = HudManager(settings)
+    try:
+        assert reopened.minimap_numbers.currentData() == 'replace'
+    finally:
+        reopened.close()
+
+
+def test_manager_can_exclude_minimap_labels_from_broadcast(app, settings, monkeypatch):
+    start = Mock()
+    monkeypatch.setattr(steam, 'launch_deadlock', start)
+    window = HudManager(settings)
+    try:
+        assert window.minimap_in_broadcast.isChecked()
+        assert not window.minimap_in_broadcast.isEnabled()
+        window.minimap_numbers.setCurrentIndex(window.minimap_numbers.findData('overlay'))
+        assert window.minimap_in_broadcast.isEnabled()
+        window.minimap_in_broadcast.setChecked(False)
+        window.minimap_for_observer.setChecked(False)
+        window.launch_button.click()
+        start.assert_called_once_with(False, minimap_numbers='local')
+    finally:
+        window.close()
+
+    reopened = HudManager(settings)
+    try:
+        assert reopened.minimap_numbers.currentData() == 'overlay'
+        assert not reopened.minimap_in_broadcast.isChecked()
+        assert not reopened.minimap_for_observer.isChecked()
+    finally:
+        reopened.close()
+
+
+def test_manager_hides_local_minimap_and_keeps_receiving_markers(app, settings, monkeypatch, tmp_path):
+    game = WindowSnapshot(10, 42, Rect(0, 0, 1200, 900), 96, True, False, 'Deadlock')
+    screen = SimpleNamespace(geometry=lambda: QRect(0, 0, 1200, 900), devicePixelRatio=lambda: 1)
+    api = SimpleNamespace(foreground_snapshot=lambda: game, monitor=lambda _: (game.rect, 'monitor'),
+                          overlay_is_excluded=lambda _: True, exclude_overlay=lambda _: True)
+    monkeypatch.setattr(minimap_local, 'screen_for_monitor', lambda *args: screen)
+    monkeypatch.setattr(minimap_local, 'WindowsApi', lambda: api)
+    now = 1_700_000_000_000
+    monkeypatch.setattr(time, 'time_ns', lambda: now * 1_000_000)
+    log = tmp_path / 'console.log'
+    log.touch()
+    window = HudManager(settings)
+    window._health_log = PanoramaHealthLog(log)
+
+    def move_marker(x):
+        packet = {'version': 1, 'at': now, 'markers': [['7', 1, x, 9000, 200, 300]]}
+        with log.open('a', encoding='utf-8') as stream:
+            stream.write('[DOA-MINIMAP-LOCAL] ' + json.dumps(packet) + '\n')
+        window._poll_panorama_health()
+
+    try:
+        assert window.minimap_for_observer.isChecked()
+        assert not window.minimap_for_observer.isEnabled()
+        window.minimap_numbers.setCurrentIndex(window.minimap_numbers.findData('overlay'))
+        window.minimap_in_broadcast.setChecked(False)
+        assert window.minimap_for_observer.isEnabled()
+        move_marker(8200)
+        assert window._local_minimap.isVisible()
+
+        window.minimap_for_observer.setChecked(False)
+        assert not window._local_minimap.isVisible()
+        move_marker(8600)
+        assert not window._local_minimap.isVisible()
+
+        window.minimap_for_observer.setChecked(True)
+        assert window._local_minimap.isVisible()
+        assert window._health_log.minimap_markers() == (MinimapMarker('7', 1, 8600, 9000, 200, 300),)
+    finally:
+        window.close()
+
+
+def test_match_input_is_on_the_main_window_with_observer_and_source_tv_disabled(app, settings):
+    window = HudManager(settings)
+    window.show()
+    try:
+        assert not window.observer_enabled.isChecked()
+        assert not window.source_tv_enabled.isChecked()
+        assert window.source_tv.url.isVisible()
+        assert window.source_tv.connect_button.isVisible()
+    finally:
+        window.close()
+
+
+def test_custom_hud_can_be_imported_and_stays_selected_after_reopening(app, settings, tmp_path):
+    library = tmp_path / 'HUDs'
+    window = HudManager(settings, hud_directory=library)
+    try:
+        package = tmp_path / 'template.zip'
+        window.hud_packages.export_template(package)
+        assert window.hud_library.install_package(package)
+        assert window.hud_library.selector.currentData() == 'my-deadlock-hud'
+        assert window.hud_packages.active()['id'] == 'my-deadlock-hud'
+        assert window.hud_library.edit.isEnabled()
+    finally:
+        window.close()
+
+    reopened = HudManager(settings, hud_directory=library)
+    try:
+        assert reopened.hud_library.selector.currentData() == 'my-deadlock-hud'
+        assert reopened.hud_packages.active()['id'] == 'my-deadlock-hud'
+    finally:
+        reopened.close()
+
+
+def test_hud_opacity_is_shared_and_persists(app, settings, tmp_path):
+    library = tmp_path / 'HUDs'
+    window = HudManager(settings, hud_directory=library)
+    try:
+        slider = window.hud_library.opacity
+        assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 100, 100)
+        slider.setValue(45)
+        assert window.hud_packages.active()['opacity'] == 45
+
+        package = tmp_path / 'template.zip'
+        window.hud_packages.export_template(package)
+        assert window.hud_library.install_package(package)
+        assert window.hud_packages.active()['opacity'] == 45
+        assert window.hud_packages.active('deadlock-default')['opacity'] == 45
+        window.hud_library.variants.setCurrentIndex(2)
+        assert window.hud_library._package_route(preview=True) == '/hud/?package=my-deadlock-hud&variant=player&preview=1'
+    finally:
+        window.close()
+
+    reopened = HudManager(settings, hud_directory=library)
+    try:
+        assert reopened.hud_library.opacity.value() == 45
+        assert reopened.hud_packages.active()['opacity'] == 45
+    finally:
+        reopened.close()
+
+
+def test_desktop_overlay_toggle_closes_window_and_remembers_preference(app, settings, monkeypatch, tmp_path):
+    factory = Mock()
+    server = Mock(url='http://127.0.0.1:53557')
+    monkeypatch.setattr('observer_assist.hud_manager.DesktopHud', factory)
+    monkeypatch.setattr('observer_assist.hud_manager.PanoramaTelemetryServer', Mock(return_value=server))
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        checkbox = window.hud_library.desktop_overlay
+        assert not checkbox.isChecked()
+        checkbox.setChecked(True)
+        factory.assert_called_once_with(server.url, window, pov_navigation=window.pov.allows_video_navigation,
+                                        monitor_id='')
+        factory.return_value.start.assert_called_once()
+        checkbox.setChecked(False)
+        factory.return_value.close.assert_called_once()
+        assert not settings.value('desktopHudEnabled', type=bool)
+        checkbox.setChecked(True)
+    finally:
+        window.close()
+    assert factory.return_value.close.call_count == 2
+    assert settings.value('desktopHudEnabled', type=bool)
+
+
+def test_observer_module_closes_and_reopens_without_leaving_active_state(app, settings, observer_without_live_game):
+    window = HudManager(settings)
+    window.show()
+    try:
+        assert window.observer_panel is None
+        window.observer_enabled.click()
+        panel = window.observer_panel
+        assert panel.isVisible()
+        assert not panel.state.analysis_enabled
+        panel.state.toggle_analysis()
+
+        window.observer_enabled.click()
+        assert not panel.state.analysis_enabled
+        assert not panel.timer.isActive()
+        assert not panel.overlay.isVisible()
+        assert window.observer_panel is None
+
+        window.observer_enabled.click()
+        reopened = window.observer_panel
+        assert reopened is not panel
+        reopened.close()
+        assert not window.observer_enabled.isChecked()
+        assert window.observer_panel is None
+    finally:
+        window.close()
+
+
+def test_closing_manager_cancels_pending_observer_capture(app, settings, observer_without_live_game):
+    window = HudManager(settings)
+    window.show()
+    window.observer_enabled.click()
+    panel = window.observer_panel
+    snapshot = Mock()
+    panel.api = SimpleNamespace(snapshot=snapshot)
+    game = WindowSnapshot(10, os.getpid() + 1, Rect(0, 0, 1920, 1080), 96, True, False, 'Deadlock')
+    panel.windows_combo.clear()
+    panel.windows_combo.addItem('Deadlock', game)
+    panel.capture_window()
+    assert not panel.isVisible()
+    assert not window.isVisible()
+
+    window.close()
+    QTest.qWait(450)
+
+    snapshot.assert_not_called()
+    assert window.observer_panel is None
+
+
+def test_observer_capture_restores_manager_when_capture_fails(app, settings, observer_without_live_game):
+    window = HudManager(settings)
+    window.show()
+    try:
+        window.observer_enabled.click()
+        panel = window.observer_panel
+        panel.api = SimpleNamespace(snapshot=Mock(return_value=None))
+        game = WindowSnapshot(10, os.getpid() + 1, Rect(0, 0, 1920, 1080), 96, True, False, 'Deadlock')
+        panel.windows_combo.clear()
+        panel.windows_combo.addItem('Deadlock', game)
+        panel.capture_window()
+        assert not window.isVisible()
+
+        QTest.qWait(450)
+
+        assert window.isVisible()
+        assert panel.isVisible()
+        assert 'Снимок не получен' in panel.status.text()
+    finally:
+        window.close()

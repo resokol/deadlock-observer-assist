@@ -1,0 +1,45 @@
+from observer_assist.game_icons import aliases, definitions, resolve_image, string_token
+
+
+def test_ids_match_real_broadcast_entities():
+    assert string_token('upgrade_cold_front') == 1976391348
+    assert string_token('ability_sleep_dagger') == 2948410412
+    assert string_token('upgrade_improved_spirit') == 968099481
+
+
+def test_vpk_image_paths_and_localized_names_are_resolved_without_guessing():
+    texture = 'panorama/images/heroes/nurse_sm_psd.vtex_c'
+    vector = 'panorama/images/hud/icons/icon_speed.vsvg_c'
+    assert resolve_image('file://{images}/heroes/nurse_sm.psd', {texture}, {}) == texture
+    assert resolve_image('file://{images}/hud/icons/icon_speed.svg', {vector}, {}) == vector
+    assert resolve_image('file:///C:/test.png', set(), {}) is None
+    assert aliases('#|f|#Сестра Харроу') == 'сестра харроу'
+    assert 'hero_nurse' in definitions('{\n\thero_nurse = \n\t{\n\t\tm_HeroID = 87\n\t}\n}')
+
+
+def test_server_exposes_only_the_generated_icon_resources(tmp_path):
+    import json
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
+    import pytest
+    from observer_assist.hud_packages import HudPackages
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+
+    cache = tmp_path / 'icons'
+    cache.mkdir()
+    filename = 'icons-aabbccddeeff1122.webp'
+    (cache / 'catalog.json').write_text(json.dumps({'image': filename}))
+    (cache / filename).write_bytes(b'fixture image')
+    (cache / 'private.txt').write_text('extra file')
+    server = PanoramaTelemetryServer(0, HudPackages(tmp_path / 'HUDs'), game_icons=cache)
+    try:
+        with urlopen(server.url + '/game-icons/catalog.json', timeout=2) as response:
+            assert json.load(response)['image'] == filename
+        with urlopen(server.url + '/game-icons/' + filename, timeout=2) as response:
+            assert response.headers.get_content_type() == 'image/webp'
+        with pytest.raises(HTTPError) as exc:
+            urlopen(server.url + '/game-icons/private.txt', timeout=2)
+        assert exc.value.code == 404
+    finally:
+        server.close()

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deadlock HUD</title>
+<style>
+html, body { margin: 0; background: transparent; overflow: hidden; }
+#overlay { position: fixed; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+/* Package scripts need the final viewport while the frame is loading. */
+#overlay[hidden] { visibility: hidden; pointer-events: none; }
+</style>
+<script defer src="/hud-active.js"></script>
+</head>
+<body><iframe id="overlay" title="Deadlock HUD" hidden></iframe></body>
+</html>

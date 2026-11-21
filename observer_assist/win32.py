@@ -1,6 +1,7 @@
 """Windows-only desktop APIs. No game memory, injection or keyboard hooks."""
 import ctypes as C
 from ctypes import wintypes as W
+import os
 import sys
 from .capture import WindowSnapshot
 from .profile import Rect
@@ -26,6 +27,7 @@ class WindowsApi:
             'GetWindowTextLengthW':([W.HWND],C.c_int),
             'GetWindowTextW':([W.HWND,W.LPWSTR,C.c_int],C.c_int),
             'GetTopWindow':([W.HWND],W.HWND),'GetWindow':([W.HWND,W.UINT],W.HWND),
+            'GetForegroundWindow':([],W.HWND),
             'RegisterHotKey':([W.HWND,C.c_int,W.UINT,W.UINT],W.BOOL),
             'UnregisterHotKey':([W.HWND,C.c_int],W.BOOL),
             'SetWindowDisplayAffinity':([W.HWND,W.DWORD],W.BOOL),
@@ -63,6 +65,10 @@ class WindowsApi:
             hwnd=self.u.GetWindow(hwnd,2)
         return result
 
+    def foreground_snapshot(self):
+        hwnd = self.u.GetForegroundWindow()
+        return self.snapshot(hwnd) if hwnd else None
+
     def occluders(self,target,ignored):
         result=[]
         hwnd=self.u.GetTopWindow(None)
@@ -70,9 +76,12 @@ class WindowsApi:
         while hwnd and int(hwnd)!=target and int(hwnd) not in seen:
             seen.add(int(hwnd))
             if int(hwnd) not in ignored and self.u.IsWindowVisible(hwnd) and not self.u.IsIconic(hwnd):
-                r=W.RECT()
-                if self.u.GetWindowRect(hwnd,C.byref(r)):
-                    result.append(Rect(r.left,r.top,r.right-r.left,r.bottom-r.top))
+                pid = W.DWORD()
+                self.u.GetWindowThreadProcessId(hwnd, C.byref(pid))
+                if pid.value != os.getpid() or not self.overlay_is_excluded(hwnd):
+                    r=W.RECT()
+                    if self.u.GetWindowRect(hwnd,C.byref(r)):
+                        result.append(Rect(r.left,r.top,r.right-r.left,r.bottom-r.top))
             hwnd=self.u.GetWindow(hwnd,2)
         return result
 
@@ -89,9 +98,11 @@ class WindowsApi:
         # quietly feed that block into the detector as if it were game footage.
         if sys.getwindowsversion().build < 19041:
             return False
-        flags=W.DWORD()
-        return bool(self.u.SetWindowDisplayAffinity(hwnd,0x11)
-                    and self.u.GetWindowDisplayAffinity(hwnd,C.byref(flags)) and flags.value==0x11)
+        return bool(self.u.SetWindowDisplayAffinity(hwnd,0x11) and self.overlay_is_excluded(hwnd))
+
+    def overlay_is_excluded(self, hwnd):
+        flags = W.DWORD()
+        return bool(self.u.GetWindowDisplayAffinity(hwnd, C.byref(flags)) and flags.value == 0x11)
 
     def register(self,i,mods,vk):
         return bool(self.u.RegisterHotKey(None,i,mods,vk))

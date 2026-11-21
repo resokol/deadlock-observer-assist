@@ -1,0 +1,50 @@
+# Выпуск Deadlock HUD Manager для Windows
+
+Установщик ставит программу для текущего пользователя. В комплект входят Python, Qt WebEngine, Node.js, парсер SourceTV, VPK Panorama, иконки и пресеты. При обновлении пользовательские настройки и HUD сохраняются.
+
+## Сервер активации
+
+Код `dhma1_…` можно активировать в течение семи дней. Срок лицензии начинается с первой активации. Сервер привязывает её к ключу установки, который Windows защищает через DPAPI. Менеджер продлевает доступ через сервер каждые два часа. После успешной проверки он может работать до 24 часов без связи, в пределах срока лицензии. Отзыв применяется при следующей связи с сервером.
+
+На хосте нужен Python 3.11+ и `cryptography>=44,<48`. Создайте ключ активации на хосте и ключ обновлений на машине сборки. Команды печатают открытые ключи для установки. Закрытые ключи храните отдельно от репозиториев и установщика.
+
+```powershell
+python -m observer_assist.release_admin keygen "$env:LOCALAPPDATA\DHM-Keys\activation.key"
+python -m observer_assist.release_admin keygen "$env:LOCALAPPDATA\DHM-Keys\update.key"
+```
+
+Сервер принимает HTTP только на `127.0.0.1:53891`. Для удалённых клиентов поставьте перед ним HTTPS-прокси с действительным сертификатом.
+
+```powershell
+python -m observer_assist.activation_server --db "$env:LOCALAPPDATA\DHM-Keys\licenses.sqlite3" --key "$env:LOCALAPPDATA\DHM-Keys\activation.key" serve
+```
+
+Для DESKTOP-J85GSE8 схема предполагает переадресацию входящего TCP 80 и 443 на `192.168.1.7` и HTTPS-прокси на этом компьютере. Базу и порт 53891 извне открывать не требуется. Из установщика задайте публичный адрес HTTPS в корне сайта, например `https://activate.example.com`.
+
+## Telegram
+
+Запускайте бота на одной машине с сервером активации, чтобы они использовали одну SQLite-базу. Введите новый ключ Telegram-бота в скрытом приглашении или настройте защищённую переменную `DHM_TELEGRAM_BOT_TOKEN`. Передайте числовые ID администраторов через `--admins`. Без этого параметра бот отвечает на `/whoami`, чтобы администратор мог узнать свой ID для следующего запуска.
+
+```powershell
+python -m observer_assist.activation_server --db "$env:LOCALAPPDATA\DHM-Keys\licenses.sqlite3" --key "$env:LOCALAPPDATA\DHM-Keys\activation.key" bot --admins 123456789
+```
+
+В личном чате администратор отправляет `/token 30` для выдачи кода на 30 дней или `/revoke <код>` для отзыва. Диапазон срока от 1 до 3650 дней.
+
+## Сборка и канал обновлений
+
+Исходники хранятся в закрытом репозитории. Публичный репозиторий содержит файлы релизов, подписанный `channel.txt` и пользовательские инструкции. Открытые ключи активации и обновлений встраиваются в клиент во время сборки.
+
+На Windows x64 установите Python 3.11+, Inno Setup 6 и распакованный дистрибутив Node.js 22+. Установите зависимости проекта командой `python -m pip install ".[dev]"`, а парсер командой `npm ci --prefix observer_assist/source_tv`. Подготовьте каталог ассетов с папками `Panorama`, `GameIcons` и `HUDs`. Имена обязательных файлов проверяет скрипт сборки.
+
+```powershell
+.\build-windows.cmd -Python C:\Build\venv\Scripts\python.exe -Compiler "C:\Build\Inno Setup 6\ISCC.exe" -Node C:\Build\node\node.exe -Assets C:\Build\assets -LicensePublicKey ACTIVATION_PUBLIC_KEY -UpdatePublicKey UPDATE_PUBLIC_KEY -Activation https://activate.example.com -Channel https://github.com/resokol/deadlock-hud-manager-releases/releases/latest/download/channel.txt -OutDir C:\Build\release
+```
+
+Версия берётся из `pyproject.toml`. Подпишите канал после окончательной сборки установщика, включая Authenticode, если он используется.
+
+```powershell
+python -m observer_assist.release_admin manifest "$env:LOCALAPPDATA\DHM-Keys\update.key" 0.4.0 C:\Build\release\Deadlock-HUD-Manager-Setup-0.4.0.exe https://github.com/resokol/deadlock-hud-manager-releases/releases/download/v0.4.0/Deadlock-HUD-Manager-Setup-0.4.0.exe C:\Build\release\channel.txt
+```
+
+Загрузите установщик и `channel.txt` в один релиз GitHub. Пользователь подтверждает установку после проверки подписи и SHA‑256. Установку обновления выполняйте между матчами.

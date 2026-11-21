@@ -276,6 +276,10 @@ QTabWidget::pane { border: 1px solid #35434D; }
 
 
 class ControlPanel(QMainWindow):
+    closed = Signal()
+    capture_started = Signal()
+    capture_finished = Signal()
+
     def __init__(self,api=None,profile=None,config_path=None):
         super().__init__()
         self.api=api
@@ -289,6 +293,7 @@ class ControlPanel(QMainWindow):
         self.auto_result=None
         self.auto_attempted=self.profile.marker_mode=='portraits'
         self._auto_capture=False
+        self._closing=False
         self._advanced=False
         self.hotkeys=HotkeyManager(api) if api else None
         self.setWindowTitle('Deadlock Observer Assist · экспериментальный прототип')
@@ -534,7 +539,10 @@ class ControlPanel(QMainWindow):
             self.status.setText('Нельзя выбрать собственное окно помощника. Выберите Deadlock.');return
         hwnd=self.windows_combo.currentData().hwnd
         self.hide()
+        self.capture_started.emit()
         def capture():
+            if self._closing:
+                return
             try:
                 import mss
                 snapshot=self.api.snapshot(hwnd)
@@ -553,8 +561,9 @@ class ControlPanel(QMainWindow):
                 self.status.setText(f'Снимок не получен: {exc}')
             finally:
                 self._auto_capture=False
+                self.capture_finished.emit()
                 self.show()
-        QTimer.singleShot(400,capture)
+        QTimer.singleShot(400,self,capture)
 
     def set_frame(self,frame,dpi=None):
         if self.auto_attempted:
@@ -746,6 +755,7 @@ class ControlPanel(QMainWindow):
         self.overlay.setVisible(bool(enabled and visible and self.capture_excluded))
 
     def closeEvent(self,event):
+        self._closing=True
         self.timer.stop()
         if self.state.snapshot()[0]:self.state.toggle_analysis()
         if self.worker:self.worker.stop()
@@ -753,3 +763,4 @@ class ControlPanel(QMainWindow):
             self.hotkeys.unregister()
             QApplication.instance().removeNativeEventFilter(self.native_filter)
         self.overlay.close();event.accept()
+        self.closed.emit()

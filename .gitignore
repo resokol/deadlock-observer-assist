@@ -7,3 +7,5 @@ build/
 dist/
 profiles/
 *.spec
+node_modules/
+/observer_assist/_release_keys.py

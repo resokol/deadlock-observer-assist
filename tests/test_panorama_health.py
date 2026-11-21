@@ -1,0 +1,308 @@
+import json
+import time
+
+from observer_assist.panorama_health import PanoramaHealthLog, parse_health_line, parse_telemetry_line
+
+
+def test_match_metadata_updates_independently_of_health_and_clears_on_transition(tmp_path):
+    log = tmp_path / 'console.log'
+    log.write_text('[HostStateManager] Host activate: Playing Broadcast '
+                   '(http://dist1-ord1.steamcontent.com/tv/141283358_1448222760)\n')
+    reader = PanoramaHealthLog(log)
+    assert reader.match_id == '141283358'
+    with log.open('a') as stream:
+        stream.write('[HostStateManager] Host activate: Loading (dl_hideout)\n')
+    reader.poll(include_telemetry=False)
+    assert reader.match_id is None
+    with log.open('a') as stream:
+        stream.write('[DOA-MATCH-ID] 141283359\n')
+        stream.write('[DOA-HEALTH] {"player":"p","hp":99,"maxHp":120}\n')
+    assert reader.poll(include_telemetry=False) is None
+    assert reader.match_id == '141283359'
+    assert PanoramaHealthLog(log).match_id == '141283359'
+    with log.open('a') as stream:
+        stream.write('[DOA-MATCH-ID] \n')
+    reader.poll(include_telemetry=False)
+    assert reader.match_id is None
+    assert PanoramaHealthLog(log).match_id is None
+
+
+def test_accepts_bounded_native_hp_and_filters_other_log_lines():
+    assert parse_health_line('[Console] damage 691') is None
+    assert parse_health_line('[Panorama] [DOA-HEALTH] {"player":"p","hp":691,"maxHp":1259}') == ('p', 691, 1259)
+    assert parse_health_line('[DOA-HEALTH] {"player":"p","hp":true,"maxHp":1259}') is None
+    assert parse_health_line('[DOA-HEALTH] {"player":"","hp":691,"maxHp":1259}') is None
+
+
+def test_tail_ignores_previous_session_and_expires_if_panorama_stops(tmp_path, monkeypatch):
+    timestamp = 100.0
+    monkeypatch.setattr(time, 'monotonic', lambda: timestamp)
+    log = tmp_path / 'console.log'
+    log.write_text('[DOA-HEALTH] {"player":"old","hp":80,"maxHp":100}\n')
+    reader = PanoramaHealthLog(log)
+    assert reader.poll() is None
+    with log.open('a') as stream:
+        stream.write('[DOA-HEALTH] {"player":"new","hp":691,')
+    assert reader.poll() is None
+    with log.open('a') as stream:
+        stream.write('"maxHp":1259}\n')
+    assert reader.poll() == ('new', 691, 1259)
+    timestamp += 2
+    assert reader.poll() is None
+
+
+def test_minimap_samples_are_local_and_clear_on_transition_or_expiry(tmp_path, monkeypatch):
+    from observer_assist.panorama_health import MinimapMarker
+
+    now = 1_700_000_000.0
+    monkeypatch.setattr(time, 'time_ns', lambda: round(now * 1_000_000_000))
+    log = tmp_path / 'console.log'
+    log.touch()
+    reader = PanoramaHealthLog(log)
+    valid = ['7', 1, 8932, 6716, 175, 220]
+
+    def append(markers, at=None):
+        packet = dict(version=1, at=round(now * 1000) if at is None else at, markers=markers)
+        with log.open('a') as stream:
+            stream.write('[DOA-MINIMAP-LOCAL] ' + json.dumps(packet) + '\n')
+        reader.poll(include_telemetry=False, include_minimap=True)
+
+    append([valid], at=round(now * 1000) - 2000)
+    assert not reader.minimap_markers()
+    append([valid, valid])
+    assert not reader.minimap_markers()
+    append([valid])
+    assert reader.minimap_markers() == (MinimapMarker(*valid),)
+    assert reader.telemetry() is None
+
+    append([])
+    assert not reader.minimap_markers()
+
+    append([valid])
+    now += 1
+    assert not reader.minimap_markers()
+
+    append([valid])
+    with log.open('a') as stream:
+        stream.write('[HostStateManager] Host activate: Loading (dl_hideout)\n')
+    reader.poll(include_telemetry=False, include_minimap=True)
+    assert not reader.minimap_markers()
+
+
+def test_telemetry_keeps_native_strings_and_does_not_invent_missing_fields():
+    line = '[PanoramaScript] [DOA-TELEMETRY] {"version":1,"gameClock":"12:30","teams":[{"side":2,"players":[]}]}'
+    snapshot = parse_telemetry_line(line)
+    assert snapshot['gameClock'] == '12:30'
+    assert 'selected' not in snapshot
+    assert parse_telemetry_line('[DOA-TELEMETRY] {"version":5}') is None
+
+
+def test_rift_does_not_require_a_selected_player_and_expires_or_clears_on_host_change(tmp_path, monkeypatch):
+    now = 10.0
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def append(rift):
+        packet = dict(version=1, kind='rift', stream='match', rift=rift)
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps(packet) + '\n')
+        reader.poll()
+        return reader.telemetry()
+
+    warning = dict(id='match:1', phase='warning', spawnedAt=None, gameClock='12:13')
+    spawned = {**warning, 'phase': 'spawned', 'spawnedAt': 1_700_000_000_000}
+    assert append(warning)['rift'] == warning
+    snapshot = append(spawned)
+    assert snapshot['rift'] == spawned
+    assert snapshot['selected'] == {}
+    assert append(None) is None
+
+    assert append(spawned)['rift'] == spawned
+    now += 2
+    assert reader.telemetry() is None
+
+    assert append(spawned)['rift'] == spawned
+    with path.open('a') as log:
+        log.write('[HostStateManager] Host activate: Loading (dl_hideout)\n')
+    reader.poll()
+    assert reader.telemetry() is None
+
+
+def test_midboss_separates_kill_and_claim_and_keeps_roster_in_free_camera(tmp_path, monkeypatch):
+    now = 10.0
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def append(kind, **fields):
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps(dict(version=1, kind=kind, stream='match', **fields)) + '\n')
+        reader.poll()
+        return reader.telemetry()
+
+    objective = dict(id='match:boss:1', killedBy=2, killedAt=1_800_000_000_000,
+                     claimedBy=3, claimedAt=1_800_000_004_000)
+    roster = [{'side': 3, 'players': [{'name': 'Vela', 'rejuvenator': 'ready'},
+                                     {'name': 'Noct', 'rejuvenator': 'spent'}]}]
+    assert append('midboss', midBoss={**objective, 'killedBy': True}) is None
+    assert append('midboss', midBoss=objective)['midBoss'] == objective
+    split = {**objective, 'claimedBy': 2, 'claimedAt': 1_800_000_005_000, 'claimId': 'match:claim:2'}
+    assert append('midboss', midBoss=split)['midBoss'] == split
+    state = append('roster', teams=roster, gameClock='14:02')
+    assert state['selected'] == {} and state['teams'] == roster
+    assert state['gameClock'] == '14:02'
+    now += 2
+    assert reader.telemetry() is None
+    assert append('midboss', midBoss=objective)['teams'] == []
+    assert append('midboss', midBoss=None) is None
+
+    assert append('midboss', midBoss=objective)['midBoss'] == objective
+    with path.open('a') as log:
+        log.write('[HostStateManager] Host activate: Loading (dl_hideout)\n')
+    reader.poll()
+    assert reader.telemetry() is None
+
+
+def test_telemetry_is_published_only_after_all_log_parts_arrive(tmp_path):
+    log = tmp_path / 'console.log'
+    log.touch()
+    reader = PanoramaHealthLog(log)
+    data = {'version': 1, 'gameClock': '12:30', 'players': ['Observer'] * 12}
+    payload = json.dumps(data)
+    for index, part in enumerate([payload[:80], payload[80:]]):
+        record = dict(session='test', sequence=4, index=index, total=2, part=part)
+        with log.open('a') as stream:
+            stream.write('[DOA-TELEMETRY-PART] ' + json.dumps(record) + '\n')
+        reader.poll()
+        assert reader.telemetry() == (data if index == 1 else None)
+
+
+def test_fast_camera_frame_replaces_health_and_loadout_together(tmp_path, monkeypatch):
+    now = 1.0
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def capture(kind, **fields):
+        packet = dict(version=1, kind=kind, stream='match', **fields)
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps(packet) + '\n')
+        return reader.poll(), reader.telemetry()
+
+    capture('roster', teams=[{'side': 2, 'players': []}],
+            details={'player': 'A', 'selection': 1, 'items': [{'text': 'old item'}]})
+    capture('frame', selection=1, gameClock='05:10', sampledAt=1000,
+            selected={'player': 'A', 'hp': 99, 'maxHp': 100, 'abilitySlots': [{'cooldown': 22}]})
+    now += .05
+    hp, latest = capture('frame', selection=2, gameClock='05:10', sampledAt=1050,
+                         selected={'player': 'B', 'hp': 37, 'maxHp': 90,
+                                   'abilitySlots': [{'cooldown': 5}], 'itemSlots': [{'cooldown': 9}]})
+    assert hp == ('B', 37, 90)
+    assert latest['teams'] == [{'side': 2, 'players': []}]
+    assert latest['sampledAt'] == 1050
+    assert latest['selected'] == {
+        'player': 'B', 'hp': 37, 'maxHp': 90, 'abilities': [], 'items': [],
+        'abilitySlots': [{'cooldown': 5}], 'itemSlots': [{'cooldown': 9}],
+    }
+    assert capture('frame', selection=2, gameClock='05:10', sampledAt=1100, selected=None) == (None, None)
+
+
+def test_respawn_advances_on_game_seconds_and_reconciles_native_values(tmp_path, monkeypatch):
+    now = 1.0
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def send(kind, **fields):
+        packet = dict(version=1, kind=kind, stream='match', **fields)
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps(packet) + '\n')
+        reader.poll()
+
+    def roster(amber, sapphire):
+        send('roster', teams=[
+            {'side': 2, 'players': [{'name': 'A', 'hero': 'Ivy', 'respawn': amber}]},
+            {'side': 3, 'players': [{'name': 'A', 'hero': 'Haze', 'respawn': sapphire}]},
+        ])
+
+    def frame(clock):
+        send('frame', gameClock=clock, selected={'player': 'A', 'hp': 1, 'maxHp': 100})
+
+    def countdowns():
+        return [team['players'][0]['respawn'] for team in reader.telemetry()['teams']]
+
+    roster('16', '5')
+    frame('9:24')
+    assert countdowns() == ['16', '5']
+
+    frame('9:25')
+    assert countdowns() == ['15', '4']
+    roster('16', '4')
+    assert countdowns() == ['15', '4']
+
+    now += 3  # The game clock can stay still indefinitely while Panorama is live.
+    frame('9:25')
+    assert countdowns() == ['15', '4']
+
+    frame('9:26')
+    assert countdowns() == ['14', '3']
+    roster('10', '12')
+    assert countdowns() == ['10', '12']
+    frame('9:27')
+    assert countdowns() == ['9', '11']
+    roster('0', '11')
+    assert countdowns() == ['0', '11']
+    frame('9:28')
+    assert countdowns() == ['0', '10']
+    frame('9:38')
+    assert countdowns() == ['0', '1']
+    roster('0', '0')
+    assert countdowns() == ['0', '0']
+
+    frame('8:59')
+    roster('5', '0')
+    frame('9:00')
+    assert countdowns() == ['4', '0']
+
+
+def test_camera_hold_covers_a_half_second_switch_but_never_renews_itself(tmp_path, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    log = tmp_path / 'console.log'
+    log.touch()
+    reader = PanoramaHealthLog(log)
+
+    def capture(kind, **fields):
+        with log.open('a') as output:
+            packet = dict(version=1, kind=kind, stream='match', **fields)
+            output.write('[DOA-TELEMETRY] ' + json.dumps(packet) + '\n')
+        reader.poll()
+        return reader.telemetry()
+
+    capture('roster', teams=[{'side': 2, 'players': [{'name': 'A'}, {'name': 'B'}]}])
+    selection = {'player': 'A', 'hp': 99, 'maxHp': 100, 'abilitySlots': [{'cooldown': 22}]}
+    first = capture('frame', selection=1, gameClock='05:10', sampledAt=1000, selected=selection)
+    now += .24
+    capture('frame', selection=1, gameClock='05:10', sampledAt=1240, selected=None, switching=True)
+    now += .5
+    assert reader.telemetry() == first
+    capture('frame', selection=1, gameClock='05:10', sampledAt=1740, selected=None, switching=True)
+    now += .16
+    assert reader.telemetry() is None
+    capture('frame', selection=1, gameClock='05:10', sampledAt=1900, selected=None, switching=True)
+    assert reader.telemetry() is None
+    second = capture('frame', selection=2, gameClock='05:11', sampledAt=1901,
+                     selected={'player': 'B', 'hp': 37, 'maxHp': 90, 'abilitySlots': [{'cooldown': 5}]})
+    assert second['selected']['player'] == 'B'
+    assert second['selected']['abilitySlots'] == [{'cooldown': 5}]
+
+    capture('frame', selection=2, gameClock='05:11', sampledAt=1910, selected=None, switching=True)
+    with log.open('a') as output:
+        output.write('[HostStateManager] Host activate: Loading (dl_hideout)\n')
+    reader.poll()
+    assert reader.telemetry() is None

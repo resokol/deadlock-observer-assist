@@ -56,17 +56,25 @@ def main(argv=None):
     except (ValueError,OSError) as exc:
         print(f'Ошибка: {exc}',file=sys.stderr)
         return 2
+    from .win32 import set_dpi_awareness
+    set_dpi_awareness()
+    from PySide6.QtWidgets import QApplication
+    app=QApplication(sys.argv[:1])
+    panel=create_panel(profile)
+    panel.show()
+    return app.exec()
+
+
+def create_panel(profile=None):
+    from .win32 import WindowsApi
+    from .ui import ControlPanel
+
     config_root=Path(os.environ.get('LOCALAPPDATA',os.environ.get('XDG_CONFIG_HOME',str(Path.home()/'.config'))))
     config_path=config_root/'DeadlockObserverAssist'/'profile.json'
     saved_error=None
     if profile is None and config_path.is_file():
         try:profile=Profile.load(config_path)
         except ValueError:saved_error='Сохранённая настройка повреждена. Повторите автонастройку.'
-    from .win32 import WindowsApi,set_dpi_awareness
-    set_dpi_awareness()
-    from PySide6.QtWidgets import QApplication
-    from .ui import ControlPanel
-    app=QApplication(sys.argv[:1])
     error=None
     try:
         api=WindowsApi()
@@ -76,8 +84,7 @@ def main(argv=None):
     if error:
         panel.status.setText(error+' Здесь доступны калибровка по файлу и проверка записи.')
     elif saved_error:panel.status.setText(saved_error)
-    panel.show()
-    return app.exec()
+    return panel
 
 
 if __name__=='__main__':

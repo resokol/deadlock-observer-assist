@@ -1,0 +1,77 @@
+.hud-rift-card {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: .62em;
+    min-width: 0;
+    margin: 0;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-align: left;
+    line-height: 1.1;
+    pointer-events: none;
+}
+.hud-rift-card[hidden], .hud-rift-location[hidden] { display: none; }
+.hud-rift-floating {
+    position: fixed;
+    top: clamp(84px, 15vh, 178px);
+    left: 50%;
+    z-index: 90;
+    translate: -50% 0;
+    width: max-content;
+    max-width: calc(100vw - 2rem);
+    padding: .55em .92em .55em .66em;
+    border: 1px solid #a889d5;
+    border-left: 3px solid #d9b5ff;
+    border-radius: .36em;
+    background: #1c1529f2;
+    color: #f4eaff;
+    font: 620 clamp(15px, 1.45vw, 23px)/1.1 system-ui, sans-serif;
+}
+.hud-rift-floating:not([hidden]) { animation: hud-rift-in 180ms ease-out both; }
+@keyframes hud-rift-in {
+    from { opacity: 0; transform: translateY(-.32em); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.hud-rift-glyph {
+    display: grid;
+    place-items: center;
+    position: relative;
+    flex: 0 0 1.8em;
+    width: 1.8em;
+    height: 1.8em;
+    color: #d8baff;
+}
+.hud-rift-glyph::before, .hud-rift-glyph::after {
+    content: '';
+    grid-area: 1 / 1;
+    border: .08em solid currentColor;
+    transform: rotate(-23deg);
+}
+.hud-rift-glyph::before {
+    width: .82em;
+    height: 1.45em;
+    border-radius: 49% 53% 48% 52%;
+    box-shadow: 0 0 .34em #b079f9a0, inset 0 0 .35em #c3a0fd88;
+}
+.hud-rift-glyph::after {
+    width: .24em;
+    height: 1.12em;
+    border-color: transparent currentColor transparent transparent;
+    border-radius: 50%;
+}
+.hud-rift-copy { display: grid; gap: .18em; min-width: 0; }
+.hud-rift-copy strong, .hud-rift-location {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.hud-rift-copy strong { font-weight: 720; }
+.hud-rift-location { font-size: .7em; opacity: .75; }
+.studio-block[data-align="right"] .hud-rift-card { justify-content: flex-end; }
+.studio-block[data-align="center"] .hud-rift-card { justify-content: center; }
+.studio-block[data-align="right"] .hud-rift-copy { text-align: right; }
+.studio-block[data-align="center"] .hud-rift-copy { text-align: center; }
+@media (prefers-reduced-motion: reduce) {
+    .hud-rift-floating:not([hidden]) { animation: none; }
+}

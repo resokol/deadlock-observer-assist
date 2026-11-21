@@ -6,7 +6,7 @@ if exist ".venv\Scripts\python.exe" goto run
 call setup-windows.cmd
 if errorlevel 1 exit /b 1
 :run
-".venv\Scripts\python.exe" -m observer_assist %*
+".venv\Scripts\python.exe" launcher.py %*
 if errorlevel 1 goto failed
 exit /b 0
 :failed

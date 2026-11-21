@@ -1,0 +1,8 @@
+{
+  "id": "contour-esports",
+  "name": "Контур · Esports",
+  "author": "Deadlock HUD Manager",
+  "version": "1.0.0",
+  "game": "deadlock",
+  "variants": ["scoreboard", "player"]
+}
