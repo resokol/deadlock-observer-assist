@@ -1,0 +1,77 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const script = fs.readFileSync(path.join(__dirname, '../observer_assist/hud_web/active.js'), 'utf8');
+
+async function viewer(search, initial) {
+    const requests = [];
+    const location = new URL('http://localhost:53557/hud/' + search);
+    let active = initial;
+    let nextPoll;
+    let current = createFrame();
+
+    function createFrame() {
+        return {
+            id: 'overlay', title: 'Deadlock HUD', hidden: true, style: {},
+            addEventListener(event, handler) { this[event] = handler; },
+            replaceWith(frame) { current = frame; },
+            removeAttribute(name) { delete this[name]; },
+            finishLoad(scheme, url = this.src) {
+                this.contentDocument = {
+                    URL: new URL(url, location).href,
+                    documentElement: {}, readyState: 'complete',
+                    defaultView: {getComputedStyle: () => ({colorScheme: scheme})},
+                };
+                this.load();
+            },
+        };
+    }
+
+    await vm.runInNewContext(script, {
+        AbortSignal, URL, URLSearchParams, location,
+        document: {getElementById: () => current, createElement: createFrame},
+        fetch: async url => {
+            requests.push(url);
+            return {ok: Boolean(active), json: async () => active};
+        },
+        setTimeout: callback => { nextPoll = callback; },
+    });
+    return {requests, get frame() { return current; }, async poll(value) { active = value; await nextPoll(); }};
+}
+
+test('replaces a package frame and synchronizes the current scheme and opacity', async () => {
+    const hud = await viewer('?preview=1&variant=player', {id: 'first', revision: 'one', opacity: 80});
+    const first = hud.frame;
+    assert.equal(first.src, '/hud/packages/first/?v=one&preview=1&variant=player');
+    first.finishLoad('dark');
+    assert.equal(first.hidden, false);
+    assert.equal(first.style.colorScheme, 'dark');
+
+    await hud.poll({id: 'second', revision: 'two', opacity: 45});
+    const second = hud.frame;
+    assert.notEqual(first, second);
+    assert.equal(second.hidden, true);
+    assert.equal(second.style.opacity, 0.45);
+    first.finishLoad('dark');
+    assert.equal(second.hidden, true);
+    second.finishLoad('light', 'about:blank');
+    assert.equal(second.hidden, true);
+    second.finishLoad('normal');
+    assert.equal(second.style.colorScheme, 'normal');
+    assert.equal(second.hidden, false);
+});
+
+test('keeps a named studio frame alive through layout and opacity changes', async () => {
+    const hud = await viewer('?package=studio&variant=scoreboard',
+        {id: 'studio', revision: 'one', studio: true, opacity: 100});
+    const frame = hud.frame;
+    assert.equal(frame.src, '/hud-editor/overlay.html?package=studio&variant=scoreboard');
+    frame.finishLoad('dark');
+    await hud.poll({id: 'studio', revision: 'two', studio: true, opacity: 50});
+    assert.equal(hud.frame, frame);
+    assert.equal(frame.style.opacity, 0.5);
+    assert.deepEqual(hud.requests, Array(2).fill('/api/v1/huds/active?package=studio'));
+});

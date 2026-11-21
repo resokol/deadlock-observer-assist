@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Янтарь / Сапфир</title>
+    <link rel="stylesheet" href="overlay.css">
+    <script defer src="/hud-client.js"></script>
+    <script type="module" src="overlay.js"></script>
+</head>
+<body>
+<main id="canvas" hidden>
+    <section id="scoreboard" aria-label="Команды и счёт">
+        <div class="team amber">
+            <div class="team-name"><i aria-hidden="true"></i><b id="left-name"></b></div>
+            <div class="roster" id="left-roster" aria-label="Игроки янтарной команды"></div>
+        </div>
+        <div class="match">
+            <time id="clock" aria-label="Время матча"></time>
+            <div class="match-score">
+                <div class="economy amber" aria-label="Души янтарной команды"><span id="left-souls"></span></div>
+                <div class="kills" aria-label="Убийства команд"><b id="left-kills"></b><b id="right-kills"></b></div>
+                <div class="economy sapphire" aria-label="Души синей команды"><span id="right-souls"></span></div>
+            </div>
+            <span id="boss" hidden></span>
+        </div>
+        <div class="team sapphire">
+            <div class="team-name"><i aria-hidden="true"></i><b id="right-name"></b></div>
+            <div class="roster" id="right-roster" aria-label="Игроки синей команды"></div>
+        </div>
+    </section>
+    <section id="player" aria-label="Игрок в кадре" hidden>
+        <div class="field-kit">
+            <div class="identity">
+                <div id="portrait" aria-hidden="true"></div>
+                <div class="identity-text">
+                    <strong id="player-name"></strong>
+                    <span id="hero-name"></span>
+                </div>
+                <div class="player-numbers">
+                    <strong id="player-souls" aria-label="Души игрока"></strong>
+                    <span id="player-kda" aria-label="Убийства, смерти, помощи"></span>
+                </div>
+            </div>
+            <div class="health" id="health" hidden>
+                <div class="vitals"><strong id="hp"></strong><small id="hp-max"></small><span id="regen"></span></div>
+                <div class="health-track" id="health-track" role="meter" aria-label="Здоровье">
+                    <div id="health-fill"></div>
+                </div>
+            </div>
+            <div id="items" aria-label="Предметы"></div>
+        </div>
+        <div id="abilities" aria-label="Способности"></div>
+    </section>
+</main>
+</body>
+</html>

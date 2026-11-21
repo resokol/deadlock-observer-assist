@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Deadlock · Статистика матча</title>
+    <link rel="stylesheet" href="stats.css">
+    <script defer src="stats.js"></script>
+</head>
+<body>
+    <main id="board" aria-label="Статистика матча" hidden>
+        <header class="matchbar">
+            <div class="summary amber">
+                <b>Янтарные</b><span id="amber-souls"></span><strong id="amber-kills">—</strong>
+            </div>
+            <time id="clock" aria-label="Время матча">—</time>
+            <div class="summary sapphire">
+                <b>Сапфировые</b><span id="sapphire-souls"></span><strong id="sapphire-kills">—</strong>
+            </div>
+        </header>
+        <section class="teams" id="teams" aria-label="Составы команд"></section>
+        <footer>
+            <span id="observed" hidden></span>
+            <span id="preview" hidden>Тестовые данные</span>
+        </footer>
+    </main>
+</body>
+</html>

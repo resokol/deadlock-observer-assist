@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 import os
 from time import perf_counter
+
+from .panorama import DEFAULT_PORTRAIT_KEYS
 from .profile import Profile
 
 
@@ -37,8 +39,7 @@ def analyze_video(path,profile):
 
 
 def main(argv=None):
-    from .broadcast import Broadcast, BroadcastServer, PORT, detect_vmix_address, load_token
-    from .panorama import DEFAULT_PORTRAIT_KEYS
+    from .broadcast import PORT
 
     parser=argparse.ArgumentParser(description='Deadlock Observer Assist — экспериментальный локальный помощник')
     parser.add_argument('--profile',type=Path,help='JSON-профиль калибровки')
@@ -76,51 +77,65 @@ def main(argv=None):
     except (ValueError,OSError) as exc:
         print(f'Ошибка: {exc}',file=sys.stderr)
         return 2
+    from .win32 import set_dpi_awareness
+    set_dpi_awareness()
+    from PySide6.QtWidgets import QApplication
+    app=QApplication(sys.argv[:1])
+    panel=create_panel(
+        profile, panorama_log=args.panorama_log, portrait_keys=args.portrait_keys,
+        hero_icon_dir=args.hero_icons, source_tv_worker=args.sourcetv_worker,
+        vmix_host=args.vmix_host, vmix_port=args.vmix_port,
+    )
+    panel.show()
+    return app.exec()
+
+
+def create_panel(profile=None, *, panorama_log=None, portrait_keys=DEFAULT_PORTRAIT_KEYS,
+                 hero_icon_dir=None, source_tv_worker=None, vmix_host=None, vmix_port=None):
+    from .broadcast import Broadcast, BroadcastServer, PORT, detect_vmix_address, load_token
+    from .hero_icons import HeroIcons
+    from .win32 import WindowsApi
+    from .ui import ControlPanel
+
     config_root=Path(os.environ.get('LOCALAPPDATA',os.environ.get('XDG_CONFIG_HOME',str(Path.home()/'.config'))))
     config_path=config_root/'DeadlockObserverAssist'/'profile.json'
     saved_error=None
     if profile is None and config_path.is_file():
         try:profile=Profile.load(config_path)
         except ValueError:saved_error='Сохранённая настройка повреждена. Повторите автонастройку.'
-    from .win32 import WindowsApi,set_dpi_awareness
-    set_dpi_awareness()
-    from PySide6.QtWidgets import QApplication
-    from .ui import ControlPanel
-    from .hero_icons import HeroIcons
-    app=QApplication(sys.argv[:1])
     error=None
     try:
         api=WindowsApi()
     except (RuntimeError,OSError,AttributeError) as exc:
         api=None;error=str(exc)
-    icons_dir=args.hero_icons or config_path.parent/'hero-minimap-assets'
+    icons_dir=hero_icon_dir or config_path.parent/'hero-minimap-assets'
     icons=None
-    if args.panorama_log and (icons_dir/'catalog.json').is_file():
+    if panorama_log and (icons_dir/'catalog.json').is_file():
         try:
             icons=HeroIcons.from_cache(icons_dir)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f'Не удалось прочитать эталоны значков: {exc}',file=sys.stderr)
     broadcast = None
     broadcast_error = None
-    if args.panorama_log:
+    if panorama_log:
         try:
             source_tv = None
-            if args.sourcetv_worker:
+            if source_tv_worker:
                 from .sourcetv import SourceTV
-                source_tv = SourceTV(args.sourcetv_worker, args.panorama_log)
-            feed = Broadcast(args.panorama_log, source_tv=source_tv)
-            host = args.vmix_host or detect_vmix_address()
-            broadcast = BroadcastServer(feed, str(host), args.vmix_port, load_token(config_path.parent))
+                source_tv = SourceTV(source_tv_worker, panorama_log)
+            feed = Broadcast(panorama_log, source_tv=source_tv)
+            host = vmix_host or detect_vmix_address()
+            port = PORT if vmix_port is None else vmix_port
+            broadcast = BroadcastServer(feed, str(host), port, load_token(config_path.parent))
         except (OSError, ValueError) as exc:
             broadcast_error = f'Источники vMix недоступны. {exc}'
     panel=ControlPanel(api=api,profile=profile,config_path=config_path,
-                       panorama_log=args.panorama_log, portrait_keys=args.portrait_keys, hero_icons=icons,
+                       panorama_log=panorama_log, portrait_keys=portrait_keys, hero_icons=icons,
                        broadcast=broadcast, broadcast_error=broadcast_error)
     if error:
         panel.status.setText(error+' Здесь доступны калибровка по файлу и проверка записи.')
     elif saved_error:panel.status.setText(saved_error)
-    panel.show()
-    return app.exec()
+    return panel
 
 
 if __name__=='__main__':

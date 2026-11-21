@@ -1,0 +1,71 @@
+from observer_assist.hud_kda import fill_kda, use_current_team_kills
+from observer_assist.panorama_health import PanoramaHealthLog
+
+
+def test_backfill_only_uses_the_same_roster_and_never_uses_future_stats():
+    native = {
+        'gameClock': '17:12',
+        'teams': [{'side': side, 'kills': 0, 'netWorth': '99k',
+                   'players': [{'name': f'{side}-{i}', 'kills': 0, 'deaths': 0, 'assists': 0}
+                               for i in range(6)]} for side in (2, 3)],
+        'selected': {'hp': 735, 'abilitySlots': [{'cooldown': 3}]},
+    }
+    past = {'gameSeconds': 1031.25, 'players': [
+        {'team': team['side'], 'name': player['name'], 'kills': 3, 'deaths': 2, 'assists': 8}
+        for team in native['teams'] for player in team['players']
+    ]}
+    future = {'gameSeconds': 1033, 'players': [{**row, 'kills': 9} for row in past['players']]}
+    assert fill_kda(native, [future]) is native
+    patched = fill_kda(native, [past, future])
+    assert patched['teams'][0]['kills'] == 18
+    assert patched['teams'][0]['netWorth'] == '99k'
+    assert patched['teams'][0]['players'][0]['kills'] == 3
+    assert patched['selected'] == native['selected']
+    assert fill_kda(native, [{**past, 'players': past['players'][:-1]}]) is native
+    assert fill_kda({**native, 'gameClock': '18:00'}, [past, future])['teams'][0]['kills'] == 0
+
+
+def test_selected_streak_comes_only_from_the_matched_replay_player():
+    native = {
+        'gameClock': '05:10',
+        'teams': [{'side': team, 'players': [{'name': f'{team}-{i}'} for i in range(6)]} for team in (2, 3)],
+        'selected': {'player': '3-0', 'hp': 19, 'maxHp': 100},
+    }
+    rows = [
+        {'team': team['side'], 'name': player['name'], 'kills': 7, 'deaths': 1, 'assists': 2}
+        for team in native['teams'] for player in team['players']
+    ]
+    rows[0]['killStreak'] = 6
+    assert 'killStreak' not in fill_kda(native, [{'gameSeconds': 309, 'players': rows}])['selected']
+    rows[6]['killStreak'] = 0
+    state = fill_kda(native, [{'gameSeconds': 309, 'players': rows}])
+    assert state['selected']['killStreak'] == 0
+    assert state['teams'][0]['players'][0]['killStreak'] == 6
+
+
+def test_new_roster_total_replaces_a_stale_native_team_label():
+    data = {'teams': [{'side': 2, 'kills': 34, 'players': [{'kills': 0} for _ in range(6)]}]}
+    assert use_current_team_kills(data)['teams'][0]['kills'] == 0
+    assert data['teams'][0]['kills'] == 34
+
+
+def test_log_follows_broadcast_changes_without_reusing_an_old_match(tmp_path):
+    path = tmp_path / 'console.log'
+    url = 'http://dist1-ord1.steamcontent.com/tv/12345_6789'
+    path.write_text('[HostStateManager] Host activate: Playing Broadcast (' + url + ')\n')
+    reader = PanoramaHealthLog(path)
+    assert reader.broadcast_url == url
+    with path.open('a') as stream:
+        stream.write('[HostStateManager] Host activate: hideout\n')
+    reader.poll()
+    assert reader.broadcast_url is None
+
+
+def test_reopening_manager_finds_the_broadcast_in_a_long_active_console_log(tmp_path):
+    path = tmp_path / 'console.log'
+    url = 'https://dist1-ord1.steamcontent.com/tv/141234639_123'
+    with path.open('wb') as log:
+        log.write(f'[HostStateManager] Host activate: Playing Broadcast ({url})\n'.encode())
+        log.seek(20 * 1024 * 1024)
+        log.write(b'\n[Panorama] active')
+    assert PanoramaHealthLog(path).broadcast_url == url

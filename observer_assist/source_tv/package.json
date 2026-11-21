@@ -1,0 +1,6 @@
+{
+  "name": "deadlock-hud-source-tv",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "dependencies": { "@deademx/deadlock": "5.0.0" }
+}

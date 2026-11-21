@@ -1,0 +1,201 @@
+import json
+from urllib.request import urlopen
+
+import pytest
+
+from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+
+
+def test_pov_video_source_updates_editor_and_hud_streams_without_leaking_into_match_stats(tmp_path):
+    from observer_assist.hud_packages import HudPackages
+
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path), game_icons=tmp_path)
+
+    def event(stream):
+        payload = json.loads(stream.readline().removeprefix(b'data: '))
+        assert stream.readline() == b'\n'
+        return payload
+
+    try:
+        with (urlopen(bridge.url + '/hud-editor/events?preview=1', timeout=2) as editor,
+              urlopen(bridge.url + '/api/v1/huds/deadlock-default/events', timeout=2) as live):
+            assert event(editor).get('povUrl') == event(live).get('povUrl') is None
+            url = 'http://192.168.22.10:8889/pov'
+            bridge.set_pov_source(url, 'iframe')
+            for stream in (editor, live):
+                state = event(stream)
+                assert state['povUrl'] == url
+                assert state['povFormat'] == 'iframe'
+            with urlopen(bridge.url + '/api/v1/stats', timeout=2) as stats:
+                assert 'povUrl' not in json.load(stats)
+        with pytest.raises(ValueError, match='источник видео'):
+            bridge.set_pov_source('file:///example', 'video')
+        with urlopen(bridge.url + '/hud-editor/overlay.html', timeout=2) as studio:
+            assert "frame-src 'self' http: https:" in studio.headers['Content-Security-Policy']
+        with urlopen(bridge.url + '/hud/packages/deadlock-default/', timeout=2) as hud:
+            assert 'frame-src' not in hud.headers['Content-Security-Policy']
+    finally:
+        bridge.close()
+
+
+def test_telemetry_endpoint_serves_only_current_local_snapshot():
+    bridge = PanoramaTelemetryServer(port=0)
+    try:
+        endpoint = f'http://127.0.0.1:{bridge.port}/doa-telemetry'
+        for snapshot, expected in [(None, b'null'), ({'version': 1}, b'{"version": 1}'), (None, b'null')]:
+            bridge.telemetry = snapshot
+            with urlopen(endpoint, timeout=2) as response:
+                assert response.read() == expected
+                assert response.headers['Cache-Control'] == 'no-store'
+    finally:
+        bridge.close()
+
+
+def test_hud_can_delay_the_observed_player_without_delaying_match_data(tmp_path):
+    from observer_assist.hud_packages import HudPackages
+
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path), game_icons=tmp_path)
+    fresh = {'player': 'B', 'hp': 60, 'maxHp': 100}
+    held = {'player': 'A', 'hp': 12, 'maxHp': 100}
+    rift = {'id': 'spawn-2', 'phase': 'spawned', 'spawnedAt': 1234567890}
+    snapshot = {'selected': fresh, 'selection': 2, 'gameClock': '22:34', 'rift': rift}
+    try:
+        bridge.publish(snapshot, hud_value={**snapshot, 'selected': held, 'selection': 1})
+        with urlopen(bridge.url + '/doa-telemetry', timeout=2) as raw:
+            current = json.load(raw)
+        with urlopen(bridge.url + '/api/v1/huds/deadlock-default/state', timeout=2) as hud:
+            graphic = json.load(hud)['telemetry']
+        assert current['selected'] == {**fresh, 'lowHp': False}
+        assert graphic['selected'] == {**held, 'lowHp': True, 'displayName': 'A'}
+        assert graphic['selection'] == 1
+        assert (graphic['gameClock'], graphic['rift']) == ('22:34', rift)
+        bridge.publish(snapshot)
+        with urlopen(bridge.url + '/api/v1/huds/deadlock-default/state', timeout=2) as hud:
+            assert json.load(hud)['telemetry'] == {
+                **current, 'selected': {**current['selected'], 'displayName': 'B'},
+            }
+    finally:
+        bridge.close()
+
+
+def test_player_aliases_update_live_graphics_without_changing_game_identity(tmp_path):
+    from observer_assist.hud_packages import HudPackages
+
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path))
+    player = {'name': 'Nix', 'spectatorKey': '2', 'hero': 'Lash'}
+    bridge.publish({'selected': {'player': 'Nix'}, 'teams': [{'side': 3, 'players': [player]}]})
+
+    def frame(stream):
+        value = json.loads(stream.readline().removeprefix(b'data: '))
+        assert stream.readline() == b'\n'
+        return value['telemetry']
+
+    try:
+        with (urlopen(bridge.url + '/api/v1/huds/deadlock-default/events', timeout=2) as live,
+              urlopen(bridge.url + '/hud-editor/events?preview=1', timeout=2) as editor):
+            for stream in (live, editor):
+                assert frame(stream)['selected']['displayName'] == 'Nix'
+            bridge.set_player_aliases({'Nix': 'НИКС'})
+            for stream in (live, editor):
+                selected = frame(stream)['selected']
+                assert (selected['player'], selected['displayName']) == ('Nix', 'НИКС')
+            bridge.set_player_aliases({})
+            assert frame(live)['teams'][0]['players'] == [{**player, 'displayName': 'Nix'}]
+        with urlopen(bridge.url + '/doa-telemetry', timeout=2) as raw:
+            state = json.load(raw)
+            assert state['selected']['player'] == 'Nix'
+            assert 'displayName' not in state['selected']
+            assert state['teams'][0]['players'] == [player]
+    finally:
+        bridge.close()
+
+
+@pytest.mark.parametrize(('hp', 'streak', 'expected'), [
+    (25, 3, {'lowHp': True, 'killingSpree': True}),
+    (26, 2, {'lowHp': False, 'killingSpree': False}),
+    (0, 0, {'lowHp': False, 'killingSpree': False}),
+    (12, None, {'lowHp': True}),
+])
+def test_player_graphic_flags_use_health_and_confirmed_streak(hp, streak, expected):
+    bridge = PanoramaTelemetryServer(port=0)
+    try:
+        selected = {'player': 'Player', 'hp': hp, 'maxHp': 100}
+        if streak is not None:
+            selected['killStreak'] = streak
+        bridge.publish({'selected': selected})
+        assert bridge.telemetry['selected'] == {**selected, **expected}
+    finally:
+        bridge.close()
+
+
+def test_browser_stream_delivers_atomic_updates_and_signal_loss(tmp_path):
+    import json
+
+    from observer_assist.hud_packages import HudPackages
+
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path), game_icons=tmp_path)
+    endpoint = f'{bridge.url}/api/v1/huds/deadlock-default/events'
+
+    def event(stream):
+        assert stream.headers.get_content_type() == 'text/event-stream'
+        line = stream.readline()
+        assert line.startswith(b'data: ')
+        assert stream.readline() == b'\n'
+        return json.loads(line[6:])['telemetry']
+
+    try:
+        with urlopen(endpoint, timeout=2) as stream:
+            assert event(stream) is None
+            frame = {'selection': 2, 'selected': {'player': 'B', 'hp': 37, 'abilitySlots': [{'cooldown': 5}]}}
+            bridge.telemetry = frame
+            assert event(stream) == {**frame, 'selected': {**frame['selected'], 'displayName': 'B'}}
+            bridge.telemetry = None
+            assert event(stream) is None
+    finally:
+        bridge.close()
+
+
+def test_browser_stream_keeps_the_whole_frame_until_the_new_player_is_ready(tmp_path):
+    import json
+
+    from observer_assist.hud_packages import HudPackages
+    from observer_assist.panorama_health import PanoramaHealthLog
+
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path), game_icons=tmp_path)
+    endpoint = f'{bridge.url}/api/v1/huds/deadlock-default/events'
+    teams = [{'side': 2, 'players': [{'name': 'A'}, {'name': 'B'}]}]
+    first = {'player': 'A', 'hp': 99, 'maxHp': 100, 'abilitySlots': [{'name': 'Old ability'}]}
+    second = {'player': 'B', 'hp': 37, 'maxHp': 90, 'abilitySlots': [{'name': 'New ability'}],
+              'itemSlots': [{'name': 'New item'}], 'abilities': [{'text': 'New ability'}],
+              'items': [{'text': 'New item'}]}
+
+    def publish(kind, **fields):
+        data = dict(version=1, stream='camera', kind=kind, **fields)
+        with path.open('a', encoding='utf-8') as stream:
+            stream.write('[DOA-TELEMETRY] ' + json.dumps(data) + '\n')
+        reader.poll()
+        bridge.publish(reader.telemetry())
+
+    def event(stream):
+        data = json.loads(stream.readline().removeprefix(b'data: '))
+        assert stream.readline() == b'\n'
+        return data['telemetry']
+
+    try:
+        publish('roster', teams=teams, details={'player': 'A', 'selection': 1, 'items': [{'text': 'Old item'}]})
+        publish('frame', selection=1, gameClock='05:10', selected=first)
+        with urlopen(endpoint, timeout=2) as stream:
+            previous = event(stream)
+            assert previous['selected']['player'] == 'A'
+            publish('frame', selection=1, gameClock='05:10', switching=True, selected=None)
+            with urlopen(endpoint.removesuffix('events') + 'state', timeout=2) as response:
+                assert json.load(response)['telemetry'] == previous
+            publish('frame', selection=2, gameClock='05:10', selected=second)
+            state = event(stream)
+            assert state['selection'] == 2
+            assert state['selected'] == {**second, 'lowHp': False, 'displayName': 'B'}
+    finally:
+        bridge.close()

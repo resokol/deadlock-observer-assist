@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Контур · Esports</title>
+    <link rel="stylesheet" href="overlay.css">
+    <script defer src="/hud-client.js"></script>
+    <script type="module" src="overlay.js"></script>
+</head>
+<body>
+<main id="canvas" hidden>
+    <section id="scoreboard" aria-label="Команды и счёт">
+        <div class="team team-left">
+            <div class="team-header">
+                <b id="left-name"></b>
+                <span id="left-souls" aria-label="Души левой команды"></span>
+                <strong id="left-kills" aria-label="Убийства левой команды"></strong>
+            </div>
+            <div class="roster" id="left-roster" aria-label="Игроки левой команды"></div>
+        </div>
+        <div class="match-time">
+            <time id="clock" aria-label="Время матча"></time>
+            <span id="boss" hidden></span>
+        </div>
+        <div class="team team-right">
+            <div class="team-header">
+                <b id="right-name"></b>
+                <span id="right-souls" aria-label="Души правой команды"></span>
+                <strong id="right-kills" aria-label="Убийства правой команды"></strong>
+            </div>
+            <div class="roster" id="right-roster" aria-label="Игроки правой команды"></div>
+        </div>
+    </section>
+    <section id="player" aria-label="Игрок в кадре" hidden>
+        <div class="player-card">
+            <div id="portrait" aria-hidden="true"></div>
+            <div class="player-nameplate">
+                <div><strong id="player-name"></strong><span id="hero-name"></span></div>
+                <div><strong id="player-souls" aria-label="Души игрока"></strong><span id="player-kda" aria-label="Убийства, смерти, помощи"></span></div>
+            </div>
+            <div id="health" hidden>
+                <div class="health-values"><strong id="hp"></strong><span id="hp-max"></span><span id="regen"></span></div>
+                <div class="health-track" id="health-track" role="meter" aria-label="Здоровье"><div id="health-fill"></div></div>
+            </div>
+        </div>
+        <div class="player-kit">
+            <div id="abilities" aria-label="Способности"></div>
+            <div id="items" aria-label="Предметы"></div>
+        </div>
+    </section>
+</main>
+</body>
+</html>

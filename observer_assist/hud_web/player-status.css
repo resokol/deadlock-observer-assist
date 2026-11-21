@@ -1,0 +1,134 @@
+html[data-low-hp] #health-fill { background: #fc6671 !important; }
+html[data-low-hp] #hp, html[data-low-hp] #health-value { color: #ff939b; }
+#player-name[data-streak-label]::after {
+    content: attr(data-streak-label);
+    display: inline-block;
+    margin-inline-start: .5em;
+    padding: .14em .38em;
+    border-radius: .2em;
+    background: #ffda84;
+    color: #221907;
+    font-size: .58em;
+    font-weight: 750;
+    line-height: 1.3;
+    vertical-align: middle;
+}
+
+[data-portrait-streak] { position: relative; isolation: isolate; }
+[data-portrait-streak]::before, [data-portrait-streak]::after {
+    position: absolute;
+    pointer-events: none;
+}
+[data-portrait-streak]::before {
+    content: '';
+    z-index: 1;
+    inset: 0;
+    border: 2px solid #ffbd69;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px #8f3528, inset 0 0 .65em .11em #f76338;
+    animation: hud-portrait-streak-pulse 1.45s ease-in-out infinite alternate;
+}
+[data-portrait-streak]::after {
+    content: '×' attr(data-portrait-streak);
+    z-index: 2;
+    right: 2px;
+    top: 2px;
+    padding: .1em .24em;
+    border-radius: 2px;
+    background: #3f1b18;
+    color: #ffe8bf;
+    font: 800 clamp(8px, .69em, 13px)/1.12 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+@keyframes hud-portrait-streak-pulse {
+    from { opacity: .7; }
+    to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    [data-portrait-streak]::before { animation: none; }
+}
+
+.hud-rejuvenator-host { position: relative; isolation: isolate; }
+.hud-rejuvenator {
+    position: absolute;
+    z-index: 3;
+    bottom: 2px;
+    left: 2px;
+    display: grid;
+    place-items: center;
+    width: clamp(10px, .94em, 21px);
+    aspect-ratio: 1;
+    box-sizing: border-box;
+    border: 1px solid #e7d88c;
+    border-radius: 3px;
+    background: #172826;
+    box-shadow: 0 1px 4px #000;
+    pointer-events: none;
+}
+.hud-rejuvenator::before {
+    content: '';
+    width: 70%;
+    height: 78%;
+    background: linear-gradient(132deg, #fff0ac 34%, #5aebd3 35% 71%, #27a88e 72%);
+    clip-path: polygon(50% 0, 98% 31%, 80% 76%, 50% 100%, 20% 76%, 2% 31%);
+}
+.hud-rejuvenator[data-rejuvenator="spent"] { filter: grayscale(1); opacity: .85; }
+
+.hud-midboss-feed { display: grid; gap: .24em; min-width: 0; pointer-events: none; }
+.hud-midboss-feed[hidden], .hud-midboss-card[hidden] { display: none; }
+.hud-midboss-floating {
+    position: fixed;
+    z-index: 90;
+    top: clamp(144px, 22vh, 252px);
+    left: 50%;
+    translate: -50% 0;
+    width: max-content;
+    max-width: calc(100vw - 2rem);
+    color: #eff9f1;
+    font: 680 clamp(15px, 1.42vw, 23px)/1.12 system-ui, sans-serif;
+}
+.hud-midboss-card {
+    --objective-accent: #a7d9bd;
+    display: grid;
+    grid-template-columns: 1.12em minmax(0, 1fr);
+    gap: .12em .5em;
+    align-items: center;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-align: left;
+}
+.hud-midboss-card[data-team="2"] { --objective-accent: #f7c780; }
+.hud-midboss-card[data-team="3"] { --objective-accent: #96cfff; }
+.hud-midboss-floating .hud-midboss-card {
+    padding: .48em .8em .48em .65em;
+    border: 1px solid var(--objective-accent);
+    border-inline-start-width: 3px;
+    border-radius: .32em;
+    background: #14231fee;
+}
+.hud-midboss-floating .hud-midboss-card:not([hidden]) { animation: hud-objective-in 160ms ease-out both; }
+.hud-midboss-card::before {
+    content: '';
+    grid-row: 1 / 3;
+    width: 1.04em;
+    aspect-ratio: 1;
+    background: var(--objective-accent);
+    clip-path: polygon(50% 0, 91% 24%, 83% 74%, 50% 100%, 17% 74%, 9% 24%, 50% 0, 50% 26%, 31% 39%, 36% 64%, 50% 75%, 64% 64%, 69% 39%, 50% 26%);
+}
+.hud-midboss-card[data-objective="capture"]::before {
+    clip-path: polygon(50% 0, 100% 41%, 50% 100%, 0 41%, 50% 0, 50% 30%, 25% 43%, 50% 67%, 75% 43%, 50% 30%);
+}
+.hud-midboss-card strong, .hud-midboss-card small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.hud-midboss-card strong { font-weight: 730; }
+.hud-midboss-card small { color: var(--objective-accent); font-size: .68em; }
+@keyframes hud-objective-in {
+    from { opacity: 0; transform: translateY(-.3em); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .hud-midboss-floating .hud-midboss-card:not([hidden]) { animation: none; }
+}

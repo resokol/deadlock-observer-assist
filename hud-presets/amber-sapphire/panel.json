@@ -1,0 +1,8 @@
+{
+  "fields": [
+    {"key":"leftName","label":"Название янтарной команды","type":"text","default":"Янтарные"},
+    {"key":"rightName","label":"Название синей команды","type":"text","default":"Сапфировые"},
+    {"key":"showRoster","label":"Показывать портреты команд","type":"toggle","default":true},
+    {"key":"showPlayer","label":"Показывать игрока, способности и предметы","type":"toggle","default":true}
+  ]
+}

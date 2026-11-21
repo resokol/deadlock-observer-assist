@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deadlock Broadcast</title>
+<link rel="stylesheet" href="overlay.css">
+<script defer src="/hud-client.js"></script>
+<script type="module" src="overlay.js"></script>
+</head>
+<body>
+<main id="hud" hidden>
+    <section class="scoreboard" id="scoreboard" aria-label="Команды">
+        <header class="matchbar">
+            <div class="team left"><b id="left-name"></b><span id="left-worth"></span><strong id="left-kills"></strong></div>
+            <div class="match-clock" id="clock" aria-label="Время матча">—</div>
+            <div class="team right"><b id="right-name"></b><span id="right-worth"></span><strong id="right-kills"></strong></div>
+        </header>
+        <div class="rosters" id="rosters">
+            <ul class="roster left" id="left-roster" aria-label="Левая команда"></ul>
+            <ul class="roster right" id="right-roster" aria-label="Правая команда"></ul>
+        </div>
+    </section>
+    <section class="player" id="player" aria-label="Выбранный игрок" hidden>
+        <div class="player-line">
+            <strong id="player-name"></strong>
+            <span id="hero-name"></span>
+        </div>
+        <div class="health-line">
+            <span id="health-value"></span>
+            <span id="regen"></span>
+        </div>
+        <div class="health-bar" role="meter" id="health-bar" aria-label="Здоровье"><div id="health-fill"></div></div>
+        <div class="loadout">
+            <section id="abilities" hidden>
+                <h2>Способности</h2><ul class="slots" id="ability-slots"></ul>
+            </section>
+            <section id="items" hidden>
+                <h2>Предметы</h2><ul class="slots" id="item-slots"></ul>
+            </section>
+        </div>
+    </section>
+    <div class="preview" id="preview" hidden>Тестовые данные</div>
+</main>
+</body>
+</html>

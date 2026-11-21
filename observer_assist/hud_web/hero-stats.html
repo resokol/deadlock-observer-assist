@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Deadlock · Статистика героев</title>
+    <link rel="stylesheet" href="hero-stats.css">
+    <script defer src="hero-stats.js"></script>
+</head>
+<body>
+    <main id="board" hidden>
+        <header class="title">
+            <h1>Статистика героев</h1>
+            <time id="clock" aria-label="Время матча"></time>
+        </header>
+        <div id="teams" class="teams" aria-label="Команды"></div>
+        <section id="lanes" class="lanes" hidden>
+            <h2>Матчапы на линиях</h2>
+            <div id="matchups" class="matchups"></div>
+        </section>
+        <footer>
+            <span id="history-status" hidden></span>
+            <span id="preview" hidden>Тестовые данные</span>
+        </footer>
+    </main>
+</body>
+</html>
