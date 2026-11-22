@@ -1,4 +1,5 @@
 @echo off
+rem Git checks out this script with Windows line endings.
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
