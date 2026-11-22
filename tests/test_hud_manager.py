@@ -116,6 +116,37 @@ def test_launch_mounts_the_number_variant_and_can_restore_it(monkeypatch, tmp_pa
     assert mounted.read_bytes() == b'normal'
 
 
+@pytest.mark.parametrize('origin', ['cache', 'older-release'])
+def test_release_replaces_known_old_panorama_pack_with_current_bundle(monkeypatch, tmp_path, origin):
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    root = tmp_path / 'bundles'
+    current = root / '0.4.0'
+    legacy = tmp_path / 'DeadlockHUDManager' / 'Panorama' if origin == 'cache' else root / '0.3.3'
+    for directory in (current, legacy):
+        directory.mkdir(parents=True)
+    (current / 'normal.vpk').write_bytes(b'current normal')
+    (current / 'minimap-logo-fast-pause-rift-midboss-local.vpk').write_bytes(b'current minimap')
+    (legacy / 'normal.vpk').write_bytes(b'older normal')
+    (legacy / 'minimap-logo-fast-pause-rift-local.vpk').write_bytes(b'older minimap')
+    mounted = tmp_path / 'addons' / 'pak88_dir.vpk'
+    mounted.parent.mkdir()
+    mounted.write_bytes(b'older minimap')
+    monkeypatch.setattr(panorama_mount, '_release_directory', lambda: root)
+    monkeypatch.setattr(panorama_mount, 'packs', lambda: (current / 'normal.vpk', current / 'minimap.vpk'))
+    monkeypatch.setattr(panorama_mount.subprocess, 'Popen', Mock())
+    monkeypatch.setattr(panorama_mount.subprocess, 'DETACHED_PROCESS', 8, raising=False)
+
+    panorama_mount.mount(tmp_path, numbers='local')
+    assert mounted.read_bytes() == b'current minimap'
+    panorama_mount.restore(mounted, 'minimap-logo-fast-pause-rift-midboss-local.vpk')
+    assert mounted.read_bytes() == b'current normal'
+
+    mounted.write_bytes(b'unowned mod')
+    with pytest.raises(RuntimeError):
+        panorama_mount.mount(tmp_path, numbers='local')
+    assert mounted.read_bytes() == b'unowned mod'
+
+
 @pytest.fixture
 def app():
     return QApplication.instance() or QApplication([])

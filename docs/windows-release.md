@@ -19,7 +19,7 @@ python -m observer_assist.release_admin keygen "$env:LOCALAPPDATA\DHM-Keys\updat
 python -m observer_assist.activation_server --db "$env:LOCALAPPDATA\DHM-Keys\licenses.sqlite3" --key "$env:LOCALAPPDATA\DHM-Keys\activation.key" serve
 ```
 
-Для DESKTOP-J85GSE8 схема предполагает переадресацию входящего TCP 80 и 443 на `192.168.1.7` и HTTPS-прокси на этом компьютере. Базу и порт 53891 извне открывать не требуется. Из установщика задайте публичный адрес HTTPS в корне сайта, например `https://activate.example.com`.
+Публичный адрес активации текущего выпуска — `https://94.29.40.190:10443`. Сервер работает на DESKTOP-HARS5EJ (`192.168.1.12`). На роутере TCP `10443` направлен на сервер лицензий, TCP `80` — на `18080` для проверки Let’s Encrypt.
 
 ## Telegram
 
@@ -41,7 +41,7 @@ python -m observer_assist.activation_server --db "$env:LOCALAPPDATA\DHM-Keys\lic
 .\build-windows.cmd -Python C:\Build\venv\Scripts\python.exe -Compiler "C:\Build\Inno Setup 6\ISCC.exe" -Node C:\Build\node\node.exe -Assets C:\Build\assets -LicensePublicKey ACTIVATION_PUBLIC_KEY -UpdatePublicKey UPDATE_PUBLIC_KEY -Activation https://activate.example.com -Channel https://github.com/resokol/deadlock-hud-manager-releases/releases/latest/download/channel.txt -OutDir C:\Build\release
 ```
 
-Версия берётся из `pyproject.toml`. Подпишите канал после окончательной сборки установщика, включая Authenticode, если он используется.
+Версия берётся из `pyproject.toml`. Установщик, приложение и ярлыки используют значок `observer_assist/assets/dhm.ico`. Пакеты Panorama устанавливаются рядом с приложением в каталог своей версии. При запуске менеджер также узнаёт пакеты, оставшиеся от прежних версий. Подпишите канал после окончательной сборки установщика, включая Authenticode, если он используется.
 
 ```powershell
 python -m observer_assist.release_admin manifest "$env:LOCALAPPDATA\DHM-Keys\update.key" 0.4.0 C:\Build\release\Deadlock-HUD-Manager-Setup-0.4.0.exe https://github.com/resokol/deadlock-hud-manager-releases/releases/download/v0.4.0/Deadlock-HUD-Manager-Setup-0.4.0.exe C:\Build\release\channel.txt

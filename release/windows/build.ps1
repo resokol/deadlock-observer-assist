@@ -21,6 +21,7 @@ $embedded = Join-Path $root 'observer_assist\_release_keys.py'
 $sourceTv = Join-Path $root 'observer_assist\source_tv'
 $parser = Join-Path $sourceTv 'node_modules\@deademx\deadlock'
 $nodeLicense = Join-Path (Split-Path -Parent $Node) 'LICENSE'
+$icon = Join-Path $root 'observer_assist\assets\dhm.ico'
 $presets = @('amber-sapphire.zip', 'contour-esports.zip', 'deadlock-sideline.zip')
 $required = @(
   (Join-Path $parser 'package.json'),
@@ -30,7 +31,8 @@ $required = @(
   (Join-Path $Assets 'Panorama\normal-fast-rift-midboss.vpk'),
   (Join-Path $Assets 'Panorama\minimap-logo-fast-pause-rift-midboss.vpk'),
   (Join-Path $Assets 'GameIcons\catalog.json'),
-  $nodeLicense
+  $nodeLicense,
+  $icon
 )
 foreach ($profile in @('normal-fast-rift','minimap-logo-fast-pause-rift','normal-fast-rift-midboss','minimap-logo-fast-pause-rift-midboss')) {
     foreach ($mode in @('overlay','replace','local')) {
@@ -56,6 +58,7 @@ try {
     & $Python -c "from pathlib import Path; from sys import argv; from observer_assist.release_ui import release_config; Path(argv[2]).write_text('RELEASE = ' + repr(release_config(Path(argv[1]))) + chr(10), encoding='utf-8')" $release $embedded
     if ($LASTEXITCODE -ne 0) { throw 'Could not embed release trust configuration' }
     & $Python -m PyInstaller --clean --noconfirm --onedir --windowed --noupx --name DeadlockHUDManager `
+        --icon $icon `
         --collect-data observer_assist `
         --distpath $dist --workpath $build --specpath $spec launcher.py
     if ($LASTEXITCODE -ne 0) { throw 'Windows application build failed' }
@@ -78,7 +81,7 @@ try {
         & $bundledNode --input-type=module -e "await import('@deademx/deadlock')"
         if ($LASTEXITCODE -ne 0) { throw 'Bundled SourceTV parser check failed' }
     } finally { Pop-Location }
-    & $Compiler "/DVersion=$version" "/DAppDir=$app" "/DAssetDir=$Assets" "/DOutDir=$OutDir" (Join-Path $PSScriptRoot 'manager.iss')
+    & $Compiler "/DVersion=$version" "/DAppDir=$app" "/DAssetDir=$Assets" "/DOutDir=$OutDir" "/DIconFile=$icon" (Join-Path $PSScriptRoot 'manager.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Windows installer compilation failed' }
     Get-Item -LiteralPath (Join-Path $OutDir "Deadlock-HUD-Manager-Setup-$version.exe")
 } finally {

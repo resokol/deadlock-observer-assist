@@ -7,6 +7,7 @@ DefaultDirName={localappdata}\Programs\Deadlock HUD Manager
 DefaultGroupName=Deadlock HUD Manager
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\DeadlockHUDManager.exe
+SetupIconFile={#IconFile}
 OutputDir={#OutDir}
 OutputBaseFilename=Deadlock-HUD-Manager-Setup-{#Version}
 PrivilegesRequired=lowest
@@ -28,7 +29,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#AssetDir}\Panorama\*.vpk"; DestDir: "{localappdata}\DeadlockHUDManager\Panorama"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#AssetDir}\Panorama\*.vpk"; DestDir: "{app}\Panorama\{#Version}"; Flags: ignoreversion
 Source: "{#AssetDir}\GameIcons\catalog.json"; DestDir: "{localappdata}\DeadlockHUDManager\GameIcons"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#AssetDir}\GameIcons\icons-*.webp"; DestDir: "{localappdata}\DeadlockHUDManager\GameIcons"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#AssetDir}\HUDs\*.zip"; DestDir: "{localappdata}\DeadlockHUDManager\HUDs"; Flags: onlyifdoesntexist uninsneveruninstall

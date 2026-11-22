@@ -5,6 +5,7 @@ from pathlib import Path
 from time import monotonic
 
 from PySide6.QtCore import QSettings, QStandardPaths, QTimer, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFrame, QGroupBox, QHBoxLayout,
     QLabel, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
@@ -480,6 +481,7 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
 def main():
     set_dpi_awareness()
     app = QApplication(sys.argv[:1])
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name('assets') / 'dhm.ico')))
     settings = QSettings('DeadlockHUDManager', 'DeadlockHUDManager')
     release = None
     if getattr(sys, 'frozen', False):

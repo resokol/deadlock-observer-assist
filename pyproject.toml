@@ -22,7 +22,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 observer_assist = [
-    "assets/*.png", "broadcast_assets/*", "source_tv/*.json", "source_tv/*.mjs", "panorama/*.js",
+    "assets/*.png", "assets/*.ico", "broadcast_assets/*", "source_tv/*.json", "source_tv/*.mjs", "panorama/*.js",
     "hud_web/*.json", "hud_web/*.html", "hud_web/*.js", "hud_web/*.css",
     "hud_web/default/*.json", "hud_web/default/*.html", "hud_web/default/*.js", "hud_web/default/*.css", "hud_web/default/*.webp",
     "hud_web/editor/*.html", "hud_web/editor/*.js", "hud_web/editor/*.css",

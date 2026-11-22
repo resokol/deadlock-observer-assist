@@ -13,9 +13,27 @@ import time
 NUMBER_MODES = ('overlay', 'replace', 'local')
 
 
-def packs():
+def _cached_packs():
     directory = Path(os.environ['LOCALAPPDATA']) / 'DeadlockHUDManager' / 'Panorama'
     return directory / 'normal.vpk', directory / 'minimap.vpk'
+
+
+def _release_directory():
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).parent / 'Panorama'
+    return None
+
+
+def packs():
+    root = _release_directory()
+    if root is not None:
+        from ._release_keys import RELEASE
+
+        directory = root / RELEASE['version']
+        normal = directory / 'normal.vpk'
+        if normal.is_file():
+            return normal, directory / 'minimap.vpk'
+    return _cached_packs()
 
 
 def _digest(path):
@@ -91,15 +109,26 @@ def _variants(normal, minimap):
     return [*bases[1:], *(_numbered_pack(path, mode) for path in bases for mode in NUMBER_MODES)]
 
 
+def _known_packs(current):
+    sources = [current, _cached_packs()]
+    root = _release_directory()
+    if root is not None and root.is_dir():
+        sources.extend((directory / 'normal.vpk', directory / 'minimap.vpk')
+                       for directory in root.iterdir() if directory.is_dir())
+    # A game launched with an older installation can leave its own pack mounted.
+    return [path for normal, minimap in dict.fromkeys(sources)
+            for path in (normal, *_variants(normal, minimap))]
+
+
 def restore(installed, mounted=None):
     normal, minimap = packs()
-    variants = _variants(normal, minimap)
-    if mounted is not None:
-        variants = [path for path in variants if path.name == mounted]
     if not installed.is_file() or not normal.is_file():
         return
     installed_digest = _digest(installed)
-    if any(path.is_file() and _digest(path) == installed_digest for path in variants):
+    if installed_digest == _digest(normal):
+        return
+    if any((mounted is None or path.name == mounted) and path.is_file() and _digest(path) == installed_digest
+           for path in _known_packs((normal, minimap))):
         _replace(installed, normal)
 
 
@@ -124,7 +153,7 @@ def mount(citadel, *, minimap_only=True, numbers='off'):
         _seed(installed, normal)
     installed_digest = _digest(installed)
     if not any(path.is_file() and _digest(path) == installed_digest
-               for path in [normal, *_variants(normal, minimap)]):
+               for path in _known_packs((normal, minimap))):
         raise RuntimeError('Пакет Panorama в папке игры изменён. Новый режим не применён.')
     _replace(installed, selected)
     argv = [sys.executable]
