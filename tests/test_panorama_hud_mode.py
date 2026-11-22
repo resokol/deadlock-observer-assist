@@ -155,6 +155,32 @@ def test_browser_stream_delivers_atomic_updates_and_signal_loss(tmp_path):
         bridge.close()
 
 
+def test_updates_series_in_the_live_hud_and_editor_without_reloading(tmp_path):
+    from observer_assist.hud_packages import HudPackages
+
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path), game_icons=tmp_path)
+    package_url = bridge.url + '/api/v1/huds/deadlock-default/events'
+    editor_url = bridge.url + '/hud-editor/events'
+
+    def event(stream):
+        payload = stream.readline().removeprefix(b'data: ')
+        assert stream.readline() == b'\n'
+        return json.loads(payload)
+
+    try:
+        with urlopen(package_url, timeout=2) as hud, urlopen(editor_url, timeout=2) as editor:
+            assert 'series' not in event(hud)['settings']
+            assert 'series' not in event(editor)
+            bridge.set_series(3, 1, 0)
+            assert event(hud)['settings']['series'] == event(editor)['series'] == {
+                'bestOf': 3, 'leftWins': 1, 'rightWins': 0,
+            }
+        with pytest.raises(ValueError):
+            bridge.set_series(3, 2, 2)
+    finally:
+        bridge.close()
+
+
 def test_browser_stream_keeps_the_whole_frame_until_the_new_player_is_ready(tmp_path):
     import json
 

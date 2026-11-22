@@ -70,6 +70,7 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 .tools { padding: 10px 12px; flex-wrap: wrap; justify-content: space-between; }
 .history, .source { flex-wrap: wrap; }
 .check { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.indicator-fields { display: grid; gap: 3px; margin: 2px 0 8px; }
 .stage { position: relative; min-height: 0; background: #0b1013; overflow: hidden; }
 .stage-inner { position: absolute; inset: 14px; overflow: hidden; }
 #board { background: #111b20; outline: 1px solid #52656a; touch-action: none; user-select: none; }

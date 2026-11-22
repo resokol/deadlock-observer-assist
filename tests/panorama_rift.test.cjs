@@ -10,6 +10,7 @@ test('reports the native rift warning, then the verified spawn independently of 
     const prefix = '[DOA-TELEMETRY] ';
     const observed = [];
     let now = 1000;
+    let gameClock = '12:13';
     let tick;
     let spectating = true;
     let classes = new Set(['map_button', 'capture_point', 'active']);
@@ -25,7 +26,7 @@ test('reports the native rift warning, then the verified spawn independently of 
         GetParent: () => null,
         FindChildrenWithClassTraverse: name => name === 'capture_point' ? [marker] : [],
     };
-    const top = {FindChildTraverse: id => id === 'GameTime' ? {text: '12:13'} : null};
+    const top = {FindChildTraverse: id => id === 'GameTime' ? {text: gameClock} : null};
     vm.runInNewContext(script, {Date: {now: () => now}, $: {
         GetContextPanel: () => ({IsValid: () => true, FindChildTraverse: id => ({minimap_persp: map, TopBar: top})[id]}),
         Schedule: (_, callback) => { tick = callback; },
@@ -52,11 +53,17 @@ test('reports the native rift warning, then the verified spawn independently of 
     assert.equal(warning.phase, 'warning');
     assert.equal(warning.spawnedAt, null);
     assert.equal(warning.gameClock, '12:13');
+    assert.equal(warning.secondsUntil, 20);
+    assert.equal(warning.estimated, true);
+    gameClock = '12:14';
+    now = 2500;
+    tick();
+    assert.equal(observed.at(-1).secondsUntil, 19);
 
     classes.delete('koth_warning');
     now = 3000;
     tick();
-    assert.deepEqual(observed.at(-1), {...warning, phase: 'spawned', spawnedAt: 3000});
+    assert.deepEqual(observed.at(-1), {id: warning.id, phase: 'spawned', gameClock: '12:14', spawnedAt: 3000});
     now = 4000;
     tick();
     assert.equal(observed.at(-1).spawnedAt, 3000);

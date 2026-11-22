@@ -1,0 +1,94 @@
+{
+  "fields": [
+    {
+      "key": "leftName",
+      "label": "Название левой команды",
+      "type": "text",
+      "default": "Янтарные"
+    },
+    {
+      "key": "rightName",
+      "label": "Название правой команды",
+      "type": "text",
+      "default": "Сапфировые"
+    },
+    {
+      "key": "leftColor",
+      "label": "Цвет левой команды",
+      "type": "color",
+      "default": "#efad45"
+    },
+    {
+      "key": "rightColor",
+      "label": "Цвет правой команды",
+      "type": "color",
+      "default": "#94b8ff"
+    },
+    {
+      "key": "showRoster",
+      "label": "Показывать составы команд",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showPlayer",
+      "label": "Показывать выбранного героя",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showItemPurchases",
+      "label": "Показывать уведомления о покупке",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showPurchaseHistory",
+      "label": "Показывать блок покупок",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showEventFeed",
+      "label": "Показывать ленту событий",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showObjectives",
+      "label": "Показывать цели карты",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showProtection",
+      "label": "Показывать щиты и состояния героя",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "labelOne",
+      "label": "Плашка 1 — подпись",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "fieldOne",
+      "label": "Плашка 1 — путь Panorama",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "labelTwo",
+      "label": "Плашка 2 — подпись",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "fieldTwo",
+      "label": "Плашка 2 — путь Panorama",
+      "type": "text",
+      "default": ""
+    }
+  ]
+}

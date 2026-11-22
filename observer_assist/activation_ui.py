@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QPushButton, QVBoxLayo
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from . import device_key
-from .activation import check_lease, public_key, redeem, renew
+from .activation import check_lease, detach, public_key, redeem, renew
 from .release_security import encode
 
 
@@ -44,6 +44,9 @@ class ActivationAccess:
 
     def renew(self, license_id):
         return renew(self.config['activation'], self.config['licenseKey'], self.secret, license_id)
+
+    def detach(self, license_id):
+        return detach(self.config['activation'], self.secret, license_id)
 
     def save(self, result):
         token, self.record = result

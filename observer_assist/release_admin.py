@@ -1,6 +1,8 @@
 """Issue licenses, run the Telegram bot, or sign an update channel."""
 
 import argparse
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from getpass import getpass
 from hashlib import file_digest
 import json
@@ -8,7 +10,7 @@ import os
 from pathlib import Path
 import re
 import sys
-from time import sleep
+from time import sleep, time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -16,6 +18,29 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .release_security import MAX_LICENSE_DAYS, UPDATE, encode, issue_license, signed_record
 from .release_update import Update
+
+
+@dataclass(frozen=True)
+class IssuedLicense:
+    code: str
+    id: str
+    days: int
+    recipient: str
+    usable_until: int
+
+
+def license_recipient(value):
+    if not isinstance(value, str):
+        raise ValueError('Укажите получателя текстом.')
+    label = ' '.join(value.split())
+    if len(label) > 120:
+        raise ValueError('Имя получателя должно быть не длиннее 120 символов.')
+    return label
+
+
+def _license_date(expiry):
+    moscow = timezone(timedelta(hours=3), 'МСК')
+    return datetime.fromtimestamp(expiry, moscow).strftime('%d.%m.%Y %H:%M:%S %Z')
 
 
 def read_key(path):
@@ -43,7 +68,7 @@ def bot_reply(update, admins, key, username, *, issuer=None, revoke=None):
     user = (message.get('from') or {}).get('id')
     if chat.get('type') != 'private' or type(user) is not int or chat.get('id') != user:
         return None
-    tokens = (message.get('text') or '').split()
+    tokens = (message.get('text') or '').split(maxsplit=2)
     if not tokens:
         return None
     command, _, bot = tokens[0].lower().partition('@')
@@ -56,16 +81,26 @@ def bot_reply(update, admins, key, username, *, issuer=None, revoke=None):
     if command == '/revoke' and revoke:
         try:
             if len(tokens) == 2:
-                return user, 'Лицензия отозвана.' if revoke(tokens[1]) else 'Код не найден.'
+                return user, 'Лицензия отозвана.' if revoke(tokens[1]) else 'Лицензия не найдена.'
         except ValueError as exc:
             return user, str(exc)
-        return user, 'Использование: /revoke <код>'
+        return user, 'Команда /revoke <ID лицензии или код>'
     if command != '/token':
         return None
-    if len(tokens) != 2 or not re.fullmatch(r'[0-9]{1,4}', tokens[1]):
-        return user, f'Использование: /token <дни от 1 до {MAX_LICENSE_DAYS}>'
+    if len(tokens) < 2 or not re.fullmatch(r'[0-9]{1,4}', tokens[1]):
+        return user, f'Команда /token <дни от 1 до {MAX_LICENSE_DAYS}> [получатель]'
     try:
-        return user, (issuer(int(tokens[1])) if issuer else issue_license(int(tokens[1]), key))
+        days = int(tokens[1])
+        recipient = license_recipient(tokens[2] if len(tokens) == 3 else '')
+        label = 'Получатель — ' + (recipient or 'не указан')
+        if issuer:
+            issued = issuer(days, recipient)
+            return user, '\n'.join((issued.code, label, f'Срок лицензии — {issued.days} дн. с первой активации',
+                                    f'Активировать код до {_license_date(issued.usable_until)}',
+                                    'ID лицензии — ' + issued.id))
+        now = int(time())
+        return user, '\n'.join((issue_license(days, key, now=now), label,
+                                f'Срок лицензии — {days} дн.', f'Действует до {_license_date(now + days * 86400)}'))
     except ValueError as exc:
         return user, str(exc)
 
@@ -90,7 +125,14 @@ def run_bot(key, admins, secret, *, issuer=None, revoke=None):
             raise RuntimeError('Telegram Bot API отклонил запрос.')
         return packet['result']
 
-    username = call('getMe', {})['username']
+    # A task can start while Windows is still bringing up its network connection.
+    while True:
+        try:
+            username = call('getMe', {})['username']
+            break
+        except ConnectionError as exc:
+            print(exc, file=sys.stderr, flush=True)
+            sleep(15)
     print(f'@{username} готов принимать команды.', flush=True)
     offset = None
     while True:

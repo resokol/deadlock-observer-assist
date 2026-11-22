@@ -215,7 +215,7 @@ class HudLibrary(QGroupBox):
         self.variants.clear()
         self.variants.addItem('Основной', '')
         for variant in package.variants:
-            self.variants.addItem(variant, variant)
+            self.variants.addItem('Миникарта' if package.id == 'battle-report' and variant == 'minimap' else variant, variant)
         for widget in (self.variant_text, self.variants, self.variant_url):
             widget.setVisible(bool(package.variants))
         self.show_message(f'{package.author} · {package.version}')

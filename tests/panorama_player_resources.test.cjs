@@ -1,0 +1,247 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const script = ['spectator_slots.js', 'native_hud_elements.js', 'health_sampler.js']
+    .map(file => fs.readFileSync(path.join(__dirname, '../observer_assist/panorama', file), 'utf8')).join('\n');
+
+class Panel {
+    constructor(id, classes = [], children = [], properties = {}) {
+        Object.assign(this, {id, classes: new Set(classes), children, paneltype: 'Panel', style: {}}, properties);
+        for (const child of children) child.parent = this;
+    }
+
+    IsValid() { return true; }
+    BHasClass(name) { return this.classes.has(name); }
+    AddClass(name) { this.classes.add(name); }
+    GetParent() { return this.parent; }
+    GetChildCount() { return this.children.length; }
+    GetChild(index) { return this.children[index]; }
+    SetImage(image) {
+        this.imageLoads = (this.imageLoads ?? 0) + 1;
+        this.image = image;
+    }
+    DeleteAsync() { this.parent.children = this.parent.children.filter(child => child !== this); }
+    descendants() { return this.children.flatMap(child => [child, ...child.descendants()]); }
+    FindChildTraverse(id) { return this.descendants().find(panel => panel.id === id); }
+    FindChildrenWithClassTraverse(name) { return this.descendants().filter(panel => panel.BHasClass(name)); }
+}
+
+const label = (id, name, text) => new Panel(id, name ? [name] : [], [], {paneltype: 'Label', text});
+const panel = (id, classes, children) => new Panel(id, classes, children);
+const charge = (start, degrees, classes = []) => panel('', ['charge', 'has_charge', ...classes], [
+    new Panel('progress', ['charge_fg'], [], {style: {clip: `radial( 50.0% 50.0%, ${start}deg, ${degrees}deg )`}}),
+]);
+
+test('masks the spectator backdrop with the native terrain and hides the compass and street label', () => {
+    const frame = new Panel('minimap_frame', [], [], {style: {opacity: '0.85',
+        backgroundImage: 'stock-image', backgroundColor: 'transparent', opacityMask: 'stock-mask'}});
+    const street = new Panel('minimap_location', [], [], {style: {opacity: '0.8'}});
+    const blur = new Panel('minimap_blur', [], [], {style: {opacity: '0.60'}});
+    const canvas = new Panel('canvas', [], [], {style: {opacity: '1.0'}});
+    const marker = panel('RiftMarker', ['map_button', 'capture_point'], []);
+    const terrain = panel('MinimapBackgroundTest', [], [canvas]);
+    const nativeMap = panel('hud_minimap', [], [terrain, marker]);
+    const minimap = panel('minimap_persp', [], [panel('minimap_container', [], [blur, frame, nativeMap]), street]);
+    const root = panel('Hud', ['TeamSpectator'], [minimap]);
+    let now = 1000;
+    let sample;
+    vm.runInNewContext(script, {Date: {now: () => now}, $: {
+        GetContextPanel: () => root, Schedule: (_, callback) => { sample = callback; }, Msg: () => {},
+        CreatePanel: (paneltype, parent, id) => {
+            const child = new Panel(id, [], [], {parent, paneltype});
+            parent.children.push(child);
+            return child;
+        },
+    }});
+
+    sample();
+    const backdrop = terrain.FindChildTraverse('DhmMinimapBackdrop');
+    assert.equal(frame.style.opacity, '0.0');
+    assert.equal(frame.style.backgroundImage, 'stock-image');
+    assert.equal(frame.style.opacityMask, 'stock-mask');
+    assert.equal(backdrop.paneltype, 'Image');
+    assert.equal(backdrop.BHasClass('can_zoom'), true);
+    assert.equal(backdrop.style.opacity, '0.86');
+    assert.equal(backdrop.image, 's2r://panorama/images/doa/minimap_surface.vsvg');
+    assert.deepEqual([backdrop.style.width, backdrop.style.height, backdrop.style.zIndex], ['100%', '100%', '-4']);
+    assert.equal(backdrop.hittest, false);
+    assert.equal(street.style.opacity, '0.0');
+    assert.equal(blur.style.opacity, '0.60');
+    assert.equal(canvas.style.opacity, '1.0');
+    assert.equal(marker.style.opacity, undefined);
+    root.classes.add('dl_midtown');
+    root.classes.add('is_underground');
+    now += 250;
+    sample();
+    assert.equal(backdrop.image, 's2r://panorama/images/doa/minimap_surface.vsvg');
+    root.classes.delete('is_underground');
+    root.classes.add('in_tunnels');
+    now += 250;
+    sample();
+    assert.equal(backdrop.image, 's2r://panorama/images/doa/minimap_surface.vsvg');
+    assert.equal(backdrop.imageLoads, 1);
+    assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), backdrop);
+    root.classes.clear();
+    now += 250;
+    sample();
+    assert.equal(frame.style.opacity, '0.85');
+    assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), undefined);
+    assert.equal(street.style.opacity, '0.8');
+});
+
+test('colors spectator minimap hero backgrounds for both teams and restores the original styles', () => {
+    const left = new Panel('BackgroundImage', [], [], {style: {backgroundColor: '#112233'}});
+    const right = new Panel('BackgroundImage');
+    const neutral = new Panel('BackgroundImage');
+    const minimap = panel('minimap_persp', [], [
+        panel('', ['map_button', 'player', 'team1'], [left]),
+        panel('', ['map_button', 'player', 'team2'], [right]),
+        panel('', ['map_button', 'boss', 'team1'], [neutral]),
+    ]);
+    const root = panel('Hud', ['TeamSpectator'], [minimap]);
+    let now = 1000;
+    let sample;
+    const colors = {left: '#abcdef', right: '#fedcba'};
+    const configured = script.replace('const nativeHudOptions = null;', 'const nativeHudOptions = ' +
+        JSON.stringify({minimapTeamColors: colors}) + ';');
+    vm.runInNewContext(configured, {Date: {now: () => now}, $: {
+        GetContextPanel: () => root, Schedule: (_, callback) => { sample = callback; }, Msg: () => {},
+    }});
+
+    sample();
+    assert.equal(left.style.backgroundColor, colors.left);
+    assert.equal(right.style.backgroundColor, colors.right);
+    assert.equal(neutral.style.backgroundColor, undefined);
+    root.classes.clear();
+    now += 250;
+    sample();
+    assert.equal(left.style.backgroundColor, '#112233');
+    assert.equal(right.style.backgroundColor, '');
+});
+
+test('exports native player resources and roster status without substituting unavailable data', () => {
+    const name = label('', 'playerName', 'Amber');
+    const healthFill = new Panel('HealthBar_Fill', [], [], {actuallayoutheight: 32});
+    const player = new Panel('TopBarPlayer0', ['HealthVisible', 'UltimateUnlocked', 'UltimateCooldownReady', 'HasRejuvenator'], [
+        label('', 'PlayerName', 'Amber'), panel('UltimateStatus'), panel('HealthBar', [], [
+            new Panel('HealthBar_Contents', [], [healthFill], {actuallayoutheight: 48}),
+        ]),
+    ], {paneltype: 'CitadelHudTopBarPlayer'});
+    const stackLabel = label('', 'bonusCounter', '×7');
+    const ability = panel('', ['ability_container', 'Tier2', 'hasBonusCounter', 'uses_charges'], [
+        label('', 'ability_name', 'Dash'), stackLabel, label('charges', '', '0'),
+    ]);
+    const item = panel('', ['ability_container', 'Tier3'], [label('', 'ability_name', 'Item')]);
+    const gun = panel('', ['ability_element_gun'], [panel('ammo_panel', [], [
+        label('', 'weapon_ammo', '0'), label('', 'weapon_ammo_max', ' / 18'),
+    ])]);
+    const fullCharge = charge(135, -28);
+    const partialCharge = charge(166, -6.221711, ['charging']);
+    const secondCharge = charge(197, -28);
+    const dash = panel('', ['ability_element_charges', 'active'], [
+        panel('charges_container', [], [secondCharge, fullCharge, partialCharge]),
+    ]);
+    const invisibility = panel('invisibility', ['is_invisible', 'invis_spotted']);
+    const crosshair = panel('crosshair', ['view_is_in_eye'], [gun, dash]);
+    const minimap = panel('minimap_persp');
+    const top = panel('TopBar', [], [label('GameTime', '', '02:18'),
+        panel('TeamFriendly', [], [panel('PlayersContainer', [], [player])]),
+        panel('RejuvenatorFriendly', ['RejuvCount_2']),
+    ]);
+    const root = panel('Hud', ['TeamSpectator'], [top, minimap, crosshair,
+        panel('spectate_target', [], [name]), panel('gameplay_hud_alive', [], [invisibility]),
+        panel('health_and_abilities_container', [], [label('', 'currentHealthLabel', '123'), label('', 'totalHealthLabel', '200')]),
+        panel('hud_signature', [], [ability]), panel('ActiveAbilitiesMenu', [], [item]),
+        panel('gold_and_ap_container', [], [label('hudCurGoldLabel', '', '9500'), label('hudDeathGoldLabel', '', '1\u202f720')]),
+    ]);
+    let now = 1000;
+    let sample;
+    const lines = [];
+    vm.runInNewContext(script, {Date: {now: () => now}, $: {
+        GetContextPanel: () => root, Schedule: (_, callback) => { sample = callback; }, Msg: value => lines.push(value),
+    }});
+
+    function tick(ms = 25) {
+        now += ms;
+        lines.length = 0;
+        sample();
+        const groups = new Map();
+        const marker = '[DOA-TELEMETRY-PART] ';
+        for (const line of lines.filter(value => value.startsWith(marker))) {
+            const packet = JSON.parse(line.slice(marker.length));
+            if (!groups.has(packet.sequence)) groups.set(packet.sequence, []);
+            groups.get(packet.sequence)[packet.index] = packet.part;
+        }
+        return Object.fromEntries([...groups.values()].map(parts => JSON.parse(parts.join(''))).map(packet => [packet.kind, packet]));
+    }
+
+    tick();
+    const {frame, roster} = tick();
+    const fields = ['ammo', 'maxAmmo', 'stamina', 'maxStamina', 'invisible', 'invisibility', 'insecureSouls'];
+    assert.deepEqual(Object.fromEntries(fields.map(key => [key, frame.selected[key]])), {
+        ammo: 0, maxAmmo: 18, stamina: 2, maxStamina: 3, invisible: true, invisibility: 'spotted', insecureSouls: 1720,
+    });
+    assert.equal(frame.selected.abilitySlots[0].level, 2);
+    assert.equal(frame.selected.abilitySlots[0].stacks, 7);
+    assert.equal(frame.selected.abilitySlots[0].charges, 0);
+    assert.equal(frame.selected.itemSlots[0].level, undefined);
+    const first = roster.teams[0];
+    assert.equal(first.players[0].hpPercent, 67);
+    assert.deepEqual(first.players[0].ultimate, {unlocked: true, ready: true});
+    assert.equal(first.players[0].rejuvenator, 'ready');
+    assert.equal(first.rejuvenatorCharges, 2);
+
+    fullCharge.classes.add('draining');
+    ability.classes.delete('hasBonusCounter');
+    secondCharge.FindChildTraverse('progress').style.clip = 'radial(50% 50%, 197deg, -0.0deg)';
+    const next = tick(250).frame.selected;
+    assert.equal(next.stamina, 0, 'all spent or recharging is a real zero');
+    assert.equal(next.abilitySlots[0].stacks, undefined, 'hidden counters retain stale text in the game');
+    fullCharge.classes.delete('draining');
+    assert.equal(tick(250).frame.selected.stamina, 1, 'only the recharged sector counts as available');
+
+    gun.classes.add('infinite_ammo');
+    invisibility.classes.clear();
+    partialCharge.FindChildTraverse('progress').style.clip = '';
+    player.classes.delete('HealthVisible');
+    player.classes.delete('UltimateCooldownReady');
+    const later = tick(750);
+    assert.equal(later.frame.selected.ammo, undefined);
+    assert.equal(later.frame.selected.ammoInfinite, true);
+    assert.equal(later.frame.selected.stamina, undefined);
+    assert.equal(later.frame.selected.maxStamina, 3);
+    assert.equal(later.frame.selected.invisible, false);
+    assert.equal(later.roster.teams[0].players[0].hpPercent, 67, 'spectator HP does not depend on native bar opacity');
+    assert.deepEqual(later.roster.teams[0].players[0].ultimate, {unlocked: true, ready: false});
+
+    healthFill.actuallayoutheight = 48;
+    assert.equal(tick(750).roster.teams[0].players[0].hpPercent, undefined, 'a hidden full-height bar has the stock default');
+    healthFill.style.clip = 'rect(62.5%, 100%, 100%, 0%)';
+    assert.equal(tick(750).roster.teams[0].players[0].hpPercent, 38, 'the visible portion takes priority over panel height');
+    healthFill.style.clip = '';
+    player.classes.add('HealthVisible');
+    assert.equal(tick(750).roster.teams[0].players[0].hpPercent, 100, 'a visible full bar still reports 100 percent');
+    player.classes.delete('HealthVisible');
+    healthFill.actuallayoutheight = 0;
+    assert.equal(tick(750).roster.teams[0].players[0].hpPercent, undefined, 'an unmeasured hidden bar is not zero HP');
+    healthFill.actuallayoutheight = 32;
+    root.classes.delete('TeamSpectator');
+    assert.equal(tick(750).roster.teams[0].players[0].hpPercent, undefined, 'hidden bars stay private outside spectator mode');
+    root.classes.add('TeamSpectator');
+
+    const charges = dash.FindChildTraverse('charges_container');
+    charges.children = [charge(135, -43.5), charge(181.5, -43.5)];
+    const two = tick(250).frame.selected;
+    assert.deepEqual([two.stamina, two.maxStamina], [2, 2]);
+    charges.children = [charge(135, -20.25), charge(158.25, -20.25), charge(181.5, -0.4, ['charging']), charge(204.75, -0)];
+    const four = tick(250).frame.selected;
+    assert.deepEqual([four.stamina, four.maxStamina], [2, 4]);
+    charges.children = [charge(10, -43.5), charge(56.5, -43.5)];
+    assert.equal(tick(250).frame.selected.stamina, undefined, 'a different ring layout cannot report a false zero');
+
+    name.text = '';
+    assert.equal(tick(750).roster.teams[0].players[0].name, 'Amber', 'the native roster also exists in free camera');
+});

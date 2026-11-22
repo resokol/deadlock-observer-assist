@@ -19,6 +19,8 @@ RANKS = ('', 'Initiate', 'Seeker', 'Acolyte', 'Sentinel', 'Mystic', 'Ritualist',
 
 
 def public_telemetry(snapshot):
+    if snapshot and '_fightSource' in snapshot:
+        snapshot = {key: value for key, value in snapshot.items() if key != '_fightSource'}
     if not snapshot or not any('_accountId' in player for team in snapshot.get('teams', ())
                                for player in team.get('players', ())):
         return snapshot

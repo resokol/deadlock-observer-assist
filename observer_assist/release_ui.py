@@ -121,13 +121,17 @@ class ReleaseControls(QToolButton):
         self._lease_jobs = SimpleQueue()
         self._renew_at = self.started
         self._renewing = False
+        self._detaching = False
+        self._detach_results = SimpleQueue()
         self._jobs = SimpleQueue()
         self._busy = False
         self.setText('Программа')
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
         menu.addAction(f'Версия {config["version"]}').setEnabled(False)
-        menu.addAction('Лицензия…', self._license)
+        self.license_action = menu.addAction('Лицензия…', self._license)
+        if activation:
+            self.detach_action = menu.addAction('Отвязать лицензию от этого ПК…', self._detach)
         self.check_action = menu.addAction('Проверить обновления', self._check)
         menu.addAction('Адрес канала обновлений…', self._edit_channel)
         self.setMenu(menu)
@@ -136,6 +140,8 @@ class ReleaseControls(QToolButton):
         self._watch = QTimer(self, interval=5000)
         self._watch.timeout.connect(self._expire)
         self._watch.start()
+        self._detach_poll = QTimer(self, interval=150)
+        self._detach_poll.timeout.connect(self._finish_detach)
         QTimer.singleShot(1800, self, lambda: self._check(quiet=True))
 
     def _license(self):
@@ -149,11 +155,60 @@ class ReleaseControls(QToolButton):
             self.expiry = dialog.expiry
 
     def _expire(self):
+        if self._detaching:
+            return
         if self.activation:
             self._refresh_lease()
         if max(time(), self.wall + monotonic() - self.started) >= self.expiry:
             if self.window.close():
                 self._watch.stop()
+
+    def _detach(self):
+        access = self.activation
+        if self._detaching or not access.record:
+            return
+        answer = QMessageBox.question(
+            self.window, 'Перенос лицензии',
+            'HUD Manager закроется после отвязки. Для активации на другом ПК понадобится исходный код из Telegram. '
+            'Дата окончания лицензии сохранится. Отвязать лицензию?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes or not access.record:
+            return
+        license_id = access.record['license']
+        self._detaching = True
+        self.license_action.setEnabled(False)
+        self.detach_action.setEnabled(False)
+
+        def worker():
+            try:
+                access.detach(license_id)
+            except (OSError, HTTPException, ValueError) as exc:
+                self._detach_results.put(exc)
+            else:
+                self._detach_results.put(None)
+
+        Thread(target=worker, daemon=True).start()
+        self._detach_poll.start()
+
+    def _finish_detach(self):
+        if self._detach_results.empty():
+            return
+        failure = self._detach_results.get()
+        self._detach_poll.stop()
+        self._detaching = False
+        if failure is not None:
+            self.license_action.setEnabled(True)
+            self.detach_action.setEnabled(True)
+            QMessageBox.warning(self.window, 'Перенос лицензии', f'Сервер не подтвердил отвязку. {failure}')
+            return
+        self.activation.revoke()
+        self.expiry = 0
+        self._watch.stop()
+        QMessageBox.information(self.window, 'Лицензия отвязана',
+                                'Активируйте исходный код из Telegram на другом ПК.')
+        if not self.window.close():
+            self._watch.start()
 
     def _refresh_lease(self):
         access = self.activation

@@ -1,6 +1,17 @@
 const frames = new WeakMap();
 const binding = /\{\{\s*([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\s*\}\}/g;
-const publicPath = /^(?:gameClock|midBossTimer|midBoss\.(?:id|killedBy|killedAt|claimedBy|claimedAt)|rift\.(?:id|phase|location|gameClock|spawnedAt)|selected\.(?:player|displayName|hp|maxHp|regen|hpPercent|lowHp|killingSpree|killStreak|(?:abilitySlots|itemSlots)\.(?:[0-9]|1[01])\.(?:id|key|name|cooldown))|teams\.[01]\.(?:side|kills|netWorth|players\.(?:[0-9]|1[01])\.(?:name|displayName|hero|heroId|souls|level|kills|deaths|assists|respawn|rejuvenator)))$/;
+const publicPaths = [
+    /^(?:gameClock|midBossTimer)$/,
+    /^series\.(?:bestOf|leftWins|rightWins)$/,
+    /^midBoss\.(?:id|killedBy|killedAt|claimedBy|claimedAt)$/,
+    /^rift\.(?:id|phase|location|gameClock|spawnedAt|secondsUntil|estimated)$/,
+    /^selected\.(?:player|displayName|hp|maxHp|regen|hpPercent|lowHp|killingSpree|killStreak|stamina|maxStamina|ammo|maxAmmo|ammoInfinite|insecureSouls|invisible|respawn|rejuvenator)$/,
+    /^selected\.(?:abilitySlots|itemSlots)\.(?:[0-9]|1[01])\.(?:id|key|name|cooldown|level|category|active)$/,
+    /^selected\.itemPurchase\.(?:id|itemId|name|at)$/,
+    /^teams\.[01]\.(?:side|kills|netWorth|rejuvenatorCharges)$/,
+    /^teams\.[01]\.players\.(?:[0-9]|1[01])\.(?:name|displayName|hero|heroId|souls|level|kills|deaths|assists|respawn|rejuvenator|hp|maxHp|hpPercent|invisible)$/,
+    /^teams\.[01]\.players\.(?:[0-9]|1[01])\.ultimate\.(?:unlocked|ready|cooldown|level)$/,
+];
 
 export function broadcastName(displayName, rawName) {
     return typeof displayName === 'string' && displayName.trim() ? displayName : rawName;
@@ -316,7 +327,8 @@ export function renderCode(block, layer, telemetry, onInspect) {
     const change = {};
     if (state.html !== html) {
         state.html = change.html = html;
-        state.paths = new Set([...html.matchAll(binding)].map(match => match[1]).filter(path => publicPath.test(path)));
+        state.paths = new Set([...html.matchAll(binding)].map(match => match[1])
+            .filter(path => publicPaths.some(pattern => pattern.test(path))));
     }
     if (state.css !== css) state.css = change.css = css;
     if (Boolean(onInspect) !== Boolean(state.onInspect)) {

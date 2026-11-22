@@ -223,6 +223,34 @@ def test_manager_passes_the_selected_mode_and_remembers_it(app, settings, monkey
         reopened.close()
 
 
+def test_manager_passes_battle_report_colors_to_panorama(app, settings, monkeypatch, tmp_path):
+    from zipfile import ZipFile
+
+    start = Mock()
+    monkeypatch.setattr(steam, 'launch_deadlock', start)
+    archive = tmp_path / 'battle-report.zip'
+    with ZipFile(archive, 'w') as package:
+        package.writestr('hud.json', json.dumps({
+            'id': 'battle-report', 'name': 'Battle Report', 'game': 'deadlock', 'author': 'Test', 'version': '1',
+        }))
+        package.writestr('index.html', '<html></html>')
+        package.writestr('panel.json', json.dumps({'fields': [
+            {'key': name, 'label': name, 'type': 'color', 'default': '#ffffff'}
+            for name in ('leftColor', 'rightColor')
+        ]}))
+    manager = HudManager(settings, hud_directory=tmp_path / 'huds')
+    try:
+        assert manager.hud_library.install_package(archive)
+        manager.hud_packages.set_settings('battle-report', {'leftColor': '#da2222', 'rightColor': '#266baa'})
+        manager.launch_button.click()
+        start.assert_called_once_with(False, native_hud={
+            'minimapBackground': True, 'elements': {},
+            'minimapTeamColors': {'left': '#da2222', 'right': '#266baa'},
+        })
+    finally:
+        manager.close()
+
+
 def test_manager_remembers_the_minimap_number_mode(app, settings, monkeypatch):
     start = Mock()
     monkeypatch.setattr(steam, 'launch_deadlock', start)
@@ -390,6 +418,23 @@ def test_desktop_overlay_toggle_closes_window_and_remembers_preference(app, sett
         window.close()
     assert factory.return_value.close.call_count == 2
     assert settings.value('desktopHudEnabled', type=bool)
+
+
+def test_saved_statistics_initialize_the_hud_server_with_the_series(app, settings, monkeypatch, tmp_path):
+    server = Mock()
+    factory = Mock(return_value=server)
+    monkeypatch.setattr('observer_assist.hud_manager.PanoramaTelemetryServer', factory)
+    settings.setValue('heroHistoryEnabled', True)
+    settings.setValue('seriesBestOf', 3)
+    settings.setValue('seriesLeftWins', 1)
+
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        factory.assert_called_once_with(packages=window.hud_packages)
+        server.set_series.assert_called_once_with(3, 1, 0)
+        server.set_hero_history_enabled.assert_called_once_with(True)
+    finally:
+        window.close()
 
 
 def test_observer_module_closes_and_reopens_without_leaving_active_state(app, settings, observer_without_live_game):

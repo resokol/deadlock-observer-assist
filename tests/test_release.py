@@ -34,8 +34,8 @@ def test_bot_issues_only_to_an_allowed_admin_in_private(keys):
     private, public = keys
     update = {'message': {'chat': {'type': 'private', 'id': 42}, 'from': {'id': 42}, 'text': '/token 3'}}
     assert bot_reply(update, {7}, private, 'dhmtoken_bot') is None
-    chat, token = bot_reply(update, {42}, private, 'dhmtoken_bot')
-    assert chat == 42 and check_license(token, public) > 0
+    chat, reply = bot_reply(update, {42}, private, 'dhmtoken_bot')
+    assert chat == 42 and check_license(reply.splitlines()[0], public) > 0
     update['message']['text'] = '/token 0'
     assert 'от 1' in bot_reply(update, {42}, private, 'dhmtoken_bot')[1]
     update['message']['chat']['type'] = 'group'

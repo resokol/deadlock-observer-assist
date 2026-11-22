@@ -15,7 +15,7 @@ from .activation import (
     CHALLENGE_PATTERN, ID_PATTERN, LEASE, LEASE_SECONDS, TOKEN_PATTERN, ActivationRejected,
     fingerprint, verify_proof,
 )
-from .release_admin import admin_ids, read_key, start_telegram
+from .release_admin import IssuedLicense, admin_ids, license_recipient, read_key, start_telegram
 from .release_security import MAX_LICENSE_DAYS, signed_record
 
 
@@ -52,6 +52,12 @@ class ActivationStore:
                 CREATE INDEX IF NOT EXISTS challenge_until ON challenge(until);
                 CREATE INDEX IF NOT EXISTS challenge_license ON challenge(license_id);
             """)
+        with self._write() as db:
+            fields = {row['name'] for row in db.execute('PRAGMA table_info(license)')}
+            for name, kind in (('recipient', "TEXT NOT NULL DEFAULT ''"), ('detached_device', 'TEXT'),
+                               ('detach_nonce', 'TEXT')):
+                if name not in fields:
+                    db.execute(f'ALTER TABLE license ADD COLUMN {name} {kind}')
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=5)
@@ -65,17 +71,26 @@ class ActivationStore:
             yield db
 
     def issue(self, days):
+        return self.issue_details(days).code
+
+    def issue_details(self, days, recipient=''):
         if type(days) is not int or not 1 <= days <= MAX_LICENSE_DAYS:
             raise ValueError(f'Укажите количество дней от 1 до {MAX_LICENSE_DAYS}.')
+        recipient = license_recipient(recipient)
         code = 'dhma1_' + secrets.token_urlsafe(24)
+        identifier = secrets.token_hex(16)
+        usable_until = int(self.clock()) + CODE_VALIDITY
         with self._write() as db:
-            db.execute('INSERT INTO license (id, code_hash, days, usable_until) VALUES (?, ?, ?, ?)',
-                       (secrets.token_hex(16), _code_hash(code), days, int(self.clock()) + CODE_VALIDITY))
-        return code
+            db.execute('INSERT INTO license (id, code_hash, days, usable_until, recipient) VALUES (?, ?, ?, ?, ?)',
+                       (identifier, _code_hash(code), days, usable_until, recipient))
+        return IssuedLicense(code, identifier, days, recipient, usable_until)
 
-    def revoke(self, code):
+    def revoke(self, value):
         with self._write() as db:
-            result = db.execute('UPDATE license SET revoked=1 WHERE code_hash=?', (_code_hash(code),))
+            if isinstance(value, str) and ID_PATTERN.fullmatch(value):
+                result = db.execute('UPDATE license SET revoked=1 WHERE id=?', (value,))
+            else:
+                result = db.execute('UPDATE license SET revoked=1 WHERE code_hash=?', (_code_hash(value),))
             return bool(result.rowcount)
 
     def redeem(self, code, device):
@@ -85,14 +100,17 @@ class ActivationStore:
             row = db.execute('SELECT * FROM license WHERE code_hash=?', (_code_hash(code),)).fetchone()
             if not row or row['revoked']:
                 raise ActivationRejected('Код недействителен или отозван.')
+            expires = row['expires']
             if row['device']:
                 if row['device'] != device:
                     raise ActivationRejected('Код уже активирован на другом ПК.')
-                expires = row['expires']
             else:
-                if row['usable_until'] <= now:
-                    raise ActivationRejected('Срок первой активации истёк.')
-                expires = now + row['days'] * 86400
+                if expires is None:
+                    if row['usable_until'] <= now:
+                        raise ActivationRejected('Срок первой активации истёк.')
+                    expires = now + row['days'] * 86400
+                elif expires <= now:
+                    raise ActivationRejected('Срок лицензии истёк.')
                 db.execute('UPDATE license SET device=?, expires=? WHERE id=?', (device, expires, row['id']))
             return self._lease(row['id'], device, expires, now)
 
@@ -101,34 +119,82 @@ class ActivationStore:
         now = int(self.clock())
         with self._write() as db:
             self._licensed(db, _license_id(license_id), now, device)
-            nonce = secrets.token_urlsafe(32)
-            db.execute('DELETE FROM challenge WHERE until<=?', (now,))
-            count, = db.execute('SELECT COUNT(*) FROM challenge WHERE license_id=?', (license_id,)).fetchone()
-            if count >= 10:
-                db.execute('DELETE FROM challenge WHERE nonce = (SELECT nonce FROM challenge '
-                           'WHERE license_id=? ORDER BY until LIMIT 1)', (license_id,))
-            db.execute('INSERT INTO challenge VALUES (?, ?, ?)', (nonce, license_id, now + CHALLENGE_SECONDS))
-            return nonce
+            return self._issue_challenge(db, license_id, now)
+
+    def _issue_challenge(self, db, license_id, now):
+        nonce = secrets.token_urlsafe(32)
+        db.execute('DELETE FROM challenge WHERE until<=?', (now,))
+        count, = db.execute('SELECT COUNT(*) FROM challenge WHERE license_id=?', (license_id,)).fetchone()
+        if count >= 10:
+            db.execute('DELETE FROM challenge WHERE nonce = (SELECT nonce FROM challenge '
+                       'WHERE license_id=? ORDER BY until LIMIT 1)', (license_id,))
+        db.execute('INSERT INTO challenge VALUES (?, ?, ?)', (nonce, license_id, now + CHALLENGE_SECONDS))
+        return nonce
+
+    @staticmethod
+    def _check_proof_input(nonce, proof):
+        if not isinstance(nonce, str) or not CHALLENGE_PATTERN.fullmatch(nonce) or not isinstance(proof, str) or len(proof) > 100:
+            raise ActivationRejected('Некорректное подтверждение установки.')
+
+    @staticmethod
+    def _open_challenge(db, license_id, nonce, now):
+        challenge = db.execute('SELECT until FROM challenge WHERE nonce=? AND license_id=?',
+                               (nonce, license_id)).fetchone()
+        if not challenge or challenge['until'] <= now:
+            raise ActivationRejected('Запрос на подтверждение истёк.')
 
     def renew(self, license_id, nonce, proof):
         _license_id(license_id)
-        if not isinstance(nonce, str) or not CHALLENGE_PATTERN.fullmatch(nonce) or not isinstance(proof, str) or len(proof) > 100:
-            raise ActivationRejected('Некорректное подтверждение установки.')
+        self._check_proof_input(nonce, proof)
         now = int(self.clock())
         with self._write() as db:
             row = self._licensed(db, license_id, now)
-            challenge = db.execute('SELECT until FROM challenge WHERE nonce=? AND license_id=?',
-                                   (nonce, license_id)).fetchone()
-            if not challenge or challenge['until'] <= now:
-                raise ActivationRejected('Запрос на подтверждение истёк.')
+            self._open_challenge(db, license_id, nonce, now)
             verify_proof(row['device'], license_id, nonce, proof)
             db.execute('DELETE FROM challenge WHERE nonce=?', (nonce,))
             return self._lease(row['id'], row['device'], row['expires'], now)
 
-    def _licensed(self, db, license_id, now, device=None):
+    def detach_challenge(self, license_id, device):
+        fingerprint(device)
+        now = int(self.clock())
+        with self._write() as db:
+            row = self._active_license(db, _license_id(license_id), now)
+            if row['device'] == device:
+                return self._issue_challenge(db, license_id, now)
+            if row['detached_device'] == device:
+                return row['detach_nonce']
+            raise ActivationRejected('Лицензия прикреплена к другому ПК.')
+
+    def detach(self, license_id, nonce, proof):
+        _license_id(license_id)
+        self._check_proof_input(nonce, proof)
+        now = int(self.clock())
+        with self._write() as db:
+            row = self._active_license(db, license_id, now)
+            # A lost response may be retried after the next PC has activated the same license.
+            if nonce == row['detach_nonce']:
+                verify_proof(row['detached_device'], license_id, nonce, proof, action='detach')
+                return True
+            if not row['device']:
+                raise ActivationRejected('Лицензия уже отвязана.')
+            self._open_challenge(db, license_id, nonce, now)
+            verify_proof(row['device'], license_id, nonce, proof, action='detach')
+            db.execute('UPDATE license SET detached_device=device, detach_nonce=?, device=NULL WHERE id=?',
+                       (nonce, license_id))
+            db.execute('DELETE FROM challenge WHERE license_id=?', (license_id,))
+            return True
+
+    @staticmethod
+    def _active_license(db, license_id, now):
         row = db.execute('SELECT * FROM license WHERE id=?', (license_id,)).fetchone()
-        if not row or not row['device'] or row['revoked'] or row['expires'] <= now:
+        if not row or row['revoked'] or row['expires'] is None or row['expires'] <= now:
             raise ActivationRejected('Лицензия истекла, отозвана или недействительна.')
+        return row
+
+    def _licensed(self, db, license_id, now, device=None):
+        row = self._active_license(db, license_id, now)
+        if not row['device']:
+            raise ActivationRejected('Лицензия отвязана от этого ПК.')
         if device is not None and row['device'] != device:
             raise ActivationRejected('Лицензия прикреплена к другому ПК.')
         return row
@@ -191,6 +257,8 @@ class _Handler(BaseHTTPRequestHandler):
             '/v1/redeem': ('lease', store.redeem, ('code', 'device')),
             '/v1/challenge': ('nonce', store.challenge, ('license', 'device')),
             '/v1/renew': ('lease', store.renew, ('license', 'nonce', 'proof')),
+            '/v1/detach-challenge': ('nonce', store.detach_challenge, ('license', 'device')),
+            '/v1/detach': ('detached', store.detach, ('license', 'nonce', 'proof')),
         }
         operation = operations.get(self.path)
         if operation is None:
@@ -237,7 +305,7 @@ def main():
     issue = commands.add_parser('issue')
     issue.add_argument('days', type=int)
     revoke = commands.add_parser('revoke')
-    revoke.add_argument('code')
+    revoke.add_argument('value', metavar='CODE_OR_ID')
     bot = commands.add_parser('bot')
     bot.add_argument('--admins', default='')
     args = parser.parse_args()
@@ -250,9 +318,9 @@ def main():
         elif args.command == 'issue':
             print(store.issue(args.days))
         elif args.command == 'revoke':
-            print('Лицензия отозвана.' if store.revoke(args.code) else 'Код не найден.')
+            print('Лицензия отозвана.' if store.revoke(args.value) else 'Лицензия не найдена.')
         else:
-            start_telegram(admin_ids(args.admins) if args.admins else frozenset(), store.issue, store.revoke)
+            start_telegram(admin_ids(args.admins) if args.admins else frozenset(), store.issue_details, store.revoke)
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         parser.exit(1, str(exc) + '\n')
     except KeyboardInterrupt:

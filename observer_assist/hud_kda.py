@@ -7,6 +7,7 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, QProcess
 
+from .game_icons import icon_root
 from .source_tv_panel import SOURCE_TV, node_executable
 
 
@@ -23,7 +24,69 @@ def _clock(text):
     return int(minutes) * 60 + int(seconds)
 
 
-def fill_kda(snapshot, history):
+def _item_names():
+    try:
+        catalog = json.loads((icon_root() / 'catalog.json').read_text(encoding='utf-8'))
+        names = {int(item): None for item in catalog['items']}
+        for name, item in catalog['abilityNames'].items():
+            if not isinstance(name, str) or not name or name.startswith(('upgrade_', 'ability_')):
+                continue
+            key = int(item)
+            if key in names and (' ' in name or names[key] is None):
+                names[key] = name[:1].upper() + name[1:]
+        return names
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+
+
+def _timed_events(events, clock, limit=100):
+    if not isinstance(events, list):
+        return []
+    output = []
+    for event in events[-limit:]:
+        if not isinstance(event, dict):
+            continue
+        at, identifier = event.get('gameSeconds'), event.get('id')
+        if type(at) in (int, float) and 0 <= at <= clock and isinstance(identifier, str) and 0 < len(identifier) <= 128:
+            output.append(event)
+    return output
+
+
+def _purchases(replay, clock, item_names):
+    result = []
+    for row in _timed_events(replay.get('purchaseHistory'), clock):
+        item = row.get('itemId')
+        if type(item) is not int or item not in item_names:
+            continue
+        event = {field: row[field] for field in ('itemId', 'id', 'gameSeconds')}
+        if item_names[item]:
+            event['name'] = item_names[item]
+        result.append(event)
+    return result
+
+
+def _relay_kills(source, current, snapshot):
+    sampled_at = snapshot.get('sampledAt')
+    if type(sampled_at) is not int or sampled_at <= 0:
+        return []
+    result = []
+    for row in _timed_events(source.get('events'), current, 12):
+        age = current - row['gameSeconds']
+        victim = row.get('victim')
+        if row.get('kind') != 'kill' or age > 12 or not isinstance(victim, dict) or not victim.get('name'):
+            continue
+        event = {'id': row['id'], 'kind': 'kill', 'target': victim['name'],
+                 'targetSide': victim.get('team'), 'at': sampled_at - round(age * 1000), 'source': 'sourcetv'}
+        killer = row.get('killer')
+        if isinstance(killer, dict) and killer.get('name'):
+            event.update(actor=killer['name'], actorSide=killer.get('team'))
+        if type(row.get('souls')) is int and row['souls'] >= 0:
+            event['souls'] = row['souls']
+        result.append(event)
+    return result
+
+
+def fill_kda(snapshot, history, item_names=None):
     current = _clock(snapshot.get('gameClock'))
     if current is None:
         return snapshot
@@ -38,11 +101,13 @@ def fill_kda(snapshot, history):
             return snapshot
         identities[key] = player
     native = [(team['side'], player['name'].strip()) for team in snapshot['teams'] for player in team['players']]
-    if len(native) != 12 or len(set(native)) != 12 or set(native) != set(identities):
+    if len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities):
         return snapshot
 
     changed = False
     enriched = False
+    item_names = item_names or {}
+    by_player = {}
     teams = []
     for team in snapshot['teams']:
         players = []
@@ -56,6 +121,14 @@ def fill_kda(snapshot, history):
             account = replay.get('accountId')
             if type(account) is int and 0 < account <= 0xffffffff:
                 profile['_accountId'] = account
+            hp, maximum = replay.get('health'), replay.get('maxHealth')
+            if (player.get('hpPercent') is None and type(hp) is int and type(maximum) is int and
+                    0 <= hp <= maximum and maximum > 0):
+                profile['hpPercent'] = round(100 * hp / maximum)
+            purchases = _purchases(replay, current, item_names)
+            if purchases:
+                profile['purchaseHistory'] = purchases
+                by_player[team['side'], player['name'].strip()] = purchases
             merged.update(profile)
             enriched |= bool(profile)
             players.append(merged)
@@ -65,16 +138,30 @@ def fill_kda(snapshot, history):
     result = {**snapshot, 'teams': teams} if changed or enriched else snapshot
     if changed:
         result['kdaSource'] = 'panorama+sourcetv'
+    if source.get('events') or any('heroDamage' in player for player in source['players']):
+        result = {**result, '_fightSource': {'gameSeconds': source['gameSeconds'], 'events': source.get('events') or []}}
+    native_events = snapshot.get('events') or []
+    if not any(event.get('kind') == 'kill' for event in native_events if isinstance(event, dict)):
+        kills = _relay_kills(source, current, snapshot)
+        if kills:
+            result = {**result, 'events': [*native_events, *kills][-12:]}
     selected = snapshot.get('selected', {})
     selected_name = (selected.get('player') or '').strip()
-    matching = [player for (_, name), player in identities.items() if name == selected_name]
+    matching = [(key, player) for key, player in identities.items() if key[1] == selected_name]
     if len(matching) == 1:
-        replay = matching[0]
+        key, replay = matching[0]
         extra = {}
         if isinstance(replay.get('loadout'), list):
             extra['loadout'] = replay['loadout']
         if type(replay.get('killStreak')) is int and replay['killStreak'] >= 0:
             extra['killStreak'] = replay['killStreak']
+        purchases = by_player.get(key)
+        if purchases:
+            extra['purchaseHistory'] = purchases
+            newest = purchases[-1]
+            age = current - newest['gameSeconds']
+            if age < 4 and type(snapshot.get('sampledAt')) is int and snapshot['sampledAt'] > 0:
+                extra['itemPurchase'] = {**newest, 'at': snapshot['sampledAt'] - round(1000 * age)}
         if extra:
             result = {**result, 'selected': {**selected, **extra}}
     return result
@@ -101,11 +188,13 @@ class BroadcastKda(QObject):
         self._worker_source = None
         self._retry_at = 0
         self.history = deque(maxlen=180)
+        self._item_names = {}
 
     def update(self, source, snapshot):
         if source != self.source:
             self.source, self._retry_at = source, 0
             self.history.clear()
+            self._item_names = _item_names() if source else {}
             if self.process.state() != QProcess.ProcessState.NotRunning:
                 self.process.kill()
         if source and snapshot and self.process.state() == QProcess.ProcessState.NotRunning and monotonic() >= self._retry_at:
@@ -118,7 +207,7 @@ class BroadcastKda(QObject):
         if not snapshot:
             return None
         snapshot = use_current_team_kills(snapshot)
-        return fill_kda(snapshot, self.history)
+        return fill_kda(snapshot, self.history, self._item_names)
 
     def _read(self):
         while self.process.canReadLine():

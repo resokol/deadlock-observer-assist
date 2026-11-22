@@ -180,6 +180,31 @@ def test_telemetry_is_published_only_after_all_log_parts_arrive(tmp_path):
         assert reader.telemetry() == (data if index == 1 else None)
 
 
+def test_verified_feed_and_objective_timers_survive_free_camera_and_clear_on_new_match(tmp_path):
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def append(kind, **fields):
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps(dict(version=1, kind=kind, stream='test', **fields)) + '\n')
+        reader.poll()
+
+    events = [{'id': 'test:feed:1', 'kind': 'kill', 'at': 1800000000000, 'actor': 'A', 'target': 'B', 'souls': 120},
+              {'id': 'test:feed:2', 'kind': 'urnDelivery', 'at': 1800000001000, 'actor': None, 'souls': None}]
+    append('roster', teams=[], gameClock='12:00', midBossTimer='1:05')
+    append('world-feed', events=events)
+    append('rift', rift={'id': 'test:rift:1', 'phase': 'warning', 'secondsUntil': 11, 'estimated': True})
+    state = reader.telemetry()
+    assert state['selected'] == {} and state['midBossTimer'] == '1:05'
+    assert state['events'] == [events[0], {key: val for key, val in events[1].items() if val is not None}]
+    assert state['rift']['secondsUntil'] == 11 and state['rift']['estimated'] is True
+
+    path.write_text('[HostStateManager] Host activate: Loading (dl_hideout)\n')
+    reader.poll()
+    assert reader.telemetry() is None
+
+
 def test_fast_camera_frame_replaces_health_and_loadout_together(tmp_path, monkeypatch):
     now = 1.0
     monkeypatch.setattr(time, 'monotonic', lambda: now)
@@ -259,8 +284,15 @@ def test_respawn_advances_on_game_seconds_and_reconciles_native_values(tmp_path,
     assert countdowns() == ['0', '11']
     frame('9:28')
     assert countdowns() == ['0', '10']
-    frame('9:38')
+    frame('9:37')
+    roster('0', '1')
     assert countdowns() == ['0', '1']
+    frame('9:38')
+    roster('0', '1')
+    assert countdowns() == ['0', None]
+    frame('9:40')
+    roster('0', '1')
+    assert countdowns() == ['0', None]
     roster('0', '0')
     assert countdowns() == ['0', '0']
 

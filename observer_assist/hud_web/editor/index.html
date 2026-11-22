@@ -99,10 +99,15 @@
                         <optgroup label="Матч">
                             <option value="gameClock">Таймер матча</option>
                             <option value="midBossTimer">Таймер мид-босса</option>
+                            <option value="rift.secondsUntil">Секунд до появления рифта</option>
+                            <option value="rift.location">Линия появления рифта</option>
                             <option value="teams.0.kills">Счёт первой команды</option>
                             <option value="teams.1.kills">Счёт второй команды</option>
                             <option value="teams.0.netWorth">Души первой команды</option>
                             <option value="teams.1.netWorth">Души второй команды</option>
+                            <option value="series.bestOf">Длина серии матчей</option>
+                            <option value="series.leftWins">Победы левой команды в серии</option>
+                            <option value="series.rightWins">Победы правой команды в серии</option>
                         </optgroup>
                         <optgroup label="Игрок в кадре">
                             <option value="selected.displayName">Эфирный ник игрока в кадре</option>
@@ -111,6 +116,11 @@
                             <option value="selected.maxHp">Максимум здоровья</option>
                             <option value="selected.hpPercent">Здоровье в процентах</option>
                             <option value="selected.regen">Регенерация здоровья</option>
+                            <option value="selected.stamina">Выносливость</option>
+                            <option value="selected.ammo">Патроны</option>
+                            <option value="selected.insecureSouls">Незакреплённые души</option>
+                            <option value="selected.itemPurchase.name">Купленный предмет</option>
+                            <option value="selected.abilitySlots.0.level">Уровень первой способности</option>
                             <option value="selected.abilitySlots.0.cooldown">Кулдаун первой способности</option>
                             <option value="selected.itemSlots.0.cooldown">Кулдаун первого предмета</option>
                         </optgroup>
@@ -121,6 +131,11 @@
                             <option value="teams.0.players.0.kills">Убийства</option>
                             <option value="teams.0.players.0.deaths">Смерти</option>
                             <option value="teams.0.players.0.assists">Помощь</option>
+                            <option value="teams.0.players.0.hpPercent">Здоровье, %</option>
+                            <option value="teams.0.players.0.ultimate.ready">Готовность ульты</option>
+                            <option value="teams.0.players.0.respawn">Таймер возрождения</option>
+                            <option value="teams.0.players.0.invisible">Невидимость</option>
+                            <option value="teams.0.players.0.rejuvenator">Реювенатор</option>
                         </optgroup>
                     </select>
                 </label>
@@ -161,6 +176,27 @@
                 <label class="field">Текст перед значением <input name="panoramaPrefix" maxlength="80"></label>
                 <label class="field">Текст после значения <input name="panoramaSuffix" maxlength="80"></label>
             </fieldset>
+            <fieldset id="ability-fields" hidden>
+                <legend>Способности</legend>
+                <label class="check"><input name="abilitiesShowLevels" type="checkbox"> Уровни прокачки</label>
+            </fieldset>
+            <fieldset id="item-fields" hidden>
+                <legend>Предметы</legend>
+                <label class="field">Показывать
+                    <select name="itemsMode">
+                        <option value="all">Все предметы</option>
+                        <option value="passive">Только пассивные</option>
+                    </select>
+                </label>
+            </fieldset>
+            <fieldset id="player-indicators" hidden>
+                <legend>В портрете игрока</legend>
+                <div class="indicator-fields">
+                    <label class="check"><input name="playerShowRespawn" type="checkbox"> Возрождение</label>
+                    <label class="check"><input name="playerShowInvisible" type="checkbox"> Невидимость</label>
+                    <label class="check"><input name="playerShowRejuvenator" type="checkbox"> Реювенатор</label>
+                </div>
+            </fieldset>
             <fieldset>
                 <legend>Положение и размер</legend>
                 <div class="coordinates">
@@ -176,6 +212,12 @@
                 <label class="field">Размер текста <input name="size" type="number" min="10" max="160"></label>
                 <label class="field">Выравнивание
                     <select name="align"><option value="left">Слева</option><option value="center">По центру</option><option value="right">Справа</option></select>
+                </label>
+                <label class="field" id="names-overflow" hidden>Длинные ники
+                    <select name="nameOverflow">
+                        <option value="ellipsis">Сокращать многоточием</option>
+                        <option value="wrap">Переносить на две строки</option>
+                    </select>
                 </label>
                 <label class="field color">Текст и акцент <input name="color" type="color"></label>
                 <label class="field color">Фон <input name="background" type="color"></label>
@@ -214,7 +256,14 @@
             </fieldset>
             <fieldset id="roster-fields" hidden>
                 <legend>Карточки игроков</legend>
-                <label class="check"><input name="rosterShowNames" type="checkbox"> Показывать ники</label>
+                <div class="indicator-fields">
+                    <label class="check"><input name="rosterShowNames" type="checkbox"> Показывать ники</label>
+                    <label class="check"><input name="rosterShowHealth" type="checkbox"> Полоски здоровья</label>
+                    <label class="check"><input name="rosterShowUltimate" type="checkbox"> Готовность ульты</label>
+                    <label class="check"><input name="rosterShowRespawn" type="checkbox"> Возрождение</label>
+                    <label class="check"><input name="rosterShowInvisible" type="checkbox"> Невидимость</label>
+                    <label class="check"><input name="rosterShowRejuvenator" type="checkbox"> Реювенатор</label>
+                </div>
                 <label class="field color">Цвет рамки <input name="rosterFrameColor" type="color"></label>
                 <label class="field color">Цвет фона <input name="rosterBackground" type="color"></label>
                 <div class="coordinates">

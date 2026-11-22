@@ -12,14 +12,17 @@ from time import monotonic
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .broadcast_tables import BROADCAST_ROUTES, broadcast_rows
+from .fight_recap import FIGHT_RECAP_ROUTE, FightRecap, example_recap
 from .hud_nicknames import clean_aliases, with_display_names
 from .hud_packages import WEB_ROOT
 from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, HeroStatistics, public_telemetry
 from .match_stats import STATS_ROUTE, STATS_WEB_FILES, is_stats_asset, match_stats
+from .minimap_graphics import SpectatorMinimap, minimap_preview
 
 
 PORT = 53557
+STATS_READERS = {STATS_ROUTE: 'stats', HERO_STATS_ROUTE: 'hero_stats', FIGHT_RECAP_ROUTE: 'fight_recap'}
 WEB_FILES = {
     '/hud/': ('active.html', 'text/html; charset=utf-8'),
     '/hud-active.js': ('active.js', 'text/javascript; charset=utf-8'),
@@ -105,20 +108,27 @@ def video_origin(url):
 
 
 class PanoramaTelemetryServer:
-    def __init__(self, port=PORT, packages=None, game_icons=None):
+    def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None):
         self._updates = Condition()
         self._telemetry = None
         self._hud_telemetry = None
         self._player_aliases = {}
         self._hero_source = None
         self._hero_statistics = HeroStatistics()
+        self._fight_recap = FightRecap()
+        self._fight_match = None
         self._broadcast_url = None
         self._pov = '', 'video'
+        self._series = None
         self._revision = 0
         self._closing = False
         self.packages = packages
+        self._minimap = minimap
+        if self._minimap is None and packages and sys.platform == 'win32':
+            self._minimap = SpectatorMinimap()
         self._game_icons = Path(game_icons) if game_icons is not None else icon_root()
         self._preview = json.loads((WEB_ROOT / 'preview.json').read_text(encoding='utf-8')) if packages else None
+        self._recap_preview = example_recap(self._preview)
 
         class Request(BaseHTTPRequestHandler):
             def do_GET(request):
@@ -129,15 +139,17 @@ class PanoramaTelemetryServer:
                     return
                 try:
                     path = urlsplit(request.path)
-                    if path.path in (STATS_ROUTE + '/events', HERO_STATS_ROUTE + '/events'):
+                    stats_reader = STATS_READERS.get(path.path.removesuffix('/events')) if path.path.endswith('/events') else None
+                    if stats_reader:
                         preview = parse_qs(path.query).get('preview') == ['1']
-                        read = self.hero_stats if path.path.startswith(HERO_STATS_ROUTE) else self.stats
+                        read = getattr(self, stats_reader)
                         self.events(request, lambda: read(preview))
                         return
                     if path.path == '/hud-editor/events' and self.packages:
                         preview = parse_qs(path.query).get('preview') == ['1']
                         self.events(request, lambda: {
                             'telemetry': self._graphics_telemetry(preview), **self._pov_state(),
+                            **({'series': self._series} if self._series is not None else {}),
                         })
                         return
                     if path.path.startswith('/api/v1/huds/') and path.path.endswith('/events'):
@@ -192,13 +204,18 @@ class PanoramaTelemetryServer:
     def telemetry(self, value):
         self.publish(value)
 
-    def publish(self, value, broadcast_url=None, *, hud_value=_FOLLOW_RAW_TELEMETRY):
+    def publish(self, value, broadcast_url=None, *, hud_value=_FOLLOW_RAW_TELEMETRY, match_id=None):
         value = _player_status(value)
         public = public_telemetry(value)
         graphic = public if hud_value is _FOLLOW_RAW_TELEMETRY else public_telemetry(_player_status(hud_value))
+        if match_id is None and broadcast_url:
+            match_id = broadcast_url.rsplit('/', 1)[-1].partition('_')[0]
         with self._updates:
             if (value != self._hero_source or graphic != self._hud_telemetry or
-                    broadcast_url != self._broadcast_url):
+                    broadcast_url != self._broadcast_url or match_id != self._fight_match):
+                if value != self._hero_source or match_id != self._fight_match:
+                    self._fight_recap.observe(value, match_id)
+                self._fight_match = match_id
                 self._hero_source = value
                 self._telemetry = public
                 self._hud_telemetry = graphic
@@ -221,6 +238,18 @@ class PanoramaTelemetryServer:
         with self._updates:
             if aliases != self._player_aliases:
                 self._player_aliases = aliases
+                self._revision += 1
+                self._updates.notify_all()
+
+    def set_series(self, best_of, left_wins, right_wins):
+        if (any(type(value) is not int for value in (best_of, left_wins, right_wins)) or
+                not 1 <= best_of <= 9 or not 0 <= left_wins <= best_of // 2 + 1 or
+                not 0 <= right_wins <= best_of // 2 + 1 or left_wins + right_wins > best_of):
+            raise ValueError('Проверьте формат и счёт серии.')
+        series = {'bestOf': best_of, 'leftWins': left_wins, 'rightWins': right_wins}
+        with self._updates:
+            if series != self._series:
+                self._series = series
                 self._revision += 1
                 self._updates.notify_all()
 
@@ -253,6 +282,10 @@ class PanoramaTelemetryServer:
             stats = match_stats(self._preview) if preview else match_stats(self._hero_source, self._broadcast_url)
         return self._hero_statistics.state(stats, preview)
 
+    def fight_recap(self, preview=False):
+        with self._updates:
+            return self._recap_preview if preview else self._fight_recap.state(self._player_aliases)
+
     def broadcast_stats(self, table):
         with self._updates:
             stats = self.stats()
@@ -269,6 +302,8 @@ class PanoramaTelemetryServer:
         settings = self.packages.settings(package_id) if self.packages else None
         if settings is None:
             return None
+        if self._series is not None:
+            settings = {**settings, 'series': self._series}
         state = {
             'preview': preview, 'telemetry': self._graphics_telemetry(preview),
             'settings': settings, 'opacity': self.packages.opacity, **self._pov_state(),
@@ -320,13 +355,25 @@ class PanoramaTelemetryServer:
         path = address.path
         if path == '/doa-telemetry':
             return self._json(self.telemetry)
-        if path in (STATS_ROUTE, HERO_STATS_ROUTE):
-            read = self.hero_stats if path == HERO_STATS_ROUTE else self.stats
+        if path in STATS_READERS:
+            read = getattr(self, STATS_READERS[path])
             return self._json(read(parse_qs(address.query).get('preview') == ['1']))
         if path in BROADCAST_ROUTES:
             return self._json(self.broadcast_stats(BROADCAST_ROUTES[path]))
         if self.packages is None:
             return None
+        if path == '/hud-minimap.png':
+            settings = self.packages.settings('battle-report')
+            if settings is None:
+                return None
+            colors = (settings.get('leftColor', '#efad45'), settings.get('rightColor', '#94b8ff'))
+            if parse_qs(address.query).get('preview') == ['1']:
+                data = minimap_preview(colors)
+            elif self._minimap is not None and self._hud_telemetry and self._hud_telemetry.get('teams'):
+                data = self._minimap.frame(self._fight_match or 'spectator', colors)
+            else:
+                data = None
+            return (data, 'image/png') if data else None
         if path.startswith('/game-icons/'):
             name = path.removeprefix('/game-icons/')
             if name == 'catalog.json':

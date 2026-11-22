@@ -10,13 +10,14 @@ from threading import Event, Thread
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .broadcast_tables import BROADCAST_ROUTES
+from .fight_recap import FIGHT_RECAP_ROUTE
 from .hero_stats import HERO_STATS_ROUTE
 
 
 STATS_ROUTE = '/api/v1/stats'
 STATS_PORT = 53558
 LAN_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
-STATS_PAGES = ('/stats/', '/hero-stats/')
+STATS_PAGES = ('/stats/', '/hero-stats/', '/fight-recap/')
 STATS_WEB_FILES = {
     '/stats/': ('stats.html', 'text/html; charset=utf-8'),
     '/stats/stats.js': ('stats.js', 'text/javascript; charset=utf-8'),
@@ -24,6 +25,9 @@ STATS_WEB_FILES = {
     '/hero-stats/': ('hero-stats.html', 'text/html; charset=utf-8'),
     '/hero-stats/hero-stats.js': ('hero-stats.js', 'text/javascript; charset=utf-8'),
     '/hero-stats/hero-stats.css': ('hero-stats.css', 'text/css; charset=utf-8'),
+    '/fight-recap/': ('fight-recap.html', 'text/html; charset=utf-8'),
+    '/fight-recap/fight-recap.js': ('fight-recap.js', 'text/javascript; charset=utf-8'),
+    '/fight-recap/fight-recap.css': ('fight-recap.css', 'text/css; charset=utf-8'),
 }
 
 
@@ -59,7 +63,7 @@ def match_stats(telemetry, broadcast_url=None):
 
 class StatsLanServer:
     def __init__(self, address, token, snapshot, port=STATS_PORT, *, hero_snapshot=None,
-                 assets=None, stream=None, broadcast=None):
+                 fight_snapshot=None, assets=None, stream=None, broadcast=None):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -69,6 +73,8 @@ class StatsLanServer:
         routes = {STATS_ROUTE: snapshot}
         if hero_snapshot is not None:
             routes[HERO_STATS_ROUTE] = hero_snapshot
+        if fight_snapshot is not None:
+            routes[FIGHT_RECAP_ROUTE] = fight_snapshot
         streams = {path + '/events': read for path, read in routes.items()} if stream else {}
         if broadcast is not None:
             routes.update({path: partial(broadcast, table) for path, table in BROADCAST_ROUTES.items()})

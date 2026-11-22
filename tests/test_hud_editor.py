@@ -116,6 +116,28 @@ def test_legacy_roster_gets_visible_highlight_when_opened():
     assert roster['rosterHighlight'] is True
     assert roster['rosterShowNames'] is True
     assert roster['rosterFrameWidth'] < roster['rosterActiveFrameWidth']
+    assert roster['rosterShowHealth'] is False
+    assert roster['rosterShowRejuvenator'] is True
+
+
+def test_studio_supports_custom_portrait_indicators_and_resource_blocks(tmp_path):
+    design = layout()
+    base = design['layers'][0]
+    expected = [
+        dict(type='roster', rosterShowHealth=True, rosterShowUltimate=True, rosterShowRespawn=True,
+             rosterShowInvisible=True, rosterShowRejuvenator=False, nameOverflow='wrap'),
+        dict(type='player', playerShowRespawn=True, playerShowInvisible=True, playerShowRejuvenator=True),
+        dict(type='abilities', abilitiesShowLevels=False), dict(type='items', itemsMode='passive'),
+        *(dict(type=kind) for kind in ('active-items', 'stamina', 'ammo', 'insecure-souls', 'purchase', 'rift-timer', 'series')),
+    ]
+    design['layers'] = [dict(base, id=str(index), **fields) for index, fields in enumerate(expected)]
+    archive = tmp_path / 'resources.zip'
+    _archive(archive, 'studio-resources', read_layout(json.dumps(design)))
+    store = HudPackages(tmp_path / 'library')
+    package = store.install(archive)
+    stored = read_layout(store.asset(package.id, 'studio.json'))['layers']
+    for layer, fields in zip(stored, expected, strict=True):
+        assert {key: layer[key] for key in fields} == fields
 
 
 @pytest.mark.parametrize(('field', 'value'), [

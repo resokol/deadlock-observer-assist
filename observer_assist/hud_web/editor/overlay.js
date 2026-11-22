@@ -57,8 +57,8 @@ new ResizeObserver(() => fit(canvas, viewport)).observe(viewport);
 fit(canvas, viewport);
 revision = '';
 loadLayout(revision);
-window.DeadlockHUD.subscribe(({ telemetry, studioRevision, povUrl, povFormat }) => {
-    latest = telemetry;
+window.DeadlockHUD.subscribe(({ telemetry, settings, studioRevision, povUrl, povFormat }) => {
+    latest = settings?.series ? { ...telemetry, series: settings.series } : telemetry;
     pov = { url: povUrl, format: povFormat };
     if (studioRevision && studioRevision !== revision) {
         revision = studioRevision;

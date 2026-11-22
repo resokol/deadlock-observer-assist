@@ -41,7 +41,7 @@ def test_installed_zip_opens_a_source_editor_that_applies_changes_and_flushes_on
         assert aliases == [True]
         files = dialog.findChild(QListWidget)
         assert [files.item(index).text() for index in range(files.count())] == [
-            'index.html', 'overlay.css', 'overlay.js',
+            'index.html', 'overlay.css', 'overlay.js', 'signals.js',
         ]
 
         html = dialog.findChild(QPlainTextEdit)

@@ -41,6 +41,7 @@ class LiveStatsPanel(QGroupBox):
         for path, preview_title, copy_title in (
             ('/stats/', 'Предпросмотр таблицы', 'Копировать URL таблицы'),
             ('/hero-stats/', 'Предпросмотр героев', 'Копировать URL героев'),
+            ('/fight-recap/', 'Предпросмотр Fight Recap', 'Копировать URL Fight Recap'),
         ):
             links = QHBoxLayout()
             preview = QPushButton(preview_title)
@@ -166,7 +167,7 @@ class LiveStatsPanel(QGroupBox):
             self.settings.setValue('statsExportToken', token)
         try:
             bridge = self.start_server()
-            self._export = StatsLanServer(address, token, bridge.stats, hero_snapshot=bridge.hero_stats,
+            self._export = StatsLanServer(address, token, bridge.stats, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
                                           assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats)
         except (OSError, ValueError) as exc:
             self._status(f'Сетевой доступ недоступен. {exc}')

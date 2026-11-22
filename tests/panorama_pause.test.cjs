@@ -9,8 +9,20 @@ const script = fs.readFileSync(path.join(__dirname, '../observer_assist/panorama
 
 function panel(id, children = []) {
     let valid = true;
+    let opacity = '';
     const result = {
-        id, style: {opacity: ''}, IsValid: () => valid,
+        id, IsValid: () => valid,
+        style: {
+            get opacity() { return opacity; },
+            set opacity(value) {
+                if (value === '') throw new Error('Failed to parse style value for opacity');
+                opacity = value;
+            },
+        },
+        ClearPropertyFromCode(name) {
+            assert.equal(name, 'opacity');
+            opacity = '';
+        },
         invalidate() { valid = false; },
         add(child) { children.push(child); child.GetParent = () => result; },
         replace(old, child) {
@@ -51,13 +63,18 @@ function spectatorHud(pauseChildren) {
         Schedule: (_, next) => { tick = next; },
         Msg: () => {},
     }});
-    return {map, pauseParent, pregame, mainSibling, tick: () => tick(), leave: () => { observedName = ''; }};
+    return {map, pauseParent, pregame, mainSibling, tick: () => {
+        const next = tick;
+        tick = undefined;
+        next();
+    }, leave: () => { observedName = ''; }, enter: () => { observedName = 'Next match'; }};
 }
 
 test('keeps the actual match pause and minimap with the stock duplicate countdown ID', () => {
     const nativePause = panel('PausedGameContainer');
     const other = panel('CantPauseContainer');
-    const {map, pauseParent, pregame, mainSibling, tick, leave} = spectatorHud([nativePause, other]);
+    const {map, pauseParent, pregame, mainSibling, tick, leave, enter} = spectatorHud([nativePause, other]);
+    other.style.opacity = '0.4';
     tick();
     assert.equal(map.style.opacity, '');
     assert.equal(nativePause.style.opacity, '');
@@ -68,8 +85,11 @@ test('keeps the actual match pause and minimap with the stock duplicate countdow
     leave();
     tick();
     assert.equal(pregame.style.opacity, '');
-    assert.equal(other.style.opacity, '');
+    assert.equal(other.style.opacity, '0.4');
     assert.equal(mainSibling.style.opacity, '');
+    enter();
+    tick();
+    assert.equal(mainSibling.style.opacity, '0.0', 'the following match still has a working sampler');
 });
 
 test('keeps the native pause visible when Panorama attaches or recreates its panel', () => {

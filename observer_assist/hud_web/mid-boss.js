@@ -28,7 +28,7 @@ export function setRejuvenatorBadge(portrait, state) {
     }
     if (badge.dataset.rejuvenator === state) return;
     badge.dataset.rejuvenator = state;
-    const label = state === 'ready' ? 'Реювенатор готов' : 'Реювенатор израсходован';
+    const label = state === 'ready' ? 'Rejuvenator готов' : 'Rejuvenator израсходован';
     badge.title = label;
     badge.setAttribute('aria-label', label);
 }
@@ -48,7 +48,7 @@ export function createMidBossNotice(container, { floating = false, onVisibility 
     feed.setAttribute('role', 'status');
     const slots = [
         { kind: 'kill', title: 'Мид-босс', fallback: 'Убит', sideField: 'killedBy', timeField: 'killedAt' },
-        { kind: 'capture', title: 'Реювенатор', fallback: 'Получен', sideField: 'claimedBy', timeField: 'claimedAt' },
+        { kind: 'capture', title: 'Rejuvenator', fallback: 'Получен', sideField: 'claimedBy', timeField: 'claimedAt' },
     ].map(details => {
         const card = document.createElement('div');
         card.className = 'hud-midboss-card';

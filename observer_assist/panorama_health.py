@@ -16,6 +16,7 @@ MATCH_MARKER = '[DOA-MATCH-ID]'
 MINIMAP_LIFETIME_MS = 600
 RIFT_LIFETIME = 1.5
 MID_BOSS_LIFETIME = 1.5
+WORLD_FEED_LIFETIME = 3
 BROADCAST = re.compile(
     r'Playing Broadcast \((https?://(?:[a-z0-9-]+\.)?steamcontent\.com/tv/[0-9]+(?:_[0-9]+)?)',
     re.IGNORECASE,
@@ -140,7 +141,41 @@ def _rift_state(value):
         text = value.get(key)
         if isinstance(text, str) and 0 < len(text) <= limit:
             state[key] = text
+    seconds = value.get('secondsUntil')
+    if phase == 'warning' and type(seconds) is int and 0 <= seconds <= 300:
+        state['secondsUntil'] = seconds
+        if value.get('estimated') is True:
+            state['estimated'] = True
     return state
+
+
+def _world_feed(events):
+    if not isinstance(events, list) or len(events) > 12:
+        return None
+    result = []
+    ids = set()
+    for row in events:
+        if not isinstance(row, dict) or row.get('kind') not in ('kill', 'urnPickup', 'urnDelivery'):
+            continue
+        identifier, at = row.get('id'), row.get('at')
+        if (not isinstance(identifier, str) or not re.fullmatch(r'[0-9A-Za-z:_-]{1,96}', identifier) or
+                identifier in ids or type(at) is not int or not 0 < at < 2**53):
+            continue
+        ids.add(identifier)
+        event = {'id': identifier, 'kind': row['kind'], 'at': at}
+        for field, limit in (('actor', 256), ('target', 256), ('gameClock', 32)):
+            value = row.get(field)
+            if isinstance(value, str) and 0 < len(value) <= limit:
+                event[field] = value
+        for field in ('actorSide', 'targetSide'):
+            if type(row.get(field)) is int and row[field] in (2, 3):
+                event[field] = row[field]
+        for field, limit in (('souls', 1_000_000), ('durationSeconds', 24 * 3600)):
+            value = row.get(field)
+            if type(value) is int and 0 <= value <= limit:
+                event[field] = value
+        result.append(event)
+    return result
 
 
 def _mid_boss_state(value):
@@ -207,13 +242,14 @@ class _RespawnCountdowns:
                     previous = self._deadlines.get(key)
                     # The two integer labels are sampled independently. Ignore a one-second
                     # phase difference while retaining actual extensions and major corrections.
-                    if previous and previous[0] == identity and remaining <= previous[1] and abs(deadline - previous[2]) <= 1:
-                        deadline = previous[2]
+                    if previous and previous[0] == identity and remaining <= previous[1]:
+                        # The stock label can remain at one even after the game clock advances.
+                        if remaining == previous[1] or abs(deadline - previous[2]) <= 1:
+                            deadline = previous[2]
                     deadlines[key] = (identity, remaining, deadline)
                 if key in deadlines:
-                    # Keep the last second visible until the native roster confirms revival.
-                    respawn = str(max(1, deadlines[key][2] - seconds))
-                    player = {**player, 'respawn': respawn}
+                    remaining = deadlines[key][2] - seconds
+                    player = {**player, 'respawn': str(remaining) if remaining > 0 else None}
                 players.append(player)
             displayed.append({**team, 'players': players})
         self._deadlines = deadlines
@@ -235,6 +271,7 @@ class PanoramaHealthLog:
         self._camera_switch_since = None
         self._rift = self._rift_time = None
         self._mid_boss = self._mid_boss_time = self._roster_time = None
+        self._world_events = self._world_feed_time = None
         self._minimap = None
         self._fragments = {}
         self._respawns = _RespawnCountdowns()
@@ -314,6 +351,7 @@ class PanoramaHealthLog:
             self._camera_switch_since = None
             self._rift = self._rift_time = None
             self._mid_boss = self._mid_boss_time = self._roster_time = None
+            self._world_events = self._world_feed_time = None
             self._frame = self._frame_time = None
             self._minimap = None
             self._respawns = _RespawnCountdowns()
@@ -338,8 +376,11 @@ class PanoramaHealthLog:
             objectives['rift'] = self._rift
         if self._mid_boss_time is not None and now - self._mid_boss_time <= MID_BOSS_LIFETIME:
             objectives['midBoss'] = self._mid_boss
-            if snapshot is None and self._roster_time is not None and now - self._roster_time <= MID_BOSS_LIFETIME:
-                clock = self._roster.get('gameClock')
+        if self._world_feed_time is not None and now - self._world_feed_time <= WORLD_FEED_LIFETIME:
+            objectives['events'] = self._world_events
+        if snapshot is None and self._roster_time is not None and now - self._roster_time <= MID_BOSS_LIFETIME:
+            clock = self._roster.get('gameClock')
+            if clock is not None:
                 snapshot = {'version': 1, 'selected': {}, 'gameClock': clock,
                             'midBossTimer': self._roster.get('midBossTimer'),
                             'teams': self._respawns.project(self._roster['teams'], clock)}
@@ -360,13 +401,14 @@ class PanoramaHealthLog:
         self._camera_switch_since = None
         self._rift = self._rift_time = None
         self._mid_boss = self._mid_boss_time = self._roster_time = None
+        self._world_events = self._world_feed_time = None
         self._stream = self._roster = self._frame = self._frame_time = None
         self._fragments.clear()
         self._respawns = _RespawnCountdowns()
 
     def _accept(self, packet, now):
         kind = packet.get('kind')
-        if kind not in ('frame', 'roster', 'rift', 'midboss'):
+        if kind not in ('frame', 'roster', 'rift', 'midboss', 'world-feed'):
             self._camera_switch_since = None
             self._telemetry, self._telemetry_time = packet, now
             return
@@ -389,6 +431,12 @@ class PanoramaHealthLog:
                 if state is not None or packet['midBoss'] is None:
                     self._mid_boss = state
                     self._mid_boss_time = now if state is not None else None
+            return
+        if kind == 'world-feed':
+            events = _world_feed(packet.get('events'))
+            if events is not None:
+                self._world_events = events
+                self._world_feed_time = now if events else None
             return
         if kind == 'roster':
             if not isinstance(packet.get('teams'), list):

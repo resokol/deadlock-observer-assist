@@ -55,7 +55,7 @@ def find_deadlock_citadel():
     raise RuntimeError('Установка Deadlock не найдена в библиотеках Steam.')
 
 
-def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off'):
+def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off', native_hud=None):
     if sys.platform != 'win32':
         raise RuntimeError('Запуск Deadlock через менеджер доступен в Windows.')
     try:
@@ -70,10 +70,13 @@ def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off')
     from . import panorama_mount
 
     panorama_installed = os.environ.get('LOCALAPPDATA') and panorama_mount.packs()[0].is_file()
-    if panorama_health or selective_hud or minimap_numbers != 'off' or panorama_installed:
+    if panorama_health or selective_hud or minimap_numbers != 'off' or panorama_installed or native_hud:
         args.append('-condebug')
     installed = None
-    if minimap_numbers != 'off':
+    if native_hud:
+        installed = panorama_mount.mount(find_deadlock_citadel(), minimap_only=selective_hud,
+                                        numbers=minimap_numbers, native_hud=native_hud)
+    elif minimap_numbers != 'off':
         installed = panorama_mount.mount(find_deadlock_citadel(), minimap_only=selective_hud, numbers=minimap_numbers)
     elif selective_hud:
         installed = panorama_mount.mount(find_deadlock_citadel())

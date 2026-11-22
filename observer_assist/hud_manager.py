@@ -4,11 +4,11 @@ import sys
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QSettings, QStandardPaths, QTimer, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, QStandardPaths, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFrame, QGroupBox, QHBoxLayout,
-    QLabel, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
+    QLabel, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import steam
@@ -21,6 +21,7 @@ from .hud_pov import VmixPovPanel
 from .hud_switch_delay import SpectatorSwitchDelay, with_spectator_fields
 from .live_stats_panel import LiveStatsPanel
 from .minimap_local import LocalMinimapOverlay
+from .native_hud_config import NATIVE_HUD_ELEMENTS, normalize_native_hud_options
 from .panorama_health import PanoramaHealthLog
 from .panorama_hud_mode import PanoramaTelemetryServer
 from .source_tv_panel import SourceTvPanel
@@ -119,6 +120,35 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         self.source_tv.hide()
         match_layout.addWidget(self.source_tv)
 
+        series = QGroupBox('Серия матчей')
+        series_layout = QVBoxLayout(series)
+        controls = QHBoxLayout()
+        self.series_best_of = QComboBox()
+        for games in range(1, 10):
+            self.series_best_of.addItem(f'BO{games}', games)
+        self.series_best_of.setCurrentIndex(self.series_best_of.findData(
+            self.settings.value('seriesBestOf', 1, type=int)))
+        self.series_left_wins = QSpinBox()
+        self.series_right_wins = QSpinBox()
+        for control, caption, key in (
+            (self.series_best_of, 'Формат', None),
+            (self.series_left_wins, 'Победы слева', 'seriesLeftWins'),
+            (self.series_right_wins, 'Победы справа', 'seriesRightWins'),
+        ):
+            field = QVBoxLayout()
+            label = QLabel(caption)
+            label.setBuddy(control)
+            field.addWidget(label)
+            field.addWidget(control)
+            controls.addLayout(field)
+            if key:
+                control.setValue(self.settings.value(key, 0, type=int))
+                control.valueChanged.connect(self._change_series)
+        series_layout.addLayout(controls)
+        match_layout.addWidget(series)
+        self.series_best_of.currentIndexChanged.connect(self._change_series)
+        self._change_series()
+
         overview = QWidget()
         self._overview = QBoxLayout(QBoxLayout.Direction.LeftToRight, overview)
         self._overview.setContentsMargins(0, 0, 0, 0)
@@ -129,12 +159,12 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
 
         self.pov = VmixPovPanel(self.settings)
         self.pov.video_changed.connect(self._change_pov_source)
-        self.live_stats = LiveStatsPanel(self.settings, self._start_overlay_server)
 
         self.hud_library = HudLibrary(self.hud_packages, self.settings, self._start_overlay_server)
         self.hud_library.desktop_overlay.toggled.connect(self._toggle_desktop_hud)
         self.hud_library.desktop_monitor_changed.connect(self._change_desktop_monitor)
         self.hud_library.studio_requested.connect(self._open_studio)
+        self.live_stats = LiveStatsPanel(self.settings, self._start_overlay_server)
 
         modules = QGroupBox('Модули')
         modules_layout = QVBoxLayout(modules)
@@ -189,6 +219,7 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         self.minimap_status.setWordWrap(True)
         self.minimap_status.hide()
         modules_layout.addWidget(self.minimap_status)
+        modules_layout.addWidget(self._native_hud_controls())
         for section, panel in (('Матч', overview), ('HUD', self.hud_library),
                                ('POV vMix', self.pov), ('Статистика', self.live_stats), ('Модули', modules)):
             self._add_section(section, panel)
@@ -213,7 +244,51 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
             self._telemetry = PanoramaTelemetryServer(packages=self.hud_packages)
             self._telemetry.set_pov_source(*self.pov.source)
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
+            self._telemetry.set_series(*self._series)
         return self._telemetry
+
+    def _change_series(self):
+        best_of = self.series_best_of.currentData() or 1
+        maximum = best_of // 2 + 1
+        left = min(self.series_left_wins.value(), maximum)
+        right = min(self.series_right_wins.value(), maximum, best_of - left)
+        with QSignalBlocker(self.series_left_wins), QSignalBlocker(self.series_right_wins):
+            self.series_left_wins.setMaximum(min(maximum, best_of - right))
+            self.series_right_wins.setMaximum(min(maximum, best_of - left))
+            self.series_left_wins.setValue(left)
+            self.series_right_wins.setValue(right)
+        self._series = best_of, left, right
+        for key, value in zip(('seriesBestOf', 'seriesLeftWins', 'seriesRightWins'), self._series):
+            self.settings.setValue(key, value)
+        if self._telemetry:
+            self._telemetry.set_series(*self._series)
+
+    def _native_hud_controls(self):
+        group = QGroupBox('Штатный HUD Deadlock')
+        layout = QFormLayout(group)
+        self.minimap_background = QCheckBox('Показывать фон миникарты')
+        self.minimap_background.setChecked(self.settings.value('nativeHud/minimapBackground', True, type=bool))
+        self.minimap_background.toggled.connect(
+            lambda visible: self.settings.setValue('nativeHud/minimapBackground', visible))
+        layout.addRow(self.minimap_background)
+        self.native_hud_elements = {}
+        captions = (
+            'Миникарта', 'Верхняя панель', 'Здоровье', 'Способности', 'Предметы', 'Статистика',
+            'Лента событий', 'Управление наблюдателя', 'Объявления', 'Чат',
+        )
+        for element, title in zip(NATIVE_HUD_ELEMENTS, captions):
+            control = QComboBox()
+            key = f'nativeHud/{element}'
+            for label, value in (('По умолчанию', None), ('Показать', True), ('Скрыть', False)):
+                control.addItem(label, value)
+            control.setCurrentIndex(min(2, max(0, self.settings.value(key, 0, type=int))))
+            control.currentIndexChanged.connect(lambda index, path=key: self.settings.setValue(path, index))
+            self.native_hud_elements[element] = control
+            layout.addRow(title, control)
+        hint = QLabel('Применяется при следующем запуске Deadlock через менеджер.')
+        hint.setWordWrap(True)
+        layout.addRow(hint)
+        return group
 
     def _change_pov_source(self, url, media_format):
         if self._telemetry:
@@ -329,9 +404,22 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         number_mode = self.minimap_numbers.currentData()
         if number_mode != 'off':
             options['minimap_numbers'] = number_mode if self.minimap_in_broadcast.isChecked() else 'local'
+        native = {
+            'minimapBackground': self.minimap_background.isChecked(),
+            'elements': {name: control.currentData() for name, control in self.native_hud_elements.items()
+                         if control.currentIndex()},
+        }
+        active = self.hud_packages.active()
+        if active and active['id'] == 'battle-report':
+            colors = self.hud_packages.settings(active['id']) or {}
+            if colors.get('leftColor') and colors.get('rightColor'):
+                native['minimapTeamColors'] = {'left': colors['leftColor'], 'right': colors['rightColor']}
         try:
+            native_options = normalize_native_hud_options(native)
+            if native_options is not None:
+                options['native_hud'] = native_options
             steam.launch_deadlock(selective, **options)
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             self.status.setText(f'Ошибка запуска: {exc}')
             return
 
@@ -418,9 +506,10 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
             fields = self._hud_switches.update(telemetry, match, delay, now=now)
             if self._telemetry:
                 if delay:
-                    self._telemetry.publish(telemetry, broadcast, hud_value=with_spectator_fields(telemetry, fields))
+                    self._telemetry.publish(telemetry, broadcast, hud_value=with_spectator_fields(telemetry, fields),
+                                            match_id=match_id)
                 else:
-                    self._telemetry.publish(telemetry, broadcast)
+                    self._telemetry.publish(telemetry, broadcast, match_id=match_id)
             self.pov.observe(telemetry, match, now=now)
         self._refresh_local_minimap()
         match_text = f'ID матча {match_id or "—"}'

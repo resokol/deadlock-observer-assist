@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, ParserConfiguration } from '@deademx/deadlock';
+import { MatchEvents } from './match_events.mjs';
 
 const emit = record => process.stdout.write(`${JSON.stringify(record)}\n`);
 
@@ -140,7 +141,7 @@ function accountId(controller) {
     return id > 0n && id <= 0xffffffffn ? Number(id) : null;
 }
 
-function readPlayers(demo, streaks) {
+function readPlayers(demo, streaks, events) {
     return demo.getEntitiesByClassName('CCitadelPlayerController').flatMap(controller => {
         const team = controller.getField('m_iTeamNum');
         if (team !== 2 && team !== 3) return [];
@@ -164,8 +165,19 @@ function readPlayers(demo, streaks) {
             health: hero?.getField('m_iHealth') ?? stats('m_iHealth'),
             maxHealth: hero?.getField('m_iMaxHealth') ?? stats('m_iHealthMax'),
             loadout: readLoadout(demo, hero),
+            purchaseHistory: events.purchasesFor(controller),
         }];
     }).sort((left, right) => left.team - right.team);
+}
+
+function gameClock(demo, tick, tickRate) {
+    const rules = demo.getEntitiesByClassName('CCitadelGameRulesProxy')[0];
+    const start = rules?.getField('m_pGameRules.m_flGameStartTime');
+    const totalPaused = rules?.getField('m_pGameRules.m_nTotalPausedTicks') ?? 0;
+    const pauseStart = rules?.getField('m_pGameRules.m_nPauseStartTick');
+    const currentPause = rules?.getField('m_pGameRules.m_bServerPaused') &&
+        Number.isInteger(pauseStart) && pauseStart > 0 ? Math.max(0, tick - pauseStart) : 0;
+    return Number.isFinite(start) && start > 0 ? (tick - totalPaused - currentPause) / tickRate - start : null;
 }
 
 async function follow(input, historySeconds) {
@@ -230,34 +242,35 @@ async function follow(input, historySeconds) {
 
     const parser = new Parser(ParserConfiguration.DEFAULT, Logger.NOOP);
     const streaks = new Map();
+    const matchId = /\/([0-9]{1,20})_[0-9]+$/.exec(base.pathname)?.[1] ?? 'match';
+    const events = new MatchEvents(matchId);
     let nextSampleTick = 0;
-    parser.registerPostInterceptor(InterceptorStage.MESSAGE_PACKET, (_, message) => {
+    parser.registerPostInterceptor(InterceptorStage.MESSAGE_PACKET, (packet, message) => {
         if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_KILL_STREAK)) {
             const { playerPawn, numKills, streakEnded } = message.data;
             if (!Number.isInteger(playerPawn) || playerPawn < 0 || playerPawn === 0xffffff) return;
             if (streakEnded) streaks.set(playerPawn, 0);
             else if (Number.isSafeInteger(numKills) && numKills > 0) streaks.set(playerPawn, numKills);
         } else if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_HERO_KILLED)) {
+            const demo = parser.getDemo();
+            events.record(demo, packet.tick, gameClock(demo, packet.tick, sync.tps), 'kill', message.data);
             const { entindexVictim } = message.data;
             if (!Number.isInteger(entindexVictim) || entindexVictim < 0) return;
-            const victim = parser.getDemo().getEntity(entindexVictim);
+            const victim = demo.getEntity(entindexVictim);
             if (victim) streaks.set(victim.handle, 0);
+        } else if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_ABILITY_CHANGED)) {
+            const demo = parser.getDemo();
+            events.record(demo, packet.tick, gameClock(demo, packet.tick, sync.tps), 'purchase', message.data);
         }
     });
     parser.registerPostInterceptor(InterceptorStage.DEMO_PACKET, packet => {
         if (packet.tick <= 0 || packet.tick < nextSampleTick) return;
-        const players = readPlayers(parser.getDemo(), streaks);
+        const demo = parser.getDemo();
+        const players = readPlayers(demo, streaks, events);
         if (!players.length) return;
         nextSampleTick = packet.tick + sync.tps;
-        const rules = parser.getDemo().getEntitiesByClassName('CCitadelGameRulesProxy')[0];
-        const start = rules?.getField('m_pGameRules.m_flGameStartTime');
-        const totalPaused = rules?.getField('m_pGameRules.m_nTotalPausedTicks') ?? 0;
-        const pauseStart = rules?.getField('m_pGameRules.m_nPauseStartTick');
-        const currentPause = rules?.getField('m_pGameRules.m_bServerPaused') &&
-            Number.isInteger(pauseStart) && pauseStart > 0 ? Math.max(0, packet.tick - pauseStart) : 0;
-        const gameSeconds = Number.isFinite(start) && start > 0
-            ? (packet.tick - totalPaused - currentPause) / sync.tps - start : null;
-        emit({ type: 'snapshot', tick: packet.tick, gameSeconds, players });
+        emit({ type: 'snapshot', tick: packet.tick, gameSeconds: gameClock(demo, packet.tick, sync.tps),
+               players, events: events.kills });
     });
     try {
         await parser.parse(Readable.from(fragments()), DemoSource.HTTP_BROADCAST);

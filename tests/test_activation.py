@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from http import HTTPStatus
 import json
+import sqlite3
 from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -9,7 +11,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from observer_assist.activation import (
-    LEASE_SECONDS, ActivationRejected, check_lease, prove, public_key, redeem, renew,
+    LEASE_SECONDS, ActivationRejected, check_lease, detach, prove, public_key, redeem, renew,
 )
 from observer_assist.activation_server import ActivationHttp, ActivationStore
 from observer_assist.release_admin import bot_reply
@@ -79,9 +81,11 @@ def test_loopback_client_and_telegram_admin_flow(tmp_path):
     authority = public_key(issuer)
     store = ActivationStore(tmp_path / 'licenses.db', issuer)
     client = secret()
-    update = {'message': {'chat': {'type': 'private', 'id': 42}, 'from': {'id': 42}, 'text': '/token 2'}}
-    assert bot_reply(update, {7}, None, 'dhmtoken_bot', issuer=store.issue) is None
-    _, code = bot_reply(update, {42}, None, 'dhmtoken_bot', issuer=store.issue)
+    update = {'message': {'chat': {'type': 'private', 'id': 42}, 'from': {'id': 42}, 'text': '/token 2 Иван Петров'}}
+    assert bot_reply(update, {7}, None, 'dhmtoken_bot', issuer=store.issue_details) is None
+    _, reply = bot_reply(update, {42}, None, 'dhmtoken_bot', issuer=store.issue_details)
+    code = reply.splitlines()[0]
+    assert 'Иван Петров' in reply and '2 дн. с первой активации' in reply and 'МСК' in reply
     with ActivationHttp(store, 0) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -102,13 +106,67 @@ def test_loopback_client_and_telegram_admin_flow(tmp_path):
 
             _, state = redeem(base, authority, client, code, request=transport)
             assert renew(base, authority, client, state['license'], request=transport)[1]['license'] == state['license']
-            update['message']['text'] = f'/revoke {code}'
+            second = secret()
+            assert state['license'] in reply
+            assert detach(base, client, state['license'], request=transport)
+            _, moved = redeem(base, authority, second, code, request=transport)
+            assert moved['expires'] == state['expires']
+            assert detach(base, client, state['license'], request=transport), 'retry leaves the new binding intact'
+            assert renew(base, authority, second, state['license'], request=transport)[1]['license'] == state['license']
+            update['message']['text'] = f'/revoke {state["license"]}'
             assert bot_reply(update, {42}, None, 'dhmtoken_bot', revoke=store.revoke)[1] == 'Лицензия отозвана.'
             with pytest.raises(ActivationRejected):
-                renew(base, authority, client, state['license'], request=transport)
+                renew(base, authority, second, state['license'], request=transport)
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_detach_keeps_original_deadline_after_the_first_activation_window(tmp_path):
+    from observer_assist.activation import prove_detach
+
+    now = [1_800_000_000]
+    issuer, old, new = secret(), secret(), secret()
+    old_key, new_key = public_key(old), public_key(new)
+    store = ActivationStore(tmp_path / 'licenses.db', issuer, clock=lambda: now[0])
+    issue = store.issue_details(30, '@recipient')
+    with closing(store._connect()) as db:
+        assert db.execute('SELECT recipient FROM license WHERE id=?', (issue.id,)).fetchone()[0] == '@recipient'
+    state = check_lease(store.redeem(issue.code, old_key), public_key(issuer), old_key, now=now[0])
+    now[0] += 10 * 86400
+    nonce = store.detach_challenge(issue.id, old_key)
+    with pytest.raises(ValueError, match='владение'):
+        store.detach(issue.id, nonce, prove(old, issue.id, nonce))
+    with pytest.raises(ValueError, match='владение'):
+        store.detach(issue.id, nonce, prove_detach(new, issue.id, nonce))
+    assert store.detach(issue.id, nonce, prove_detach(old, issue.id, nonce))
+    with pytest.raises(ActivationRejected):
+        store.challenge(issue.id, old_key)
+    moved = check_lease(store.redeem(issue.code, new_key), public_key(issuer), new_key, now=now[0])
+    assert moved['expires'] == state['expires']
+    assert store.detach(issue.id, nonce, prove_detach(old, issue.id, nonce))
+    assert store.challenge(issue.id, new_key)
+    with pytest.raises(ActivationRejected, match='другом ПК'):
+        store.redeem(issue.code, old_key)
+
+
+def test_upgrades_existing_license_database_without_changing_bindings(tmp_path):
+    from hashlib import sha256
+
+    database, issuer, installation = tmp_path / 'previous.db', secret(), secret()
+    now = 1_800_000_000
+    code = 'dhma1_' + 'a' * 32
+    license_id = '1' * 32
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('CREATE TABLE license (id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, days INTEGER NOT NULL, '
+                   'usable_until INTEGER NOT NULL, device TEXT, expires INTEGER, revoked INTEGER NOT NULL DEFAULT 0)')
+        db.execute('INSERT INTO license VALUES (?, ?, ?, ?, ?, ?, 0)',
+                   (license_id, sha256(code.encode()).hexdigest(), 30, now, public_key(installation), now + 500))
+    store = ActivationStore(database, issuer, clock=lambda: now)
+    lease = store.redeem(code, public_key(installation))
+    assert check_lease(lease, public_key(issuer), public_key(installation), now=now)['expires'] == now + 500
+    with pytest.raises(ActivationRejected, match='другом ПК'):
+        store.redeem(code, public_key(secret()))
 
 
 def test_saved_lease_keeps_working_offline_after_restart(tmp_path, monkeypatch):
@@ -131,6 +189,40 @@ def test_saved_lease_keeps_working_offline_after_restart(tmp_path, monkeypatch):
     assert reopened.usable and reopened.public == access.public
     reopened.revoke()
     assert not activation_ui.ActivationAccess(config, settings).usable
+
+
+def test_manager_only_clears_its_lease_after_confirmed_detachment(monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+    from observer_assist.release_ui import ReleaseControls
+
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    application = QApplication.instance() or QApplication([])
+    assert application is not None
+    actions = []
+
+    class Window(QWidget):
+        def close(self):
+            actions.append('close')
+            return True
+
+    window = Window()
+    activation = SimpleNamespace(revoke=lambda: actions.append('clear saved lease'))
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: actions.append('warning'))
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: actions.append('notice'))
+    controls = ReleaseControls({'version': '0.4.1'}, 99999, window, activation)
+    controls._detaching = True
+    controls._detach_results.put(OSError('offline'))
+    controls._finish_detach()
+    assert actions == ['warning']
+    assert controls.detach_action.isEnabled()
+    controls._detaching = True
+    controls._detach_results.put(None)
+    controls._finish_detach()
+    assert actions == ['warning', 'clear saved lease', 'notice', 'close']
+    assert controls.expiry == 0
+    controls.deleteLater()
+    window.deleteLater()
 
 
 def test_online_release_needs_secure_activation_origin(tmp_path):

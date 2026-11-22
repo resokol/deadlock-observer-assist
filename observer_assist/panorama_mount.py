@@ -1,6 +1,8 @@
 """Mount a manager-owned Panorama pack for one game process."""
 
 from hashlib import sha256
+import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -8,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from .native_hud_config import normalize_native_hud_options, rewrite_native_hud_pack
+from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
 
 
 NUMBER_MODES = ('overlay', 'replace', 'local')
@@ -117,7 +122,30 @@ def _known_packs(current):
                        for directory in root.iterdir() if directory.is_dir())
     # A game launched with an older installation can leave its own pack mounted.
     return [path for normal, minimap in dict.fromkeys(sources)
-            for path in (normal, *_variants(normal, minimap))]
+            for path in (normal, *_variants(normal, minimap))] + list(_configured_directory().glob('*/*.vpk'))
+
+
+def _configured_directory():
+    return _cached_packs()[0].parent / 'configured'
+
+
+def _configure_pack(selected, options, stock_index):
+    if options is None:
+        return selected
+    outline = None
+    colors = options.get('minimapTeamColors')
+    if colors:
+        from .build_panorama_health import read_vpk
+
+        try:
+            resource = read_vpk(stock_index, {OUTLINE_RESOURCE})[OUTLINE_RESOURCE]
+            outline = recolor_spectator_outlines(resource, colors)
+        except (IndexError, OSError, ValueError) as exc:
+            logging.getLogger(__name__).warning('Could not apply Deadlock observer outline colors: %s', exc)
+    config = _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
+    fingerprint = sha256(config + (outline or b'')).hexdigest()
+    target = _configured_directory() / fingerprint / selected.name
+    return rewrite_native_hud_pack(selected, target, options, outline=outline)
 
 
 def restore(installed, mounted=None):
@@ -132,7 +160,7 @@ def restore(installed, mounted=None):
         _replace(installed, normal)
 
 
-def mount(citadel, *, minimap_only=True, numbers='off'):
+def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
     normal, minimap = packs()
     if numbers not in ('off', *NUMBER_MODES):
         raise RuntimeError('Неизвестный режим номеров на миникарте.')
@@ -149,6 +177,10 @@ def mount(citadel, *, minimap_only=True, numbers='off'):
     installed = citadel / 'addons' / 'pak88_dir.vpk'
     if not all(path.is_file() for path in (normal, selected)):
         raise RuntimeError('Установите базовый и выбранный пакеты Panorama.')
+    try:
+        selected = _configure_pack(selected, normalize_native_hud_options(native_hud), citadel / 'pak01_dir.vpk')
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     if not installed.exists():
         _seed(installed, normal)
     installed_digest = _digest(installed)

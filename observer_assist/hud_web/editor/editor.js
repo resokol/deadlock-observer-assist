@@ -3,17 +3,24 @@ import { WIDTH, HEIGHT, ROSTER_DEFAULTS, loadArt, panoramaPath, panoramaPaths, p
 const TYPES = {
     clock: ['Таймер матча', 200, 74, 40],
     score: ['Счёт команд', 280, 74, 42],
+    series: ['Счёт серии', 300, 58, 26],
     networth: ['Души команд', 340, 62, 28],
     roster: ['Портреты команд', 1320, 122, 26],
     names: ['Ники игроков', 1320, 62, 24],
     player: ['Игрок в кадре', 390, 102, 38],
     health: ['Здоровье', 390, 70, 30, '#b5e5b9'],
+    stamina: ['Выносливость', 220, 62, 26, '#94dfff'],
+    ammo: ['Патроны', 190, 62, 26, '#ffd598'],
+    'insecure-souls': ['Незакреплённые души', 270, 58, 27, '#b4f1bf'],
+    'active-items': ['Активные предметы', 370, 62, 26],
     abilities: ['Способности', 370, 88, 32],
     items: ['Предметы', 370, 88, 32],
+    purchase: ['Покупка предмета', 380, 70, 26],
     kda: ['K / D / A игрока', 220, 58, 28],
     boss: ['Таймер мид-босса', 215, 62, 32],
     midboss: ['Событие мид-босса', 380, 110, 24, '#eff9f1'],
     rift: ['Рифт', 320, 76, 24, '#f4eaff'],
+    'rift-timer': ['До появления рифта', 320, 62, 26, '#f4eaff'],
     panorama: ['Кастомная плашка', 340, 62, 32],
     pov: ['Камера POV', 480, 270, 26],
     text: ['Текст', 380, 62, 32],
@@ -24,11 +31,22 @@ const TYPES = {
 
 const PANORAMA_FIELDS = new Map([
     ['gameClock', 'Таймер матча'], ['midBossTimer', 'Таймер мид-босса'],
+    ['series.bestOf', 'Длина серии матчей'], ['series.leftWins', 'Победы левой команды в серии'],
+    ['series.rightWins', 'Победы правой команды в серии'],
     ['teams.0.kills', 'Счёт первой команды'], ['teams.1.kills', 'Счёт второй команды'],
     ['teams.0.netWorth', 'Души первой команды'], ['teams.1.netWorth', 'Души второй команды'],
+    ['teams.0.rejuvenatorCharges', 'Заряды реювенатора первой команды'],
+    ['teams.1.rejuvenatorCharges', 'Заряды реювенатора второй команды'],
     ['selected.displayName', 'Эфирный ник игрока'], ['selected.player', 'Игровой ник игрока'], ['selected.hp', 'Здоровье'],
     ['selected.maxHp', 'Максимум здоровья'], ['selected.regen', 'Регенерация здоровья'],
+    ['selected.stamina', 'Выносливость'], ['selected.maxStamina', 'Максимум выносливости'],
+    ['selected.ammo', 'Патроны'], ['selected.maxAmmo', 'Размер магазина'],
+    ['selected.ammoInfinite', 'Бесконечный запас патронов'], ['selected.insecureSouls', 'Незакреплённые души'],
+    ['selected.invisible', 'Невидимость игрока в кадре'], ['selected.itemPurchase.name', 'Купленный предмет'],
+    ['rift.secondsUntil', 'Секунд до появления рифта'], ['rift.location', 'Линия появления рифта'],
+    ['rift.estimated', 'Приблизительное время появления рифта'],
     ['selected.abilitySlots.0.cooldown', 'Способность 1 · Кулдаун'],
+    ['selected.abilitySlots.0.level', 'Способность 1 · Уровень прокачки'],
     ['selected.itemSlots.0.cooldown', 'Предмет 1 · Кулдаун'],
     ['teams.0.players.0.displayName', 'Игрок 1 · Эфирный ник'], ['teams.1.players.0.displayName', 'Игрок 1 · Эфирный ник'],
     ['teams.0.players.0.name', 'Игрок 1 · Игровой ник'], ['teams.1.players.0.name', 'Игрок 1 · Игровой ник'],
@@ -37,8 +55,14 @@ const MEMBER_FIELDS = new Map([
     ['name', 'Игровой ник'], ['displayName', 'Эфирный ник'], ['hero', 'Герой'], ['heroId', 'ID героя'],
     ['souls', 'Души'], ['level', 'Уровень'],
     ['kills', 'Убийства'], ['deaths', 'Смерти'], ['assists', 'Помощь'], ['respawn', 'Возрождение'],
+    ['hp', 'Здоровье'], ['maxHp', 'Максимум здоровья'], ['hpPercent', 'Здоровье, %'],
+    ['ultimate.ready', 'Ульта готова'], ['ultimate.unlocked', 'Ульта открыта'],
+    ['ultimate.cooldown', 'Кулдаун ульты'], ['ultimate.level', 'Уровень ульты'],
+    ['invisible', 'Невидимость'], ['rejuvenator', 'Реювенатор'],
 ]);
-const SLOT_FIELDS = new Map([['key', 'Клавиша'], ['name', 'Название'], ['id', 'ID'], ['cooldown', 'Кулдаун']]);
+const SLOT_FIELDS = new Map([
+    ['key', 'Клавиша'], ['name', 'Название'], ['id', 'ID'], ['cooldown', 'Кулдаун'], ['level', 'Уровень прокачки'],
+]);
 
 const CODE_HTML = `<div class="score">
   <span>{{teams.0.kills}}</span>
@@ -111,7 +135,11 @@ function block(type, x, y) {
         text: type === 'text' ? 'Deadlock' : '', radius: 0, frameWidth: 0, frameColor: '#a4e3d8', image: '',
         imageFit: type === 'image' || type === 'pov' ? 'contain' : 'stretch',
         dataX: 0, dataY: 0, dataW: 100, dataH: 100,
+        ...(['roster', 'names', 'player'].includes(type) ? { nameOverflow: 'ellipsis' } : {}),
         ...(type === 'roster' ? ROSTER_DEFAULTS : {}),
+        ...(type === 'player' ? { playerShowRejuvenator: true, playerShowRespawn: true, playerShowInvisible: true } : {}),
+        ...(type === 'abilities' ? { abilitiesShowLevels: true } : {}),
+        ...(type === 'items' ? { itemsMode: 'all' } : {}),
         ...(type === 'names' ? { namesTeam: 'all', namesDirection: 'row' } : {}),
         ...(type === 'panorama' ? { panoramaPath: 'gameClock', panoramaPrefix: '', panoramaSuffix: '' } : {}),
         ...(type === 'rift' ? { background: '#1c1529', frameColor: '#9f7cc8', frameWidth: 1, radius: 7 } : {}),
@@ -127,7 +155,8 @@ function starter(kind) {
     }
     if (kind === 'match' || kind === 'player') {
         layers.push(block('player', 62, 700), block('health', 62, 810),
-                    block('abilities', 62, 890), block('items', 462, 890));
+                    block('active-items', 62, 885), block('abilities', 62, 952),
+                    { ...block('items', 462, 952), itemsMode: 'passive' });
     }
     if (kind === 'code') layers.push(block('code', 0, 0));
     return { version: 1, name: 'Мой HUD', layers };
@@ -261,7 +290,7 @@ function panoramaFieldGroup(path) {
 
 function panoramaFieldLabel(path) {
     if (PANORAMA_FIELDS.has(path)) return PANORAMA_FIELDS.get(path);
-    const player = /^teams\.[01]\.players\.([0-9]+)\.([^.]+)$/.exec(path);
+    const player = /^teams\.[01]\.players\.([0-9]+)\.(.+)$/.exec(path);
     if (player && MEMBER_FIELDS.has(player[2])) {
         return `Игрок ${Number(player[1]) + 1} · ${MEMBER_FIELDS.get(player[2])}`;
     }
@@ -320,6 +349,10 @@ function paintInspector() {
     $('roster-active-fields').hidden = layer.type !== 'roster';
     $('roster-active-style').disabled = !layer.rosterHighlight;
     $('names-fields').hidden = layer.type !== 'names';
+    $('names-overflow').hidden = !['roster', 'names', 'player'].includes(layer.type);
+    $('player-indicators').hidden = layer.type !== 'player';
+    $('ability-fields').hidden = layer.type !== 'abilities';
+    $('item-fields').hidden = layer.type !== 'items';
     $('panorama-fields').hidden = layer.type !== 'panorama';
     for (const control of form.elements) {
         if (!control.name || control.closest('[hidden]')) continue;
@@ -708,10 +741,10 @@ function feed(useDemo) {
     paintData();
     source = new EventSource('/hud-editor/events' + (useDemo ? '?preview=1' : ''));
     source.onmessage = event => {
-        const { telemetry, povUrl, povFormat } = JSON.parse(event.data);
-        data = telemetry;
+        const { telemetry, series, povUrl, povFormat } = JSON.parse(event.data);
+        data = series ? { ...telemetry, series } : telemetry;
         pov = { url: povUrl, format: povFormat };
-        const status = useDemo ? 'Демо-матч' : data ? 'Данные Panorama' : 'Ожидание Panorama…';
+        const status = useDemo ? 'Демо-матч' : telemetry ? 'Данные Panorama' : 'Ожидание Panorama…';
         if ($('feed').textContent !== status) $('feed').textContent = status;
         paintData();
     };

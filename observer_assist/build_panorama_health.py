@@ -15,6 +15,8 @@ OVERLAY_LAYOUT = 'panorama/layout/citadel_hud_and_db_overlay.vxml_c'
 SCRIPT_TEMPLATE = 'panorama/scripts/async.vts_c'
 ADDON_SCRIPT = 'panorama/scripts/doa_health_sampler.vts_c'
 MATCH_SCRIPT = 'panorama/scripts/doa_match_id.vts_c'
+MINIMAP_SVG_TEMPLATE = 'panorama/images/hud/core/icon_damage_force.vsvg_c'
+MINIMAP_BACKDROP = 'panorama/images/doa/minimap_surface.vsvg_c'
 STOCK_LAYOUT_SOURCE = ('https://raw.githubusercontent.com/SteamTracking/GameTracking-Deadlock/'
                        'master/game/citadel/pak01_dir/panorama/layout/base_hud.xml')
 OVERLAY_LAYOUT_SOURCE = STOCK_LAYOUT_SOURCE.replace('base_hud.xml', 'citadel_hud_and_db_overlay.xml')
@@ -47,7 +49,7 @@ def read_vpk(index, resources):
                 if terminator != 0xFFFF or offset > end_of_tree:
                     raise ValueError('Повреждён индекс ресурсов Steam.')
                 name = f'{directory}/{filename}.{extension}'
-                if name not in resources:
+                if resources is not None and name not in resources:
                     continue
                 if part == 0x7FFF:
                     start += end_of_tree
@@ -60,8 +62,10 @@ def read_vpk(index, resources):
                 if len(data) != length:
                     raise ValueError(f'Неполный ресурс Panorama {name}.')
                 result[name] = preload + data
-                if result.keys() == resources:
+                if resources is not None and result.keys() == resources:
                     return result
+    if resources is None:
+        return result
     missing = ', '.join(sorted(resources - result.keys()))
     raise ValueError(f'Ресурсы не найдены: {missing}')
 
@@ -140,7 +144,7 @@ def _layout_resource(resource, xml):
 def build(citadel, output, minimap_only=False, numbers='off'):
     if numbers not in ('off', *NUMBER_MODES):
         raise ValueError('Неизвестный режим номеров на миникарте.')
-    resources = read_vpk(citadel / 'pak01_dir.vpk', {STOCK_LAYOUT, OVERLAY_LAYOUT, SCRIPT_TEMPLATE})
+    resources = read_vpk(citadel / 'pak01_dir.vpk', {STOCK_LAYOUT, OVERLAY_LAYOUT, SCRIPT_TEMPLATE, MINIMAP_SVG_TEMPLATE})
     xml = _layout_source(STOCK_LAYOUT_SOURCE)
     if not re.search(r'<CitadelHud\s+id="Hud"', xml):
         raise ValueError('Структура базового HUD изменилась. VPK не создан.')
@@ -151,7 +155,9 @@ def build(citadel, output, minimap_only=False, numbers='off'):
     overlay = overlay.replace(debug_label, debug_label + ' style="opacity: 0;"')
     script_kind, script_blocks = read_resource(resources[SCRIPT_TEMPLATE])
     directory = Path(__file__).parent / 'panorama'
-    script = b'\n'.join((directory / name).read_bytes() for name in ('spectator_slots.js', 'health_sampler.js'))
+    script = b'\n'.join((directory / name).read_bytes() for name in (
+        'spectator_slots.js', 'native_hud_elements.js', 'native_objectives.js', 'health_sampler.js',
+    ))
     overlay_script = (directory / 'match_id.js').read_bytes()
     default_mode = b'const wantsMinimapOnly = false;'
     if script.count(default_mode) != 1:
@@ -173,6 +179,9 @@ def build(citadel, output, minimap_only=False, numbers='off'):
         OVERLAY_LAYOUT: _layout_resource(resources[OVERLAY_LAYOUT], _include(overlay, MATCH_SCRIPT)),
         ADDON_SCRIPT: write_resource(script_kind, {**script_blocks, b'DATA': script}),
         MATCH_SCRIPT: write_resource(script_kind, {**script_blocks, b'DATA': overlay_script}),
+        MINIMAP_BACKDROP: _layout_resource(
+            resources[MINIMAP_SVG_TEMPLATE], (directory / 'minimap_surface.svg').read_bytes(),
+        ),
     })
 
 

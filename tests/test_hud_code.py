@@ -235,3 +235,94 @@ def test_code_layer_updates_in_an_opaque_frame_without_network_or_webchannel(mon
         page.deleteLater()
         QTest.qWait(15)
         server.close()
+
+
+@pytest.mark.skipif(not hasattr(QWebEnginePage, 'mainFrame'), reason='Requires Qt WebEngine frame inspection')
+def test_studio_renders_verified_resources_portraits_and_purchase_expiry(monkeypatch, tmp_path):
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    if sys.platform.startswith('linux'):
+        monkeypatch.setenv('QTWEBENGINE_DISABLE_SANDBOX', '1')
+    app = QApplication.instance() or QApplication([])
+    server = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path), game_icons=tmp_path)
+    url = QUrl(server.url + '/hud-editor/')
+    page = StudioPage(url, None)
+    try:
+        page.setUrl(url)
+        main = page.mainFrame()
+        wait_for(lambda: evaluate(main, "document.readyState === 'complete' && !!document.querySelector('#board')"),
+                 'Studio did not open')
+        evaluate(main, '''void import(location.origin + '/hud-editor/render.js').then(({ render, position }) => {
+            window.signalBlocks = {};
+            window.drawSignal = (type, data, props = {}) => {
+                const board = document.querySelector('#board');
+                if (!signalBlocks[type]) {
+                    const block = document.createElement('div');
+                    block.className = 'studio-block';
+                    block.id = 'signal-' + type;
+                    board.append(block);
+                    signalBlocks[type] = block;
+                }
+                const block = signalBlocks[type];
+                const layer = { type, x: 0, y: 0, w: 500, h: 124, color: '#ffffff', background: '#222222',
+                    fill: 90, size: 22, align: 'center', opacity: 100, ...props };
+                position(block, layer);
+                render(block, layer, data);
+            };
+        })''')
+        wait_for(lambda: evaluate(main, 'typeof drawSignal') == 'function', 'HUD renderer did not load')
+        evaluate(main, '''
+            window.demoMatch = {
+                selected: { player: 'A', invisible: true, stamina: 0, maxStamina: 4, ammo: 0, maxAmmo: 12,
+                    insecureSouls: 0, abilitySlots: [{key: '1', name: 'Power', level: 0}],
+                    itemSlots: [{key: 'X', name: 'Active'}, {name: 'Passive', category: 'passive'}] },
+                teams: [{players: [{name: 'A', displayName: 'Очень-Длинный-Эфирный-Ник-Игрока', hpPercent: 0,
+                    ultimate: { unlocked: true, ready: true }, respawn: '0:12', rejuvenator: 'ready'},
+                    {name: 'B'}]}],
+                rift: {secondsUntil: 27, location: 'Синяя линия'},
+                series: {bestOf: 3, leftWins: 0, rightWins: 1},
+            };
+            drawSignal('roster', demoMatch, { nameOverflow: 'wrap', rosterShowHealth: true, rosterShowUltimate: true,
+                rosterShowRespawn: true, rosterShowInvisible: true, rosterShowRejuvenator: false });
+            drawSignal('player', demoMatch, { playerShowRespawn: true, playerShowInvisible: true });
+            drawSignal('abilities', demoMatch, { abilitiesShowLevels: true });
+            drawSignal('items', demoMatch, { itemsMode: 'passive' });
+            for (const type of ['active-items', 'stamina', 'ammo', 'insecure-souls', 'rift-timer', 'series']) drawSignal(type, demoMatch);
+        ''')
+        output = evaluate(main, '''JSON.stringify([
+            signalBlocks.roster.querySelector('.studio-fill').style.width,
+            !!signalBlocks.roster.querySelector('.studio-ultimate[data-ready]'),
+            signalBlocks.roster.querySelector('.studio-respawn').textContent,
+            signalBlocks.roster.querySelectorAll('.studio-invisible').length,
+            !signalBlocks.roster.querySelector('.hud-rejuvenator'),
+            signalBlocks.roster.querySelector('.studio-nickname').title,
+            getComputedStyle(signalBlocks.roster.querySelector('.studio-nickname')).whiteSpace,
+            signalBlocks.player.querySelector('.studio-respawn').textContent,
+            signalBlocks.player.querySelector('.studio-invisible').textContent,
+            signalBlocks.abilities.querySelector('.studio-ability-level').textContent,
+            [...signalBlocks['active-items'].querySelectorAll('.studio-slot:not(.empty-slot)')].map(x => x.title),
+            [...signalBlocks.items.querySelectorAll('.studio-slot:not(.empty-slot)')].map(x => x.title),
+            signalBlocks.stamina.textContent, signalBlocks.ammo.textContent, signalBlocks['insecure-souls'].textContent,
+            signalBlocks['rift-timer'].textContent, signalBlocks.series.textContent,
+        ])''')
+        assert json.loads(output) == [
+            '0%', True, '12', 1, True, 'Очень-Длинный-Эфирный-Ник-Игрока', 'normal', '12', 'Инвиз', '0',
+            ['Active'], ['Passive'], '0 / 4', '0 / 12', '0', '0:27 · Синяя линия', 'BO3 · 0–1',
+        ]
+        evaluate(main, '''
+            drawSignal('ammo', {selected: {ammoInfinite: true}});
+            drawSignal('rift-timer', {rift: {phase: 'warning', secondsUntil: 12, estimated: true}});
+            drawSignal('stamina', {selected: {maxStamina: 4}});
+            demoMatch.selected.itemPurchase = {id: 'one', itemId: 123, name: '<b>Предмет</b>', at: Date.now() - 4200};
+            drawSignal('purchase', demoMatch);
+        ''')
+        assert evaluate(main, "signalBlocks.ammo.textContent === '∞'") is True
+        assert evaluate(main, "signalBlocks.stamina.hidden && signalBlocks['rift-timer'].textContent === '≈ 0:12'") is True
+        evaluate(main, "drawSignal('rift-timer', {rift: {phase: 'spawned', secondsUntil: 0}})")
+        assert evaluate(main, "signalBlocks['rift-timer'].hidden") is True
+        assert evaluate(main, "signalBlocks.purchase.textContent === 'Куплен · <b>Предмет</b>'") is True
+        assert evaluate(main, "!signalBlocks.purchase.querySelector('b')") is True
+        wait_for(lambda: evaluate(main, 'signalBlocks.purchase.hidden'), 'The purchase did not expire without updates')
+    finally:
+        page.deleteLater()
+        QTest.qWait(15)
+        server.close()

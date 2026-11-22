@@ -29,7 +29,11 @@ python -m observer_assist.activation_server --db "$env:LOCALAPPDATA\DHM-Keys\lic
 python -m observer_assist.activation_server --db "$env:LOCALAPPDATA\DHM-Keys\licenses.sqlite3" --key "$env:LOCALAPPDATA\DHM-Keys\activation.key" bot --admins 123456789
 ```
 
-В личном чате администратор отправляет `/token 30` для выдачи кода на 30 дней или `/revoke <код>` для отзыва. Диапазон срока от 1 до 3650 дней.
+В личном чате администратор отправляет `/token 30 Иван Петров` для выдачи кода на 30 дней. Ответ содержит получателя, срок с первой активации, крайний срок активации кода по Москве и ID лицензии. Имя получателя можно опустить. Диапазон срока от 1 до 3650 дней.
+
+Команда `/revoke <ID лицензии или код>` отзывает лицензию. Клиент получает статус отзыва при следующем обращении к серверу. Подписанное подтверждение, сохранённое на офлайн-ПК, действует до срока своего окончания, максимум сутки с последнего подтверждения.
+
+Для переноса на другой ПК откройте **«Программа» → «Отвязать лицензию от этого ПК»**. Сервер снимает привязку, а менеджер завершает работу. Введите исходный код на новом ПК в пределах исходного срока лицензии. Отвязка и активация требуют связи с сервером.
 
 ## Сборка и канал обновлений
 
@@ -38,6 +42,7 @@ python -m observer_assist.activation_server --db "$env:LOCALAPPDATA\DHM-Keys\lic
 На Windows x64 установите Python 3.11+, Inno Setup 6 и распакованный дистрибутив Node.js 22+. Установите зависимости проекта командой `python -m pip install ".[dev]"`, а парсер командой `npm ci --prefix observer_assist/source_tv`. Подготовьте каталог ассетов с папками `Panorama`, `GameIcons` и `HUDs`. Имена обязательных файлов проверяет скрипт сборки.
 
 ```powershell
+python hud-presets/pack.py battle-report C:\Build\assets\HUDs\battle-report.zip
 .\build-windows.cmd -Python C:\Build\venv\Scripts\python.exe -Compiler "C:\Build\Inno Setup 6\ISCC.exe" -Node C:\Build\node\node.exe -Assets C:\Build\assets -LicensePublicKey ACTIVATION_PUBLIC_KEY -UpdatePublicKey UPDATE_PUBLIC_KEY -Activation https://activate.example.com -Channel https://github.com/resokol/deadlock-hud-manager-releases/releases/latest/download/channel.txt -OutDir C:\Build\release
 ```
 

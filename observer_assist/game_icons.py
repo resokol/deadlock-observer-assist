@@ -19,6 +19,10 @@ import numpy as np
 
 METADATA_PATHS = ('scripts/heroes.vdata_c', 'scripts/abilities.vdata_c')
 IMAGE_PREFIX = 'panorama/images/'
+SHIELD_ICONS = {
+    'bulletShield': IMAGE_PREFIX + 'hud/core/icon_damage_force.vsvg_c',
+    'techShield': IMAGE_PREFIX + 'hud/core/icon_damage_mystic.vsvg_c',
+}
 SECTION = re.compile(r'^\t([^\s=]+)\s*=\s*(?=\n\t\{)', re.MULTILINE)
 FIELD = re.compile(r'^\t\t(\w+)\s*=\s*(?:panorama:)?"([^"\r\n]+)"', re.MULTILINE)
 SIGNATURE = re.compile(r'^\t\t\tESlot_Signature_([1-4]) = "([^"]+)"', re.MULTILINE)
@@ -51,7 +55,7 @@ def refresh(citadel):
         existing = json.loads((directory / 'catalog.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         existing = {}
-    if existing.get('fingerprint') == fingerprint:
+    if existing.get('fingerprint') == fingerprint and 'shieldAtlas' in existing:
         return
     tool = next(iter(sorted((app_data() / 'Tools').glob('Source2Viewer-*/Source2Viewer-CLI.exe'),
                             reverse=True)), None)
@@ -263,6 +267,33 @@ def _read_tile(resource, work, max_size):
     return cv2.resize(image, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
 
 
+def build_shields(index, tool, destination, assets):
+    paths = [(key, path) for key, path in SHIELD_ICONS.items() if path in assets]
+    if not paths:
+        return {}
+    cell = 56
+    with TemporaryDirectory(prefix='shields-', dir=destination) as temporary:
+        work = Path(temporary)
+        _export(tool, index, work, [path for _, path in paths])
+        pixels = np.zeros((cell, len(paths) * cell, 4), dtype=np.uint8)
+        tiles = {}
+        for column, (key, path) in enumerate(paths):
+            tile = _read_tile(path, work, cell - 6)
+            if tile is not None:
+                y = (cell - tile.shape[0]) // 2
+                x = column * cell + (cell - tile.shape[1]) // 2
+                pixels[y:y+tile.shape[0], x:x+tile.shape[1]] = tile
+                tiles[key] = [column, 0]
+        ok, encoded = cv2.imencode('.webp', pixels, [cv2.IMWRITE_WEBP_QUALITY, 101])
+        if not tiles or not ok:
+            return {}
+        data = encoded.tobytes()
+        image = f'icons-{sha256(data).hexdigest()[:16]}.webp'
+        (work / image).write_bytes(data)
+        (work / image).replace(destination / image)
+    return {'image': image, 'columns': len(paths), 'rows': 1, 'tiles': tiles}
+
+
 def build(citadel, tool, destination):
     index = citadel / 'pak01_dir.vpk'
     fingerprint = index_fingerprint(index)
@@ -270,7 +301,8 @@ def build(citadel, tool, destination):
     with TemporaryDirectory(prefix='building-', dir=destination) as temporary:
         work = Path(temporary)
         _export(tool, index, work, METADATA_PATHS)
-        hero_images, icons, catalog = collect(citadel, work, archive_assets(index))
+        assets = archive_assets(index)
+        hero_images, icons, catalog = collect(citadel, work, assets)
         paths = sorted(set(hero_images.values()) | set(icons.values()))
         for start in range(0, len(paths), 90):
             _export(tool, index, work, paths[start:start + 90])
@@ -297,6 +329,7 @@ def build(citadel, tool, destination):
             'columns': columns, 'rows': rows, 'image': sheet, 'fingerprint': fingerprint,
             'heroIcons': {key: positions[path] for key, path in hero_images.items() if path in positions},
             'abilityIcons': {key: positions[path] for key, path in icons.items() if path in positions},
+            'shieldAtlas': build_shields(index, tool, destination, assets),
         })
         catalog['coverage']['renderedAssets'] = len(positions)
         catalog['coverage']['unrenderedAssets'] = sorted(set(paths) - positions.keys())

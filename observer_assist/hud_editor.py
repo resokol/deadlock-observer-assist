@@ -21,7 +21,8 @@ from .hud_packages import COLOR, WEB_ROOT
 STUDIO_LAYOUT = 'studio.json'
 STUDIO_ASSETS = ('render.js', 'canvas.css', 'overlay.js', 'hud_code.js')
 LAYER_TYPES = {'clock', 'score', 'networth', 'roster', 'player', 'health', 'abilities',
-               'items', 'kda', 'boss', 'text', 'panel', 'image', 'code', 'names', 'panorama', 'pov', 'rift', 'midboss'}
+               'items', 'kda', 'boss', 'text', 'panel', 'image', 'code', 'names', 'panorama', 'pov', 'rift', 'midboss',
+               'active-items', 'stamina', 'ammo', 'insecure-souls', 'purchase', 'rift-timer', 'series'}
 WIDTH, HEIGHT = 1920, 1080
 MAX_LAYOUT = 256 * 1024
 IMAGE_PATH = re.compile(r'images/[0-9a-f]{32}\.(png|jpg|webp)')
@@ -38,13 +39,19 @@ def _number(layer, key, low, high, default=None):
     return value
 
 
+def _checked(layer, field, default):
+    value = layer.get(field, default)
+    if type(value) is not bool:
+        raise ValueError(f'Проверьте значение {field} у блока.')
+    return value
+
+
 def _roster_style(layer):
-    style = {}
-    for field in ('rosterHighlight', 'rosterShowNames'):
-        value = layer.get(field, True)
-        if type(value) is not bool:
-            raise ValueError(f'Проверьте значение {field} у блока.')
-        style[field] = value
+    style = {field: _checked(layer, field, default) for field, default in (
+        ('rosterHighlight', True), ('rosterShowNames', True), ('rosterShowRejuvenator', True),
+        ('rosterShowHealth', False), ('rosterShowUltimate', False),
+        ('rosterShowRespawn', False), ('rosterShowInvisible', False),
+    )}
     for prefix, frame_color, frame_width, background, fill in (
         ('roster', '#52666a', 1, '#121d22', 0),
         ('rosterActive', '#9bf2db', 3, '#264941', 65),
@@ -134,8 +141,23 @@ def read_layout(raw):
                             dataX=_number(layer, 'dataX', 0, 100 - data_w, 0),
                             dataY=_number(layer, 'dataY', 0, 100 - data_h, 0),
                             dataW=data_w, dataH=data_h))
+        if kind in ('roster', 'player', 'names'):
+            name_overflow = layer.get('nameOverflow', 'ellipsis')
+            if name_overflow not in ('ellipsis', 'wrap'):
+                raise ValueError('Проверьте отображение длинных ников.')
+            cleaned[-1]['nameOverflow'] = name_overflow
         if kind == 'roster':
             cleaned[-1].update(_roster_style(layer))
+        elif kind == 'player':
+            for field in ('playerShowRejuvenator', 'playerShowRespawn', 'playerShowInvisible'):
+                cleaned[-1][field] = _checked(layer, field, False)
+        elif kind == 'abilities':
+            cleaned[-1]['abilitiesShowLevels'] = _checked(layer, 'abilitiesShowLevels', True)
+        elif kind == 'items':
+            items_mode = layer.get('itemsMode', 'all')
+            if items_mode not in ('all', 'passive'):
+                raise ValueError('Проверьте выбор предметов.')
+            cleaned[-1]['itemsMode'] = items_mode
         elif kind == 'names':
             team, direction = layer.get('namesTeam', 'all'), layer.get('namesDirection', 'row')
             if team not in ('all', 'first', 'second', 'selected') or direction not in ('row', 'column'):

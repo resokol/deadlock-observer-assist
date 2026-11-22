@@ -1,6 +1,6 @@
 (function () {
     const mode = 'off';
-    if (mode === 'off') return;
+    if (mode === 'off' || typeof nativeHudOptions !== 'undefined' && nativeHudOptions?.elements?.minimap === false) return;
 
     const root = $.GetContextPanel();
     const keys = '1234567890-=';

@@ -34,17 +34,27 @@ def fingerprint(key):
     return sha256(data).hexdigest()
 
 
-def challenge_message(license_id, nonce):
-    return f'dhm-renew1.{license_id}.{nonce}'.encode('ascii')
+def challenge_message(license_id, nonce, *, action='renew'):
+    return f'dhm-{action}1.{license_id}.{nonce}'.encode('ascii')
+
+
+def _sign(secret, license_id, nonce, action):
+    key = Ed25519PrivateKey.from_private_bytes(decode(secret))
+    return encode(key.sign(challenge_message(license_id, nonce, action=action)))
 
 
 def prove(secret, license_id, nonce):
-    return encode(Ed25519PrivateKey.from_private_bytes(decode(secret)).sign(challenge_message(license_id, nonce)))
+    return _sign(secret, license_id, nonce, 'renew')
 
 
-def verify_proof(key, license_id, nonce, proof):
+def prove_detach(secret, license_id, nonce):
+    return _sign(secret, license_id, nonce, 'detach')
+
+
+def verify_proof(key, license_id, nonce, proof, *, action='renew'):
     try:
-        Ed25519PublicKey.from_public_bytes(decode(key)).verify(decode(proof), challenge_message(license_id, nonce))
+        Ed25519PublicKey.from_public_bytes(decode(key)).verify(decode(proof),
+                                                               challenge_message(license_id, nonce, action=action))
     except (ValueError, InvalidSignature) as exc:
         raise ValueError('Установка не подтвердила владение ключом.') from exc
 
@@ -109,13 +119,18 @@ def redeem(url, authority, secret, code, *, request=request_activation):
     return lease, check_lease(lease, authority, key)
 
 
-def renew(url, authority, secret, license_id, *, request=request_activation):
+def _nonce(url, key, license_id, operation, request):
     if not ID_PATTERN.fullmatch(license_id):
         raise ValueError('Некорректный ID лицензии.')
-    key = public_key(secret)
-    nonce = request(url, 'challenge', {'license': license_id, 'device': key}).get('nonce')
+    nonce = request(url, operation, {'license': license_id, 'device': key}).get('nonce')
     if not isinstance(nonce, str) or not CHALLENGE_PATTERN.fullmatch(nonce):
         raise ValueError('Некорректный запрос на подтверждение установки.')
+    return nonce
+
+
+def renew(url, authority, secret, license_id, *, request=request_activation):
+    key = public_key(secret)
+    nonce = _nonce(url, key, license_id, 'challenge', request)
     lease = request(url, 'renew', {
         'license': license_id, 'nonce': nonce, 'proof': prove(secret, license_id, nonce),
     }).get('lease')
@@ -123,3 +138,13 @@ def renew(url, authority, secret, license_id, *, request=request_activation):
     if record['license'] != license_id:
         raise ValueError('Сервер вернул другую лицензию.')
     return lease, record
+
+
+def detach(url, secret, license_id, *, request=request_activation):
+    nonce = _nonce(url, public_key(secret), license_id, 'detach-challenge', request)
+    response = request(url, 'detach', {
+        'license': license_id, 'nonce': nonce, 'proof': prove_detach(secret, license_id, nonce),
+    })
+    if response.get('detached') is not True:
+        raise ValueError('Сервер не подтвердил отвязку лицензии.')
+    return True

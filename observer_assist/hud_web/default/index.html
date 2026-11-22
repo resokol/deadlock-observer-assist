@@ -12,33 +12,56 @@
 <main id="hud" hidden>
     <section class="scoreboard" id="scoreboard" aria-label="Команды">
         <header class="matchbar">
-            <div class="team left"><b id="left-name"></b><span id="left-worth"></span><strong id="left-kills"></strong></div>
-            <div class="match-clock" id="clock" aria-label="Время матча">—</div>
-            <div class="team right"><b id="right-name"></b><span id="right-worth"></span><strong id="right-kills"></strong></div>
+            <div class="team left"><b id="left-name"></b><i class="team-rejuvenator" id="left-rejuvenator" hidden></i><span id="left-worth"></span><strong id="left-kills"></strong></div>
+            <div class="match-seal">
+                <div class="match-clock" id="clock" aria-label="Время матча">—</div>
+                <div class="series" id="series" hidden></div>
+            </div>
+            <div class="team right"><b id="right-name"></b><i class="team-rejuvenator" id="right-rejuvenator" hidden></i><span id="right-worth"></span><strong id="right-kills"></strong></div>
         </header>
         <div class="rosters" id="rosters">
             <ul class="roster left" id="left-roster" aria-label="Левая команда"></ul>
             <ul class="roster right" id="right-roster" aria-label="Правая команда"></ul>
         </div>
+        <div class="match-notices">
+            <aside id="rift-warning" class="rift-warning" role="status" hidden></aside>
+            <ul class="event-feed" id="event-feed" aria-label="События матча" hidden></ul>
+        </div>
     </section>
     <section class="player" id="player" aria-label="Выбранный игрок" hidden>
+        <aside class="purchase" id="purchase" role="status" hidden>
+            <div id="purchase-art"></div><div><small>Куплен предмет</small><strong id="purchase-name"></strong></div>
+        </aside>
         <div class="player-line">
-            <strong id="player-name"></strong>
-            <span id="hero-name"></span>
+            <div class="player-portrait" id="player-portrait" hidden></div>
+            <div class="player-identity">
+                <strong id="player-name"></strong>
+                <div><span id="hero-name"></span> <span class="stealth player-stealth" id="player-stealth" role="img" aria-label="Невидимость" title="Невидимость" hidden></span></div>
+            </div>
         </div>
-        <div class="health-line">
-            <span id="health-value"></span>
-            <span id="regen"></span>
+        <div id="health" hidden>
+            <div class="health-line"><span id="health-value"></span><span id="regen"></span></div>
+            <div class="health-bar" role="meter" id="health-bar" aria-label="Здоровье" aria-valuemin="0"><div id="health-fill"></div></div>
         </div>
-        <div class="health-bar" role="meter" id="health-bar" aria-label="Здоровье"><div id="health-fill"></div></div>
+        <div class="vitals" id="vitals" hidden>
+            <div class="vital" id="stamina" hidden><span>Выносливость</span><strong id="stamina-value"></strong></div>
+            <div class="vital" id="ammo" hidden><span>Патроны</span><strong id="ammo-value"></strong></div>
+            <div class="vital insecure" id="insecure" hidden><span>Незащищённые души</span><strong id="insecure-value"></strong></div>
+        </div>
         <div class="loadout">
+            <section id="active-items" hidden>
+                <h2>Активные предметы</h2><ul class="slots" id="active-item-slots"></ul>
+            </section>
             <section id="abilities" hidden>
                 <h2>Способности</h2><ul class="slots" id="ability-slots"></ul>
             </section>
             <section id="items" hidden>
-                <h2>Предметы</h2><ul class="slots" id="item-slots"></ul>
+                <h2>Инвентарь</h2><ul class="slots" id="item-slots"></ul>
             </section>
         </div>
+        <section class="purchase-history" id="purchase-history" hidden>
+            <h2>Порядок покупок</h2><ol id="purchase-history-list"></ol>
+        </section>
     </section>
     <div class="preview" id="preview" hidden>Тестовые данные</div>
 </main>

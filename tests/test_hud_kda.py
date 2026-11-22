@@ -49,6 +49,24 @@ def test_new_roster_total_replaces_a_stale_native_team_label():
     assert data['teams'][0]['kills'] == 34
 
 
+def test_purchase_order_and_notification_follow_the_observed_match_clock():
+    native = {'gameClock': '05:10', 'sampledAt': 1_800_000_000_000,
+              'selected': {'player': '3-0', 'hp': 19, 'maxHp': 100},
+              'teams': [{'side': team, 'players': [{'name': f'{team}-{i}'} for i in range(4)]}
+                        for team in (2, 3)]}
+    players = [{'team': team['side'], 'name': player['name'], 'kills': 0, 'deaths': 0, 'assists': 0}
+               for team in native['teams'] for player in team['players']]
+    old = dict(id='m:p:1', itemId=20, gameSeconds=255)
+    latest = dict(id='m:p:2', itemId=21, gameSeconds=307.5)
+    players[4]['purchaseHistory'] = [old, latest, dict(id='skill', itemId=40, gameSeconds=309),
+                                     dict(id='future', itemId=20, gameSeconds=311)]
+    state = fill_kda(native, [{'gameSeconds': 309.5, 'players': players}], {20: 'First', 21: 'Second'})
+    history = [{**old, 'name': 'First'}, {**latest, 'name': 'Second'}]
+    assert state['teams'][1]['players'][0]['purchaseHistory'] == history
+    assert state['selected']['purchaseHistory'] == history
+    assert state['selected']['itemPurchase'] == {**history[-1], 'at': native['sampledAt'] - 2500}
+
+
 def test_log_follows_broadcast_changes_without_reusing_an_old_match(tmp_path):
     path = tmp_path / 'console.log'
     url = 'http://dist1-ord1.steamcontent.com/tv/12345_6789'
