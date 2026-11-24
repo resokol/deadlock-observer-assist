@@ -93,11 +93,13 @@ class VmixPovControl(QObject):
         if not enabled:
             self.status.emit('Управление POV в vMix выключено.')
 
-    def observe(self, player: str | None):
+    def observe(self, player: str | None, *, force=False):
         if self._closed:
             return
         desired = normalize_name(player)
-        if desired != self._desired:
+        if force:
+            self._applied = ''
+        if force or desired != self._desired:
             self._desired = desired
             self._attempts = 0
             self._retry.stop()

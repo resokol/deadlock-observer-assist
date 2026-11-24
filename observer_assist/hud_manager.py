@@ -158,6 +158,7 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         self._overview.addWidget(launch_group, 2, Qt.AlignmentFlag.AlignTop)
 
         self.pov = VmixPovPanel(self.settings)
+        self.source_tv.roster_changed.connect(self.pov.set_source_tv_roster)
         self.pov.video_changed.connect(self._change_pov_source)
 
         self.hud_library = HudLibrary(self.hud_packages, self.settings, self._start_overlay_server)

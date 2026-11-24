@@ -1,45 +1,10 @@
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, ParserConfiguration } from '@deademx/deadlock';
+import { resolveBroadcast } from './broadcast_url.mjs';
 import { MatchEvents } from './match_events.mjs';
 
 const emit = record => process.stdout.write(`${JSON.stringify(record)}\n`);
-
-function broadcastUrl(input) {
-    const url = new URL(input);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-        throw new Error('Ожидается HTTP(S) URL трансляции SourceTV.');
-    }
-    url.pathname = url.pathname.replace(/\/(?:sync)?$/, '').replace(/\/+$/, '');
-    url.hash = '';
-    return url;
-}
-
-async function resolveBroadcast(input) {
-    if (!/^\d{1,20}$/.test(input)) return broadcastUrl(input);
-    const api = 'https://api.deadlock-api.com/v1/matches';
-    try {
-        const response = await fetch(`${api}/live/urls?match_ids=${input}`, { signal: AbortSignal.timeout(2500) });
-        if (response.ok) {
-            const entries = await response.json();
-            const stored = entries.find(entry => String(entry.match_id) === input)?.broadcast_url;
-            if (stored) return broadcastUrl(stored);
-        }
-    } catch {
-        // The cached list can be unavailable even when match lookup succeeds.
-    }
-    const response = await fetch(`${api}/${input}/live/url`, { signal: AbortSignal.timeout(9000) });
-    if (response.status === 429) {
-        throw new Error('Deadlock API ограничил частоту запросов. Можно вставить готовый URL трансляции.');
-    }
-    if (response.status === 404) {
-        throw new Error(`Для матча ${input} пока нет трансляции SourceTV.`);
-    }
-    if (!response.ok) throw new Error(`Deadlock API: HTTP ${response.status}.`);
-    const { broadcast_url: url } = await response.json();
-    if (!url) throw new Error(`Deadlock API не вернул адрес трансляции матча ${input}.`);
-    return broadcastUrl(url);
-}
 
 async function request(base, path, asJson = false, fragment = null) {
     const url = new URL(base);

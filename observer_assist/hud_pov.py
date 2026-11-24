@@ -23,7 +23,9 @@ class VmixPovPanel(QGroupBox):
         self.control = VmixPovControl(self)
         self._switches = SpectatorSwitchDelay()
         self.hud_delay_ms = self.pov_delay_ms = 0
-        self.roster = ()
+        self.panorama_roster = ()
+        self.source_tv_roster = ()
+        self.manual = False
         self.source = '', 'video'
         try:
             config = json.loads(settings.value('povVmix', '{}', type=str))
@@ -33,11 +35,16 @@ class VmixPovPanel(QGroupBox):
             config = {}
 
         layout = QVBoxLayout(self)
-        self.enabled = QCheckBox('Переключать вход в vMix вслед за игроком в кадре')
+        self.enabled = QCheckBox('Включить переключение POV в vMix')
         self.enabled.setChecked(config.get('enabled') is True)
         layout.addWidget(self.enabled)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.mode = QComboBox()
+        self.mode.addItem('Следовать за игроком в кадре', False)
+        self.mode.addItem('Выбирать игрока вручную', True)
+        self.mode.setCurrentIndex(int(config.get('manual') is True))
+        form.addRow('Управление POV', self.mode)
         self.address = QLineEdit(str(config.get('address', '')))
         self.address.setPlaceholderText('192.168.1.50')
         self.port = QSpinBox()
@@ -107,6 +114,14 @@ class VmixPovPanel(QGroupBox):
         apply.setObjectName('primary')
         apply.clicked.connect(lambda: self._apply(save=True))
         layout.addWidget(apply, alignment=Qt.AlignmentFlag.AlignLeft)
+        manual_controls = QHBoxLayout()
+        self.manual_player = QComboBox()
+        self.manual_player.setAccessibleName('Игрок для ручного переключения POV')
+        self.take = QPushButton('Показать POV')
+        self.take.clicked.connect(lambda: self.control.observe(self.manual_player.currentText(), force=True))
+        manual_controls.addWidget(self.manual_player, 1)
+        manual_controls.addWidget(self.take)
+        layout.addLayout(manual_controls)
         self.status = QLabel()
         self.status.setObjectName('subtle')
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -126,11 +141,17 @@ class VmixPovPanel(QGroupBox):
             member['name'] for team in state.get('teams', ()) for member in team.get('players', ())
             if isinstance(member.get('name'), str) and member['name'].strip()
         ))
-        if names != self.roster:
-            self.roster = names
-            self.fill_roster.setEnabled(bool(names))
+        self.panorama_roster = names
+        if self.manual:
+            return
+        self.fill_roster.setEnabled(bool(names))
         fields = self._switches.update(telemetry, match, self.pov_delay_ms, now=now)
         self.control.observe(fields.get('selected', {}).get('player'))
+
+    def set_source_tv_roster(self, names):
+        self.source_tv_roster = names
+        if self.manual:
+            self.fill_roster.setEnabled(bool(names))
 
     def _add_row(self, name='', source='', *, edit=False):
         row = self.mapping.rowCount()
@@ -148,7 +169,7 @@ class VmixPovPanel(QGroupBox):
 
     def _fill_roster(self):
         known = {normalize_name(self.mapping.item(row, 0).text()) for row in range(self.mapping.rowCount())}
-        for name in self.roster:
+        for name in (self.source_tv_roster if self.manual else self.panorama_roster):
             key = normalize_name(name)
             if key not in known:
                 self._add_row(name)
@@ -198,18 +219,33 @@ class VmixPovPanel(QGroupBox):
         layer = self.layer.value()
         self.hud_delay_ms = self.hud_switch_delay.value()
         pov_delay_ms = self.pov_switch_delay.value()
-        if pov_delay_ms != self.pov_delay_ms:
-            self.pov_delay_ms = pov_delay_ms
+        manual = self.mode.currentData()
+        if manual or self.manual or pov_delay_ms != self.pov_delay_ms:
+            self._switches = SpectatorSwitchDelay()
             self.control.observe(None)
+        self.manual = manual
+        self.pov_delay_ms = pov_delay_ms
+        self.fill_roster.setEnabled(bool(self.source_tv_roster if manual else self.panorama_roster))
+        sources = {name: source for name, source in mappings.items() if source}
+        previous = self.manual_player.currentText()
+        self.manual_player.clear()
+        self.manual_player.addItems(list(sources))
+        if previous in sources:
+            self.manual_player.setCurrentText(previous)
+        for widget in (self.manual_player, self.take):
+            widget.setVisible(manual)
+            widget.setEnabled(enabled and bool(sources))
         if save:
             self.settings.setValue('povVmix', json.dumps(dict(enabled=enabled, address=address,
                                    target=target, port=port, layer=layer, video=video,
                                    format=media_format, mappings=mappings, hudDelayMs=self.hud_delay_ms,
-                                   povDelayMs=self.pov_delay_ms), ensure_ascii=False))
+                                   povDelayMs=self.pov_delay_ms, manual=manual), ensure_ascii=False))
         if self.source != (video, media_format):
             self.source = video, media_format
             self.video_changed.emit(*self.source)
-        self.control.configure(address, port, target, layer,
-                               {name: source for name, source in mappings.items() if source}, enabled)
+        self.control.configure(address, port, target, layer, sources, enabled)
+        if enabled and manual:
+            self.status.setText('Выберите игрока и нажмите «Показать POV».' if sources else
+                                'Сопоставьте игрока со входом vMix и примените настройки.')
         if not enabled:
             self.status.setText('Источник видео сохранён.' if video else 'Переключение vMix выключено.')

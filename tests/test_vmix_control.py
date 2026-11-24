@@ -254,3 +254,42 @@ def test_rejects_missing_self_referencing_and_ambiguous_inputs(control, fake_api
     wait_for(lambda: len(fake_api.requests) == 1 and len(messages) >= 2)
     process_events(60)
     assert fake_api.requests == ['/api/']
+
+
+def test_manual_switch_with_closed_game_and_failed_match_lookup(app, fake_api, tmp_path):
+    from PySide6.QtCore import QSettings
+    from observer_assist.hud_pov import VmixPovPanel
+    from observer_assist.source_tv_panel import SourceTvPanel
+
+    settings = QSettings(str(tmp_path / 'manager.ini'), QSettings.Format.IniFormat)
+    panel = VmixPovPanel(settings)
+    source = SourceTvPanel()
+    source.roster_changed.connect(panel.set_source_tv_roster)
+    try:
+        panel.enabled.setChecked(True)
+        panel.mode.setCurrentIndex(panel.mode.findData(True))
+        panel.address.setText('127.0.0.1')
+        panel.port.setValue(fake_api.server_port)
+        panel.target.setText(TARGET)
+        panel._add_row('Saved player', '8')
+        panel._apply(save=True)
+        source.consume({'type': 'snapshot', 'players': [{'name': 'Match player'}]})
+        panel.fill_roster.click()
+        row = panel.mapping.rowCount() - 1
+        assert panel.mapping.item(row, 0).text() == 'Match player'
+        panel.mapping.item(row, 1).setText('3')
+        panel._apply(save=True)
+        source.consume({'type': 'error', 'message': 'HTTP 400'})
+        assert not panel.fill_roster.isEnabled()
+        assert fake_api.requests == []
+        for player, count in [('Saved player', 1), ('Match player', 2)]:
+            panel.manual_player.setCurrentText(player)
+            panel.take.click()
+            panel.observe(None)
+            panel.observe({'selected': {'player': 'Another player'}})
+            wait_for(lambda: len(commands(fake_api.requests)) == count)
+        assert commands(fake_api.requests) == [(TARGET, '1,8'), (TARGET, '1,3')]
+    finally:
+        panel.control.close()
+        panel.close()
+        source.close()

@@ -7,7 +7,7 @@ from shutil import which
 from time import monotonic
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QProcess, QTimer, Signal
+from PySide6.QtCore import QProcess, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
@@ -28,6 +28,7 @@ def node_executable():
 
 class SourceTvPanel(QWidget):
     connection_requested = Signal(bool)
+    roster_changed = Signal(tuple)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -62,6 +63,7 @@ class SourceTvPanel(QWidget):
         controls.addWidget(self.stop_button)
         layout.addWidget(self.connection)
         self.status = QLabel('Введите ID текущего матча или адрес трансляции.')
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         self.source_delay = QLabel()
         self.age = QLabel()
@@ -150,6 +152,9 @@ class SourceTvPanel(QWidget):
                 values = (player.get('team'), player.get('name') or None, kda, player.get('netWorth'))
                 for column, value in enumerate(values):
                     self.players.setItem(index, column, QTableWidgetItem(_display(value)))
+            self.roster_changed.emit(tuple(dict.fromkeys(
+                row['name'].strip() for row in rows if isinstance(row.get('name'), str) and row['name'].strip()
+            )))
             self._last_snapshot = monotonic()
             match = f'Матч {self._match_id} · ' if self._match_id else ''
             self.status.setText(f'{match}Получены данные игроков · {len(rows)}')
@@ -172,6 +177,7 @@ class SourceTvPanel(QWidget):
     def _clear_players(self):
         self._last_snapshot = None
         self.players.setRowCount(0)
+        self.roster_changed.emit(())
         self.timer.stop()
         self.age.clear()
 
