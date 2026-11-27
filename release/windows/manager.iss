@@ -40,3 +40,7 @@ Name: "{autodesktop}\Deadlock HUD Manager"; Filename: "{app}\DeadlockHUDManager.
 
 [Run]
 Filename: "{app}\DeadlockHUDManager.exe"; Description: "{cm:LaunchProgram,Deadlock HUD Manager}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\DeadlockHUDManager.exe"; Flags: nowait skipifnotsilent; Check: RestartAfterManagerUpdate
+
+[Code]
+#include "update_mode.iss"

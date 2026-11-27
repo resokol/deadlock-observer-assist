@@ -14,8 +14,8 @@ from threading import Event, Thread
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from observer_assist.activation_access import LeaseMonitor
-from observer_assist.companion_update import config_for, fetch_update, install_update
-from observer_assist.release_update import available_update
+from observer_assist.companion_update import config_for, fetch_update
+from observer_assist.release_update import available_update, install_update
 
 if __package__:
     from .stat_manager import panorama_endpoints, run

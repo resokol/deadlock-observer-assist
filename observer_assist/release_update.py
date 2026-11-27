@@ -6,6 +6,8 @@ from http.client import HTTPException
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 from tempfile import mkdtemp
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
@@ -102,3 +104,12 @@ def download_update(release, *, opener=_open):
         stage.unlink(missing_ok=True)
         directory.rmdir()
         raise
+
+
+def install_update(installer):
+    if sys.platform != 'win32':
+        raise OSError('Установка обновлений доступна в Windows.')
+    arguments = [str(installer), '/SP-', '/SILENT', '/CLOSEAPPLICATIONS', '/NORESTART', '/DEADLOCKUPDATE=1']
+    if getattr(sys, 'frozen', False):
+        arguments.append(f'/DIR={Path(sys.executable).parent}')
+    subprocess.Popen(arguments, cwd=installer.parent, close_fds=True)

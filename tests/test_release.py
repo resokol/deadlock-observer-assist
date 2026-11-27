@@ -107,6 +107,29 @@ def test_offline_dialog_explains_telegram_code_format(tmp_path, keys, monkeypatc
     assert not settings.contains(TOKEN_SETTING)
 
 
+def test_update_runs_in_place_with_progress_only(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from observer_assist.release_update import install_update
+
+    application = tmp_path / 'Installed Managers' / 'DeadlockPOVManager.exe'
+    installer = tmp_path / 'Download' / 'Deadlock-POV-Manager-Setup-2.8.13.exe'
+    launches = []
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, 'executable', str(application))
+    monkeypatch.setattr(subprocess, 'Popen', lambda args, **kwargs: launches.append((args, kwargs)))
+
+    install_update(installer)
+
+    command, options = launches[0]
+    assert command[0] == str(installer)
+    assert set(command[1:]) == {'/SP-', '/SILENT', '/CLOSEAPPLICATIONS', '/NORESTART',
+                               '/DEADLOCKUPDATE=1', f'/DIR={application.parent}'}
+    assert options == {'cwd': installer.parent, 'close_fds': True}
+
+
 def test_update_channels_cannot_cross_install_products(keys):
     private, public = keys
     record = {'version': '2.9.0', 'url': 'https://updates.example.com/pov.exe',

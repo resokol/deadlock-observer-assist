@@ -52,3 +52,7 @@ Name: "{autodesktop}\{#Title}"; Filename: "{app}\{#Binary}.exe"; Tasks: desktopi
 
 [Run]
 Filename: "{app}\{#Binary}.exe"; Description: "{cm:LaunchProgram,{#Title}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#Binary}.exe"; Flags: nowait skipifnotsilent; Check: RestartAfterManagerUpdate
+
+[Code]
+#include "update_mode.iss"

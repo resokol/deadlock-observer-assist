@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from . import steam
 from .activation import ActivationRejected, RENEW_AFTER_SECONDS, TOKEN_PATTERN, activation_origin
 from .release_security import check_license, decode
-from .release_update import available_update, download_update, https_url, version_tuple
+from .release_update import available_update, download_update, https_url, install_update, version_tuple
 
 
 TOKEN_SETTING = 'release/license'
@@ -311,8 +311,7 @@ class ReleaseControls(QToolButton):
                 QMessageBox.information(self.window, 'Обновления',
                                         'Закройте Deadlock и запустите скачанный установщик:\n' + str(installer))
                 return
-            subprocess.Popen([str(installer), '/CLOSEAPPLICATIONS', '/NORESTART'],
-                             cwd=installer.parent, close_fds=True)
+            install_update(installer)
             self.window.close()
         except (OSError, subprocess.SubprocessError) as exc:
             QMessageBox.warning(self.window, 'Обновления', f'Не удалось запустить установщик. {exc}')

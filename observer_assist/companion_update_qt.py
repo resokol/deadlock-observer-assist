@@ -5,8 +5,8 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QToolButton
 
 from .activation_access import LeaseMonitor
 from .activation_ui import ActivationAccess
-from .companion_update import config_for, fetch_update, install_update
-from .release_update import available_update, download_update, https_url
+from .companion_update import config_for, fetch_update
+from .release_update import available_update, download_update, https_url, install_update
 
 
 class CompanionUpdates(QToolButton):
