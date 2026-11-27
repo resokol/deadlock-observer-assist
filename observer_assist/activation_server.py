@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import secrets
 import sqlite3
@@ -12,8 +13,8 @@ from threading import BoundedSemaphore
 from time import time
 
 from .activation import (
-    CHALLENGE_PATTERN, ID_PATTERN, LEASE, LEASE_SECONDS, TOKEN_PATTERN, ActivationRejected,
-    fingerprint, verify_proof,
+    CHALLENGE_PATTERN, ID_PATTERN, LEASE_SECONDS, PRODUCTS, TOKEN_PATTERN, ActivationRejected,
+    fingerprint, lease_kind, normalize_products, verify_proof,
 )
 from .release_admin import IssuedLicense, admin_ids, license_recipient, read_key, start_telegram
 from .release_security import MAX_LICENSE_DAYS, signed_record
@@ -21,6 +22,7 @@ from .release_security import MAX_LICENSE_DAYS, signed_record
 
 CODE_VALIDITY = 7 * 86400
 CHALLENGE_SECONDS = 60
+MASTER_EXPIRY = 253402214399  # Wire compatibility with existing HUD clients (year 9999).
 
 
 def _code_hash(code):
@@ -51,13 +53,21 @@ class ActivationStore:
                 );
                 CREATE INDEX IF NOT EXISTS challenge_until ON challenge(until);
                 CREATE INDEX IF NOT EXISTS challenge_license ON challenge(license_id);
+                CREATE TABLE IF NOT EXISTS license_bundle (
+                    id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, products TEXT NOT NULL,
+                    days INTEGER, usable_until INTEGER, expires INTEGER,
+                    revoked INTEGER NOT NULL DEFAULT 0, recipient TEXT NOT NULL,
+                    multiple_devices INTEGER NOT NULL DEFAULT 0
+                );
             """)
         with self._write() as db:
             fields = {row['name'] for row in db.execute('PRAGMA table_info(license)')}
             for name, kind in (('recipient', "TEXT NOT NULL DEFAULT ''"), ('detached_device', 'TEXT'),
-                               ('detach_nonce', 'TEXT')):
+                               ('detach_nonce', 'TEXT'), ('bundle_id', 'TEXT'),
+                               ('product', "TEXT NOT NULL DEFAULT 'dhm'")):
                 if name not in fields:
                     db.execute(f'ALTER TABLE license ADD COLUMN {name} {kind}')
+            db.execute('CREATE INDEX IF NOT EXISTS license_bundle_product ON license(bundle_id, product)')
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=5)
@@ -73,33 +83,73 @@ class ActivationStore:
     def issue(self, days):
         return self.issue_details(days).code
 
-    def issue_details(self, days, recipient=''):
+    def issue_details(self, days, recipient='', *, products=('dhm',)):
         if type(days) is not int or not 1 <= days <= MAX_LICENSE_DAYS:
             raise ValueError(f'Укажите количество дней от 1 до {MAX_LICENSE_DAYS}.')
         recipient = license_recipient(recipient)
+        products = normalize_products(products)
+        if products != ('dhm',):
+            return self._issue_bundle(days, recipient, products)
         code = 'dhma1_' + secrets.token_urlsafe(24)
         identifier = secrets.token_hex(16)
         usable_until = int(self.clock()) + CODE_VALIDITY
         with self._write() as db:
             db.execute('INSERT INTO license (id, code_hash, days, usable_until, recipient) VALUES (?, ?, ?, ?, ?)',
                        (identifier, _code_hash(code), days, usable_until, recipient))
-        return IssuedLicense(code, identifier, days, recipient, usable_until)
+        return IssuedLicense(code, identifier, days, recipient, usable_until, products)
+
+    def issue_master(self, recipient='', *, multiple_devices=True):
+        return self._issue_bundle(None, license_recipient(recipient), PRODUCTS, multiple_devices=multiple_devices)
+
+    def active_master_token(self, path):
+        try:
+            token = Path(path).read_text(encoding='ascii').strip()
+            digest = _code_hash(token)
+            with closing(self._connect()) as db:
+                active = db.execute('SELECT 1 FROM license_bundle WHERE code_hash=? AND days IS NULL AND revoked=0',
+                                    (digest,)).fetchone()
+        except (OSError, ValueError, sqlite3.Error):
+            return None
+        return token if active else None
+
+    def _issue_bundle(self, days, recipient, products, *, multiple_devices=False):
+        code = 'dhma1_' + secrets.token_urlsafe(24)
+        identifier = secrets.token_hex(16)
+        usable_until = int(self.clock()) + CODE_VALIDITY if days is not None else None
+        with self._write() as db:
+            if days is None and db.execute('SELECT 1 FROM license_bundle WHERE days IS NULL AND revoked=0').fetchone():
+                raise ValueError('Действующий мастер-токен уже выпущен.')
+            db.execute('INSERT INTO license_bundle (id, code_hash, products, days, usable_until, recipient, '
+                       'multiple_devices) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       (identifier, _code_hash(code), '+'.join(products), days, usable_until, recipient,
+                        int(multiple_devices)))
+        return IssuedLicense(code, identifier, days, recipient, usable_until, products)
 
     def revoke(self, value):
         with self._write() as db:
             if isinstance(value, str) and ID_PATTERN.fullmatch(value):
+                bundle = db.execute('UPDATE license_bundle SET revoked=1 WHERE id=?', (value,))
                 result = db.execute('UPDATE license SET revoked=1 WHERE id=?', (value,))
             else:
-                result = db.execute('UPDATE license SET revoked=1 WHERE code_hash=?', (_code_hash(value),))
-            return bool(result.rowcount)
+                digest = _code_hash(value)
+                bundle = db.execute('UPDATE license_bundle SET revoked=1 WHERE code_hash=?', (digest,))
+                result = db.execute('UPDATE license SET revoked=1 WHERE code_hash=?', (digest,))
+            return bool(result.rowcount or bundle.rowcount)
 
-    def redeem(self, code, device):
+    def redeem(self, code, device, product='dhm'):
+        lease_kind(product)
         fingerprint(device)
         now = int(self.clock())
         with self._write() as db:
-            row = db.execute('SELECT * FROM license WHERE code_hash=?', (_code_hash(code),)).fetchone()
+            digest = _code_hash(code)
+            bundle = db.execute('SELECT * FROM license_bundle WHERE code_hash=?', (digest,)).fetchone()
+            if bundle is not None:
+                return self._redeem_bundle(db, bundle, product, device, now)
+            row = db.execute('SELECT * FROM license WHERE code_hash=? AND bundle_id IS NULL', (digest,)).fetchone()
             if not row or row['revoked']:
                 raise ActivationRejected('Код недействителен или отозван.')
+            if product != 'dhm':
+                raise ActivationRejected('Этот менеджер недоступен по данному ключу.')
             expires = row['expires']
             if row['device']:
                 if row['device'] != device:
@@ -113,6 +163,44 @@ class ActivationStore:
                     raise ActivationRejected('Срок лицензии истёк.')
                 db.execute('UPDATE license SET device=?, expires=? WHERE id=?', (device, expires, row['id']))
             return self._lease(row['id'], device, expires, now)
+
+    def _redeem_bundle(self, db, bundle, product, device, now):
+        if bundle['revoked']:
+            raise ActivationRejected('Код недействителен или отозван.')
+        if product not in bundle['products'].split('+'):
+            raise ActivationRejected('Этот менеджер недоступен по данному ключу.')
+        master = bundle['days'] is None
+        expires = bundle['expires']
+        if expires is None:
+            if not master and bundle['usable_until'] <= now:
+                raise ActivationRejected('Срок первой активации истёк.')
+            expires = MASTER_EXPIRY if master else now + bundle['days'] * 86400
+            db.execute('UPDATE license_bundle SET expires=? WHERE id=?', (expires, bundle['id']))
+        if expires <= now:
+            raise ActivationRejected('Срок лицензии истёк.')
+
+        if bundle['multiple_devices']:
+            seat = db.execute('SELECT * FROM license WHERE bundle_id=? AND product=? AND '
+                              '(device=? OR (device IS NULL AND detached_device=?))',
+                              (bundle['id'], product, device, device)).fetchone()
+        else:
+            seat = db.execute('SELECT * FROM license WHERE bundle_id=? AND product=?',
+                              (bundle['id'], product)).fetchone()
+        if seat is None:
+            seat_id = secrets.token_hex(16)
+            db.execute('INSERT INTO license (id, code_hash, days, usable_until, device, expires, recipient, '
+                       'bundle_id, product) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                       (seat_id, secrets.token_hex(32), bundle['days'] or 0, bundle['usable_until'] or 0,
+                        device, expires, bundle['recipient'], bundle['id'], product))
+        else:
+            if seat['revoked']:
+                raise ActivationRejected('Лицензия отозвана.')
+            if seat['device'] and seat['device'] != device:
+                raise ActivationRejected('Менеджер уже активирован на другом ПК.')
+            seat_id = seat['id']
+            if not seat['device']:
+                db.execute('UPDATE license SET device=? WHERE id=?', (device, seat_id))
+        return self._lease(seat_id, device, expires, now, product=product, master=master)
 
     def challenge(self, license_id, device):
         fingerprint(device)
@@ -152,7 +240,8 @@ class ActivationStore:
             self._open_challenge(db, license_id, nonce, now)
             verify_proof(row['device'], license_id, nonce, proof)
             db.execute('DELETE FROM challenge WHERE nonce=?', (nonce,))
-            return self._lease(row['id'], row['device'], row['expires'], now)
+            return self._lease(row['id'], row['device'], row['expires'], now,
+                               product=row['product'], master=row['master'])
 
     def detach_challenge(self, license_id, device):
         fingerprint(device)
@@ -186,8 +275,12 @@ class ActivationStore:
 
     @staticmethod
     def _active_license(db, license_id, now):
-        row = db.execute('SELECT * FROM license WHERE id=?', (license_id,)).fetchone()
-        if not row or row['revoked'] or row['expires'] is None or row['expires'] <= now:
+        row = db.execute('SELECT license.*, license_bundle.revoked AS bundle_revoked, '
+                         '(license.bundle_id IS NOT NULL AND license_bundle.days IS NULL) AS master '
+                         'FROM license LEFT JOIN license_bundle ON license.bundle_id=license_bundle.id '
+                         'WHERE license.id=?', (license_id,)).fetchone()
+        if (not row or row['revoked'] or row['bundle_revoked'] or row['expires'] is None or row['expires'] <= now
+                or row['bundle_id'] is not None and row['bundle_revoked'] is None):
             raise ActivationRejected('Лицензия истекла, отозвана или недействительна.')
         return row
 
@@ -199,12 +292,13 @@ class ActivationStore:
             raise ActivationRejected('Лицензия прикреплена к другому ПК.')
         return row
 
-    def _lease(self, license_id, device, expires, now):
+    def _lease(self, license_id, device, expires, now, *, product='dhm', master=False):
         if now >= expires:
             raise ActivationRejected('Срок лицензии истёк.')
-        return signed_record(LEASE, {
+        return signed_record(lease_kind(product), {
             'license': license_id, 'device': fingerprint(device), 'issued': now,
             'until': min(now + LEASE_SECONDS, expires), 'expires': expires,
+            'product': product, 'master': bool(master),
         }, self.private_key)
 
 
@@ -270,6 +364,8 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError('Некорректный запрос.')
             body = json.loads(self.rfile.read(size))
             field, call, keys = operation
+            if self.path == '/v1/redeem' and isinstance(body, dict) and 'product' in body:
+                keys += ('product',)
             if not isinstance(body, dict) or tuple(sorted(body)) != tuple(sorted(keys)):
                 raise ValueError('Некорректный запрос.')
             response = {field: call(*(body[key] for key in keys))}
@@ -304,6 +400,12 @@ def main():
     serve.add_argument('--port', type=int, default=53891)
     issue = commands.add_parser('issue')
     issue.add_argument('days', type=int)
+    issue.add_argument('--apps', default='dhm')
+    issue.add_argument('--recipient', default='')
+    master = commands.add_parser('issue-master')
+    master.add_argument('--recipient', default='')
+    master.add_argument('--single-device-per-app', action='store_true')
+    master.add_argument('--output', type=Path, required=True)
     revoke = commands.add_parser('revoke')
     revoke.add_argument('value', metavar='CODE_OR_ID')
     bot = commands.add_parser('bot')
@@ -316,7 +418,19 @@ def main():
                 print(f'Activation engine on 127.0.0.1:{service.server_port}', flush=True)
                 service.serve_forever(poll_interval=0.25)
         elif args.command == 'issue':
-            print(store.issue(args.days))
+            print(store.issue_details(args.days, args.recipient, products=args.apps).code)
+        elif args.command == 'issue-master':
+            descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(descriptor, 'w', encoding='ascii') as output:
+                    issued = store.issue_master(args.recipient, multiple_devices=not args.single_device_per_app)
+                    output.write(issued.code + '\n')
+            except (OSError, ValueError, sqlite3.Error):
+                args.output.unlink(missing_ok=True)
+                if 'issued' in locals():
+                    store.revoke(issued.id)
+                raise
+            print(f'Мастер-токен сохранён. ID лицензии — {issued.id}')
         elif args.command == 'revoke':
             print('Лицензия отозвана.' if store.revoke(args.value) else 'Лицензия не найдена.')
         else:

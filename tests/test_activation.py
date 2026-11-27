@@ -22,6 +22,74 @@ def secret():
     return encode(Ed25519PrivateKey.generate().private_bytes_raw())
 
 
+def test_windows_ctrl_v_with_a_cyrillic_key_pastes_in_qt_fields(monkeypatch):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication, QLineEdit, QTextEdit
+
+    from observer_assist.windows_paste import WindowsPaste
+
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QApplication.instance() or QApplication([])
+    filter_ = WindowsPaste(app)
+    app.installEventFilter(filter_)
+    try:
+        app.clipboard().setText('value')
+        for field, value in ((QLineEdit(), QLineEdit.text), (QTextEdit(), QTextEdit.toPlainText)):
+            event = QKeyEvent(QEvent.Type.KeyPress, 0x041c, Qt.KeyboardModifier.ControlModifier,
+                              0x2f, 0x56, 0, '\u043c')
+            app.sendEvent(field, event)
+            assert value(field) == 'value'
+    finally:
+        app.removeEventFilter(filter_)
+        app.clipboard().clear()
+
+
+def test_activation_code_can_be_extracted_from_a_bot_reply():
+    from observer_assist.activation import extract_activation_code
+
+    code = 'dhma1_' + 'a' * 32
+    assert extract_activation_code(code) == code
+    assert extract_activation_code(f'Код для клиента\n`{code}`\nМенеджеры — DHM, DPM') == code
+    for text in ('', code + 'b', 'x' + code, code[:-1]):
+        with pytest.raises(ValueError, match='Скопируйте код активации'):
+            extract_activation_code(text)
+    with pytest.raises(ValueError, match='один код'):
+        extract_activation_code(code + '\ndhma1_' + 'b' * 32)
+
+
+@pytest.mark.parametrize('product', ('dhm', 'dpm'))
+def test_activation_dialog_pastes_clipboard_reply(product, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QLineEdit
+
+    from observer_assist.activation_ui import ActivationDialog
+
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QApplication.instance() or QApplication([])
+    code = 'dhma1_' + 'a' * 32
+    submitted = []
+    dialog = ActivationDialog(SimpleNamespace(product=product, record=None, redeem=submitted.append), None)
+    monkeypatch.setattr(dialog, '_start', lambda call: call())
+    try:
+        dialog.show()
+        reply = ('Данные подписки ' * 8) + f'\n{code}\nМенеджеры — DHM, DPM'
+        app.clipboard().setText(reply)
+        dialog.paste_button.click()
+        assert dialog.code.text() == code and not submitted
+        assert dialog.code.echoMode() == QLineEdit.EchoMode.Password
+        dialog.code.clear()
+        QTest.keyClick(dialog.code, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+        dialog.activate_button.click()
+        assert submitted == [code]
+    finally:
+        app.clipboard().clear()
+        dialog.close()
+
+
 def test_code_is_consumed_once_under_concurrency(tmp_path):
     issuer = secret()
     store = ActivationStore(tmp_path / 'licenses.db', issuer)
@@ -236,3 +304,147 @@ def test_online_release_needs_secure_activation_origin(tmp_path):
             release_config(path)
     path.write_text(json.dumps({**config, 'activation': 'https://activation.example.com/'}), encoding='utf-8')
     assert release_config(path)['activation'] == 'https://activation.example.com'
+
+
+def test_product_bundle_enforces_entitlements_and_shares_original_expiry(tmp_path):
+    now = [1_800_000_000]
+    key = secret()
+    store = ActivationStore(tmp_path / 'products.db', key, clock=lambda: now[0])
+    bundle = store.issue_details(30, 'Subscriber', products=('dhm', 'dsm'))
+    hud, stats = secret(), secret()
+    with pytest.raises(ActivationRejected, match='недоступен'):
+        store.redeem(bundle.code, public_key(secret()), product='dpm')
+    hud_lease = store.redeem(bundle.code, public_key(hud))
+    hud_record = check_lease(hud_lease, public_key(key), public_key(hud), now=now[0])
+    now[0] += 8 * 86400  # The original first-use deadline also applies to the other product.
+    stat_lease = store.redeem(bundle.code, public_key(stats), product='dsm')
+    stat_record = check_lease(stat_lease, public_key(key), public_key(stats), now=now[0], product='dsm')
+    assert stat_record['expires'] == hud_record['expires']
+    with pytest.raises(ValueError):
+        check_lease(stat_lease, public_key(key), public_key(stats), now=now[0])
+    with pytest.raises(ActivationRejected, match='другом ПК'):
+        store.redeem(bundle.code, public_key(secret()), product='dsm')
+    assert store.revoke(bundle.id)
+    with pytest.raises(ActivationRejected):
+        store.challenge(stat_record['license'], public_key(stats))
+    with pytest.raises(ActivationRejected):
+        store.challenge(hud_record['license'], public_key(hud))
+
+
+def test_perpetual_master_activates_all_apps_and_remains_revocable(tmp_path):
+    now = [1_800_000_000]
+    key = secret()
+    store = ActivationStore(tmp_path / 'products.db', key, clock=lambda: now[0])
+    master = store.issue_master('Owner')
+    now[0] += 365 * 50 * 86400
+    records = []
+    for product in ('dhm', 'dpm', 'dsm', 'dpm'):
+        device = public_key(secret())
+        lease = store.redeem(master.code, device, product=product)
+        records.append((device, check_lease(lease, public_key(key), device, now=now[0], product=product)))
+    assert all(record['master'] and record['until'] == now[0] + LEASE_SECONDS for _, record in records)
+    assert store.revoke(master.code)
+    for device, record in records:
+        with pytest.raises(ActivationRejected):
+            store.challenge(record['license'], device)
+
+
+def test_companion_protocol_round_trip_interoperates_with_legacy_hud(tmp_path):
+    issuer, installation = secret(), secret()
+    store = ActivationStore(tmp_path / 'products.db', issuer)
+    event = {'message': {'chat': {'type': 'private', 'id': 42}, 'from': {'id': 42},
+                         'text': '/token 7 --apps=dhm+dsm Subscriber'}}
+    _, reply = bot_reply(event, {42}, None, 'bot', issuer=store.issue_details)
+    code = reply.splitlines()[0]
+    assert 'DHM, DSM' in reply
+    with ActivationHttp(store, 0) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            base = f'http://127.0.0.1:{server.server_port}'
+
+            def transport(url, operation, payload):
+                req = Request(f'{url}/v1/{operation}', json.dumps(payload).encode(),
+                              {'Content-Type': 'application/json'})
+                try:
+                    with urlopen(req, timeout=2) as response:
+                        return json.load(response)
+                except HTTPError as error:
+                    with error:
+                        raise ActivationRejected(json.load(error)['error']) from None
+
+            for product in ('dhm', 'dsm'):
+                _, record = redeem(base, public_key(issuer), installation, code, product=product, request=transport)
+                _, updated = renew(base, public_key(issuer), installation, record['license'],
+                                   product=product, request=transport)
+                assert updated['product'] == product
+            with pytest.raises(ActivationRejected, match='недоступен'):
+                redeem(base, public_key(issuer), installation, code, product='dpm', request=transport)
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+@pytest.mark.parametrize(('command', 'expected_products', 'expected_recipient'), [
+    ('/token 15 dhm', ('dhm',), ''),
+    ('/token 18 dhm\tDPM dsm', ('dhm', 'dpm', 'dsm'), ''),
+    ('/token 18 dsm dpm -- Test Recipient', ('dpm', 'dsm'), 'Test Recipient'),
+    ('/token 18 dhm dpn', None, ''),
+])
+def test_bot_accepts_standalone_product_abbreviations(command, expected_products, expected_recipient):
+    calls = []
+
+    def issue(days, recipient, *, products=('dhm',)):
+        from observer_assist.release_admin import IssuedLicense
+
+        calls.append((days, products, recipient))
+        return IssuedLicense('fixture-code', 'fixture-id', days, recipient, 1_800_000_000, products)
+
+    update = {'message': {'chat': {'type': 'private', 'id': 42}, 'from': {'id': 42}, 'text': command}}
+    _, reply = bot_reply(update, {42}, None, 'bot', issuer=issue)
+
+    if expected_products is None:
+        assert calls == []
+        assert 'Укажите приложения' in reply
+    else:
+        assert calls == [(int(command.split()[1]), expected_products, expected_recipient)]
+        assert 'Менеджеры — ' + ', '.join(product.upper() for product in expected_products) in reply
+
+
+@pytest.mark.parametrize(('user', 'chat_type', 'chat_id', 'expected'), [
+    (42, 'private', 42, True),
+    (7, 'private', 7, False),
+    (42, 'group', 42, False),
+    (42, 'private', 7, False),
+])
+def test_only_the_owner_can_request_the_master_token(user, chat_type, chat_id, expected):
+    calls = []
+
+    def master_token():
+        calls.append(True)
+        return 'master-fixture'
+
+    event = {'message': {'chat': {'type': chat_type, 'id': chat_id}, 'from': {'id': user},
+                         'text': '/token master'}}
+    result = bot_reply(event, {42, 7}, None, 'bot', master_owner=42, master_token=master_token)
+    if expected:
+        assert result[0] == 42
+        assert result[1].splitlines()[0] == 'master-fixture'
+        assert calls == [True]
+    else:
+        assert result is None
+        assert calls == []
+
+
+def test_bot_master_lookup_returns_only_the_active_owner_token(tmp_path):
+    store = ActivationStore(tmp_path / 'products.db', secret())
+    token_file = tmp_path / 'master.txt'
+    master = store.issue_master('Owner')
+    normal = store.issue(3)
+    assert store.active_master_token(token_file) is None
+    token_file.write_text(normal, encoding='ascii')
+    assert store.active_master_token(token_file) is None
+    token_file.write_text(master.code + '\n', encoding='ascii')
+    assert store.active_master_token(token_file) == master.code
+    assert store.revoke(master.id)
+    assert store.active_master_token(token_file) is None

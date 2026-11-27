@@ -1,10 +1,10 @@
 """Desktop entry point for Deadlock and its optional observer module."""
 
 import sys
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from time import monotonic
 
-from PySide6.QtCore import QSettings, QSignalBlocker, QStandardPaths, QTimer, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
@@ -17,16 +17,17 @@ from .hud_desktop import DesktopHud
 from .hud_kda import BroadcastKda
 from .hud_library import HudLibrary
 from .hud_packages import HudPackages
-from .hud_pov import VmixPovPanel
-from .hud_switch_delay import SpectatorSwitchDelay, with_spectator_fields
+from .hud_theme import hud_palette, hud_stylesheet, theme_icon
 from .live_stats_panel import LiveStatsPanel
 from .minimap_local import LocalMinimapOverlay
 from .native_hud_config import NATIVE_HUD_ELEMENTS, normalize_native_hud_options
 from .panorama_health import PanoramaHealthLog
 from .panorama_hud_mode import PanoramaTelemetryServer
 from .source_tv_panel import SourceTvPanel
-from .ui import STYLE
 from .win32 import set_dpi_awareness
+
+
+APP_ICON = Path(__file__).with_name('assets') / 'dhm.ico'
 
 
 class HudManager(QWidget):
@@ -38,7 +39,6 @@ class HudManager(QWidget):
         self._health_log = None
         self._telemetry = None
         self._broadcast_kda = BroadcastKda(self)
-        self._hud_switches = SpectatorSwitchDelay()
         self._desktop_hud = None
         self._local_minimap = None
         self._studio = None
@@ -47,43 +47,22 @@ class HudManager(QWidget):
                                         Path(data_home) / 'DeadlockHUDManager' / 'HUDs')
         self._health_timer = QTimer(self, timerType=Qt.TimerType.PreciseTimer)
         self._health_timer.timeout.connect(self._poll_panorama_health)
-        self.setWindowTitle('Deadlock HUD Manager')
+        if release:
+            current = release[0]['version']
+        else:
+            try:
+                current = version('deadlock-observer-assist')
+            except PackageNotFoundError:
+                current = ''
+        self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
-        self.setStyleSheet(STYLE + '''
-QWidget#workspace, QScrollArea#workspace { background: #171D22; }
-QWidget#rail, QPushButton#section { background: #12181D; }
-QPushButton#section { border: 1px solid transparent; text-align: left; padding: 10px 12px; }
-QPushButton#section:hover { background: #232E36; }
-QPushButton#section:checked { background: #25363B; color: #C0F4EC; border-color: #456460; }
-QPushButton#section:focus { border-color: #89DDD5; }
-QLabel#workspaceHeading { font-size: 19pt; font-weight: 600; }
-QLabel#appName { font-size: 14pt; font-weight: 600; }
-QScrollBar:vertical { background: #12181D; width: 10px; }
-QScrollBar::handle:vertical { background: #52656C; border-radius: 4px; min-height: 24px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QCheckBox::indicator { width: 14px; height: 14px; }
-QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; background: #101519; }
-''')
+        self.setObjectName('manager')
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setContentsMargins(14, 12, 14, 14)
         layout.setSpacing(12)
-        header = QHBoxLayout()
-        title = QLabel('Deadlock HUD Manager')
-        title.setObjectName('appName')
-        header.addWidget(title)
-        header.addStretch()
-        if release:
-            from .release_ui import ReleaseControls
-
-            config, expiry, activation = release
-            header.addWidget(ReleaseControls(config, expiry, self, activation))
-        self.launch_button = QPushButton('Запустить Deadlock')
-        self.launch_button.setObjectName('primary')
-        self.launch_button.clicked.connect(self._launch)
-        header.addWidget(self.launch_button)
-        layout.addLayout(header)
+        layout.addWidget(self._build_header(current, release))
+        self._set_theme('light' if self.settings.value('windowTheme') == 'light' else 'dark')
 
         self._workspace = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._workspace.setSpacing(14)
@@ -110,15 +89,11 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         hint.setWordWrap(True)
         launch_layout.addWidget(hint)
 
-        self.source_tv = SourceTvPanel(self)
         match_group = QGroupBox('Текущий матч')
         match_layout = QVBoxLayout(match_group)
         self.current_match_id = QLabel('ID матча —')
         self.current_match_id.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         match_layout.addWidget(self.current_match_id)
-        match_layout.addWidget(self.source_tv.connection)
-        self.source_tv.hide()
-        match_layout.addWidget(self.source_tv)
 
         series = QGroupBox('Серия матчей')
         series_layout = QVBoxLayout(series)
@@ -157,33 +132,17 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         self._overview.addWidget(match_group, 3, Qt.AlignmentFlag.AlignTop)
         self._overview.addWidget(launch_group, 2, Qt.AlignmentFlag.AlignTop)
 
-        self.pov = VmixPovPanel(self.settings)
-        self.pov.video_changed.connect(self._change_pov_source)
-
         self.hud_library = HudLibrary(self.hud_packages, self.settings, self._start_overlay_server)
         self.hud_library.desktop_overlay.toggled.connect(self._toggle_desktop_hud)
         self.hud_library.desktop_monitor_changed.connect(self._change_desktop_monitor)
         self.hud_library.studio_requested.connect(self._open_studio)
-        self.live_stats = LiveStatsPanel(self.settings, self._start_overlay_server)
+        statistics = self._statistics_panel()
 
         modules = QGroupBox('Модули')
         modules_layout = QVBoxLayout(modules)
         self.observer_enabled = QCheckBox('Deadlock Observer Assist')
         self.observer_enabled.toggled.connect(self._toggle_observer)
         modules_layout.addWidget(self.observer_enabled)
-        self.source_tv_enabled = QCheckBox('Данные SourceTV')
-        self.source_tv_enabled.toggled.connect(self._toggle_source_tv)
-        self.source_tv.connection_requested.connect(self.source_tv_enabled.setChecked)
-        modules_layout.addWidget(self.source_tv_enabled)
-        self.panorama_enabled = QCheckBox('Данные Panorama')
-        self.panorama_enabled.toggled.connect(self._toggle_panorama_health)
-        modules_layout.addWidget(self.panorama_enabled)
-        self.panorama_status = QLabel()
-        self.panorama_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.panorama_status.setWordWrap(True)
-        self.panorama_status.hide()
-        modules_layout.addWidget(self.panorama_status)
-
         self.minimap_numbers = QComboBox()
         for text, mode in [('Выкл.', 'off'), ('Поверх портретов', 'overlay'), ('Вместо портретов', 'replace')]:
             self.minimap_numbers.addItem(text, mode)
@@ -220,10 +179,10 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         self.minimap_status.hide()
         modules_layout.addWidget(self.minimap_status)
         modules_layout.addWidget(self._native_hud_controls())
-        for section, panel in (('Матч', overview), ('HUD', self.hud_library),
-                               ('POV vMix', self.pov), ('Статистика', self.live_stats), ('Модули', modules)):
-            self._add_section(section, panel)
-        self._sections.button(0).setChecked(True)
+        self._match_section = self._add_section('Матч', overview)
+        self._add_section('HUD', self.hud_library)
+        self._statistics_section = self._add_section('Статистика', statistics)
+        self._add_section('Модули', modules)
 
         self.status = QLabel()
         self.status.setObjectName('subtle')
@@ -237,12 +196,137 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         self.panorama_enabled.setChecked(self.settings.value('panoramaEnabled', False, type=bool))
         if not self.panorama_enabled.isChecked():
             self._start_panorama_log()
-        self.hud_library.desktop_overlay.setChecked(self.settings.value('desktopHudEnabled', False, type=bool))
+        self._set_work_mode(self.settings.value('hudWorkMode') == 'json')
+
+    def _build_header(self, current, release):
+        header = QWidget()
+        header.setObjectName('header')
+        self._header_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, header)
+        self._header_layout.setContentsMargins(12, 8, 12, 8)
+        self._header_layout.setSpacing(12)
+
+        left = QHBoxLayout()
+        self.hud_mode = QPushButton('HUD и JSON')
+        self.json_mode = QPushButton('Только JSON')
+        left.addWidget(self._header_switch('modeSwitch', 'modeChoice', 'Режим работы HUD Manager',
+                                           (self.hud_mode, self.json_mode)))
+        self.hud_mode.clicked.connect(lambda: self._set_work_mode(False))
+        self.json_mode.clicked.connect(lambda: self._set_work_mode(True))
+        logo = QLabel()
+        logo.setPixmap(QIcon(str(APP_ICON)).pixmap(QSize(30, 30)))
+        left.addWidget(logo)
+        title = QLabel('Deadlock HUD Manager')
+        title.setObjectName('appName')
+        left.addWidget(title)
+        if current:
+            release_version = QLabel(current)
+            release_version.setObjectName('appVersion')
+            left.addWidget(release_version)
+        left.addStretch()
+        self._header_layout.addLayout(left, 1)
+
+        right = QHBoxLayout()
+        right.addStretch()
+        self.light_theme = QPushButton()
+        self.dark_theme = QPushButton()
+        for button, theme, label in ((self.light_theme, 'light', 'Светлая тема'),
+                                     (self.dark_theme, 'dark', 'Тёмная тема')):
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.setIconSize(QSize(18, 18))
+            button.setFixedSize(32, 29)
+            button.clicked.connect(lambda _checked=False, value=theme: self._set_theme(value))
+        right.addWidget(self._header_switch('themeSwitch', 'themeChoice', 'Выбор темы',
+                                            (self.light_theme, self.dark_theme)))
+        if release:
+            from .release_ui import ReleaseControls
+
+            config, expiry, activation = release
+            right.addWidget(ReleaseControls(config, expiry, self, activation))
+        self.launch_button = QPushButton('Запустить Deadlock')
+        self.launch_button.setObjectName('primary')
+        self.launch_button.clicked.connect(self._launch)
+        right.addWidget(self.launch_button)
+        self._header_layout.addLayout(right)
+        return header
+
+    def _header_switch(self, name, choice, label, buttons):
+        control = QWidget()
+        control.setObjectName(name)
+        control.setAccessibleName(label)
+        layout = QHBoxLayout(control)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(2)
+        group = QButtonGroup(control)
+        for button in buttons:
+            button.setObjectName(choice)
+            button.setCheckable(True)
+            group.addButton(button)
+            layout.addWidget(button)
+        return control
+
+    def _set_theme(self, theme):
+        (self.light_theme if theme == 'light' else self.dark_theme).setChecked(True)
+        self.setPalette(hud_palette(theme, QApplication.palette()))
+        self.setStyleSheet(hud_stylesheet(theme))
+        self.light_theme.setIcon(theme_icon(theme, 'light'))
+        self.dark_theme.setIcon(theme_icon(theme, 'dark'))
+        self.settings.setValue('windowTheme', theme)
+
+    def _set_work_mode(self, json_only):
+        self._json_only = json_only
+        (self.json_mode if json_only else self.hud_mode).setChecked(True)
+        self.settings.setValue('hudWorkMode', 'json' if json_only else 'hud')
+        index = self._statistics_section if json_only else self._match_section
+        self._sections.button(index).setChecked(True)
+        self.sections.setCurrentIndex(index)
+
+        overlay = self.hud_library.desktop_overlay
+        overlay.setEnabled(not json_only)
+        self.hud_library.desktop_monitor.setEnabled(not json_only)
+        if json_only:
+            with QSignalBlocker(overlay):
+                overlay.setChecked(False)
+            self._close_desktop_hud()
+        else:
+            overlay.setChecked(self.settings.value('desktopHudEnabled', False, type=bool))
+
+    def _statistics_panel(self):
+        sources = QGroupBox('Источник данных')
+        source_layout = QVBoxLayout(sources)
+        self.panorama_enabled = QCheckBox('Данные Panorama')
+        self.panorama_enabled.toggled.connect(self._toggle_panorama_health)
+        source_layout.addWidget(self.panorama_enabled)
+        self.panorama_status = QLabel()
+        self.panorama_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.panorama_status.setWordWrap(True)
+        self.panorama_status.hide()
+        source_layout.addWidget(self.panorama_status)
+
+        self.source_tv = SourceTvPanel(self)
+        self.source_tv_enabled = QCheckBox('Данные SourceTV')
+        self.source_tv_enabled.toggled.connect(self._toggle_source_tv)
+        self.source_tv.connection_requested.connect(self.source_tv_enabled.setChecked)
+        source_layout.addWidget(self.source_tv_enabled)
+        source_label = QLabel('ID матча или URL SourceTV')
+        source_label.setBuddy(self.source_tv.url)
+        source_layout.addWidget(source_label)
+        source_layout.addWidget(self.source_tv.connection)
+        self.source_tv.hide()
+        source_layout.addWidget(self.source_tv)
+
+        self.live_stats = LiveStatsPanel(self.settings, self._start_overlay_server)
+        statistics = QWidget()
+        self._statistics = QBoxLayout(QBoxLayout.Direction.LeftToRight, statistics)
+        self._statistics.setContentsMargins(0, 0, 0, 0)
+        self._statistics.setSpacing(14)
+        self._statistics.addWidget(sources, 2, Qt.AlignmentFlag.AlignTop)
+        self._statistics.addWidget(self.live_stats, 3, Qt.AlignmentFlag.AlignTop)
+        return statistics
 
     def _start_overlay_server(self):
         if self._telemetry is None:
             self._telemetry = PanoramaTelemetryServer(packages=self.hud_packages)
-            self._telemetry.set_pov_source(*self.pov.source)
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
             self._telemetry.set_series(*self._series)
         return self._telemetry
@@ -290,10 +374,6 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         layout.addRow(hint)
         return group
 
-    def _change_pov_source(self, url, media_format):
-        if self._telemetry:
-            self._telemetry.set_pov_source(url, media_format)
-
     def _add_section(self, title, panel):
         scroll = QScrollArea()
         scroll.setObjectName('workspace')
@@ -315,12 +395,17 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         button.setCheckable(True)
         self._sections.addButton(button, index)
         self._navigation.addWidget(button)
+        return index
 
     def _arrange_workspace(self, width):
         wide = width >= 850
+        self._header_layout.setDirection(QBoxLayout.Direction.LeftToRight if wide
+                                         else QBoxLayout.Direction.TopToBottom)
         self._workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
         self._navigation.setDirection(QBoxLayout.Direction.TopToBottom if wide else QBoxLayout.Direction.LeftToRight)
         self._overview.setDirection(QBoxLayout.Direction.LeftToRight if width >= 950 else QBoxLayout.Direction.TopToBottom)
+        self._statistics.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1070
+                                      else QBoxLayout.Direction.TopToBottom)
         self._rail.setMaximumWidth(174 if wide else 16777215)
         self._rail.setMinimumWidth(164 if wide else 0)
         self._navigation.setAlignment(Qt.AlignmentFlag.AlignTop if wide else Qt.AlignmentFlag.AlignLeft)
@@ -342,8 +427,7 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
             else:
                 from .hud_editor import HudEditor
 
-                self._studio = HudEditor(self._start_overlay_server().url, self.hud_library, package_id, self,
-                                         pov_navigation=self.pov.allows_video_navigation)
+                self._studio = HudEditor(self._start_overlay_server().url, self.hud_library, package_id, self)
         except (OSError, RuntimeError, ValueError) as exc:
             self.hud_library.show_message(f'Не удалось открыть редактор. {exc}')
             return
@@ -372,10 +456,13 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         self.settings.setValue('minimapInBroadcast', enabled)
 
     def _toggle_desktop_hud(self, enabled):
+        if enabled and self._json_only:
+            with QSignalBlocker(self.hud_library.desktop_overlay):
+                self.hud_library.desktop_overlay.setChecked(False)
+            return
         if enabled:
             try:
                 self._desktop_hud = DesktopHud(self._start_overlay_server().url, self,
-                                               pov_navigation=self.pov.allows_video_navigation,
                                                monitor_id=self.hud_library.desktop_monitor.currentData() or '')
                 self._desktop_hud.start()
             except (OSError, RuntimeError, ValueError) as exc:
@@ -468,8 +555,6 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         self.panorama_status.setVisible(enabled)
         if not enabled:
             self._broadcast_kda.update(None, None)
-            self._hud_switches.update(None, None, self.pov.hud_delay_ms)
-            self.pov.observe(None)
             if self._telemetry:
                 self._telemetry.telemetry = None
         self._start_panorama_log()
@@ -500,17 +585,8 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
         if enabled:
             broadcast = self._health_log.broadcast_url
             telemetry = self._broadcast_kda.update(broadcast, self._health_log.telemetry())
-            match = match_id, broadcast
-            now = monotonic()
-            delay = self.pov.hud_delay_ms
-            fields = self._hud_switches.update(telemetry, match, delay, now=now)
             if self._telemetry:
-                if delay:
-                    self._telemetry.publish(telemetry, broadcast, hud_value=with_spectator_fields(telemetry, fields),
-                                            match_id=match_id)
-                else:
-                    self._telemetry.publish(telemetry, broadcast, match_id=match_id)
-            self.pov.observe(telemetry, match, now=now)
+                self._telemetry.publish(telemetry, broadcast, match_id=match_id)
         self._refresh_local_minimap()
         match_text = f'ID матча {match_id or "—"}'
         if self.current_match_id.text() != match_text:
@@ -557,7 +633,6 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
             self._local_minimap.close()
         self.live_stats.stop()
         self._health_timer.stop()
-        self.pov.control.close()
         self._broadcast_kda.close()
         if self._telemetry:
             self._telemetry.close()
@@ -568,9 +643,12 @@ QCheckBox::indicator:unchecked { border: 1px solid #70828D; border-radius: 3px; 
 
 
 def main():
+    from .windows_paste import install_windows_paste
+
     set_dpi_awareness()
     app = QApplication(sys.argv[:1])
-    app.setWindowIcon(QIcon(str(Path(__file__).with_name('assets') / 'dhm.ico')))
+    install_windows_paste(app)
+    app.setWindowIcon(QIcon(str(APP_ICON)))
     settings = QSettings('DeadlockHUDManager', 'DeadlockHUDManager')
     release = None
     if getattr(sys, 'frozen', False):
@@ -581,21 +659,24 @@ def main():
         activation = None
         try:
             config = release_config()
-            if config.get('activation'):
+            activation_required = config.get('activationRequired') is not False
+            if activation_required and config.get('activation'):
                 from .activation_ui import ActivationAccess
 
                 activation = ActivationAccess(config, settings)
         except (ImportError, OSError, ValueError) as exc:
             QMessageBox.critical(None, 'Deadlock HUD Manager', f'Конфигурация выпуска недоступна. {exc}')
             return 1
-        if activation:
+        if not activation_required:
+            expiry = None
+        elif activation:
             if not activation.usable and not activation.open_dialog():
                 return 0
             expiry = activation.record['until']
         else:
             expiry = activate(config, settings)
-        if expiry is None:
-            return 0
+            if expiry is None:
+                return 0
         release = config, expiry, activation
     window = HudManager(settings, release=release)
     try:

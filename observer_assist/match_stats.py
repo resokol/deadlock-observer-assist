@@ -12,9 +12,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from .broadcast_tables import BROADCAST_ROUTES
 from .fight_recap import FIGHT_RECAP_ROUTE
 from .hero_stats import HERO_STATS_ROUTE
+from .pov_match_data import POV_MATCH_ROUTE
 
 
 STATS_ROUTE = '/api/v1/stats'
+ALL_STATS_ROUTE = STATS_ROUTE + '/all'
 STATS_PORT = 53558
 LAN_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 STATS_PAGES = ('/stats/', '/hero-stats/', '/fight-recap/')
@@ -42,6 +44,28 @@ def is_lan_address(address):
     return any(address in network for network in LAN_NETWORKS)
 
 
+def data_value(snapshot, pointer):
+    if not pointer.startswith('/'):
+        return None
+    for part in pointer[1:].split('/'):
+        key = part.replace('~1', '/').replace('~0', '~')
+        if isinstance(snapshot, dict):
+            snapshot = snapshot.get(key)
+        elif isinstance(snapshot, list) and re.fullmatch(r'0|[1-9][0-9]{0,8}', key):
+            index = int(key)
+            snapshot = snapshot[index] if index < len(snapshot) else None
+        else:
+            return None
+    return snapshot
+
+
+def data_query(snapshot, query):
+    fields = parse_qs(query, keep_blank_values=True).get('field')
+    if fields is None:
+        return snapshot
+    return data_value(snapshot, fields[0]) if len(fields) == 1 else None
+
+
 def match_stats(telemetry, broadcast_url=None):
     data = telemetry or {}
     teams = data.get('teams') or []
@@ -63,7 +87,7 @@ def match_stats(telemetry, broadcast_url=None):
 
 class StatsLanServer:
     def __init__(self, address, token, snapshot, port=STATS_PORT, *, hero_snapshot=None,
-                 fight_snapshot=None, assets=None, stream=None, broadcast=None):
+                 fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -76,6 +100,10 @@ class StatsLanServer:
         if fight_snapshot is not None:
             routes[FIGHT_RECAP_ROUTE] = fight_snapshot
         streams = {path + '/events': read for path, read in routes.items()} if stream else {}
+        if all_snapshot is not None:
+            routes[ALL_STATS_ROUTE] = all_snapshot
+        if pov_snapshot is not None:
+            routes[POV_MATCH_ROUTE] = pov_snapshot
         if broadcast is not None:
             routes.update({path: partial(broadcast, table) for path, table in BROADCAST_ROUTES.items()})
 
@@ -110,7 +138,10 @@ class StatsLanServer:
                     stream(request, events, stopped=self._closing.is_set)
                     return
                 if read is not None:
-                    body = json.dumps(read(), ensure_ascii=False).encode('utf-8')
+                    value = read()
+                    if path == ALL_STATS_ROUTE:
+                        value = data_query(value, address.query)
+                    body = json.dumps(value, ensure_ascii=False).encode('utf-8')
                     kind = 'application/json; charset=utf-8'
                 else:
                     try:
@@ -150,6 +181,14 @@ class StatsLanServer:
     def hero_url(self):
         return self._url(HERO_STATS_ROUTE)
 
+    @property
+    def pov_url(self):
+        return self._url(POV_MATCH_ROUTE)
+
+    def data_url(self, pointer=None):
+        query = {'field': pointer} if pointer is not None else {}
+        return self._url(ALL_STATS_ROUTE, **query)
+
     def graphic_url(self, path):
         if path not in STATS_PAGES:
             raise ValueError('Неизвестная таблица статистики.')
@@ -160,8 +199,8 @@ class StatsLanServer:
             raise ValueError('Неизвестная таблица для графики.')
         return self._url(path)
 
-    def _url(self, path):
-        return f'http://{self.address}:{self.port}{path}?' + urlencode({'token': self._token})
+    def _url(self, path, **query):
+        return f'http://{self.address}:{self.port}{path}?' + urlencode({'token': self._token, **query})
 
     def close(self):
         self._closing.set()

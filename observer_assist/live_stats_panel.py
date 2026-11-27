@@ -6,7 +6,9 @@ from secrets import token_urlsafe
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout,
+)
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
 from .match_stats import StatsLanServer, is_lan_address
@@ -79,9 +81,12 @@ class LiveStatsPanel(QGroupBox):
         self.copy_json.clicked.connect(lambda: self._copy_json())
         self.copy_hero_json = QPushButton('Копировать URL JSON героев')
         self.copy_hero_json.clicked.connect(lambda: self._copy_json(heroes=True))
+        self.copy_pov_json = QPushButton('Копировать URL для POV Manager')
+        self.copy_pov_json.clicked.connect(self._copy_pov)
         json_links.addWidget(self.copy_json)
         json_links.addWidget(self.copy_hero_json)
         layout.addLayout(json_links)
+        layout.addWidget(self.copy_pov_json)
 
         self.broadcast_links = QPushButton('JSON для vMix / CharacterWorks')
         menu = QMenu(self.broadcast_links)
@@ -134,7 +139,7 @@ class LiveStatsPanel(QGroupBox):
             self._status('Сетевой URL скопирован. На втором ПК добавьте его в OBS как источник «Браузер».')
 
     def _enable_network_links(self, enabled):
-        for button in (self.copy_json, self.copy_hero_json, *self._copy_graphics):
+        for button in (self.copy_json, self.copy_hero_json, self.copy_pov_json, *self._copy_graphics):
             button.setEnabled(enabled)
 
     def _configure_history(self, enabled):
@@ -168,7 +173,8 @@ class LiveStatsPanel(QGroupBox):
         try:
             bridge = self.start_server()
             self._export = StatsLanServer(address, token, bridge.stats, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
-                                          assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats)
+                                          assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats,
+                                          all_snapshot=bridge.all_stats, pov_snapshot=bridge.pov_match)
         except (OSError, ValueError) as exc:
             self._status(f'Сетевой доступ недоступен. {exc}')
             return
@@ -180,6 +186,11 @@ class LiveStatsPanel(QGroupBox):
         if self._export is not None:
             QApplication.clipboard().setText(self._export.hero_url if heroes else self._export.url)
             self._status('URL JSON скопирован. В нём уже есть ключ доступа.')
+
+    def _copy_pov(self):
+        if self._export is not None:
+            QApplication.clipboard().setText(self._export.pov_url)
+            self._status('URL для POV Manager скопирован.')
 
     def _copy_broadcast(self, path):
         if self._export is not None:

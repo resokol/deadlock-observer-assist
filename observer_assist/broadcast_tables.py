@@ -19,6 +19,7 @@ PLAYER_FIELDS = {
     'player_name': 'name', 'hero_name': 'hero', 'kills': 'kills', 'deaths': 'deaths',
     'assists': 'assists', 'souls': 'souls', 'level': 'level', 'respawn': 'respawn',
     'hero_id': 'heroId', 'rank': 'rank', 'hero_damage': 'heroDamage',
+    'hero_healing': 'heroHealing', 'self_healing': 'selfHealing', 'objective_damage': 'objectiveDamage',
 }
 HISTORY_NUMBERS = {
     'hero_matches': 'matches', 'hero_avg_damage': 'avgHeroDamage', 'hero_souls_per_minute': 'soulsPerMinute',
@@ -138,3 +139,29 @@ def broadcast_rows(table, stats, heroes=None):
     if table == 'loadout':
         return _loadout(stats, common)
     raise ValueError('Неизвестная таблица для графики.')
+
+
+
+def players_by_portrait(teams):
+    """Read the observer's visible 12-player top bar in window coordinates."""
+    if len(teams) != 2 or any(len(team['players']) != TEAM_SIZE for team in teams):
+        return {}
+    portraits = []
+    for team in teams:
+        for player in team['players']:
+            x = player.get('portraitX')
+            name = player.get('name')
+            if type(x) not in (int, float) or not isfinite(x) or not name:
+                return {}
+            portraits.append((x, name))
+    portraits.sort()
+    if any(right[0] - left[0] < 4 for left, right in zip(portraits, portraits[1:])):
+        return {}
+    return {str(slot): name for slot, (_, name) in enumerate(portraits, 1)}
+
+
+
+def observed_hud_slot(slots, selected):
+    name = (selected or {}).get('player')
+    matches = [int(slot) for slot, nick in slots.items() if nick == name]
+    return matches[0] if len(matches) == 1 else None

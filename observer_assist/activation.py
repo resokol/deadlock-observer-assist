@@ -16,11 +16,38 @@ from .release_update import _HTTPSRedirects, https_url
 
 
 LEASE = 'dhm-lease1'
+PRODUCTS = ('dhm', 'dpm', 'dsm')
+PRODUCT_TITLES = {'dhm': 'Deadlock HUD Manager', 'dpm': 'Deadlock POV Manager', 'dsm': 'Deadlock Stat Manager'}
 LEASE_SECONDS = 24 * 60 * 60
 RENEW_AFTER_SECONDS = 2 * 60 * 60
 TOKEN_PATTERN = re.compile(r'dhma1_[A-Za-z0-9_-]{32}')
+COPIED_TOKEN_PATTERN = re.compile(rf'(?<![A-Za-z0-9_-]){TOKEN_PATTERN.pattern}(?![A-Za-z0-9_-])')
 ID_PATTERN = re.compile(r'[0-9a-f]{32}')
 CHALLENGE_PATTERN = re.compile(r'[A-Za-z0-9_-]{43}')
+
+
+def extract_activation_code(text):
+    """Read a single code from a copied Telegram reply or a standalone code."""
+    codes = set(COPIED_TOKEN_PATTERN.findall(text))
+    if len(codes) == 1:
+        return codes.pop()
+    if codes:
+        raise ValueError('Скопируйте один код активации.')
+    raise ValueError('Скопируйте код активации dhma1_… из сообщения бота.')
+
+
+def lease_kind(product):
+    if product not in PRODUCTS:
+        raise ValueError('Неизвестное приложение.')
+    return LEASE if product == 'dhm' else product + '-lease1'
+
+
+def normalize_products(values):
+    if isinstance(values, str):
+        values = values.lower().split('+')
+    if not values or any(item not in PRODUCTS for item in values):
+        raise ValueError('Укажите приложения: dhm, dpm и dsm через знак +.')
+    return tuple(product for product in PRODUCTS if product in values)
 
 
 def public_key(secret):
@@ -59,12 +86,13 @@ def verify_proof(key, license_id, nonce, proof, *, action='renew'):
         raise ValueError('Установка не подтвердила владение ключом.') from exc
 
 
-def check_lease(lease, authority, key, *, now=None, allow_expired=False):
-    record = verified_record(LEASE, lease, authority, limit=1536)
+def check_lease(lease, authority, key, *, now=None, allow_expired=False, product='dhm'):
+    record = verified_record(lease_kind(product), lease, authority, limit=1536)
     now = int(time()) if now is None else now
     values = (record.get(field) for field in ('license', 'device', 'issued', 'until', 'expires'))
     license_id, device, issued, until, expires = values
     if (not isinstance(license_id, str) or not ID_PATTERN.fullmatch(license_id)
+            or record.get('product', 'dhm') != product or type(record.get('master', False)) is not bool
             or device != fingerprint(key) or any(type(value) is not int for value in (issued, until, expires))
             or not 0 < until - issued <= LEASE_SECONDS or until > expires):
         raise ValueError('Лицензия относится к другой установке или повреждена.')
@@ -111,12 +139,15 @@ def request_activation(url, operation, body):
     return packet
 
 
-def redeem(url, authority, secret, code, *, request=request_activation):
+def redeem(url, authority, secret, code, *, request=request_activation, product='dhm'):
     if not TOKEN_PATTERN.fullmatch(code):
         raise ValueError('Введите код активации dhma1_…')
     key = public_key(secret)
-    lease = request(url, 'redeem', {'code': code, 'device': key}).get('lease')
-    return lease, check_lease(lease, authority, key)
+    body = {'code': code, 'device': key}
+    if product != 'dhm':
+        body['product'] = product
+    lease = request(url, 'redeem', body).get('lease')
+    return lease, check_lease(lease, authority, key, product=product)
 
 
 def _nonce(url, key, license_id, operation, request):
@@ -128,13 +159,13 @@ def _nonce(url, key, license_id, operation, request):
     return nonce
 
 
-def renew(url, authority, secret, license_id, *, request=request_activation):
+def renew(url, authority, secret, license_id, *, request=request_activation, product='dhm'):
     key = public_key(secret)
     nonce = _nonce(url, key, license_id, 'challenge', request)
     lease = request(url, 'renew', {
         'license': license_id, 'nonce': nonce, 'proof': prove(secret, license_id, nonce),
     }).get('lease')
-    record = check_lease(lease, authority, key)
+    record = check_lease(lease, authority, key, product=product)
     if record['license'] != license_id:
         raise ValueError('Сервер вернул другую лицензию.')
     return lease, record

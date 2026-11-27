@@ -1,8 +1,11 @@
 import json
 import os
 import time
+from functools import partial
+from ipaddress import IPv4Interface
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.request import urlopen
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -16,7 +19,9 @@ from observer_assist.capture import WindowSnapshot
 from observer_assist.hud_desktop import screen_id
 from observer_assist.hud_library import PlayerAliasesDialog
 from observer_assist.hud_manager import HudManager
+from observer_assist.match_stats import StatsLanServer
 from observer_assist.panorama_health import MinimapMarker, PanoramaHealthLog
+from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
 from observer_assist.profile import Rect
 
 
@@ -337,12 +342,14 @@ def test_manager_hides_local_minimap_and_keeps_receiving_markers(app, settings, 
         window.close()
 
 
-def test_match_input_is_on_the_main_window_with_observer_and_source_tv_disabled(app, settings):
+def test_source_tv_input_is_in_statistics_with_observer_and_source_tv_disabled(app, settings):
     window = HudManager(settings)
     window.show()
     try:
         assert not window.observer_enabled.isChecked()
         assert not window.source_tv_enabled.isChecked()
+        assert not window.source_tv.url.isVisible()
+        window._sections.button(window._statistics_section).click()
         assert window.source_tv.url.isVisible()
         assert window.source_tv.connect_button.isVisible()
     finally:
@@ -407,8 +414,7 @@ def test_desktop_overlay_toggle_closes_window_and_remembers_preference(app, sett
         checkbox = window.hud_library.desktop_overlay
         assert not checkbox.isChecked()
         checkbox.setChecked(True)
-        factory.assert_called_once_with(server.url, window, pov_navigation=window.pov.allows_video_navigation,
-                                        monitor_id='')
+        factory.assert_called_once_with(server.url, window, monitor_id='')
         factory.return_value.start.assert_called_once()
         checkbox.setChecked(False)
         factory.return_value.close.assert_called_once()
@@ -418,6 +424,89 @@ def test_desktop_overlay_toggle_closes_window_and_remembers_preference(app, sett
         window.close()
     assert factory.return_value.close.call_count == 2
     assert settings.value('desktopHudEnabled', type=bool)
+
+
+def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_preference(
+    app, settings, monkeypatch, tmp_path,
+):
+    overlay = Mock()
+    factory = Mock(return_value=overlay)
+    monkeypatch.setattr('observer_assist.hud_manager.DesktopHud', factory)
+    monkeypatch.setattr('observer_assist.hud_manager.PanoramaTelemetryServer', partial(PanoramaTelemetryServer, port=0))
+    monkeypatch.setattr('observer_assist.live_stats_panel.StatsLanServer', partial(StatsLanServer, port=0))
+    monkeypatch.setattr('observer_assist.live_stats_panel.lan_interfaces',
+                        lambda: [('Loopback', IPv4Interface('127.0.0.1/8'))])
+    settings.setValue('desktopHudEnabled', True)
+    settings.setValue('panoramaEnabled', True)
+    settings.setValue('statsExportEnabled', True)
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        bridge = window._start_overlay_server()
+        pov_url = window.live_stats._export.pov_url
+        checkbox = window.hud_library.desktop_overlay
+        assert checkbox.isChecked()
+        window.json_mode.click()
+        assert not checkbox.isEnabled()
+        assert not checkbox.isChecked()
+        overlay.close.assert_called_once()
+        assert settings.value('desktopHudEnabled', type=bool)
+        assert window.panorama_enabled.isChecked()
+        assert window._start_overlay_server() is bridge
+        assert window.live_stats._export.pov_url == pov_url
+        assert window.sections.currentWidget().isAncestorOf(window.source_tv.connection)
+        assert window.sections.currentWidget().isAncestorOf(window.live_stats.copy_pov_json)
+
+        players = [{'name': f'Player {i}', 'portraitX': i * 10} for i in range(1, 13)]
+        telemetry = {
+            'gameClock': '10:00', 'selected': {'player': 'Player 2'},
+            'teams': [{'side': 2, 'players': players[::2]}, {'side': 3, 'players': players[1::2]}],
+        }
+        window._health_log = Mock(match_id='12345678', broadcast_url=None)
+        window._health_log.poll.return_value = ('Player 2', 150, 200)
+        window._health_log.telemetry.return_value = telemetry
+        window._poll_panorama_health()
+        with urlopen(pov_url, timeout=2) as response:
+            payload = json.load(response)
+        assert list(payload['panorama_slots'].values()) == [player['name'] for player in players]
+        assert payload['panorama_observed_slot'] == 2
+        assert payload['panorama_match_id'] == '12345678'
+        window.panorama_enabled.setChecked(False)
+        assert bridge.telemetry is None
+        window.panorama_enabled.setChecked(True)
+    finally:
+        window.close()
+
+    factory.reset_mock()
+    reopened = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        assert reopened.json_mode.isChecked()
+        factory.assert_not_called()
+        reopened.hud_mode.click()
+        assert reopened.hud_library.desktop_overlay.isChecked()
+        factory.assert_called_once()
+    finally:
+        reopened.close()
+
+
+def test_theme_and_statistics_navigation(app, settings, tmp_path):
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        assert [button.text() for button in window._sections.buttons()] == ['Матч', 'HUD', 'Статистика', 'Модули']
+        assert not window.sections.currentWidget().isAncestorOf(window.source_tv.connection)
+        assert window.dark_theme.isChecked()
+        assert all(not button.text() and not button.icon().isNull() and button.accessibleName()
+                   for button in (window.light_theme, window.dark_theme))
+        window.light_theme.click()
+        assert window.light_theme.isChecked()
+        assert '#f8fafb' in window.styleSheet()
+    finally:
+        window.close()
+
+    reopened = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        assert reopened.light_theme.isChecked()
+    finally:
+        reopened.close()
 
 
 def test_saved_statistics_initialize_the_hud_server_with_the_series(app, settings, monkeypatch, tmp_path):

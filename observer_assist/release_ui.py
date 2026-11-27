@@ -45,7 +45,7 @@ def release_config(path=None):
     else:
         value['channel'] = https_url(channel)
     origin = value.get('activation', '')
-    if origin or version >= (0, 4, 0):
+    if origin or (value.get('activationRequired') is not False and version >= (0, 4, 0)):
         value['activation'] = activation_origin(origin)
     return value
 
@@ -129,7 +129,8 @@ class ReleaseControls(QToolButton):
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
         menu.addAction(f'Версия {config["version"]}').setEnabled(False)
-        self.license_action = menu.addAction('Лицензия…', self._license)
+        if expiry is not None:
+            self.license_action = menu.addAction('Лицензия…', self._license)
         if activation:
             self.detach_action = menu.addAction('Отвязать лицензию от этого ПК…', self._detach)
         self.check_action = menu.addAction('Проверить обновления', self._check)
@@ -139,7 +140,8 @@ class ReleaseControls(QToolButton):
         self._poll.timeout.connect(self._consume)
         self._watch = QTimer(self, interval=5000)
         self._watch.timeout.connect(self._expire)
-        self._watch.start()
+        if expiry is not None:
+            self._watch.start()
         self._detach_poll = QTimer(self, interval=150)
         self._detach_poll.timeout.connect(self._finish_detach)
         QTimer.singleShot(1800, self, lambda: self._check(quiet=True))

@@ -87,3 +87,22 @@ def test_reopening_manager_finds_the_broadcast_in_a_long_active_console_log(tmp_
         log.seek(20 * 1024 * 1024)
         log.write(b'\n[Panorama] active')
     assert PanoramaHealthLog(path).broadcast_url == url
+
+
+def test_live_stats_keep_source_tv_healing_and_objective_damage():
+    from observer_assist.match_stats import match_stats
+
+    native = {
+        'gameClock': '05:10',
+        'teams': [{'side': side, 'players': [{'name': f'{side}-{i}'} for i in range(4)]}
+                  for side in (2, 3)],
+    }
+    players = [{'team': team['side'], 'name': player['name'], 'kills': 0, 'deaths': 0, 'assists': 0}
+               for team in native['teams'] for player in team['players']]
+    players[0].update(heroHealing=0, selfHealing=120, objectiveDamage=1234)
+    players[1].update(heroHealing=None, objectiveDamage=-1)
+    snapshot = match_stats(fill_kda(native, [{'gameSeconds': 309, 'players': players}]))
+    first, second, *_ = snapshot['teams'][0]['players']
+    assert (first['heroHealing'], first['selfHealing'], first['objectiveDamage']) == (0, 120, 1234)
+    assert 'heroHealing' not in second
+    assert 'objectiveDamage' not in second

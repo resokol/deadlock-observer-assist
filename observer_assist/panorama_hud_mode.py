@@ -17,8 +17,9 @@ from .hud_nicknames import clean_aliases, with_display_names
 from .hud_packages import WEB_ROOT
 from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, HeroStatistics, public_telemetry
-from .match_stats import STATS_ROUTE, STATS_WEB_FILES, is_stats_asset, match_stats
+from .match_stats import ALL_STATS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
+from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
 
 
 PORT = 53557
@@ -286,6 +287,22 @@ class PanoramaTelemetryServer:
         with self._updates:
             return self._recap_preview if preview else self._fight_recap.state(self._player_aliases)
 
+    def all_stats(self):
+        with self._updates:
+            return {
+                'version': 1,
+                'matchId': self._fight_match,
+                'telemetry': self._telemetry,
+                'match': self.stats(),
+                'heroes': self.hero_stats(),
+                'fightRecap': self.fight_recap(),
+                'series': self._series,
+            }
+
+    def pov_match(self):
+        with self._updates:
+            return make_pov_snapshot(self._hero_source, self._fight_match, None)
+
     def broadcast_stats(self, table):
         with self._updates:
             stats = self.stats()
@@ -355,6 +372,10 @@ class PanoramaTelemetryServer:
         path = address.path
         if path == '/doa-telemetry':
             return self._json(self.telemetry)
+        if path == ALL_STATS_ROUTE:
+            return self._json(data_query(self.all_stats(), address.query))
+        if path == POV_MATCH_ROUTE:
+            return self._json(self.pov_match())
         if path in STATS_READERS:
             read = getattr(self, STATS_READERS[path])
             return self._json(read(parse_qs(address.query).get('preview') == ['1']))

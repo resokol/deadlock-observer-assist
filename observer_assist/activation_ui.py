@@ -1,65 +1,18 @@
 """Windows activation and temporary offline access for an already licensed device."""
 
-from datetime import datetime
 from http.client import HTTPException
 from queue import SimpleQueue
 from threading import Thread
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QPushButton, QVBoxLayout
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
 from . import device_key
-from .activation import check_lease, detach, public_key, redeem, renew
-from .release_security import encode
+from .activation import PRODUCT_TITLES, extract_activation_code
+from .activation_access import ProductAccess, _KEY, _LEASE, expiry_label
 
 
-_KEY = 'release/deviceKey'
-_LEASE = 'release/lease'
-
-
-class ActivationAccess:
-    def __init__(self, config, settings):
-        self.config, self.settings = config, settings
-        protected = settings.value(_KEY, '', type=str)
-        if protected:
-            self.secret = device_key.unseal(protected)
-        else:
-            self.secret = encode(Ed25519PrivateKey.generate().private_bytes_raw())
-            settings.setValue(_KEY, device_key.seal(self.secret))
-            settings.sync()
-        self.public = public_key(self.secret)
-        self.record = None
-        self.usable = False
-        token = settings.value(_LEASE, '', type=str)
-        if token:
-            try:
-                self.record = check_lease(token, config['licenseKey'], self.public, allow_expired=True)
-                self.usable = bool(check_lease(token, config['licenseKey'], self.public))
-            except ValueError:
-                pass
-
-    def redeem(self, code):
-        return redeem(self.config['activation'], self.config['licenseKey'], self.secret, code)
-
-    def renew(self, license_id):
-        return renew(self.config['activation'], self.config['licenseKey'], self.secret, license_id)
-
-    def detach(self, license_id):
-        return detach(self.config['activation'], self.secret, license_id)
-
-    def save(self, result):
-        token, self.record = result
-        self.usable = True
-        self.settings.setValue(_LEASE, token)
-        self.settings.sync()
-
-    def revoke(self):
-        self.usable = False
-        self.record = None
-        self.settings.remove(_LEASE)
-        self.settings.sync()
-
+class ActivationAccess(ProductAccess):
     def open_dialog(self, parent=None):
         dialog = ActivationDialog(self, parent)
         return dialog.exec() == QDialog.DialogCode.Accepted
@@ -70,7 +23,7 @@ class ActivationDialog(QDialog):
         super().__init__(parent)
         self.access = access
         self.jobs = SimpleQueue()
-        self.setWindowTitle('Активация Deadlock HUD Manager')
+        self.setWindowTitle('Активация ' + PRODUCT_TITLES[access.product])
         self.setMinimumWidth(440)
         layout = QVBoxLayout(self)
         intro = QLabel('Вставьте код от администратора @dhmtoken_bot. При активации код закрепится за этой установкой.')
@@ -78,12 +31,17 @@ class ActivationDialog(QDialog):
         layout.addWidget(intro)
         self.code = QLineEdit(placeholderText='Код dhma1_…')
         self.code.setAccessibleName('Код активации')
-        self.code.setMaxLength(64)
+        self.code.setMaxLength(4096)
         self.code.setEchoMode(QLineEdit.EchoMode.Password)
         self.code.returnPressed.connect(self._redeem)
-        layout.addWidget(self.code)
-        expiry = access.record['expires'] if access.record else None
-        self.status = QLabel(f'Лицензия до {datetime.fromtimestamp(expiry):%d.%m.%Y %H:%M}' if expiry else '')
+        field = QHBoxLayout()
+        field.addWidget(self.code, 1)
+        self.paste_button = QPushButton('Вставить код')
+        self.paste_button.setAutoDefault(False)
+        self.paste_button.clicked.connect(self._paste_code)
+        field.addWidget(self.paste_button)
+        layout.addLayout(field)
+        self.status = QLabel(expiry_label(access.record))
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.activate_button = QPushButton('Активировать')
@@ -99,8 +57,23 @@ class ActivationDialog(QDialog):
         self.timer = QTimer(self, interval=100)
         self.timer.timeout.connect(self._result)
 
+    def _paste_code(self):
+        try:
+            code = extract_activation_code(QApplication.clipboard().text())
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        self.code.setText(code)
+        self.code.setFocus()
+        self.status.setText('Код вставлен.')
+
     def _redeem(self):
-        code = self.code.text().strip()
+        try:
+            code = extract_activation_code(self.code.text())
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        self.code.setText(code)
         self._start(lambda: self.access.redeem(code))
 
     def _renew(self):

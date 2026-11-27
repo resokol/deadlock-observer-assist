@@ -471,6 +471,9 @@ const nativeHudOptions = null;
         for (const row of doaSpectatorCards(team)) {
             const name = labelText(firstLabel(row, 'PlayerName'));
             if (!name) continue;
+            const portrait = row.FindChildTraverse('HeroImageArea') || row;
+            const position = portrait.GetPositionWithinWindow?.();
+            const portraitX = position?.x ?? position?.[0];
             const ready = row.BHasClass?.('HasRejuvenator') || row.BHasClass?.('HasRebirthAndRejuv');
             const spentAt = spentRejuvenators[side].get(name);
             const rejuvenator = spentAt === undefined ? (ready ? 'ready' : null) :
@@ -481,6 +484,7 @@ const nativeHudOptions = null;
                 ? {unlocked, ready: unlocked && !!row.BHasClass?.('UltimateCooldownReady')} : undefined;
             result.push({
                 name,
+                portraitX: Number.isFinite(portraitX) ? portraitX : undefined,
                 hero: labelText(firstLabel(row, 'HeroName')),
                 souls: labelText(row.FindChildTraverse('SoulsValue')),
                 level: readNumber(firstLabel(row, 'HeroLevelLabel')),

@@ -105,3 +105,34 @@ def test_offline_dialog_explains_telegram_code_format(tmp_path, keys, monkeypatc
     assert 'серверной активацией' in dialog.status.text()
     assert 'dhm1.' in dialog.status.text()
     assert not settings.contains(TOKEN_SETTING)
+
+
+def test_update_channels_cannot_cross_install_products(keys):
+    private, public = keys
+    record = {'version': '2.9.0', 'url': 'https://updates.example.com/pov.exe',
+              'size': 1, 'sha256': '0' * 64, 'product': 'dpm'}
+    feed = lambda url: BytesIO(signed_record(UPDATE, record, private).encode('ascii'))
+    release = release_update.available_update(record['url'], public, '2.8.5', product='dpm', opener=feed)
+    assert release.product == 'dpm'
+    for product in ('dhm', 'dsm'):
+        with pytest.raises(ValueError, match='другого приложения'):
+            release_update.available_update(record['url'], public, '0.4.2', product=product, opener=feed)
+
+
+def test_hud_without_activation_keeps_updates_and_disables_license_timer(tmp_path, monkeypatch, keys):
+    from PySide6.QtWidgets import QApplication, QWidget
+    from observer_assist.release_ui import ReleaseControls, release_config
+
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QApplication.instance() or QApplication([])
+    _, update_key = keys
+    license_key = encode(Ed25519PrivateKey.generate().public_key().public_bytes_raw())
+    path = tmp_path / 'release.json'
+    path.write_text(json.dumps({'version': '0.4.7', 'updateKey': update_key, 'licenseKey': license_key,
+                                'channel': '', 'activationRequired': False}), encoding='utf-8')
+    release = release_config(path)
+    parent = QWidget()
+    controls = ReleaseControls(release, None, parent)
+    assert not controls._watch.isActive()
+    assert controls.check_action in controls.menu().actions()
+    assert 'Лицензия…' not in [action.text() for action in controls.menu().actions()]

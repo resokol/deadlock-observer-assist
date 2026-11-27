@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory=$true)][string]$UpdatePublicKey,
     [string]$Channel = '',
     [string]$Activation = '',
+    [switch]$WithoutActivation,
     [Parameter(Mandatory=$true)][string]$OutDir
 )
 $ErrorActionPreference = 'Stop'
@@ -49,8 +50,9 @@ Push-Location $root
 try {
     $version = & $Python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
     if ($LASTEXITCODE -ne 0) { throw 'Could not read application version' }
-    $config = @{version=$version;licenseKey=$LicensePublicKey;updateKey=$UpdatePublicKey;channel=$Channel;activation=$Activation} | ConvertTo-Json -Compress
-    [IO.File]::WriteAllText($release, $config, [Text.UTF8Encoding]::new($false))
+    $config = @{version=$version;licenseKey=$LicensePublicKey;updateKey=$UpdatePublicKey;channel=$Channel;activation=$Activation}
+    if ($WithoutActivation) { $config.activationRequired = $false }
+    [IO.File]::WriteAllText($release, ($config | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
     & $Python -c "from observer_assist.release_ui import release_config; from pathlib import Path; import sys; release_config(Path(sys.argv[1]))" $release
     if ($LASTEXITCODE -ne 0) { throw 'Release configuration is invalid' }
     if (Test-Path -LiteralPath $embedded) { throw 'Use a clean build snapshot for embedded release keys' }

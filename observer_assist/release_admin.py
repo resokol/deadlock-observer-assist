@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from .activation import PRODUCTS, normalize_products
 from .release_security import MAX_LICENSE_DAYS, UPDATE, encode, issue_license, signed_record
 from .release_update import Update
 
@@ -24,9 +25,10 @@ from .release_update import Update
 class IssuedLicense:
     code: str
     id: str
-    days: int
+    days: int | None
     recipient: str
-    usable_until: int
+    usable_until: int | None
+    products: tuple[str, ...] = ('dhm',)
 
 
 def license_recipient(value):
@@ -62,7 +64,7 @@ def admin_ids(raw):
     return frozenset(int(value) for value in values)
 
 
-def bot_reply(update, admins, key, username, *, issuer=None, revoke=None):
+def bot_reply(update, admins, key, username, *, issuer=None, revoke=None, master_owner=None, master_token=None):
     message = update.get('message') or {}
     chat = message.get('chat') or {}
     user = (message.get('from') or {}).get('id')
@@ -87,17 +89,37 @@ def bot_reply(update, admins, key, username, *, issuer=None, revoke=None):
         return user, 'Команда /revoke <ID лицензии или код>'
     if command != '/token':
         return None
+    if len(tokens) == 2 and tokens[1].casefold() == 'master':
+        if user != master_owner or master_token is None:
+            return None
+        token = master_token()
+        return user, token or 'Действующий мастер-токен недоступен.'
     if len(tokens) < 2 or not re.fullmatch(r'[0-9]{1,4}', tokens[1]):
-        return user, f'Команда /token <дни от 1 до {MAX_LICENSE_DAYS}> [получатель]'
+        return user, (f'Команда /token <дни от 1 до {MAX_LICENSE_DAYS}> <dhm dpm dsm> [-- получатель]\n'
+                      'Например: /token 15 dhm или /token 18 dhm dpm dsm')
     try:
         days = int(tokens[1])
-        recipient = license_recipient(tokens[2] if len(tokens) == 3 else '')
+        options = tokens[2] if len(tokens) == 3 else ''
+        products = ('dhm',)
+        words = options.split()
+        if options.startswith('--apps='):
+            apps, *name = options.split(maxsplit=1)
+            products = normalize_products(apps.removeprefix('--apps='))
+            options = name[0] if name else ''
+        elif words and words[0].lower() in PRODUCTS:
+            separator = words.index('--') if '--' in words else len(words)
+            products = normalize_products([word.lower() for word in words[:separator]])
+            options = ' '.join(words[separator + 1:])
+        recipient = license_recipient(options)
         label = 'Получатель — ' + (recipient or 'не указан')
         if issuer:
-            issued = issuer(days, recipient)
+            issued = issuer(days, recipient) if products == ('dhm',) else issuer(days, recipient, products=products)
             return user, '\n'.join((issued.code, label, f'Срок лицензии — {issued.days} дн. с первой активации',
+                                    'Менеджеры — ' + ', '.join(product.upper() for product in issued.products),
                                     f'Активировать код до {_license_date(issued.usable_until)}',
                                     'ID лицензии — ' + issued.id))
+        if products != ('dhm',):
+            return user, 'Для подписки на несколько менеджеров нужен сервер активации.'
         now = int(time())
         return user, '\n'.join((issue_license(days, key, now=now), label,
                                 f'Срок лицензии — {days} дн.', f'Действует до {_license_date(now + days * 86400)}'))
@@ -105,7 +127,7 @@ def bot_reply(update, admins, key, username, *, issuer=None, revoke=None):
         return user, str(exc)
 
 
-def run_bot(key, admins, secret, *, issuer=None, revoke=None):
+def run_bot(key, admins, secret, *, issuer=None, revoke=None, master_owner=None, master_token=None):
     if not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+', secret):
         raise ValueError('Некорректный ключ Telegram-бота.')
 
@@ -141,7 +163,8 @@ def run_bot(key, admins, secret, *, issuer=None, revoke=None):
             if offset is not None:
                 body['offset'] = offset
             for update in call('getUpdates', body):
-                reply = bot_reply(update, admins, key, username, issuer=issuer, revoke=revoke)
+                reply = bot_reply(update, admins, key, username, issuer=issuer, revoke=revoke,
+                                  master_owner=master_owner, master_token=master_token)
                 if reply:
                     chat, message = reply
                     call('sendMessage', {'chat_id': chat, 'text': message})
@@ -170,6 +193,7 @@ def main():
     manifest.add_argument('installer', type=Path)
     manifest.add_argument('url')
     manifest.add_argument('output', type=Path)
+    manifest.add_argument('--product', choices=('dhm', 'dpm', 'dsm'), default='dhm')
     bot = commands.add_parser('bot')
     bot.add_argument('key', type=Path)
     bot.add_argument('--admins', default=os.environ.get('DHM_TELEGRAM_ADMIN_IDS', ''))
@@ -182,7 +206,8 @@ def main():
         elif args.command == 'manifest':
             with args.installer.open('rb') as stream:
                 digest = file_digest(stream, 'sha256').hexdigest()
-            record = {'version': args.version, 'url': args.url, 'size': args.installer.stat().st_size, 'sha256': digest}
+            record = {'version': args.version, 'url': args.url, 'size': args.installer.stat().st_size,
+                      'sha256': digest, 'product': args.product}
             Update.parse(record)
             args.output.write_text(signed_record(UPDATE, record, read_key(args.key)) + '\n', encoding='ascii')
         else:

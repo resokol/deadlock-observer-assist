@@ -15,6 +15,8 @@ from .release_security import UPDATE, verified_record
 
 MAX_INSTALLER_BYTES = 512 * 1024 * 1024
 MAX_CHANNEL_BYTES = 16384
+PRODUCT_NAMES = {'dhm': 'Deadlock-HUD-Manager', 'dpm': 'Deadlock-POV-Manager',
+                 'dsm': 'Deadlock-Stat-Manager'}
 
 
 def version_tuple(value):
@@ -50,6 +52,7 @@ class Update:
     url: str
     size: int
     sha256: str
+    product: str = 'dhm'
 
     @classmethod
     def parse(cls, record):
@@ -60,22 +63,27 @@ class Update:
         if (type(size) is not int or not 1 <= size <= MAX_INSTALLER_BYTES
                 or not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)):
             raise ValueError('Некорректные данные установщика.')
-        return cls(version, url, size, digest)
+        product = record.get('product', 'dhm')  # Published HUD manifests before this change omit it.
+        if not isinstance(product, str) or product not in PRODUCT_NAMES:
+            raise ValueError('Неизвестное приложение в канале обновлений.')
+        return cls(version, url, size, digest, product)
 
 
-def available_update(channel, key, installed, *, opener=_open):
+def available_update(channel, key, installed, *, product='dhm', opener=_open):
     with opener(https_url(channel)) as stream:
         raw = stream.read(MAX_CHANNEL_BYTES + 1)
     if len(raw) > MAX_CHANNEL_BYTES:
         raise ValueError('Слишком большой ответ канала обновлений.')
     release = Update.parse(verified_record(UPDATE, raw.decode('ascii').strip(), key, limit=MAX_CHANNEL_BYTES))
+    if release.product != product:
+        raise ValueError('Канал предназначен для другого приложения.')
     return release if version_tuple(release.version) > version_tuple(installed) else None
 
 
 def download_update(release, *, opener=_open):
-    directory = Path(mkdtemp(prefix='dhm-update-'))
+    directory = Path(mkdtemp(prefix=f'{release.product}-update-'))
     stage = directory / 'download.part'
-    installer = directory / f'Deadlock-HUD-Manager-Setup-{release.version}.exe'
+    installer = directory / f'{PRODUCT_NAMES[release.product]}-Setup-{release.version}.exe'
     digest = sha256()
     total = 0
     try:

@@ -14,6 +14,8 @@ const schema = [
     ['Души', 'souls', 'souls'],
     ['Ур.', 'level', 'status'],
     ['Возр.', 'respawn', 'status'],
+    ['Отхил', 'heroHealing', 'healing'],
+    ['Урон объектам', 'objectiveDamage', 'objective'],
 ];
 const tables = [
     { side: 2, slug: 'amber', name: 'Янтарные' },

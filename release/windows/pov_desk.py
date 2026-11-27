@@ -1,0 +1,481 @@
+"""Apply the approved POV desk design to the pinned offline release sources."""
+
+from pathlib import Path
+from shutil import copy2
+
+
+def patch_pov_desk(package, replace_once):
+    for filename in ('pov_camera_controls.py', 'pov_desk_theme.py'):
+        copy2(Path(__file__).with_name(filename), package)
+    patch_native_sources(package, replace_once)
+    patch_picker(package, replace_once)
+    patch_publisher(package, replace_once)
+    patch_desk(package, replace_once)
+
+
+def patch_native_sources(package, replace_once):
+    vmix = package / 'camera_vmix.py'
+    replace_once(vmix, 'def virtual_source(info, *, verified=False):', '''def capture_source(info):
+    kind = info.get('type', '').casefold()
+    return (kind in {'capture', 'capturedevice', 'capture device', 'decklink', 'sdi'}
+            and not info.get('virtual') and 'virtual_parent' not in info)
+
+
+def virtual_copy_for(info, original):
+    kind = info.get('type', '').casefold()
+    if capture_source(original):
+        return info.get('virtual') is not False and (kind == 'virtual' or (
+            kind in {'capture', 'capturedevice', 'capture device', 'decklink', 'sdi'}
+            and (info.get('virtual') is True or bool(info.get('virtual_parent')))))
+    return (info.get('virtual') is not False and (kind == 'virtual' or kind in _BROWSER)
+            and virtual_source(info))
+
+
+def virtual_source(info, *, verified=False):''')
+    replace_once(vmix, "        if entry.get('virtual', '').casefold() in ('true', 'false'):\n",
+                 """        current_url = entry.get('currentUrl') or entry.get('browserCurrentUrl')
+        if current_url:
+            inputs[guid]['browser_current_url'] = current_url
+        if entry.get('virtual', '').casefold() in ('true', 'false'):
+""")
+    replace_once(vmix, 'def _read_state(xml):', 'def _read_state(xml, *, protected_virtuals=None):')
+    replace_once(vmix, '''        if entry.get('virtual', '').casefold() == 'true' or inputs[parent]['type'].casefold() in (
+                'virtual', 'output', 'preview', 'multiview'):
+            unknown.add(parent)
+''', '''        if entry.get('virtual', '').casefold() == 'true' or inputs[parent]['type'].casefold() in (
+                'virtual', 'output', 'preview', 'multiview'):
+            source = (protected_virtuals or {}).get(parent)
+            if (source in inputs and inputs[parent].get('virtual_parent', source) == source):
+                children[parent].add(source)
+            else:
+                unknown.add(parent)
+''')
+    sync = package / 'camera_native_sync.py'
+    replace_once(sync, 'from .camera_vmix import _read_state, browser_source, virtual_source',
+                 'from .camera_vmix import _read_state, browser_source, capture_source, virtual_copy_for')
+    replace_once(sync, "    caption: str = ''\n", "    caption: str = ''\n    source_kind: str = 'browser'\n")
+    replace_once(sync, '''        if not browser_source(orig) or row.original_guid in parents:
+            raise ValueError(f'Позиция {slot}: оригинал должен быть входом Web Browser.')
+        if (copy.get('virtual') is False or not virtual_source(copy)
+                or copy['type'].casefold() not in ('virtual', 'browser', 'webbrowser', 'web browser')):
+''', '''        if row.source_kind == 'capture':
+            if not capture_source(orig) or row.original_guid in parents:
+                raise ValueError(f'Позиция {slot}: оригинал должен быть входом устройства захвата.')
+        elif row.source_kind != 'browser' or not browser_source(orig) or row.original_guid in parents:
+            raise ValueError(f'Позиция {slot}: оригинал должен быть входом Web Browser.')
+        if not virtual_copy_for(copy, orig):
+''')
+
+
+def patch_picker(package, replace_once):
+    picker = package / 'pop_input_picker.py'
+    replace_once(picker, 'from .camera_vmix import browser_source, virtual_source',
+                 'from .camera_vmix import browser_source, capture_source, virtual_copy_for, virtual_source')
+    replace_once(picker, '    changed = Signal()\n',
+                 '    changed = Signal()\n    original_selected = Signal(int, str)\n')
+    replace_once(picker, '        self.state = None\n        self.rows = []',
+                 '        self.state = None\n        self.capture = False\n        self.rows = []')
+    replace_once(picker, 'Выбрать входы из vMix', 'Задать вручную')
+    replace_once(picker, '    def _mode_changed(self):\n',
+                 '''    def set_capture(self, capture):
+        if self.capture != capture:
+            self.capture = capture
+            self._mode_changed()
+
+    def _mode_changed(self):
+''')
+    replace_once(picker, '''        self.load.setVisible(self.custom)
+        self.clear_catalog()
+        if self.custom:
+''', '''        self.load.setVisible(self.custom or self.capture)
+        self.clear_catalog()
+        if self.custom or self.capture:
+''')
+    replace_once(picker, '        self.note.setVisible(self.custom)\n',
+                 '        self.note.setVisible(self.custom or self.capture)\n')
+    replace_once(picker, '        if not self.custom:\n', '        if not (self.custom or self.capture):\n')
+    replace_once(picker, '''        self.key = f'popInputSelection/{host}/{port}/{preset_key}'
+        try:
+''', '''        if not self.custom:
+            self.note.setText('Прочитаны стандартные входы vMix.')
+            self.changed.emit()
+            return
+        group = 'popCapturePairs' if self.capture else 'popInputSelection'
+        self.key = f'{group}/{host}/{port}/{preset_key}'
+        try:
+''')
+    replace_once(picker, '''        originals = [(g, info) for g, info in inputs if browser_source(info)]
+        copies = [(g, info) for g, info in inputs if info.get('virtual') is not False and virtual_source(info)
+                  and info['type'].casefold() in ('virtual', 'browser', 'webbrowser', 'web browser')]
+''', '''        originals = [(g, info) for g, info in inputs if browser_source(info)
+                     or (self.capture and capture_source(info))]
+        copies = inputs
+''')
+    replace_once(picker, '''            self.rows.append((original, virtual))
+            self._options(original, originals)
+''', '''            self.rows.append((original, virtual))
+            original.setAccessibleName(f'Оригинал для позиции {i + 1}')
+            virtual.setAccessibleName(f'Виртуальный вход для позиции {i + 1}')
+            self._options(original, originals)
+''')
+    replace_once(picker, '''        options = [(g, info) for g, info in self.copy_options
+                   if source and g != source and self.parents.get(g, source) == source]
+''', '''        options = [(g, info) for g, info in self.copy_options
+                   if source and g != source and self.parents.get(g, source) == source
+                   and virtual_copy_for(info, self.state.inputs[source])]
+''')
+    replace_once(picker, '''        self._copies(row, '', auto=True)
+        self._selection()
+''', '''        self._copies(row, '', auto=True)
+        self._selection()
+        if self.capture:
+            self.original_selected.emit(row, self.rows[row][0].currentData())
+''')
+    replace_once(picker, '''        self.pairs = ()
+        used = {}
+''', '''        self.pairs = ()
+        if self.capture:
+            self.settings.setValue(self.key, json.dumps(
+                [[combo.currentData() for combo in row] for row in self.rows]))
+        used = {}
+''')
+
+
+
+def patch_publisher(package, replace_once):
+    publisher = package / 'camera_vdo_publish.py'
+    replace_once(publisher, '    initial_bank: dict | None = None\n',
+                 '    initial_bank: dict | None = None\n    write_guard: object = None\n    protected_virtuals: dict | None = None\n')
+    replace_once(publisher, '                          placeholder=None, view_height=0):',
+                 '                          placeholder=None, view_height=0, write_guard=None, protected_virtuals=None):')
+    replace_once(publisher, '                       placeholder=placeholder, view_height=view_height)\n',
+                 '                       placeholder=placeholder, view_height=view_height,\n                       write_guard=write_guard, protected_virtuals=protected_virtuals)\n')
+    replace_once(publisher, '                state = _read_state(payload)\n',
+                 '                state = _read_state(payload, protected_virtuals=batch.protected_virtuals)\n')
+    replace_once(publisher, '''        elif self._current(batch, row):
+            rendered = camera_page(row.page, view_height=batch.view_height)
+''', '''        elif batch.write_guard is not None and not batch.write_guard(state, row, navigated):
+            self._report(batch, row, 'skip', 'Не удалось подтвердить безопасное обновление входа.')
+        elif self._current(batch, row):
+            rendered = camera_page(row.page, view_height=batch.view_height)
+''')
+
+
+def patch_desk(package, replace_once):
+    desk = package / 'pop_roster_desk.py'
+    replace_once(desk, 'QApplication, QComboBox, QDialog, QFormLayout, QGroupBox, QHBoxLayout,',
+                 'QApplication, QBoxLayout, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout,')
+    replace_once(desk, 'from .camera_vdo_publish import VdoVmixPublisher',
+                 'from .camera_vdo_publish import VdoVmixPublisher, camera_page')
+    replace_once(desk, 'from .ui import STYLE', '''from .pov_camera_controls import CaptureSources, PovCameraControls
+from .pov_desk_theme import PovDeskTheme''')
+    replace_once(desk, 'class RosterDesk(QWidget):', 'class RosterDesk(PovCameraControls, QWidget):')
+    replace_once(desk, """        self.setStyleSheet(STYLE + '''
+            QTableWidget { background: #192229; alternate-background-color: #202c34;
+                color: #edf3f5; gridline-color: #35424c; selection-background-color: #31544a; }
+            QHeaderView::section { background: #26323c; color: #dae5e9; padding: 5px; border: 0; }
+        ''')
+        self.resize(760, 800)
+""", '''        self.resize(1110, 770)
+        self._published_lineup = None
+        self._capture_available = None, set()
+        self._refresh_only = False
+''')
+    replace_once(desk, "        self.room_window.setWindowTitle('Камеры VDO.Ninja')\n",
+                 "        self.room_window.setWindowTitle('Источники камер')\n")
+    replace_once(desk, '''        room_layout = QVBoxLayout(self.room_window)
+        resolution_row = QHBoxLayout()
+''', '''        room_layout = QVBoxLayout(self.room_window)
+        self.camera_source = QComboBox()
+        self.camera_source.addItem('VDO.Ninja', 'vdo')
+        self.camera_source.addItem('Устройство захвата', 'capture')
+        saved_camera_source = settings.value('popCameraSource', 'vdo', type=str)
+        self.camera_source.setCurrentIndex(max(0, self.camera_source.findData(saved_camera_source)))
+        source_row = QFormLayout()
+        source_row.addRow('Тип источника', self.camera_source)
+        room_layout.addLayout(source_row)
+        self.vdo_options = QWidget()
+        vdo_layout = QVBoxLayout(self.vdo_options)
+        vdo_layout.setContentsMargins(0, 0, 0, 0)
+        room_layout.addWidget(self.vdo_options)
+        resolution_row = QHBoxLayout()
+''')
+    replace_once(desk, '        room_layout.addLayout(resolution_row)\n',
+                 '        vdo_layout.addLayout(resolution_row)\n')
+    replace_once(desk, '''        room_layout.addWidget(self.room_panel.room_page)
+        self.room_panel.room_page.setStyleSheet(self.room_panel.styleSheet())
+''', '''        vdo_layout.addWidget(self.room_panel.room_page)
+''')
+    replace_once(desk, '''        heading = QLabel('Состав матча')
+        heading.setObjectName('title')
+''', '''        heading = QLabel('Deadlock POV Manager')
+        heading.setObjectName('title')
+''')
+    replace_once(desk, '        title_bar.addWidget(updates)\n', '''        title_bar.addWidget(updates)
+        self.theme = PovDeskTheme(self, title_bar)
+''')
+    replace_once(desk, '''        layout.addWidget(self.source)
+        row = QHBoxLayout()
+''', '''        source_panel, source_layout = self._desk_panel('Источник состава')
+        layout.addWidget(source_panel)
+        row = QHBoxLayout()
+        row.addWidget(self.source)
+''')
+    replace_once(desk, '        layout.addLayout(row)\n', '        source_layout.addLayout(row)\n')
+    replace_once(desk, '''        layout.addWidget(self.remote_status)
+        layout.addWidget(self.source_tv.status)
+        self.order_info = QLabel()
+''', '''        self.remote_status.setObjectName('povStatus')
+        self.source_tv.status.setObjectName('povStatus')
+        source_layout.addWidget(self.remote_status)
+        source_layout.addWidget(self.source_tv.status)
+        dashboard = QHBoxLayout()
+        dashboard.setSpacing(12)
+        layout.addLayout(dashboard, 1)
+        roster, roster_layout = self._desk_panel('Состав матча')
+        dashboard.addWidget(roster, 1)
+        self.order_info = QLabel()
+        self.order_info.setObjectName('povStatus')
+''')
+    replace_once(desk, '        layout.addWidget(self.order_info)\n', '        roster_layout.addWidget(self.order_info)\n')
+    replace_once(desk, """        self.table.setHorizontalHeaderLabels(['Позиция', 'Игрок', 'Оригинал', 'Virtual Input', 'Камера VDO'])
+""", """        self.table.setAccessibleName('Состав матча')
+        self.table.setHorizontalHeaderLabels(['Позиция', 'Игрок', 'Оригинал', 'Виртуальный вход', 'Камера'])
+        self.table.verticalHeader().setDefaultSectionSize(30)
+""")
+    replace_once(desk, '''        layout.addWidget(self.table, 1)
+        vmix = QGroupBox('vMix · Web Controller')
+        controls = QHBoxLayout(vmix)
+''', '''        vmix, vmix_layout = self._desk_panel('vMix · Web Controller')
+        vmix.setMinimumWidth(278)
+        vmix.setMaximumWidth(324)
+        dashboard.addWidget(vmix)
+        controls = QHBoxLayout()
+        vmix_layout.addLayout(controls)
+''')
+    replace_once(desk, '''        self.preview = QPushButton('Камеры до матча')
+        controls.addWidget(self.preview)
+        controls.addWidget(self.apply)
+        self.picker = InputPicker(settings, self.table, self.host, self.port)
+        layout.addWidget(self.picker)
+        layout.addWidget(vmix)
+''', '''        self.preview = QPushButton('Обновить камеры')
+        vmix_layout.addWidget(self.apply)
+        vmix_layout.addWidget(self.preview)
+        self.picker = InputPicker(settings, self.table, self.host, self.port)
+        self.capture_sources = CaptureSources(self, QWidget())
+        room_layout.addWidget(self.capture_sources.widget)
+        roster_layout.addWidget(self.picker)
+        roster_layout.addWidget(self.table, 1)
+        self.room_button = QPushButton('Источники камер')
+        self.room_button.clicked.connect(self._open_camera_sources)
+        self.tournament_button = QPushButton('Ники игроков')
+        self.tournament_button.clicked.connect(self.tournament.show)
+        vmix_layout.addWidget(self.room_button)
+        vmix_layout.addWidget(self.tournament_button)
+''')
+    replace_once(desk, '        layout.addWidget(self.preview_hint)\n',
+                 "        self.preview_hint.setObjectName('povStatus')\n        vmix_layout.addWidget(self.preview_hint)\n")
+    replace_once(desk, '''        backgrounds = QHBoxLayout()
+        backgrounds.addWidget(self.placeholder, 1)
+        backgrounds.addWidget(self.no_camera)
+        layout.addLayout(backgrounds)
+''', '''        placeholder_layout = self.placeholder.layout()
+        placeholder_layout.setDirection(QBoxLayout.Direction.TopToBottom)
+        vmix_layout.addWidget(self.placeholder)
+        vmix_layout.addWidget(self.no_camera)
+''')
+    replace_once(desk, '''        layout.addWidget(self.result)
+
+        footer = QHBoxLayout()
+        self.copy = QPushButton('Копировать URL для Companion')
+        self.room_button = QPushButton('Камеры VDO.Ninja…')
+        self.room_button.clicked.connect(self.room_window.show)
+        self.tournament_button = QPushButton('Турнирные ники…')
+        self.tournament_button.clicked.connect(self.tournament.show)
+''', '''        roster_layout.addWidget(self.result)
+
+        footer = QHBoxLayout()
+        self.copy = QPushButton('Копировать URL для Companion')
+''')
+    replace_once(desk, '''        footer.addWidget(self.room_button)
+        footer.addWidget(self.tournament_button)
+        footer.addStretch()
+        footer.addWidget(self.network_button)
+        layout.addLayout(footer)
+''', '''        footer.addStretch()
+        roster_layout.addLayout(footer)
+        vmix_layout.addWidget(self.network_button)
+''')
+    replace_once(desk, '        form = QFormLayout(network_panel)\n',
+                 '        form = QFormLayout(network_panel)\n        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)\n')
+    replace_once(desk, '''        layout.addWidget(network_panel)
+''', '''        vmix_layout.addWidget(network_panel)
+        vmix_layout.addStretch()
+''')
+    replace_once(desk, '        layout.addWidget(self.api_status)\n',
+                 "        self.api_status.setObjectName('povStatus')\n        roster_layout.addWidget(self.api_status)\n")
+    replace_once(desk, '        self.picker.changed.connect(self._buttons)\n', '''        self.picker.changed.connect(self._picker_changed)
+        self.picker.original_selected.connect(self.capture_sources.select_original)
+        self.camera_source.currentIndexChanged.connect(self._camera_source_changed)
+''')
+    replace_once(desk, '''        self._source_changed()
+        self._start_api()
+
+    def _source_changed''', '''        self._source_changed()
+        self._start_api()
+        self._camera_source_changed()
+
+    @staticmethod
+    def _desk_panel(title):
+        frame = QFrame()
+        frame.setObjectName('povPanel')
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(13, 12, 13, 12)
+        heading = QLabel(title)
+        heading.setObjectName('section')
+        layout.addWidget(heading)
+        return frame, layout
+
+    def _source_changed''')
+    replace_once(desk, '''                    self.sync.identify_match(match_id)
+            else:
+''', '''                    self.sync.identify_match(match_id)
+                if self._published_lineup is not None:
+                    self._published_lineup.match_id = match_id
+            else:
+                self._published_lineup = None
+                self._capture_available = None, set()
+''')
+    replace_once(desk, '        selection_ok = not self.picker.custom or bool(self.picker.pairs)\n',
+                 '''        selection_ok = (self.picker.state is not None if self.capture_mode
+                        else not self.picker.custom or bool(self.picker.pairs))
+''')
+    replace_once(desk, '''        if self.names:
+            return 'Состав матча уже загружен. Нажмите «Применить к vMix», чтобы использовать его порядок.'
+        if self.room_import.room is None:
+            return 'Подключите комнату через «Камеры VDO.Ninja…».'
+''', '''        if self.names:
+            return self._refresh_unavailable()
+        if self.capture_mode:
+            return 'Подключите состав матча, чтобы назначить устройства захвата.'
+        if self.room_import.room is None:
+            return 'Подключите комнату через «Источники камер».'
+''')
+    replace_once(desk, """        self.preview.setToolTip(reason or 'Заполнить первые позиции вебками из VDO.Ninja.')
+""", """        self.preview.setToolTip(reason or ('Добавить новые камеры на свободные позиции.'
+                                          if self.names else 'Заполнить первые позиции вебками из VDO.Ninja.'))
+""")
+    replace_once(desk, '''    def _camera_matches(self):
+        if self.room_import.fresh:
+''', '''    def _camera_matches(self):
+        if self.capture_mode:
+            state = self.picker.state
+            if state is None:
+                endpoint, available = self._capture_available
+                available = available if endpoint == self._current_job()[0] else set()
+                return tuple(CameraMatch('', 'Без вебки · вручную', True) if name in self._manual_missing
+                             else CameraMatch('', 'Проверяем входы vMix', name not in available)
+                             for name in self.names)
+            assignments = self.capture_sources.assignments()
+            return tuple(CameraMatch('', 'Без вебки · вручную', True) if name in self._manual_missing
+                         else CameraMatch('', 'Устройство захвата') if assignments.get(name, '') in state.inputs
+                         else CameraMatch('', 'Без вебки', True) for name in self.names)
+        if self.room_import.fresh:
+''')
+    replace_once(desk, '''        if self.room_import.fresh:
+            self._detected_missing = {name for name, row in zip(self.names, matches)
+''', '''        if self.capture_mode and self.picker.state is not None:
+            self._capture_available = self._current_job()[0], {
+                name for name, row in zip(self.names, matches) if not row.missing
+            }
+        if self.capture_mode or self.room_import.fresh:
+            self._detected_missing = {name for name, row in zip(self.names, matches)
+''')
+    replace_once(desk, '''        else:
+            names = tuple(row.label for row in self._preview_cameras()[:12])
+            cameras = ('Вебка подключена',) * len(names)
+''', '''        else:
+            names = () if self.capture_mode else tuple(row.label for row in self._preview_cameras()[:12])
+            cameras = ('Вебка подключена',) * len(names)
+        if self.capture_mode:
+            self.capture_sources.render()
+''')
+    replace_once(desk, '''    def _endpoint_changed(self, *_):
+        if self._applied_missing:
+''', '''    def _endpoint_changed(self, *_):
+        self._published_lineup = None
+        if self.capture_mode:
+            self._capture_available = None, set()
+        if self._applied_missing or self.capture_mode:
+''')
+    replace_once(desk, '''        if self.preview.isEnabled():
+            matches = self._preview_cameras()[:12]
+''', '''        if self.preview.isEnabled():
+            if self.names:
+                self._refresh_match_cameras()
+                return
+            matches = self._preview_cameras()[:12]
+''')
+    replace_once(desk, '        self._preview_job = preview\n', '''        self._preview_job = preview
+        self._published_lineup = None
+''')
+    replace_once(desk, '''        endpoint, match, _ = self.job
+        if self.picker.custom:
+''', '''        if self.capture_mode:
+            self._start_capture_apply()
+            return
+        endpoint, match, _ = self.job
+        if self.picker.custom:
+''')
+    replace_once(desk, '            preset = self.picker.state.preset if self.picker.custom else self.setup.preset\n',
+                 '            preset = self.picker.state.preset if (self.capture_mode or self.picker.custom) else self.setup.preset\n')
+    replace_once(desk, '''        if not ok:
+            self._done(message)
+        elif not any(self._camera_pages):
+''', '''        if ok:
+            self._record_lineup(self.sync.receipt)
+        if not ok:
+            self._done(message)
+        elif not any(self._camera_pages):
+''')
+    replace_once(desk, '            if self._room_generation is not None:\n',
+                 '            if self._room_generation is not None and not self.capture_mode:\n')
+    replace_once(desk, '''            if self.names[slot] in self._manual_missing:
+                return page == self._placeholder_page
+''', '''            if self.capture_mode or self.names[slot] in self._manual_missing:
+                return page == self._placeholder_page and self._camera_matches()[slot].missing
+''')
+    replace_once(desk, '''        name = self.names[self._camera_slots[number]]
+        if page == self._placeholder_page:
+            self._applied_missing.add(name)
+        else:
+            self._applied_missing.discard(name)
+''', '''        slot = self._camera_slots[number]
+        name = self.names[slot]
+        lineup = self._published_lineup
+        if not self._refresh_only and page == self._placeholder_page:
+            self._applied_missing.add(name)
+            if lineup:
+                lineup.placeholders[slot] = camera_page(page, view_height=self.vdo_resolution.currentData())
+        else:
+            self._applied_missing.discard(name)
+            if lineup:
+                lineup.placeholders.pop(slot, None)
+''')
+    replace_once(desk, '''        if self._preview_job:
+            self._finish_apply(f'Вебки до матча:''', '''        if self._refresh_only:
+            detail = f' {self._refresh_error}' if self._refresh_error else ''
+            self._done(f'Новых камер: {self._uploaded}. {message}{detail}')
+        elif self._preview_job:
+            self._finish_apply(f'Вебки до матча:''')
+    replace_once(desk, '''        self.job = None
+        self._preview_job = ()
+        self.peers.set_claims''', '''        self.job = None
+        self._preview_job = ()
+        self._refresh_only = False
+        self.peers.set_claims''')
+
+    replace_once(package / 'pop_tournament.py', "self.setWindowTitle('Турнирные ники')",
+                 "self.setWindowTitle('Ники игроков')")
+    replace_once(desk, 'Турнирные ники → Сопоставить игроков', 'Ники игроков → Сопоставить игроков')

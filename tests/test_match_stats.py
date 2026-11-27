@@ -151,3 +151,49 @@ def test_lan_graphics_use_the_same_authenticated_live_stream(tmp_path):
     finally:
         export.close()
         bridge.close()
+
+
+def test_all_data_and_individual_fields_use_the_same_authenticated_snapshot(tmp_path):
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path))
+    export = StatsLanServer('127.0.0.1/8', 'test-token', bridge.stats, port=0,
+                            all_snapshot=bridge.all_stats)
+    try:
+        frame = {
+            'gameClock': '18:03', 'rift': {'phase': 'warning'},
+            'teams': [{'side': 2, 'players': [{'name': 'Герой', 'heroHealing': 0, 'objectiveDamage': 250}]}],
+            'selected': {'player': 'Герой', 'hp': 250},
+        }
+        bridge.publish(frame, match_id='123')
+        bridge.set_series(3, 1, 0)
+        snapshot, _ = read(export.data_url())
+        assert snapshot == read(bridge.url + '/api/v1/stats/all')[0]
+        assert snapshot['matchId'] == '123'
+        assert snapshot['telemetry']['rift'] == {'phase': 'warning'}
+        assert snapshot['series']['leftWins'] == 1
+        assert {'match', 'heroes', 'fightRecap'} <= snapshot.keys()
+        path = '/telemetry/teams/0/players/0/heroHealing'
+        assert read(export.data_url(path))[0] == 0
+        assert read(export.data_url('/telemetry/teams/0/players/0/objectiveDamage'))[0] == 250
+        with pytest.raises(HTTPError) as error:
+            read(export.data_url(path).replace('test-token', 'wrong'))
+        assert error.value.code == 403
+        bridge.telemetry = None
+        assert read(export.data_url(path))[0] is None
+    finally:
+        export.close()
+        bridge.close()
+
+
+def test_pov_285_receives_portrait_order_and_observed_slot(tmp_path):
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path))
+    players = [{'name': f'Player {i}', 'portraitX': i * 10} for i in range(1, 13)]
+    try:
+        bridge.publish({'gameClock': '10:00', 'teams': [{'side': 2, 'players': players[::2]},
+                        {'side': 3, 'players': players[1::2]}], 'selected': {'player': 'Player 2'}},
+                       match_id='12345678')
+        body, _ = read(bridge.url + '/api/v1/pov/match')
+        assert list(body['panorama_slots'].values()) == [p['name'] for p in players]
+        assert body['panorama_observed_slot'] == 2
+        assert body['panorama_match_id'] == '12345678'
+    finally:
+        bridge.close()
