@@ -34,6 +34,11 @@ def test_stat_manager_lan_provides_live_fields_with_its_own_token():
     try:
         with urlopen(server.data_url(), timeout=2) as response:
             assert json.load(response) == current
+        with urlopen(server.data_url().replace('/all?', '/all/?'), timeout=2) as response:
+            assert json.load(response) == current
+        with pytest.raises(HTTPError) as invalid_alias:
+            urlopen(server.data_url().replace('/all?', '/all/?').replace('stat-key', 'wrong'), timeout=2)
+        assert invalid_alias.value.code == 403
         field = server.data_url('/table/1/1')
         with urlopen(field, timeout=2) as response:
             assert json.load(response) == 0
@@ -118,3 +123,114 @@ def test_incoming_fields_filter_and_sort_without_changing_export():
         row[3] for row in reversed(filtered)
     ]
     assert json.dumps(payload) == before
+
+
+def test_lan_interface_options_preserve_existing_selection_and_reject_public_addresses():
+    from stat_manager.network_export import interface_options, selected_interface
+
+    detected = interface_options([
+        ('Wi-Fi', '192.168.42.12', 24),
+        ('Студия', '172.20.10.8', 28),
+        ('WAN', '8.8.8.8', 24),
+        ('Недействительный префикс', '10.0.0.2', 0),
+        ('bad', '::1', 64),
+        ('Loopback', '127.0.0.1', 8),
+    ])
+    assert dict(detected) == {
+        'Wi-Fi · 192.168.42.12/24': '192.168.42.12/24',
+        'Студия · 172.20.10.8/28': '172.20.10.8/28',
+        'Этот ПК (Loopback) · 127.0.0.1/8': '127.0.0.1/8',
+    }
+    assert selected_interface(detected, '172.20.10.8/28') == 1
+    assert selected_interface(detected, '172.20.10.8/24') == 1
+    assert selected_interface(detected, '127.0.0.1/8') == 2
+    assert selected_interface(detected, '192.168.20.17/24') == 0
+
+
+def test_lan_export_verifies_its_port_and_route():
+    from stat_manager.network_export import verify_export
+
+    current = snapshot_payload({'match': {'gameClock': '01:12'}}, [])
+    server = start_export('127.0.0.1/8', 'stat-key', lambda: current, port=0)
+    try:
+        assert verify_export(server) == server.data_url()
+        server.data_url = lambda pointer=None: server.url.replace('/stats?', '/wrong-path?')
+        with pytest.raises(ValueError, match='HTTP 404') as error:
+            verify_export(server)
+        assert 'stat-key' not in str(error.value)
+    finally:
+        server.close()
+
+
+def test_custom_player_vmix_table_joins_fields_by_side_and_name_and_accepts_shared_values():
+    from stat_manager.table_layout import available_columns, display_table, vmix_rows
+    from stat_manager.stat_manager import PLAYER_HEADERS
+
+    ordinary = [('Amber', 'Same', 'Ivy', '', '', '', '', '', '', 0),
+                ('Sapphire', 'Same', 'Haze', '', '', '', '', '', '', 1)]
+    players = [(2, {'name': 'Same', 'heroId': 11}), (3, {'name': 'Same', 'heroId': 12})]
+    sources = {
+        'match': {'matchId': '100', 'gameClock': '01:12'},
+        'heroes': {'matchId': '100', 'teams': [
+            {'side': 3, 'players': [{'name': 'same', 'heroId': 12, 'history': {'accuracy': 0.5}}]},
+            {'side': 2, 'players': [{'name': 'same', 'heroId': 11, 'history': {'accuracy': 0}}]},
+        ]},
+        'pov': {'roster': {'matchId': '99', 'teams': [
+            {'side': 2, 'players': [{'name': 'Same', 'heroId': 11, 'slot': 4}]},
+        ]}},
+    }
+
+    defaults = display_table(sources, None, players, '100', ordinary)
+    assert defaults == (PLAYER_HEADERS, ordinary)
+    custom = ('base:name', 'player:heroes:/history/accuracy', 'global:match:/gameClock',
+              'player:pov/roster:/slot')
+    options = available_columns(sources)
+    assert all(key in options for key in custom)
+    assert 'global:heroes:/teams/0/players/0/history/accuracy' not in options
+    table = display_table(sources, custom, players, '100', ordinary)
+    headers, rows = table
+    assert rows == [('Same', 0, '01:12', ''), ('Same', 0.5, '01:12', '')]
+    assert vmix_rows(*table) == [
+        {headers[0]: 'Same', headers[1]: 0, headers[2]: '01:12', headers[3]: ''},
+        {headers[0]: 'Same', headers[1]: 0.5, headers[2]: '01:12', headers[3]: ''},
+    ]
+
+    duplicate = sources['heroes']['teams'][1]['players'][0].copy()
+    sources['heroes']['teams'][1]['players'].append(duplicate)
+    assert display_table(sources, custom, players, '100', ordinary)[1][0][1] == ''
+
+
+def test_dsm_vmix_endpoint_exposes_flat_live_rows_without_changing_combined_json():
+    from urllib.request import Request
+
+    from observer_assist.match_stats import StatsLanServer
+    from stat_manager.network_export import VMIX_PLAYERS, verify_export
+
+    original = snapshot_payload({'match': {'gameClock': '01:12'}}, [['Игрок'], ['Slate']])
+    players = [{'Ник': 'Slate', 'Отхил': 0}]
+    dsm = start_export('127.0.0.1/8', 'dsm-key', lambda: original, port=0, players_snapshot=lambda: players)
+    hud = StatsLanServer('127.0.0.1/8', 'hud-key', lambda: original['sources']['match'],
+                         port=0, all_snapshot=lambda: original)
+    try:
+        address = dsm.broadcast_url(VMIX_PLAYERS)
+        assert verify_export(dsm, address) == dsm.data_url()
+        with urlopen(address, timeout=2) as response:
+            assert json.load(response) == players
+        players = [{'Ник': 'Slate', 'Здоровье': 100}]
+        with urlopen(address, timeout=2) as response:
+            assert json.load(response) == players
+        with urlopen(dsm.data_url(), timeout=2) as response:
+            assert json.load(response) == original
+        for forbidden in (address.replace('dsm-key', 'other'),
+                          Request(address, headers={'Host': f'localhost:{dsm.port}'})):
+            with pytest.raises(HTTPError) as error:
+                urlopen(forbidden, timeout=2)
+            assert error.value.code == 403
+        for missing in (hud.broadcast_url(VMIX_PLAYERS), hud.data_url().replace('/all?', '/all/?'),
+                        dsm.broadcast_url('/api/v1/broadcast/lanes')):
+            with pytest.raises(HTTPError) as error:
+                urlopen(missing, timeout=2)
+            assert error.value.code == 404
+    finally:
+        dsm.close()
+        hud.close()

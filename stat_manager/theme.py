@@ -84,6 +84,10 @@ def apply_theme(root, style, name, menu):
     style.configure('Section.TLabel', font=('Segoe UI', 12, 'bold'))
     style.configure('Muted.TLabel', foreground=muted)
     style.configure('Status.TLabel', foreground=muted, background=shell)
+    error_bg, error_text = ('#422a2e', '#ffd4d4') if name == 'dark' else ('#fff0ee', '#8d2929')
+    style.configure('ErrorBanner.TLabel', background=error_bg, foreground=error_text,
+                    font=('Segoe UI', 10, 'bold'), padding=(12, 9))
+    style.configure('InfoBanner.TLabel', background=active, foreground=text, padding=(12, 8))
     for control in ('TButton', 'TMenubutton'):
         style.configure(control, padding=(10, 7), borderwidth=1, relief='flat', arrowcolor=muted)
         style.map(control, background=[('disabled', panel), ('pressed', active), ('active', hover)],

@@ -5,9 +5,11 @@ import io
 import json
 import tkinter as tk
 from argparse import Namespace
+from errno import EADDRINUSE
 from pathlib import Path
 from queue import Empty, Queue
 from secrets import token_urlsafe
+from subprocess import SubprocessError
 from threading import Event, Thread
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -16,16 +18,24 @@ from observer_assist.companion_update import config_for, fetch_update, install_u
 from observer_assist.release_update import available_update
 
 if __package__:
-    from .stat_manager import PLAYER_HEADERS, panorama_endpoints, run
+    from .stat_manager import panorama_endpoints, run
+    from .column_picker import choose_columns
     from .source_tv import validate_match_id
-    from .network_export import snapshot_payload, start_export
+    from .network_export import (
+        VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
+    )
+    from .table_layout import available_columns, display_table, valid_column_keys, vmix_rows
     from .field_view import field_rows, visible_fields
     from .theme import PALETTES, app_icon, apply_theme, theme_icon
     from .license_ui import ActivationWindow, authorize_stat
 else:
-    from stat_manager import PLAYER_HEADERS, panorama_endpoints, run
+    from stat_manager import panorama_endpoints, run
+    from column_picker import choose_columns
     from source_tv import validate_match_id
-    from network_export import snapshot_payload, start_export
+    from network_export import (
+        VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
+    )
+    from table_layout import available_columns, display_table, valid_column_keys, vmix_rows
     from field_view import field_rows, visible_fields
     from theme import PALETTES, app_icon, apply_theme, theme_icon
     from license_ui import ActivationWindow, authorize_stat
@@ -88,8 +98,15 @@ class StatManagerWindow:
         self.worker = None
         self.snapshots = {}
         self.rows = []
+        self.base_player_rows = []
+        self.player_data = []
+        self.player_match_id = None
+        self.displayed_table = None
+        self.vmix_table = []
         self.payload = snapshot_payload(self.snapshots, self.rows)
         self.export = None
+        self.interface_choices = []
+        self.reading_interfaces = False
         self.update_busy = False
         self.closing = False
         defaults = {'source_kind': PANORAMA, 'match_id': '', 'source': 'http://127.0.0.1:53557/api/v1/stats',
@@ -99,6 +116,7 @@ class StatManagerWindow:
                     'update_channel': self.release['channel']}
         saved = read_settings()
         theme = saved.pop('theme', 'dark')
+        self.selected_columns = valid_column_keys(saved.pop('player_columns', None))
         self.theme = tk.StringVar(master=root, value=theme if isinstance(theme, str) and theme in THEMES else 'dark')
         defaults.update(saved)
         defaults.pop('final_source', None)
@@ -146,6 +164,9 @@ class StatManagerWindow:
             self.theme_buttons[name] = button
         self.render_theme()
         root.protocol('WM_DELETE_WINDOW', self.close)
+        self.connection_notice = ttk.Label(body, style='ErrorBanner.TLabel', wraplength=680)
+        self.connection_notice.pack(fill='x', pady=(0, 10))
+        self.connection_notice.pack_forget()
 
         self.tabs = ttk.Notebook(body)
         self.tabs.pack(fill='both', expand=True)
@@ -185,12 +206,9 @@ class StatManagerWindow:
         ttk.Label(table_tools, textvariable=self.mvp_name).pack(side='left', padx=14)
         ttk.Label(table_tools, textvariable=self.match, style='Muted.TLabel').pack(side='left', padx=8)
         ttk.Button(table_tools, text='Копировать CSV', command=self.copy_csv).pack(side='right')
-        headers = PLAYER_HEADERS
-        self.table = self.scrollable_table(self.preview, columns=headers, show='headings')
-        for index, title in enumerate(headers):
-            self.table.heading(title, text=title)
-            width = (115, 120, 105, 65, 36, 36, 36, 72, 72, 72)[index]
-            self.table.column(title, width=width, minwidth=width, anchor='w' if index < 3 else 'e')
+        ttk.Button(table_tools, text='Колонки…', command=self.change_columns).pack(side='right', padx=8)
+        self.table = self.scrollable_table(self.preview, show='headings')
+        self.update_player_table()
 
         self.build_fields()
         self.status = tk.StringVar(value='Укажите источник и нажмите «Подключить».')
@@ -204,14 +222,32 @@ class StatManagerWindow:
         ttk.Label(self.fields, text='LAN-выдача', style='Section.TLabel').pack(anchor='w', pady=(0, 12))
         network = ttk.Frame(self.fields)
         network.pack(fill='x', pady=(0, 10))
-        ttk.Label(network, text='IPv4 / префикс').pack(side='left')
-        ttk.Entry(network, textvariable=self.values['export_address'], width=22).pack(side='left', padx=8)
-        self.share = ttk.Button(network, text='Открыть доступ', command=self.toggle_export)
+        ttk.Label(network, text='Сетевой интерфейс').pack(side='left')
+        self.network = ttk.Combobox(network, state='disabled', width=28)
+        self.network.pack(side='left', fill='x', expand=True, padx=8)
+        self.network_refresh = ttk.Button(network, text='Обновить список', command=self.load_interfaces)
+        self.network_refresh.pack(side='left', padx=(0, 8))
+        self.share = ttk.Button(network, text='Открыть доступ', command=self.toggle_export, state='disabled')
         self.share.pack(side='left')
-        ttk.Button(network, text='Копировать URL общего JSON', command=self.copy_export).pack(side='right')
-        ttk.Label(self.fields, text='Укажите локальный IPv4 с префиксом, например 192.168.1.31/24. '
-                  'Для ссылок на отдельные поля выберите строку во «Входящих данных».',
-                  style='Muted.TLabel', wraplength=660).pack(anchor='w')
+        self.lan_notice = ttk.Label(self.fields, wraplength=675)
+        self.lan_notice.pack(fill='x', pady=(0, 12))
+        self.notice(self.lan_notice, 'Для другого ПК выберите интерфейс локальной сети. Для этого ПК подойдёт Loopback.')
+
+        links = ttk.Frame(self.fields)
+        links.pack(fill='x')
+        links.columnconfigure(1, weight=1)
+        self.lan_links = {None: tk.StringVar(), VMIX_PLAYERS: tk.StringVar()}
+        self.lan_copy = []
+        for row, (pointer, label) in enumerate(((None, 'Общий JSON'), (VMIX_PLAYERS, 'Таблица для vMix'))):
+            ttk.Label(links, text=label).grid(row=row, column=0, sticky='w', pady=4, padx=(0, 10))
+            ttk.Entry(links, textvariable=self.lan_links[pointer], state='readonly').grid(
+                row=row, column=1, sticky='ew', pady=4)
+            button = ttk.Button(links, text='Копировать URL', state='disabled',
+                                command=lambda key=pointer: self.copy_export(vmix=key == VMIX_PLAYERS))
+            button.grid(row=row, column=2, padx=(8, 0))
+            self.lan_copy.append(button)
+        ttk.Label(self.fields, text='Для ссылки на одно значение откройте «Входящие данные» и выберите показатель.',
+                  style='Muted.TLabel', wraplength=675).pack(anchor='w', pady=(10, 0))
         actions = ttk.Frame(self.raw)
         actions.pack(fill='x', pady=(0, 12))
         ttk.Label(actions, text='Входящие данные', style='Section.TLabel').pack(side='left')
@@ -234,6 +270,9 @@ class StatManagerWindow:
         ttk.Button(tools, text='Копировать URL показателя', command=self.copy_field).grid(
             row=0, column=4, sticky='e', padx=(10, 0))
 
+        self.raw_notice = ttk.Label(self.raw, wraplength=675)
+        self.raw_notice.pack(fill='x', pady=(0, 8))
+        self.raw_notice.pack_forget()
         self.field_table = self.scrollable_table(self.raw, columns=FIELD_COLUMNS, show='headings',
                                                  selectmode='browse')
         self.sort_column = None
@@ -245,7 +284,26 @@ class StatManagerWindow:
                                      command=lambda column=index: self.sort_fields(column))
             self.field_table.column(name, width=width, anchor='w')
         self.query.trace_add('write', lambda *_: self.show_fields())
-        self.tabs.bind('<<NotebookTabChanged>>', lambda _: self.show_fields())
+        self.tabs.bind('<<NotebookTabChanged>>', self.on_tab_changed)
+        self.field_table.bind('<<TreeviewSelect>>', lambda _: self.raw_notice.pack_forget())
+
+    def on_tab_changed(self, _):
+        if self.tabs.select() == str(self.fields) and not self.interface_choices:
+            self.load_interfaces()
+        self.show_fields()
+
+    @staticmethod
+    def notice(label, message, *, error=False):
+        label.configure(text=message, style='ErrorBanner.TLabel' if error else 'InfoBanner.TLabel')
+
+    def source_notice(self, message):
+        self.notice(self.connection_notice, message, error=True)
+        self.connection_notice.pack(fill='x', pady=(0, 10), before=self.tabs)
+
+    def field_notice(self, message, *, error=False):
+        self.notice(self.raw_notice, message, error=error)
+        self.raw_notice.pack(fill='x', pady=(0, 8), before=self.field_table.master)
+
 
     def render_theme(self):
         theme = self.theme.get()
@@ -308,40 +366,122 @@ class StatManagerWindow:
             self.field_table.set_children('', *paths)
         self.field_count.set(f'Полей · {len(rows)}' if self.snapshots else 'Данные ещё не получены')
 
+    def load_interfaces(self):
+        if self.reading_interfaces or self.export is not None:
+            return
+        self.reading_interfaces = True
+        self.network_refresh.configure(state='disabled')
+        self.network.configure(state='disabled')
+        self.share.configure(state='disabled')
+        self.notice(self.lan_notice, 'Читаем список сетевых интерфейсов…')
+        Thread(target=self.read_interfaces, daemon=True).start()
+
+    def read_interfaces(self):
+        try:
+            result = lan_interfaces(), ''
+        except (OSError, ValueError, SubprocessError):
+            result = interface_options(()), 'Не удалось получить сетевые интерфейсы. Обновите список.'
+        self.events.put(('interfaces', result))
+
+    def show_interfaces(self, choices, error):
+        index = self.network.current()
+        saved = self.interface_choices[index][1] if index >= 0 else self.values['export_address'].get()
+        self.interface_choices = choices
+        self.network.configure(values=[label for label, _ in choices], state='readonly')
+        self.network.current(selected_interface(choices, saved))
+        self.network_refresh.configure(state='normal')
+        self.share.configure(state='normal')
+        self.reading_interfaces = False
+        if not error and len(choices) == 1:
+            error = 'Сетевых IPv4-адресов нет. Подключите LAN или Wi-Fi и обновите список. Loopback работает на этом ПК.'
+        self.notice(self.lan_notice, error or 'Выберите интерфейс, доступный со второго ПК, и нажмите «Открыть доступ».',
+                    error=bool(error))
+
     def toggle_export(self):
         if self.export is not None:
             self.export.close()
             self.export = None
             self.share.configure(text='Открыть доступ')
-            self.status.set('Сетевой экспорт остановлен.')
+            self.network.configure(state='readonly')
+            self.network_refresh.configure(state='normal')
+            for variable in self.lan_links.values():
+                variable.set('')
+            for button in self.lan_copy:
+                button.configure(state='disabled')
+            self.notice(self.lan_notice, 'Сетевой доступ отключён.')
             return
+        index = self.network.current()
+        if index < 0:
+            self.notice(self.lan_notice, 'Выберите сетевой интерфейс и повторите.', error=True)
+            return
+        address = self.interface_choices[index][1]
         token = self.values['export_token'].get() or token_urlsafe(24)
+        server = None
+        try:
+            server = start_export(address, token, lambda: self.payload, players_snapshot=lambda: self.vmix_table)
+            table_link = server.broadcast_url(VMIX_PLAYERS)
+            link = verify_export(server, table_link)
+        except OSError as error:
+            if server is not None:
+                server.close()
+            if getattr(error, 'winerror', None) == 10048 or error.errno == EADDRINUSE:
+                message = 'Порт DSM 53559 занят. Закройте другую копию Stat Manager и снова откройте доступ.'
+            else:
+                message = 'DSM не смог запустить выдачу JSON. Обновите список и выберите другой интерфейс.'
+            self.notice(self.lan_notice, message, error=True)
+            return
+        except ValueError as error:
+            if server is not None:
+                server.close()
+            self.notice(self.lan_notice, str(error), error=True)
+            return
+        self.values['export_address'].set(address)
         self.values['export_token'].set(token)
         try:
             self.save_settings()
-            self.export = start_export(self.values['export_address'].get().strip(), token, lambda: self.payload)
-        except (OSError, ValueError) as error:
-            messagebox.showerror('Сетевой экспорт', str(error), parent=self.root)
+        except OSError:
+            server.close()
+            self.notice(self.lan_notice, 'Не удалось сохранить настройки. Проверьте права на папку настроек DSM.',
+                        error=True)
             return
+
+        self.export = server
         self.share.configure(text='Остановить доступ')
-        self.status.set(f'JSON доступен на {self.export.address}:{self.export.port}.')
+        self.network.configure(state='disabled')
+        self.network_refresh.configure(state='disabled')
+        self.lan_links[None].set(link)
+        self.lan_links[VMIX_PLAYERS].set(table_link)
+        for button in self.lan_copy:
+            button.configure(state='normal')
+        self.notice(self.lan_notice, 'JSON DSM доступен. Для vMix скопируйте URL рядом с «Таблица для vMix».')
 
     def copy_field(self):
         selected = self.field_table.selection()
-        if selected:
-            self.copy_export(selected[0])
-        else:
-            self.status.set('Выберите показатель во «Входящих данных».')
-
-    def copy_export(self, pointer=None):
-        if self.export is None:
-            self.status.set('Откройте доступ, чтобы скопировать ссылку.')
+        if not selected:
+            self.field_notice('Выберите показатель и снова нажмите «Копировать URL показателя».', error=True)
             return
-        self.copy(self.export.data_url(pointer))
+        self.copy_export(selected[0], from_fields=True)
+
+    def copy_export(self, pointer=None, *, from_fields=False, vmix=False):
+        message = 'Откройте доступ во вкладке «LAN-выдача», затем скопируйте URL.'
+        if self.export is None:
+            if from_fields:
+                self.field_notice(message, error=True)
+            else:
+                self.notice(self.lan_notice, message, error=True)
+            return
+        link = self.export.broadcast_url(VMIX_PLAYERS) if vmix else self.export.data_url(pointer)
+        self.copy(link)
+        if from_fields:
+            self.field_notice('URL показателя скопирован.')
+        else:
+            self.notice(self.lan_notice, 'URL скопирован. Откройте его на втором ПК или вставьте в vMix.')
 
     def save_settings(self):
         settings = {key: value.get().strip() for key, value in self.values.items()}
         settings['theme'] = self.theme.get()
+        if self.selected_columns is not None:
+            settings['player_columns'] = self.selected_columns
         write_settings(settings)
 
     def edit_channel(self):
@@ -494,7 +634,8 @@ class StatManagerWindow:
         use_csv, use_sheet = settings['mode'] == 'CSV', settings['mode'] == 'Google Sheets'
         required = ('csv',) if use_csv else ('sheet', 'tab', 'credentials') if use_sheet else ()
         if any(not settings[key] for key in required):
-            messagebox.showerror('Stat Manager', 'Заполните настройки выбранной выгрузки.', parent=self.root)
+            self.tabs.select(self.setup)
+            self.source_notice('Заполните настройки выбранной выгрузки.')
             return
         try:
             match_id = None
@@ -504,8 +645,11 @@ class StatManagerWindow:
                 panorama_endpoints(settings['source'])
             self.save_settings()
         except (OSError, ValueError) as error:
-            messagebox.showerror('Stat Manager', str(error), parent=self.root)
+            self.tabs.select(self.setup)
+            self.source_notice(str(error) if isinstance(error, ValueError) else
+                               'Не удалось сохранить настройки. Проверьте права на папку настроек DSM.')
             return
+        self.connection_notice.pack_forget()
         args = Namespace(**{**settings, 'match_id': match_id,
                             'template': Path(settings['template']) if settings['template'] and required else None,
                             'archive': APP_DIR / 'snapshots.jsonl', 'hidden_king_side': 3,
@@ -514,7 +658,10 @@ class StatManagerWindow:
         self.snapshots = {}
         self.rows = []
         self.payload = snapshot_payload(self.snapshots, self.rows)
-        self.show_table([])
+        self.base_player_rows = []
+        self.player_data = []
+        self.player_match_id = None
+        self.update_player_table()
         self.match.set('Ожидание данных')
         self.mvp_name.set('')
         self.stop_event.clear()
@@ -532,7 +679,9 @@ class StatManagerWindow:
         try:
             run(args, stop=self.stop_event, observe=lambda key, value: self.events.put((key, value)))
         except Exception as error:
-            self.events.put(('status', str(error)))
+            message = str(error) if isinstance(error, (ValueError, ImportError)) else ''
+            self.events.put(('source_error', message or
+                             'Сбор прерван. Проверьте настройки источника и доступ к файлам выгрузки.'))
         finally:
             self.events.put(('stopped', None))
 
@@ -540,9 +689,11 @@ class StatManagerWindow:
         self.stop_event.set()
         self.stop_button.configure(state='disabled')
         self.status.set('Остановка…')
+        self.connection_notice.pack_forget()
 
     def refresh(self):
         changed = False
+        players_changed = False
         while True:
             try:
                 key, value = self.events.get_nowait()
@@ -550,6 +701,12 @@ class StatManagerWindow:
                 break
             if key == 'status':
                 self.status.set(value)
+            elif key == 'source_error':
+                self.source_notice(value)
+            elif key == 'source_ready':
+                self.connection_notice.pack_forget()
+            elif key == 'interfaces':
+                self.show_interfaces(*value)
             elif key == 'update':
                 complete, result, error = value
                 self.update_busy = False
@@ -571,7 +728,11 @@ class StatManagerWindow:
                 self.rows = value
                 changed = True
             elif key == 'players':
-                self.show_table(value)
+                self.base_player_rows = value
+                players_changed = True
+            elif key == 'player_data':
+                self.player_match_id, self.player_data = value
+                players_changed = True
             elif key == 'mvp':
                 status, name = value
                 self.mvp_name.set(f'{status} · {name}' if name else '')
@@ -592,14 +753,46 @@ class StatManagerWindow:
         if changed:
             self.payload = snapshot_payload(self.snapshots, self.rows)
             self.show_fields()
+        if players_changed or changed and self.selected_columns is not None:
+            self.update_player_table()
         self.root.after(100, self.refresh)
 
-    def show_table(self, rows):
+    def change_columns(self):
+        choose_columns(self.root, available_columns(self.snapshots), self.selected_columns,
+                       PALETTES[self.theme.get()], self.apply_columns)
+
+    def apply_columns(self, columns):
+        selected = valid_column_keys(columns)
+        settings = read_settings()
+        if selected is None:
+            settings.pop('player_columns', None)
+        else:
+            settings['player_columns'] = selected
+        write_settings(settings)
+        self.selected_columns = selected
+        self.update_player_table()
+
+    def update_player_table(self):
+        table = display_table(self.snapshots, self.selected_columns, self.player_data, self.player_match_id,
+                              self.base_player_rows)
+        if table == self.displayed_table:
+            return
+        headers, rows = table
+        if self.displayed_table is None or self.displayed_table[0] != headers:
+            columns = tuple(f'column{index}' for index in range(len(headers)))
+            self.table.configure(columns=columns)
+            widths = (115, 120, 105, 65, 36, 36, 36, 72, 72, 72)
+            for index, (key, title) in enumerate(zip(columns, headers)):
+                self.table.heading(key, text=title)
+                width = widths[index] if self.selected_columns is None else max(95, min(360, len(title) * 8))
+                self.table.column(key, width=width, minwidth=width, anchor='w' if index < 3 else 'e')
         existing = self.table.get_children()
         if existing:
             self.table.delete(*existing)
         for row in rows:
             self.table.insert('', 'end', values=row)
+        self.displayed_table = table
+        self.vmix_table = vmix_rows(headers, rows)
 
     def copy(self, text):
         self.root.clipboard_clear()

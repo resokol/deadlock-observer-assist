@@ -253,6 +253,7 @@ class PovCameraControls:
         if self._preview_job or not self._valid() or receipt is None:
             return
         pairs = self.sync.pairs
+        self._last_confirmed_job = self._current_job()
         self._published_lineup = PublishedLineup(
             receipt.endpoint, receipt.preset, self.names, self.match_id, pairs,
             tuple((self.sync.numbers[row.original_guid], self.sync.numbers[row.virtual_guid]) for row in pairs),

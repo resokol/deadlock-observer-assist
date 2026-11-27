@@ -143,3 +143,60 @@ def test_panorama_update_during_apply(desk, fake_api, lineup_changes):
     assert urlsplit(preset.pages[guid(missing_slot)]).path == '/pov/no-camera/transparent'
     assert len(preset.order) == 25
     assert not any(row['Function'] == 'ActiveInput' for row in preset.writes)
+
+
+def test_new_panorama_map_waits_for_apply_and_keeps_the_standard_guid_pairs(desk, fake_api):
+    preset = CameraPreset()
+    initial = tuple(f'Player {slot}' for slot in range(1, 13))
+    next_map = initial[6:] + initial[:6]
+    packet = dict(version=1, status='live', panorama_match_id='222',
+                  panorama_slots=dict(zip(map(str, range(1, 13)), initial)))
+
+    def answer(path):
+        if urlsplit(path).path == '/api/v1/pov/match':
+            return 200, {}, json.dumps(packet).encode()
+        return preset.answer(path)
+
+    fake_api.answer = answer
+    desk.source.setCurrentIndex(desk.source.findData('remote'))
+    desk.address.setText(f'http://127.0.0.1:{fake_api.server_port}/api/v1/pov/match?token=test')
+    desk.connect_button.click()
+    wait_for(lambda: desk.names == initial)
+    desk.show()
+    desk.apply.click()
+    wait_for(lambda: desk.job is None)
+    assert '24/24' in desk.result.text()
+    assert desk.result.geometry().bottom() < desk.table.geometry().top()
+    assert desk.roster_action.isHidden()
+    before, program = preset.writes.copy(), preset.active.copy()
+    assert tuple(preset.inputs[guid(slot)]['title'] for slot in range(1, 13)) == initial
+
+    packet.update(panorama_match_id='333', panorama_slots=dict(zip(map(str, range(1, 13)), next_map)))
+    wait_for(lambda: desk.match_id == '333' and desk.names == next_map)
+    assert preset.writes == before
+    assert desk.job is None and desk.apply.isEnabled()
+    assert desk.roster_action.isVisible() and 'Состав изменился' in desk.roster_action.text()
+    assert desk.roster_action.geometry().bottom() < desk.table.geometry().top()
+
+    desk.refresh.click()
+    wait_for(lambda: desk.match_id == '333' and desk.names == next_map)
+    assert preset.writes == before and desk.apply.isEnabled()
+    desk.apply.click()
+    wait_for(lambda: desk.job is None)
+    assert '24/24' in desk.result.text() and desk.roster_action.isHidden()
+    assert tuple(preset.order) == tuple(guid(i) for i in range(1, 26))
+    assert preset.active == program
+    for slot, name in enumerate(next_map, 1):
+        original, virtual = preset.inputs[guid(slot)], preset.inputs[guid(slot + 12)]
+        assert (original['title'], virtual['title'], virtual['originalKey']) == (
+            name, name + ' - Virtual', guid(slot))
+    assert all(w['Function'] == 'SetInputName' for w in preset.writes[len(before):])
+
+    desk.picker.mode.setCurrentIndex(desk.picker.mode.findData(True))
+    wait_for(lambda: len(desk.picker.rows) == 12)
+    desk.picker.rows[0][0].setCurrentIndex(0)
+    assert not desk.apply.isEnabled()
+    assert 'Укажите оригинал и виртуальный вход' in desk.roster_action.text()
+    desk.address.setText(desk.address.text() + '-edited')
+    assert not desk.apply.isEnabled()
+    assert 'Нажмите «Подключиться»' in desk.roster_action.text()

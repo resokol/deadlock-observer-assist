@@ -1,9 +1,25 @@
 """Light and dark appearance for the standalone POV desk."""
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QToolButton
+from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QToolButton
 
 from .hud_theme import COLORS, hud_palette, theme_icon
+
+
+class PovDeskNotice(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('povNotice')
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.hide()
+
+    def setText(self, text):
+        super().setText(text)
+        self.setVisible(bool(text))
+
+    def clear(self):
+        self.setText('')
 
 
 class PovDeskTheme:
@@ -45,6 +61,9 @@ class PovDeskTheme:
             QLabel#title {{ font-size: 20px; font-weight: 650; }}
             QLabel#section {{ font-size: 15px; font-weight: 650; }}
             QLabel#povStatus {{ color: {muted}; }}
+            QLabel#povNotice {{
+                background: {selected}; border-left: 2px solid {accent}; border-radius: 4px; padding: 6px 8px;
+            }}
             QPushButton, QToolButton, QComboBox, QSpinBox, QLineEdit {{
                 background: {field}; border: 1px solid {border}; border-radius: 5px; padding: 5px 9px; min-height: 19px;
             }}

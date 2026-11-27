@@ -5,7 +5,7 @@ from shutil import copy2
 
 
 def patch_pov_desk(package, replace_once):
-    for filename in ('pov_camera_controls.py', 'pov_desk_theme.py'):
+    for filename in ('pov_camera_controls.py', 'pov_desk_theme.py', 'pov_nickname_picker.py'):
         copy2(Path(__file__).with_name(filename), package)
     patch_native_sources(package, replace_once)
     patch_picker(package, replace_once)
@@ -168,7 +168,7 @@ def patch_desk(package, replace_once):
     replace_once(desk, 'from .camera_vdo_publish import VdoVmixPublisher',
                  'from .camera_vdo_publish import VdoVmixPublisher, camera_page')
     replace_once(desk, 'from .ui import STYLE', '''from .pov_camera_controls import CaptureSources, PovCameraControls
-from .pov_desk_theme import PovDeskTheme''')
+from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
     replace_once(desk, 'class RosterDesk(QWidget):', 'class RosterDesk(PovCameraControls, QWidget):')
     replace_once(desk, """        self.setStyleSheet(STYLE + '''
             QTableWidget { background: #192229; alternate-background-color: #202c34;
@@ -178,6 +178,7 @@ from .pov_desk_theme import PovDeskTheme''')
         self.resize(760, 800)
 """, '''        self.resize(1110, 770)
         self._published_lineup = None
+        self._last_confirmed_job = None
         self._capture_available = None, set()
         self._refresh_only = False
 ''')
@@ -237,7 +238,12 @@ from .pov_desk_theme import PovDeskTheme''')
         self.order_info = QLabel()
         self.order_info.setObjectName('povStatus')
 ''')
-    replace_once(desk, '        layout.addWidget(self.order_info)\n', '        roster_layout.addWidget(self.order_info)\n')
+    replace_once(desk, '        layout.addWidget(self.order_info)\n', '''        roster_layout.addWidget(self.order_info)
+        self.roster_action = PovDeskNotice()
+        self.result = PovDeskNotice()
+        roster_layout.addWidget(self.roster_action)
+        roster_layout.addWidget(self.result)
+''')
     replace_once(desk, """        self.table.setHorizontalHeaderLabels(['Позиция', 'Игрок', 'Оригинал', 'Virtual Input', 'Камера VDO'])
 """, """        self.table.setAccessibleName('Состав матча')
         self.table.setHorizontalHeaderLabels(['Позиция', 'Игрок', 'Оригинал', 'Виртуальный вход', 'Камера'])
@@ -285,7 +291,10 @@ from .pov_desk_theme import PovDeskTheme''')
         vmix_layout.addWidget(self.placeholder)
         vmix_layout.addWidget(self.no_camera)
 ''')
-    replace_once(desk, '''        layout.addWidget(self.result)
+    replace_once(desk, '''        self.result = QLabel()
+        self.result.setWordWrap(True)
+        self.result.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.result)
 
         footer = QHBoxLayout()
         self.copy = QPushButton('Копировать URL для Companion')
@@ -293,9 +302,7 @@ from .pov_desk_theme import PovDeskTheme''')
         self.room_button.clicked.connect(self.room_window.show)
         self.tournament_button = QPushButton('Турнирные ники…')
         self.tournament_button.clicked.connect(self.tournament.show)
-''', '''        roster_layout.addWidget(self.result)
-
-        footer = QHBoxLayout()
+''', '''        footer = QHBoxLayout()
         self.copy = QPushButton('Копировать URL для Companion')
 ''')
     replace_once(desk, '''        footer.addWidget(self.room_button)
@@ -343,13 +350,45 @@ from .pov_desk_theme import PovDeskTheme''')
 ''', '''                    self.sync.identify_match(match_id)
                 if self._published_lineup is not None:
                     self._published_lineup.match_id = match_id
+                    self._last_confirmed_job = self._current_job()[0], match_id, names
             else:
                 self._published_lineup = None
                 self._capture_available = None, set()
 ''')
+    replace_once(desk, '        self._preview_button_state()\n\n    def _start_api(self):',
+                 '''        self._preview_button_state()
+        self._roster_action_state()
+
+    def _roster_action_state(self):
+        if self.job is not None or not self.names:
+            self.roster_action.clear()
+            return
+        current = self._current_job()
+        source = self.source.currentData(), self.address.text().strip()
+        lineup = self._published_lineup
+        last = self._last_confirmed_job
+        if source != self.connected_to:
+            message = 'Нажмите «Подключиться», чтобы загрузить состав по указанному адресу или Match ID.'
+        elif self.picker.state is None and (self.capture_mode or self.picker.custom):
+            message = ('Обновите список входов vMix в «Источники камер».'
+                       if self.capture_mode else 'Нажмите «Обновить список», чтобы загрузить входы vMix.')
+        elif not self.capture_mode and self.picker.custom and not self.picker.pairs:
+            message = 'Укажите оригинал и виртуальный вход для каждой позиции.'
+        elif lineup and (lineup.endpoint, lineup.match_id, lineup.names) == current:
+            message = ''
+        elif last is not None and last[0] == current[0] and last != current:
+            message = 'Состав изменился. Нажмите «Применить к vMix».'
+        else:
+            message = 'Чтобы применить текущий состав, нажмите «Применить к vMix».'
+        self.roster_action.setText(message)
+
+    def _start_api(self):''')
     replace_once(desk, '        selection_ok = not self.picker.custom or bool(self.picker.pairs)\n',
                  '''        selection_ok = (self.picker.state is not None if self.capture_mode
                         else not self.picker.custom or bool(self.picker.pairs))
+''')
+    replace_once(desk, '        self.preview_hint.setVisible(bool(reason))\n', '''        readiness_shown = self.names and not self.job and self._published_lineup is None and not self.capture_mode
+        self.preview_hint.setVisible(bool(reason) and not readiness_shown)
 ''')
     replace_once(desk, '''        if self.names:
             return 'Состав матча уже загружен. Нажмите «Применить к vMix», чтобы использовать его порядок.'
@@ -408,6 +447,14 @@ from .pov_desk_theme import PovDeskTheme''')
         if self.capture_mode:
             self._capture_available = None, set()
         if self._applied_missing or self.capture_mode:
+''')
+    replace_once(desk, '''            self._show_camera_matches()
+
+    def _mark_no_camera(self, checked):
+''', '''            self._show_camera_matches()
+        self._buttons()
+
+    def _mark_no_camera(self, checked):
 ''')
     replace_once(desk, '''        if self.preview.isEnabled():
             matches = self._preview_cameras()[:12]
@@ -476,6 +523,12 @@ from .pov_desk_theme import PovDeskTheme''')
         self._refresh_only = False
         self.peers.set_claims''')
 
-    replace_once(package / 'pop_tournament.py', "self.setWindowTitle('Турнирные ники')",
-                 "self.setWindowTitle('Ники игроков')")
+    tournament = package / 'pop_tournament.py'
+    replace_once(tournament, "self.setWindowTitle('Турнирные ники')", "self.setWindowTitle('Ники игроков')")
+    replace_once(tournament, 'from .hud_nicknames import normalize_name',
+                 'from .hud_nicknames import normalize_name\nfrom .pov_nickname_picker import TournamentNicknamePicker')
+    replace_once(tournament, '            choice = QComboBox()\n',
+                 '            choice = TournamentNicknamePicker(dialog)\n')
+    replace_once(tournament, "            form.addRow(f'{slot} · {name}', choice)\n",
+                 "            choice.enable_search()\n            form.addRow(f'{slot} · {name}', choice)\n")
     replace_once(desk, 'Турнирные ники → Сопоставить игроков', 'Ники игроков → Сопоставить игроков')

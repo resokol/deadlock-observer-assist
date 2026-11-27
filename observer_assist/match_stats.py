@@ -87,7 +87,8 @@ def match_stats(telemetry, broadcast_url=None):
 
 class StatsLanServer:
     def __init__(self, address, token, snapshot, port=STATS_PORT, *, hero_snapshot=None,
-                 fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None):
+                 fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None,
+                 allow_all_trailing_slash=False, players_snapshot=None):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -106,6 +107,8 @@ class StatsLanServer:
             routes[POV_MATCH_ROUTE] = pov_snapshot
         if broadcast is not None:
             routes.update({path: partial(broadcast, table) for path, table in BROADCAST_ROUTES.items()})
+        if players_snapshot is not None:
+            routes['/api/v1/broadcast/players'] = players_snapshot
 
         class Request(BaseHTTPRequestHandler):
             def setup(request):
@@ -123,6 +126,8 @@ class StatsLanServer:
                     request.send_error(400)
                     return
                 path = address.path
+                if allow_all_trailing_slash and path == ALL_STATS_ROUTE + '/':
+                    path = ALL_STATS_ROUTE
                 read = routes.get(path)
                 events = streams.get(path)
                 asset = assets is not None and is_stats_asset(path)

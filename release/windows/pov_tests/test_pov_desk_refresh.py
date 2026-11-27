@@ -113,6 +113,8 @@ def test_capture_can_assign_existing_vmix_original_and_copy(desk, fake_api, manu
     monkeypatch.setattr(desk.picker.http, 'send', lambda *args: pending.append(args))
     desk.camera_source.setCurrentIndex(desk.camera_source.findData('capture'))
     assert len(pending) == 1 and desk.picker.state is None
+    assert not desk.apply.isEnabled()
+    assert 'Обновите список входов vMix в «Источники камер»' in desk.roster_action.text()
     assert set(desk.payload['hud_slots'].values()) == {'—'}
     original_send(*pending.pop())
     wait_for(lambda: desk.picker.state is not None)
@@ -156,3 +158,64 @@ def test_pov_uses_icon_themes_and_saves_preference(desk):
     assert desk.settings.value('popDeskTheme') == 'light'
     dark.click()
     assert dark.isChecked() and '#161e26' in desk.styleSheet()
+
+
+def test_tournament_nickname_search_only_offers_catalogue_matches_and_preserves_choices(desk, app, monkeypatch, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+
+    import json
+
+    from observer_assist.pov_nickname_picker import TournamentNicknamePicker
+    from observer_assist.pop_tournament import TournamentPlayer
+    from test_pop_roster_desk import set_tournament_file
+
+    path = tmp_path / 'nicknames.txt'
+    path.write_text('Alpha\nAlbatross\nBravo', encoding='utf-8')
+    names = ['Steam nick', *(f'Player {i}' for i in range(2, 13))]
+    snapshot(desk, names)
+    set_tournament_file(desk, path)
+    key = desk.tournament._alias_key(str(path))
+    desk.settings.setValue(key, json.dumps({'steam nick': TournamentPlayer('', 'Bravo').key}))
+
+    def select(dialog):
+        dialog.show()
+        first, second, *_ = dialog.findChildren(TournamentNicknamePicker)
+        assert first.currentText() == 'Bravo'
+        assert second.currentText() == 'Авто по игровому нику'
+        editor = first.lineEdit()
+        assert editor.isReadOnly()
+        QTest.mouseDClick(editor, Qt.MouseButton.LeftButton)
+        assert not editor.isReadOnly()
+        QTest.keyClicks(editor, 'aL')
+        complete = first.completer()
+        popup = complete.popup()
+        wait_for(popup.isVisible)
+        assert complete.completionCount() == 2
+        candidates = [popup.model().index(i, 0).data() for i in range(2)]
+        assert candidates == ['Albatross', 'Alpha']
+        assert first.currentText() == 'aL'  # Typing has not selected a catalogue row.
+        assert first.currentData() == TournamentPlayer('', 'Bravo').key
+        row = popup.model().index(1, 0)
+        QTest.mouseClick(popup.viewport(), Qt.MouseButton.LeftButton, pos=popup.visualRect(row).center())
+        assert first.currentText() == 'Alpha' and first.currentData() == TournamentPlayer('', 'Alpha').key
+        second.lineEdit().setFocus()
+        QTest.keyClicks(second.lineEdit(), 'br')
+        assert second.currentText() == 'br' and second.currentData() == ''
+        dialog.hide()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, 'exec', select)
+    desk.tournament.edit.click()
+    assert desk.tournament.aliases(str(path)) == {'steam nick': TournamentPlayer('', 'Alpha').key}
+
+    def cancel(dialog):
+        first = dialog.findChildren(TournamentNicknamePicker)[0]
+        assert first.currentText() == 'Alpha'
+        first.setCurrentText('Bravo')
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, 'exec', cancel)
+    desk.tournament.edit.click()
+    assert desk.tournament.aliases(str(path)) == {'steam nick': TournamentPlayer('', 'Alpha').key}

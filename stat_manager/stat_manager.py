@@ -13,6 +13,7 @@ from queue import Empty, SimpleQueue
 from threading import Event, Thread
 from time import monotonic
 from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 if __package__:
@@ -140,12 +141,14 @@ class MatchState:
                   for row in metrics]
         return candidates[max(range(len(candidates)), key=scores.__getitem__)]
 
+    def player_data(self):
+        return [(side, player) for side in (2, 3) for player in self.players.get(side, {}).values()]
+
     def player_rows(self):
-        return [(team, player['name'], player.get('hero') or
+        return [('Amber' if side == 2 else 'Sapphire', player['name'], player.get('hero') or
                  (f"ID {player['heroId']}" if player.get('heroId') is not None else ''),
                  *(player.get(key, '') for key in COLUMNS[2:]))
-                for side, team in ((2, 'Amber'), (3, 'Sapphire'))
-                for player in self.players.get(side, {}).values()]
+                for side, player in self.player_data()]
 
 
 class BroadcastTemplate:
@@ -353,6 +356,7 @@ def run(args, *, stop=None, observe=None):
     stopped = Event()
     last_stream = float('-inf')
     last_saved = {}
+    match_problem = False
 
     def from_stream(snapshot):
         nonlocal last_stream
@@ -360,13 +364,30 @@ def run(args, *, stop=None, observe=None):
         incoming.put(('match', snapshot))
 
     def receive(kind, snapshot):
+        nonlocal match_problem
         if isinstance(snapshot, Exception):
             if kind == 'match':
-                report(f'Матч: источник недоступен ({type(snapshot).__name__})')
+                hint = ('Включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.'
+                        if not isinstance(snapshot, HTTPError) or snapshot.code != 403 else
+                        'Скопируйте свежий URL JSON матча из HUD Manager. Проверьте ключ и локальную сеть.')
+                code = f'HTTP {snapshot.code}' if isinstance(snapshot, HTTPError) else 'нет ответа'
+                message = f'Источник матча недоступен ({code}). {hint}'
+                if observe:
+                    observe('source_error', message)
+                    match_problem = True
+                else:
+                    report(message)
             return
         if kind == 'source_tv_status':
-            report(snapshot)
+            if observe:
+                observe('source_error', snapshot)
+                match_problem = True
+            else:
+                report(snapshot)
             return
+        if kind == 'match' and match_problem:
+            observe('source_ready', None)
+            match_problem = False
         apply(kind, snapshot)
         if observe:
             observe(kind, snapshot)
@@ -406,6 +427,7 @@ def run(args, *, stop=None, observe=None):
                                 'missing': lambda: args.csv is not None and not args.csv.exists()}, daemon=True)
         writer.start()
     displayed = None
+    last_player_data = None
     try:
         while stop is None or not stop.is_set():
             try:
@@ -417,6 +439,10 @@ def run(args, *, stop=None, observe=None):
             if not state.players:
                 continue
             players = state.player_rows()
+            player_data = (state.match_id, state.player_data())
+            if observe and player_data != last_player_data:
+                observe('player_data', player_data)
+                last_player_data = player_data
             rows = template.render(state) if template else [PLAYER_HEADERS, *players]
             status = 'MVP матча' if state.final and state.winner else 'MVP (предварительно)'
             mvp = state.mvp()
