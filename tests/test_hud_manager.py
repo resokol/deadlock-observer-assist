@@ -25,11 +25,8 @@ from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
 from observer_assist.profile import Rect
 
 
-@pytest.mark.parametrize('selective, extra', [
-    (False, []),
-    (True, ['-condebug']),
-])
-def test_only_selective_launch_enables_console_log(monkeypatch, tmp_path, selective, extra):
+@pytest.mark.parametrize('selective', [False, True])
+def test_every_manager_launch_enables_console_log(monkeypatch, tmp_path, selective):
     exe = tmp_path / 'Steam Client' / 'steam.exe'
     start = Mock()
     monkeypatch.setattr(steam, 'sys', SimpleNamespace(platform='win32'))
@@ -37,12 +34,13 @@ def test_only_selective_launch_enables_console_log(monkeypatch, tmp_path, select
     monkeypatch.setattr(steam, 'find_deadlock_citadel', lambda: tmp_path)
     mount = Mock(return_value=tmp_path / 'pak88_dir.vpk')
     monkeypatch.setattr(panorama_mount, 'mount', mount)
+    monkeypatch.delenv('LOCALAPPDATA', raising=False)
     monkeypatch.setattr(steam, 'is_deadlock_running', lambda: False)
     monkeypatch.setattr(steam.subprocess, 'Popen', start)
 
     steam.launch_deadlock(selective)
 
-    start.assert_called_once_with([str(exe), '-applaunch', '1422450', *extra], cwd=exe.parent)
+    start.assert_called_once_with([str(exe), '-applaunch', '1422450', '-condebug'], cwd=exe.parent)
     assert mount.called is selective
 
 

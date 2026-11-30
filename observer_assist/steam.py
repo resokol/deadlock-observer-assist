@@ -66,12 +66,10 @@ def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off',
         raise RuntimeError('Deadlock уже запущен. Закройте игру перед новым запуском.')
 
     executable = find_steam()
-    args = [str(executable), '-applaunch', '1422450']
+    args = [str(executable), '-applaunch', '1422450', '-condebug']
     from . import panorama_mount
 
     panorama_installed = os.environ.get('LOCALAPPDATA') and panorama_mount.packs()[0].is_file()
-    if panorama_health or selective_hud or minimap_numbers != 'off' or panorama_installed or native_hud:
-        args.append('-condebug')
     installed = None
     if native_hud:
         installed = panorama_mount.mount(find_deadlock_citadel(), minimap_only=selective_hud,
