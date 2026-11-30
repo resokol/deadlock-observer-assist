@@ -9,6 +9,29 @@ const sides = [[2, 'left', 'Янтарные'], [3, 'right', 'Сапфировы
 const stealthLabels = { spotted: 'Обнаружен', hidden: 'Скрыт', fully: 'Полная невидимость', invisible: 'Невидимость' };
 const spentBadges = new Map();
 
+const blockSettings = [
+    'MatchBar', 'TeamNames', 'Clock', 'TeamSouls', 'TeamKills', 'TeamRejuvenators',
+    'RosterNames', 'RosterHealth', 'RosterKda', 'RosterSouls', 'RosterUltimates', 'Rejuvenators',
+    'PlayerCard', 'PlayerPortrait', 'PlayerName', 'PlayerHero', 'PlayerLevel', 'Health', 'Regen',
+    'Stamina', 'PlayerSouls', 'Items', 'Abilities', 'ActiveItems', 'Protection', 'RiftNotice', 'BossNotices',
+];
+
+function updateBlockSettings(settings = {}) {
+    const root = document.documentElement;
+    for (const name of blockSettings) root.toggleAttribute('data-hide-' + name.toLowerCase(), settings['show' + name] === false);
+    const percent = Number.isFinite(settings.rosterNameScale) ? Math.max(50, Math.min(150, settings.rosterNameScale)) : 100;
+    root.style.setProperty('--roster-name-scale', String(percent / 100));
+    node('series').hidden ||= settings.showSeries === false;
+}
+
+function bossCountdown(telemetry) {
+    if (!Object.hasOwn(telemetry, 'midBossRespawnAt')) return telemetry.midBossTimer;
+    const clock = /^(\d{1,4}):([0-5]\d)$/.exec(telemetry.gameClock ?? '');
+    if (!clock || !Number.isFinite(telemetry.midBossRespawnAt)) return null;
+    const remaining = Math.ceil(telemetry.midBossRespawnAt - Number(clock[1]) * 60 - Number(clock[2]));
+    return remaining > 0 ? Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0') : null;
+}
+
 function element(tag, text) {
     const item = document.createElement(tag);
     if (text !== undefined) item.textContent = text;
@@ -157,7 +180,7 @@ function broadcastState(input) {
     const state = previewState(input);
     const telemetry = state.preview ? state.telemetry : expireSpentBadges(state.telemetry);
     const boss = telemetry?.midBoss;
-    if (!boss || state.settings?.showObjectives === false) return { ...state, telemetry };
+    if (!boss || state.settings?.showObjectives === false || state.settings?.showBossNotices === false) return { ...state, telemetry };
     const announced = [
         ['midBossKilled', boss.id, boss.killedAt, boss.killedBy],
         ['rejuvenatorClaimed', boss.claimId ?? boss.id, boss.claimedAt, boss.claimedBy],
@@ -224,12 +247,13 @@ function updateStamina(selected) {
 }
 
 function updateObjectives(state) {
-    const { rift, midBoss, midBossTimer } = state.telemetry;
+    const { rift, midBoss } = state.telemetry;
+    const midBossTimer = bossCountdown(state.telemetry);
     const enabled = state.settings?.showObjectives !== false;
-    const timer = enabled && usable(midBossTimer);
+    const timer = enabled && state.settings?.showMidBossTimer !== false && usable(midBossTimer);
     node('boss-timer').hidden = !timer;
     if (timer) node('boss-time').textContent = midBossTimer;
-    const portal = enabled && (rift?.phase === 'warning' || rift?.phase === 'spawned');
+    const portal = enabled && state.settings?.showRiftTimer !== false && (rift?.phase === 'warning' || rift?.phase === 'spawned');
     node('rift-status').hidden = !portal;
     if (portal) {
         const spawned = rift.phase === 'spawned';
@@ -237,7 +261,7 @@ function updateObjectives(state) {
         node('rift-label').textContent = spawned ? 'Рифт открыт' : 'До рифта';
         node('rift-detail').textContent = [spawned ? '' : eta, rift.location].filter(Boolean).join(' · ') || '—';
     }
-    const winner = enabled && !Number.isFinite(midBoss?.claimedBy ? midBoss.claimedAt : midBoss?.killedAt) &&
+    const winner = enabled && state.settings?.showBossResult !== false && !Number.isFinite(midBoss?.claimedBy ? midBoss.claimedAt : midBoss?.killedAt) &&
         teamName(midBoss?.claimedBy ?? midBoss?.killedBy, state);
     node('boss-result').hidden = !winner;
     if (winner) {
@@ -248,6 +272,7 @@ function updateObjectives(state) {
 }
 
 function updateBroadcast(state, catalog) {
+    updateBlockSettings(state.settings);
     if (!state.telemetry) return;
     updateRoster(state.telemetry);
     updateObjectives(state);
@@ -272,6 +297,7 @@ function updateBroadcast(state, catalog) {
         ]);
     }
     fillFacts(node('field-plates'), ['One', 'Two'].flatMap(suffix => {
+        if (settings['showField' + suffix] === false) return [];
         const path = settings['field' + suffix]?.trim();
         if (!path) return [];
         const value = field(state.telemetry, path);

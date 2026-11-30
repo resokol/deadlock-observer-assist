@@ -1,0 +1,208 @@
+import json
+import os
+from pathlib import Path
+from runpy import run_path
+from time import monotonic
+from time import time
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+os.environ.setdefault('QTWEBENGINE_DISABLE_SANDBOX', '1')
+
+import pytest
+from PySide6.QtCore import QCoreApplication, QEvent, QUrl
+from PySide6.QtTest import QTest
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QApplication
+
+from observer_assist.hud_packages import HudPackages
+from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def wait_for(read):
+    deadline = monotonic() + 8
+    while monotonic() < deadline:
+        if value := read():
+            return value
+        QTest.qWait(15)
+    pytest.fail('HUD did not finish rendering')
+
+
+def js(page, script):
+    result = []
+    page.runJavaScript(script, 0, result.append)
+    wait_for(lambda: result)
+    return result[0]
+
+
+@pytest.fixture(scope='session')
+def qt_application():
+    app = QApplication.instance() or QApplication([])
+    yield app
+    app.processEvents()
+
+
+@pytest.fixture
+def hud(tmp_path, qt_application):
+    app = qt_application
+    archive = tmp_path / 'battle-report.zip'
+    run_path(str(ROOT / 'hud-presets/pack.py'))['pack']('battle-report', archive)
+    packages = HudPackages(tmp_path / 'huds')
+    packages.install(archive)
+    packages.activate('battle-report')
+    server = PanoramaTelemetryServer(port=0, packages=packages, game_icons=tmp_path)
+    sample = json.loads((ROOT / 'observer_assist/hud_web/preview.json').read_text())
+    nickname = 'Начало_очень_длинного_ника_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789'
+    for team in sample['teams']:
+        for player in team['players']:
+            if player['name'] == sample['selected']['player']:
+                sample['selected']['player'] = nickname
+                player['name'] = nickname
+            player['displayName'] = nickname
+    sample['selected']['displayName'] = nickname
+    sample['selected'].update(invisible=True, invisibility='hidden')
+    sample.update(gameClock='12:00', midBossTimer='1:05', midBossRespawnAt=785)
+    server.telemetry = sample
+    profile = QWebEngineProfile()
+    view = QWebEngineView()
+    page = QWebEnginePage(profile, view)
+    view.setPage(page)
+    view.resize(1920, 1080)
+    view.show()
+    view.setUrl(QUrl(server.url + '/hud/packages/battle-report/'))
+    wait_for(lambda: js(page, "document.querySelector('#player-name')?.textContent?.startsWith('Начало')"))
+    try:
+        yield view, page, packages, server, sample
+    finally:
+        view.close()
+        page.deleteLater()
+        view.deleteLater()
+        app.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        profile.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        server.close()
+
+
+@pytest.mark.parametrize('size', [(1280, 720), (1920, 1080), (2560, 1440)])
+def test_long_player_name_stays_inside_the_identity_panel(hud, size):
+    view, page, *_ = hud
+    view.resize(*size)
+    QTest.qWait(80)
+    geometry = js(page, '''JSON.stringify((() => {
+        const panel = document.querySelector('#player-details').getBoundingClientRect();
+        const name = document.querySelector('#player-name').getBoundingClientRect();
+        return {left: panel.left, right: panel.right, nameLeft: name.left, nameRight: name.right,
+                overflow: getComputedStyle(document.querySelector('#player-name')).textOverflow};
+    })())''')
+    bounds = json.loads(geometry)
+    assert bounds['nameLeft'] >= bounds['left'] >= 0
+    assert bounds['nameRight'] <= bounds['right'] + 1
+    assert bounds['overflow'] == 'ellipsis'
+    starts = json.loads(js(page, '''JSON.stringify([...document.querySelectorAll('.roster .name, #player-name')].map(name => {
+        const range = document.createRange();
+        range.setStart(name.firstChild, 0); range.setEnd(name.firstChild, 1);
+        return {glyph: range.getBoundingClientRect().left, box: name.getBoundingClientRect().left};
+    }))'''))
+    assert all(start['glyph'] >= start['box'] - 1 for start in starts)
+
+
+def test_midboss_uses_the_latest_clock_between_roster_packets_and_stops_on_pause(hud):
+    _, page, _, server, sample = hud
+    wait_for(lambda: js(page, "document.querySelector('#boss-time').textContent === '1:05'"))
+    sample['gameClock'] = '12:01'
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelector('#clock').textContent === '12:01'"))
+    assert js(page, "document.querySelector('#boss-time').textContent") == '1:04'
+    QTest.qWait(1100)
+    assert js(page, "document.querySelector('#boss-time').textContent") == '1:04'
+
+
+def test_long_event_nicknames_preserve_their_beginning_inside_the_feed(hud):
+    _, page, _, server, sample = hud
+    sample['events'] = [{'id': 'test:kill:1', 'kind': 'kill', 'at': int(time() * 1000),
+                         'actor': sample['selected']['player'], 'target': sample['teams'][0]['players'][0]['name'],
+                         'actorSide': 3, 'targetSide': 2}]
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelectorAll('.event-player-name').length === 2"))
+    bounds = json.loads(js(page, '''JSON.stringify([...document.querySelectorAll('.event-player-name')].map(name => {
+        const panel = document.querySelector('#event-feed').getBoundingClientRect();
+        const text = document.createRange(); text.selectNodeContents(name);
+        text.setEnd(name.firstChild, 1);
+        return {nameLeft: name.getBoundingClientRect().left, firstLetter: text.getBoundingClientRect().left,
+                left: panel.left, right: panel.right, nameRight: name.getBoundingClientRect().right};
+    }))'''))
+    assert all(item['firstLetter'] >= item['left'] - 1 >= -1 and item['nameRight'] <= item['right'] + 1 for item in bounds), bounds
+
+
+def test_all_roster_names_share_the_configurable_font_scale(hud):
+    _, page, packages, server, sample = hud
+    before = js(page, "parseFloat(getComputedStyle(document.querySelector('.roster .name')).fontSize)")
+    settings = packages.settings('battle-report')
+    packages.set_settings('battle-report', {**settings, 'rosterNameScale': 60})
+    server.telemetry = {**sample, 'gameClock': '12:01'}
+    wait_for(lambda: js(page, "parseFloat(getComputedStyle(document.querySelector('.roster .name')).fontSize)") < before)
+    sizes = json.loads(js(page, "JSON.stringify([...document.querySelectorAll('.roster .name')].map(n => parseFloat(getComputedStyle(n).fontSize)))"))
+    assert len(sizes) == 12 and all(abs(size - before * .6) < .1 for size in sizes)
+
+
+def test_bo_rift_and_midboss_can_be_hidden_independently(hud):
+    _, page, packages, server, sample = hud
+    settings = {**packages.settings('battle-report'), 'series': {'bestOf': 3, 'wins': [1, 0]}}
+    packages.set_settings('battle-report', settings)
+    # Series is normally added by the manager rather than stored in package fields.
+    server._series = {'bestOf': 3, 'wins': [1, 0]}
+    sample['rift'] = {'id': 'rift-test', 'phase': 'warning', 'secondsUntil': 20}
+    server.telemetry = sample
+    wait_for(lambda: js(page, "!document.querySelector('#series').hidden && !document.querySelector('#rift-status').hidden"))
+    packages.set_settings('battle-report', {**settings, 'showSeries': False, 'showRiftTimer': False})
+    server.telemetry = {**sample, 'gameClock': '12:02'}
+    wait_for(lambda: js(page, "document.querySelector('#series').hidden && document.querySelector('#rift-status').hidden"))
+    assert js(page, "!document.querySelector('#boss-timer').hidden") is True
+    packages.set_settings('battle-report', {**settings, 'showMidBossTimer': False})
+    server.telemetry = {**sample, 'gameClock': '12:03'}
+    wait_for(lambda: js(page, "document.querySelector('#boss-timer').hidden"))
+    assert js(page, "!document.querySelector('#series').hidden && !document.querySelector('#rift-status').hidden") is True
+
+
+def test_individual_blocks_hide_without_disabling_other_sections(hud):
+    _, page, packages, server, sample = hud
+    controls = {
+        'showTeamNames': '.team > b', 'showClock': '#clock', 'showTeamSouls': '.economy',
+        'showTeamKills': '.match-kills', 'showRosterNames': '.roster .name',
+        'showRosterHealth': '.roster-hp', 'showRosterKda': '.roster .record',
+        'showRosterSouls': '.roster-facts', 'showPlayerCard': '#player-details',
+        'showPlayerName': '#player-name', 'showPlayerHero': '#hero-name',
+        'showPlayerLevel': '#player-level', 'showHealth': '#health', 'showRegen': '#regen',
+        'showPlayerSouls': '.soul-counters', 'showAbilities': '.ability-dock',
+        'showActiveItems': '.active-item-dock',
+        'showProtection': '#player-stealth',
+    }
+    original = packages.settings('battle-report')
+    for key, selector in controls.items():
+        assert js(page, f"getComputedStyle(document.querySelector({json.dumps(selector)})).display !== 'none'"), key
+        packages.set_settings('battle-report', {**original, key: False})
+        server.telemetry = {**sample, 'sampledAt': int(time() * 1000)}
+        wait_for(lambda: js(page, f"getComputedStyle(document.querySelector({json.dumps(selector)})).display === 'none'"))
+        assert js(page, "!document.querySelector('#rosters').hidden && !document.querySelector('#player').hidden"), key
+        packages.set_settings('battle-report', original)
+        server.telemetry = {**sample, 'sampledAt': int(time() * 1000)}
+        wait_for(lambda: js(page, f"getComputedStyle(document.querySelector({json.dumps(selector)})).display !== 'none'"))
+
+
+def test_boss_notices_switch_preserves_kill_events(hud):
+    _, page, packages, server, sample = hud
+    now = int(time() * 1000)
+    sample['midBoss'] = {'id': 'test:boss:1', 'killedAt': now, 'killedBy': 2}
+    sample['events'] = [{'id': 'test:kill:1', 'kind': 'kill', 'at': now,
+                         'actor': sample['selected']['player'], 'target': 'Vela', 'actorSide': 3, 'targetSide': 2}]
+    server.telemetry = sample
+    wait_for(lambda: js(page, "!!document.querySelector('#event-feed [data-kind=midBossKilled]')"))
+    settings = packages.settings('battle-report')
+    packages.set_settings('battle-report', {**settings, 'showBossNotices': False})
+    server.telemetry = {**sample, 'gameClock': '12:01'}
+    wait_for(lambda: js(page, "!document.querySelector('#event-feed [data-kind=midBossKilled]')"))
+    assert js(page, "!!document.querySelector('#event-feed [data-kind=kill]')")

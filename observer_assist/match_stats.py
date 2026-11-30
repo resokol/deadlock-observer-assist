@@ -78,6 +78,7 @@ def match_stats(telemetry, broadcast_url=None):
         'sampledAt': data.get('sampledAt') if live else None,
         'gameClock': data.get('gameClock') if live else None,
         'midBossTimer': data.get('midBossTimer') if live else None,
+        'midBossRespawnAt': data.get('midBossRespawnAt') if live else None,
         'midBoss': data.get('midBoss'),
         'teams': teams if live else [],
         'selected': data.get('selected') if live else None,

@@ -31,11 +31,16 @@ class HudField:
     key: str
     label: str
     kind: str
-    default: str | bool
+    default: str | bool | int
+    minimum: int | None = None
+    maximum: int | None = None
+    group: str = ''
 
     def normalize(self, value):
         if self.kind == 'toggle' and type(value) is bool:
             return value
+        if self.kind == 'number' and type(value) is int:
+            return max(self.minimum, min(self.maximum, value))
         if isinstance(value, str):
             if self.kind == 'text':
                 return value[:120]
@@ -92,19 +97,31 @@ def _text(data, key):
 
 def _read_fields(data):
     fields = _parse_json(data, 'panel.json').get('fields')
-    if not isinstance(fields, list) or len(fields) > 16:
-        raise ValueError('В panel.json укажите список fields, не более 16 полей.')
+    if not isinstance(fields, list) or len(fields) > 64:
+        raise ValueError('В panel.json укажите список fields, не более 64 полей.')
     seen = set()
     for item in fields:
         if not isinstance(item, dict):
             raise ValueError('Поле настроек должно быть объектом JSON.')
         key = _text(item, 'key')
         kind = item.get('type')
-        if not FIELD_KEY.fullmatch(key) or key in seen or kind not in ('text', 'toggle', 'color'):
+        if not FIELD_KEY.fullmatch(key) or key in seen or kind not in ('text', 'toggle', 'color', 'number'):
             raise ValueError(f'Некорректное описание поля {key}.')
         seen.add(key)
-        field = HudField(key, _text(item, 'label'), kind, {'text': '', 'toggle': False, 'color': '#ffffff'}[kind])
-        yield HudField(key, field.label, kind, field.normalize(item.get('default')))
+        group = item.get('group', '')
+        if not isinstance(group, str) or len(group) > 120:
+            raise ValueError(f'Некорректная группа поля {key}.')
+        minimum = maximum = None
+        if kind == 'number':
+            minimum, maximum = item.get('min', 0), item.get('max', 100)
+            if (type(minimum) is not int or type(maximum) is not int or
+                    not -2147483648 <= minimum <= maximum <= 2147483647):
+                raise ValueError(f'Некорректные границы числового поля {key}.')
+            default = max(minimum, min(maximum, 0))
+        else:
+            default = {'text': '', 'toggle': False, 'color': '#ffffff'}[kind]
+        field = HudField(key, _text(item, 'label'), kind, default, minimum, maximum, group.strip())
+        yield replace(field, default=field.normalize(item.get('default')))
 
 
 def _describe(path, read, files, built_in=False):
@@ -308,7 +325,8 @@ class HudPackages:
             package = self._packages.get(package_id)
             if package is None:
                 return None
-            return dict(self._settings.get(package_id, {field.key: field.default for field in package.fields}))
+            saved = self._settings.get(package_id, {})
+            return {field.key: field.normalize(saved.get(field.key)) for field in package.fields}
 
     def asset(self, package_id, name):
         with self._lock:

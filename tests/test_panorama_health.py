@@ -192,13 +192,25 @@ def test_verified_feed_and_objective_timers_survive_free_camera_and_clear_on_new
 
     events = [{'id': 'test:feed:1', 'kind': 'kill', 'at': 1800000000000, 'actor': 'A', 'target': 'B', 'souls': 120},
               {'id': 'test:feed:2', 'kind': 'urnDelivery', 'at': 1800000001000, 'actor': None, 'souls': None}]
-    append('roster', teams=[], gameClock='12:00', midBossTimer='1:05')
+    append('roster', teams=[], gameClock='12:00', midBossTimer='1:05', midBossRespawnAt=785)
     append('world-feed', events=events)
     append('rift', rift={'id': 'test:rift:1', 'phase': 'warning', 'secondsUntil': 11, 'estimated': True})
     state = reader.telemetry()
     assert state['selected'] == {} and state['midBossTimer'] == '1:05'
+    assert state['midBossRespawnAt'] == 785
     assert state['events'] == [events[0], {key: val for key, val in events[1].items() if val is not None}]
     assert state['rift']['secondsUntil'] == 11 and state['rift']['estimated'] is True
+
+    append('frame', gameClock='12:01', selected={'player': 'A', 'hp': 50, 'maxHp': 100})
+    assert reader.telemetry()['midBossRespawnAt'] == 785
+    assert reader.telemetry()['gameClock'] == '12:01'
+    append('frame', gameClock='10:00', selected={'player': 'A', 'hp': 50, 'maxHp': 100})
+    assert reader.telemetry()['midBossRespawnAt'] is None
+    assert reader.telemetry()['midBossTimer'] is None
+    append('roster', teams=[], gameClock='10:00', midBossTimer='0:30', midBossRespawnAt=630)
+    assert reader.telemetry()['midBossRespawnAt'] == 630
+    append('roster', teams=[], gameClock='12:01', midBossTimer=None, midBossRespawnAt=None)
+    assert reader.telemetry()['midBossRespawnAt'] is None
 
     path.write_text('[HostStateManager] Host activate: Loading (dl_hideout)\n')
     reader.poll()

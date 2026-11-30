@@ -1,0 +1,80 @@
+"""First-PC setup instructions available from the HUD Manager header."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QTextOption
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser, QTextEdit, QVBoxLayout
+
+
+SETUP_INSTRUCTIONS = """
+<h2>Первый запуск на новом ПК</h2>
+<p>Эта памятка доступна в кнопке «Помощь» в верхней части HUD Manager.</p>
+<h3>1. Подготовьте игру</h3>
+<p>Установите Steam и Deadlock. Запустите игру хотя бы один раз, затем полностью
+закройте её. В HUD Manager версии 0.4.11 и новее при запуске игры кнопкой
+«Запустить Deadlock» параметр <code>-condebug</code> добавляется автоматически:
+он нужен для записи консольного лога.</p>
+<h3>2. Проверьте пути загрузки модификаций</h3>
+<p>Редактируйте файл только при закрытой игре. Сначала сохраните резервную копию
+<code>game/citadel/gameinfo.gi</code> из папки установки Deadlock.</p>
+<p>Внутри <code>FileSystem → SearchPaths</code> добавьте следующие три строки
+<b>перед</b> существующими <code>Game citadel</code> и <code>Game core</code>:
+сохраните все остальные записи и их порядок.</p>
+<p style="font-family: monospace;">
+Mod&nbsp;&nbsp; citadel<br>
+Write&nbsp;&nbsp; citadel<br>
+Game&nbsp;&nbsp; citadel/addons<br>
+Game&nbsp;&nbsp; citadel<br>
+Game&nbsp;&nbsp; core
+</p>
+<p>Последние две строки показаны как ориентир: они уже должны быть в файле,
+не добавляйте их повторно. Не заменяйте весь блок этим примером.</p>
+<p><b>Почему нужны все три строки:</b> если добавить только
+<code>Game citadel/addons</code>, игра может выбрать <code>addons</code> как
+<code>primarydir</code> и завершиться с ошибкой <code>FATAL user_keys_default</code>.
+Явные <code>Mod citadel</code> и <code>Write citadel</code> сохраняют базовую
+директорию игры и правильное место записи лога. После обновлений Deadlock пути
+могут сброситься — при проблемах проверьте этот файл снова.</p>
+<h3>3. Настройте HUD Manager</h3>
+<p>Выберите в шапке режим <b>«HUD и JSON»</b>. В разделе <b>«Статистика»</b>
+включите <b>«Данные Panorama»</b>. В разделе <b>«HUD»</b> выберите активный HUD
+и включите <b>«Оверлей на рабочем столе»</b>.</p>
+<h3>4. Откройте матч</h3>
+<p>Запустите Deadlock через HUD Manager. В настройках игры выберите оконный режим
+без рамки, войдите в наблюдение за матчем и выберите героя. Для появления данных
+может потребоваться несколько секунд.</p>
+<h3>Если данные или оверлей не появились</h3>
+<ul>
+<li><b>Данные Panorama пустые:</b> убедитесь, что игра запущена через менеджер,
+включены «Данные Panorama», открыт матч в режиме наблюдателя и выбран герой.
+Проверьте запись консольного лога и строки SearchPaths, особенно после обновления
+игры. Перед повторным редактированием полностью закройте Deadlock.</li>
+<li><b>Данные есть, но оверлей не виден:</b> проверьте режим «HUD и JSON»,
+активный HUD, флажок «Оверлей на рабочем столе» и выбранный монитор.
+Игра должна работать в оконном режиме без рамки.</li>
+</ul>
+"""
+
+
+class SetupHelpDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle('Помощь — первый запуск HUD Manager')
+        self.setAccessibleName('Инструкция по первому запуску HUD Manager')
+        self.setModal(False)
+        self.resize(600, 560)
+        self.setMinimumSize(360, 300)
+
+        layout = QVBoxLayout(self)
+        self.instructions = QTextBrowser(self)
+        self.instructions.setAccessibleName('Инструкция по настройке на новом ПК')
+        self.instructions.setOpenExternalLinks(False)
+        self.instructions.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        self.instructions.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.instructions.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        self.instructions.setHtml(SETUP_INSTRUCTIONS)
+        layout.addWidget(self.instructions, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText('Закрыть')
+        buttons.rejected.connect(self.close)
+        layout.addWidget(buttons)

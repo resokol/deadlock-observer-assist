@@ -128,6 +128,21 @@ def parse_telemetry_line(line):
     return snapshot
 
 
+def _boss_countdown(roster, game_clock=None):
+    fields = {'midBossTimer': roster.get('midBossTimer')}
+    if 'midBossRespawnAt' in roster:
+        deadline = roster['midBossRespawnAt']
+        fields['midBossRespawnAt'] = deadline if type(deadline) is int and 0 < deadline <= 86400 else None
+    clocks = [re.fullmatch(r'(\d{1,4}):([0-5]\d)', value) if isinstance(value, str) else None
+              for value in (roster.get('gameClock'), game_clock)]
+    if all(clocks):
+        roster_at, frame_at = (int(clock[1]) * 60 + int(clock[2]) for clock in clocks)
+        if abs(frame_at - roster_at) > 10:
+            # A frame from a replay seek can arrive before its matching roster.
+            fields.update(midBossTimer=None, midBossRespawnAt=None)
+    return fields
+
+
 def _rift_state(value):
     if not isinstance(value, dict):
         return None
@@ -382,7 +397,7 @@ class PanoramaHealthLog:
             clock = self._roster.get('gameClock')
             if clock is not None:
                 snapshot = {'version': 1, 'selected': {}, 'gameClock': clock,
-                            'midBossTimer': self._roster.get('midBossTimer'),
+                            **_boss_countdown(self._roster),
                             'teams': self._respawns.project(self._roster['teams'], clock)}
         if objectives:
             return {**(snapshot or {'version': 1, 'teams': [], 'selected': {}}), **objectives}
@@ -469,7 +484,7 @@ class PanoramaHealthLog:
         self._telemetry = {
             'version': 1,
             'gameClock': clock,
-            'midBossTimer': self._roster.get('midBossTimer'),
+            **_boss_countdown(self._roster, clock),
             'teams': self._respawns.project(self._roster['teams'], clock),
             'sampledAt': self._frame.get('sampledAt'),
             'selection': self._frame.get('selection'),

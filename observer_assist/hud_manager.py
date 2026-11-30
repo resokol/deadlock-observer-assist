@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from . import steam
 from .__main__ import create_panel
 from .hud_desktop import DesktopHud
+from .hud_help import SetupHelpDialog
 from .hud_kda import BroadcastKda
 from .hud_library import HudLibrary
 from .hud_packages import HudPackages
@@ -42,6 +43,7 @@ class HudManager(QWidget):
         self._desktop_hud = None
         self._local_minimap = None
         self._studio = None
+        self._help_dialog = None
         data_home = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
         self.hud_packages = HudPackages(hud_directory if hud_directory is not None else
                                         Path(data_home) / 'DeadlockHUDManager' / 'HUDs')
@@ -238,6 +240,11 @@ class HudManager(QWidget):
             button.clicked.connect(lambda _checked=False, value=theme: self._set_theme(value))
         right.addWidget(self._header_switch('themeSwitch', 'themeChoice', 'Выбор темы',
                                             (self.light_theme, self.dark_theme)))
+        self.help_button = QPushButton('Помощь')
+        self.help_button.setAccessibleName('Помощь по первому запуску HUD Manager')
+        self.help_button.setToolTip('Инструкция по настройке на новом ПК')
+        self.help_button.clicked.connect(self._open_help)
+        right.addWidget(self.help_button)
         if release:
             from .release_ui import ReleaseControls
 
@@ -249,6 +256,13 @@ class HudManager(QWidget):
         right.addWidget(self.launch_button)
         self._header_layout.addLayout(right)
         return header
+
+    def _open_help(self):
+        if self._help_dialog is None:
+            self._help_dialog = SetupHelpDialog(self)
+        self._help_dialog.show()
+        self._help_dialog.raise_()
+        self._help_dialog.activateWindow()
 
     def _header_switch(self, name, choice, label, buttons):
         control = QWidget()
@@ -625,6 +639,8 @@ class HudManager(QWidget):
         if self._studio and not self._studio.close():
             event.ignore()
             return
+        if self._help_dialog is not None:
+            self._help_dialog.close()
         self._restore_after_capture = False
         self.observer_enabled.setChecked(False)
         self.source_tv_enabled.setChecked(False)

@@ -174,3 +174,109 @@ test('reads native Mid Boss and Rejuvenator feed events and preserves player bad
     advance();
     assert.equal(recent('midboss').midBoss, null);
 });
+
+function countdownSampler() {
+    const fragments = new Map();
+    let now = 1000;
+    let tick;
+    const emitted = [];
+    const panel = (classes = [], props = {}) => ({
+        IsValid: () => true,
+        BHasClass: name => classes.includes(name),
+        FindChildTraverse: () => null,
+        FindChildrenWithClassTraverse: () => [],
+        GetParent: () => null,
+        ...props,
+    });
+    const clock = {text: '10:00'};
+    const label = {text: '6:00'};
+    const mapLabel = {text: ''};
+    const timerClasses = ['midboss_cooldown'];
+    const markerClasses = ['map_button'];
+    const timer = panel(timerClasses, {
+        FindChildTraverse: id => id === 'MidbossTimerLabel' ? label : null,
+    });
+    const marker = panel(markerClasses, {
+        FindChildrenWithClassTraverse: key => key === 'midboss_timer' ? [mapLabel] : [],
+    });
+    const top = panel([], {FindChildTraverse: id => ({GameTime: clock, RejuvenatorTimer: timer})[id]});
+    const minimap = panel(['TeamSpectator'], {
+        FindChildrenWithClassTraverse: key => key === 'mid_boss' ? [marker] : [],
+    });
+    const root = panel([], {FindChildTraverse: id => ({TopBar: top, minimap_persp: minimap})[id]});
+    vm.runInNewContext(script, {Date: {now: () => now}, $: {
+        GetContextPanel: () => root,
+        Schedule: (_, callback) => { tick = callback; },
+        Msg: line => {
+            const prefix = '[DOA-TELEMETRY] ';
+            if (line.startsWith(prefix)) emitted.push(JSON.parse(line.slice(prefix.length)));
+            const partial = '[DOA-TELEMETRY-PART] ';
+            if (line.startsWith(partial)) {
+                const packet = JSON.parse(line.slice(partial.length));
+                if (!fragments.has(packet.sequence)) fragments.set(packet.sequence, []);
+                const chunks = fragments.get(packet.sequence);
+                chunks[packet.index] = packet.part;
+                if (chunks.filter(Boolean).length === packet.total) emitted.push(JSON.parse(chunks.join('')));
+            }
+            assert.ok(!line.includes('sampler diagnostic:'), line);
+        },
+    }});
+    return {
+        timerClasses, markerClasses,
+        get roster() { return emitted.findLast(packet => packet.kind === 'roster'); },
+        sample(gameClock, topText, mapText = '') {
+            clock.text = gameClock;
+            label.text = topText;
+            mapLabel.text = mapText;
+            now += 1000;
+            tick();
+            return emitted.findLast(packet => packet.kind === 'roster')?.midBossTimer;
+        },
+    };
+}
+
+test('keeps one match-clock deadline when native labels update out of phase', () => {
+    const sampler = countdownSampler();
+    assert.equal(sampler.sample('10:00', '6:00'), '6:00');
+    assert.equal(sampler.sample('10:01', '6:00'), '5:59');
+    assert.equal(sampler.sample('10:01', '5:58'), '5:59', 'a native label may update before the match clock');
+    assert.equal(sampler.sample('10:02', '5:58'), '5:58');
+    assert.equal(sampler.sample('10:03', '5:59'), '5:57', 'a stale top label must not increase the countdown');
+    assert.equal(sampler.sample('10:03', '5:56'), '5:57', 'wall time and label changes do not advance a paused match');
+    assert.equal(sampler.sample('10:04', '5:56'), '5:56');
+});
+
+test('does not reanchor a verified minimap countdown on coarse label updates', () => {
+    const sampler = countdownSampler();
+    sampler.timerClasses.length = 0;
+    assert.equal(sampler.sample('10:00', '', '6:00'), null);
+    assert.equal(sampler.sample('10:01', '', '5:59'), '5:59');
+    assert.equal(sampler.sample('10:02', '', '5:59'), '5:58');
+    assert.equal(sampler.sample('10:03', '', '5:58'), '5:57', 'late native updates must not hold a second twice');
+    assert.equal(sampler.sample('10:04', '', '5:56'), '5:56');
+});
+
+test('reacquires the native countdown after replay seeks and a new spawn cycle', () => {
+    const sampler = countdownSampler();
+    assert.equal(sampler.sample('10:00', '6:00'), '6:00');
+    assert.equal(sampler.sample('09:00', '7:00'), '7:00', 'a backwards replay seek resets the deadline');
+    assert.equal(sampler.sample('12:00', '4:00'), '4:00', 'a forward replay seek resets the deadline');
+    sampler.markerClasses.push('midboss_spawned');
+    assert.equal(sampler.sample('12:01', '4:00'), null);
+    sampler.markerClasses.pop();
+    assert.equal(sampler.sample('12:02', '6:00'), '6:00', 'a new boss cooldown has its own deadline');
+});
+
+
+test('publishes a stable match-clock respawn deadline and clears it on spawn', () => {
+    const sampler = countdownSampler();
+    sampler.sample('10:00', '6:00');
+    assert.equal(sampler.roster.midBossRespawnAt, 960);
+    sampler.sample('10:01', '5:58');
+    assert.equal(sampler.roster.midBossRespawnAt, 960);
+    sampler.sample('08:00', '1:00');
+    assert.equal(sampler.roster.midBossRespawnAt, 540, 'replay seeks acquire a new match-clock deadline');
+    sampler.markerClasses.push('midboss_spawned');
+    sampler.sample('08:01', '1:00');
+    assert.equal(sampler.roster.midBossRespawnAt, null);
+});

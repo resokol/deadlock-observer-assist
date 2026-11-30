@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QSlider, QTableWidget, QTableWidgetItem,
+    QScrollArea, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -431,13 +431,30 @@ class HudSettingsDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         content = QWidget()
-        form = QFormLayout(content)
+        content_layout = QVBoxLayout(content)
+        forms = {}
         for field in package.fields:
-            value = values[field.key]
+            if field.group not in forms:
+                if field.group:
+                    group = QGroupBox(field.group)
+                    form = QFormLayout(group)
+                    content_layout.addWidget(group)
+                else:
+                    form = QFormLayout()
+                    content_layout.addLayout(form)
+                form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+                forms[field.group] = form
+            form = forms[field.group]
+            value = field.normalize(values.get(field.key))
             if field.kind == 'toggle':
                 editor = QCheckBox()
                 editor.setChecked(value)
                 self._values[field.key] = editor.isChecked
+            elif field.kind == 'number':
+                editor = QSpinBox()
+                editor.setRange(field.minimum, field.maximum)
+                editor.setValue(value)
+                self._values[field.key] = editor.value
             elif field.kind == 'color':
                 editor = QPushButton(value)
                 editor.clicked.connect(lambda checked=False, button=editor: self._select_color(button))
@@ -450,8 +467,10 @@ class HudSettingsDialog(QDialog):
             label = QLabel()
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setText(field.label)
+            label.setWordWrap(True)
             label.setBuddy(editor)
             form.addRow(label, editor)
+        content_layout.addStretch()
         scroll.setWidget(content)
         layout.addWidget(scroll)
         controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)

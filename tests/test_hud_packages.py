@@ -9,20 +9,87 @@ from observer_assist.hud_packages import DEFAULT_ID, HudPackages
 from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
 
 
-def make_zip(path, *, version='1.0', extra=None):
+def make_zip(path, *, version='1.0', extra=None, fields=None):
     with ZipFile(path, 'w') as archive:
         archive.writestr('hud.json', json.dumps(dict(id='event-overlay', name='Event Overlay',
                                                     author='Studio', game='deadlock', version=version,
                                                     variants=['player'])))
         archive.writestr('index.html', '<script src="assets/screen.js"></script>')
         archive.writestr('assets/screen.js', 'window.loaded = true;')
-        archive.writestr('panel.json', json.dumps({'fields': [
+        archive.writestr('panel.json', json.dumps({'fields': fields if fields is not None else [
             {'key': 'accent', 'label': 'Accent', 'type': 'color', 'default': '#33aa99'},
             {'key': 'rows', 'label': 'Rows', 'type': 'toggle', 'default': True},
         ]}))
         if extra:
             archive.writestr(extra, 'untrusted path')
     return path
+
+
+@pytest.mark.parametrize('count', [17, 64])
+def test_import_supports_individual_controls_for_many_blocks(tmp_path, count):
+    packages = HudPackages(tmp_path / 'installed')
+    fields = [{'key': f'block{index}', 'label': f'Блок {index}', 'type': 'toggle', 'default': True}
+              for index in range(count)]
+    package = packages.install(make_zip(tmp_path / 'many.zip', fields=fields))
+    assert len(package.fields) == count
+    assert packages.settings(package.id) == {field['key']: True for field in fields}
+
+
+def test_import_rejects_more_than_64_fields(tmp_path):
+    fields = [{'key': f'block{index}', 'label': 'Блок', 'type': 'toggle'} for index in range(65)]
+    with pytest.raises(ValueError, match='64'):
+        HudPackages(tmp_path / 'installed').install(make_zip(tmp_path / 'many.zip', fields=fields))
+
+
+@pytest.mark.parametrize('bounds', [
+    {'min': True}, {'max': False}, {'min': 1.5}, {'max': '150'},
+    {'min': -2147483649}, {'max': 2147483648}, {'min': 151, 'max': 150},
+])
+def test_number_field_rejects_invalid_bounds(tmp_path, bounds):
+    field = {'key': 'scale', 'label': 'Масштаб', 'type': 'number', **bounds}
+    with pytest.raises(ValueError, match='границ'):
+        HudPackages(tmp_path / 'installed').install(make_zip(tmp_path / 'bad.zip', fields=[field]))
+
+
+def test_number_field_normalizes_integer_values_and_defaults(tmp_path):
+    packages = HudPackages(tmp_path / 'installed')
+    package = packages.install(make_zip(tmp_path / 'scale.zip', fields=[
+        {'key': 'rosterNameScale', 'label': 'Масштаб ников', 'type': 'number',
+         'min': 50, 'max': 150, 'default': 100, 'group': 'Составы команд'},
+        {'key': 'clampedDefault', 'label': 'Начальный масштаб', 'type': 'number',
+         'min': 50, 'max': 150, 'default': 200},
+        {'key': 'plainNumber', 'label': 'Число', 'type': 'number'},
+        {'key': 'invalidDefault', 'label': 'Значение', 'type': 'number', 'default': True},
+    ]))
+    field = package.fields[0]
+    assert (field.minimum, field.maximum, field.default, field.group) == (50, 150, 100, 'Составы команд')
+    assert field.normalize(125) == 125
+    assert field.normalize(0) == 50
+    assert field.normalize(200) == 150
+    for invalid in (True, False, '125', 125.0, None):
+        assert field.normalize(invalid) == 100
+        assert type(field.normalize(invalid)) is int
+    assert packages.settings(package.id) == {
+        'rosterNameScale': 100, 'clampedDefault': 150, 'plainNumber': 0, 'invalidDefault': 0,
+    }
+
+
+def test_reimport_merges_saved_values_with_current_schema_defaults(tmp_path):
+    packages = HudPackages(tmp_path / 'installed')
+    package = packages.install(make_zip(tmp_path / 'old.zip'))
+    packages.set_settings(package.id, {'accent': '#12abcd', 'rows': False})
+    package = packages.install(make_zip(tmp_path / 'new.zip', version='2.0', fields=[
+        {'key': 'rows', 'label': 'Составы', 'type': 'toggle', 'default': True},
+        {'key': 'rift', 'label': 'Разлом', 'type': 'toggle', 'default': True},
+        {'key': 'rosterNameScale', 'label': 'Масштаб', 'type': 'number', 'min': 50, 'max': 150, 'default': 100},
+    ]))
+    assert packages.settings(package.id) == {'rows': False, 'rift': True, 'rosterNameScale': 100}
+    packages.set_settings(package.id, {'rows': False, 'rift': False, 'rosterNameScale': 140})
+    packages.install(make_zip(tmp_path / 'bounded.zip', version='3.0', fields=[
+        {'key': 'rows', 'label': 'Составы', 'type': 'toggle', 'default': True},
+        {'key': 'rosterNameScale', 'label': 'Масштаб', 'type': 'number', 'min': 50, 'max': 120, 'default': 100},
+    ]))
+    assert packages.settings(package.id) == {'rows': False, 'rosterNameScale': 120}
 
 
 def test_reimport_updates_same_hud_and_invalid_zip_preserves_working_copy(tmp_path):

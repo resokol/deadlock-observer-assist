@@ -160,6 +160,40 @@ def settings(tmp_path):
     return QSettings(str(tmp_path / 'manager.ini'), QSettings.Format.IniFormat)
 
 
+@pytest.mark.parametrize('release', [None, ({'version': '0.4.11'}, None, None)])
+def test_help_is_always_accessible_and_reuses_modeless_dialog(app, settings, tmp_path, monkeypatch, release):
+    from observer_assist.hud_help import SetupHelpDialog
+    from observer_assist.release_ui import ReleaseControls
+
+    monkeypatch.setattr(ReleaseControls, '_check', Mock())
+    manager = HudManager(settings=settings, hud_directory=tmp_path / 'huds', release=release)
+    manager.resize(600, 500)
+    manager.show()
+    app.processEvents()
+    try:
+        assert manager.help_button.isVisible()
+        assert manager.help_button.isEnabled()
+        manager.help_button.click()
+        app.processEvents()
+        dialog = manager._help_dialog
+        assert dialog.isVisible()
+        assert not dialog.isModal()
+        assert dialog.parent() is manager
+        assert dialog.instructions.isReadOnly()
+        assert dialog.instructions.horizontalScrollBar().maximum() == 0
+        assert dialog.instructions.verticalScrollBar().maximum() > 0
+        dialog.close()
+        assert not dialog.isVisible()
+        manager.help_button.click()
+        assert manager._help_dialog is dialog
+        assert dialog.isVisible()
+        assert manager.findChildren(SetupHelpDialog) == [dialog]
+        manager.close()
+        assert not dialog.isVisible()
+    finally:
+        manager.close()
+
+
 def test_monitor_picker_applies_without_restart_and_restores_selection(app, settings, tmp_path):
     manager = HudManager(settings=settings, hud_directory=tmp_path / 'huds')
     screen = screen_id(app.screens()[0])

@@ -656,21 +656,22 @@ const nativeHudOptions = null;
             return null;
         }
         if (bossCountdown?.map !== minimap || clock < bossCountdown.clock || clock - bossCountdown.clock > 10) {
-            bossCountdown = {map: minimap, clock, deadline: null, topSeconds: null, mapSeconds: null};
+            bossCountdown = {map: minimap, clock, deadline: null, mapSeconds: null};
         }
         const state = bossCountdown;
         const topSeconds = topTimer?.BHasClass('midboss_cooldown') && !topTimer.BHasClass('has_rejuv')
             ? clockSeconds(labelText(topTimer.FindChildTraverse('MidbossTimerLabel'))) : null;
         const mapSeconds = clockSeconds(labelText(firstLabel(marker, 'midboss_timer'))?.replace(/<[^>]+>/g, ''));
-        if (topSeconds !== null && topSeconds !== state.topSeconds) {
+        if (state.deadline === null && topSeconds !== null) {
             state.deadline = clock + topSeconds;
-            state.topSeconds = topSeconds;
-        } else if (topSeconds === null && mapSeconds !== null && state.mapSeconds !== null) {
+        } else if (state.deadline === null && mapSeconds !== null && state.mapSeconds !== null) {
             const decrease = state.mapSeconds - mapSeconds;
             if (decrease > 0 && decrease <= clock - state.clock + 1) state.deadline = clock + mapSeconds;
         }
-        // Rejuvenator charges hide the top-bar label without clearing its text.
-        // The match clock continues to advance and stops for game pauses.
+        // Native labels can update late or before the match clock. Once verified,
+        // keep one deadline until spawn/seek resets it so labels cannot add or skip seconds.
+        // Rejuvenator charges also hide the top-bar label without clearing its text.
+        // Only the match clock advances the countdown, including across game pauses.
         state.clock = clock;
         state.mapSeconds = mapSeconds;
         const remaining = state.deadline === null ? 0 : state.deadline - clock;
@@ -695,12 +696,14 @@ const nativeHudOptions = null;
                 players: playerRows(team, side, now, spectating),
             };
         });
+        const midBossTimer = midBossCountdown(top, minimap, gameClock);
         logTelemetry({
             version: 1,
             kind: 'roster',
             stream: session,
             gameClock,
-            midBossTimer: midBossCountdown(top, minimap, gameClock),
+            midBossTimer,
+            midBossRespawnAt: midBossTimer ? bossCountdown.deadline : null,
             teams,
         });
     }

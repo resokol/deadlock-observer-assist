@@ -59,6 +59,39 @@
 }
 ::selection { background: var(--paper); color: var(--ink); }
 
+html[data-hide-matchbar] .matchbar,
+html[data-hide-teamnames] .team > b,
+html[data-hide-clock] #clock,
+html[data-hide-teamsouls] .economy,
+html[data-hide-teamkills] .match-kills,
+html[data-hide-teamrejuvenators] .team-rejuvenator,
+html[data-hide-rosternames] .roster .name,
+html[data-hide-rosterhealth] .roster .roster-hp,
+html[data-hide-rosterkda] .roster .record,
+html[data-hide-rostersouls] .roster-facts,
+html[data-hide-rosterultimates] .roster-ultimate,
+html[data-hide-rejuvenators] .hud-rejuvenator,
+html[data-hide-playercard] #player-details,
+html[data-hide-playerportrait] #player-portrait,
+html[data-hide-playername] #player-name,
+html[data-hide-playerhero] #hero-name,
+html[data-hide-playerlevel] #player-level,
+html[data-hide-health] #health,
+html[data-hide-regen] #regen,
+html[data-hide-stamina] #stamina,
+html[data-hide-playersouls] .soul-counters,
+html[data-hide-items] #items,
+html[data-hide-abilities] .ability-dock,
+html[data-hide-activeitems] .active-item-dock,
+html[data-hide-protection] :is(#shield-status, #protection, #player-stealth),
+html[data-hide-riftnotice] :is(.hud-rift-card, #rift-warning),
+html[data-hide-bossnotices] .hud-midboss-feed { display: none !important; }
+html[data-hide-health] .player { --health-row: 0px; }
+html[data-hide-stamina] .player { --stamina-row: 0px; }
+html[data-hide-playersouls] .player { --souls-row: 0px; }
+html[data-hide-items] .player { --inventory-row: 0px; }
+.purchase-stack { grid-column: 2; }
+
 .scoreboard {
     --scoreboard-top: clamp(4px, 1.05vh, 12px);
     top: var(--scoreboard-top);
@@ -192,7 +225,7 @@
     text-overflow: ellipsis;
     background: var(--surface);
 }
-.roster .name { align-self: stretch; display: block; padding: .12em .12em; }
+.roster .name { align-self: stretch; display: block; padding: .12em .12em; font-size: calc(1em * var(--roster-name-scale, 1)); }
 .roster .observed .name { color: var(--ink); background: var(--accent); font-weight: 850; }
 .roster .record { color: var(--paper); font-weight: 730; letter-spacing: .03em; }
 .roster-facts { grid-row: 5; color: var(--accent); font-size: .85em; font-weight: 760; }
@@ -326,7 +359,7 @@
 }
 
 .match-notices { grid-column: 1 / -1; grid-row: 2; margin-top: 5px; }
-.rift-warning { display: none; }
+.rift-warning { display: block; }
 .objectives {
     display: flex;
     justify-content: center;
@@ -352,6 +385,7 @@
 .event-feed .event-participants { --feed-icon: clamp(18px, 1.76vw, 31px); }
 .event-feed li {
     display: grid;
+    min-width: 0;
     gap: 2px 6px;
     grid-template-columns: minmax(0, 1fr) auto;
     padding: 0;
@@ -366,12 +400,14 @@
 .event-participants, .event-names { grid-column: 1 / -1; }
 .event-participants {
     display: flex;
+    min-width: 0;
     align-items: center;
     justify-content: end;
     gap: clamp(3px, .34vw, 6px);
 }
 .event-player {
     display: flex;
+    flex: 1 1 0;
     align-items: center;
     min-width: 0;
     color: var(--dark-ink);
@@ -414,8 +450,10 @@
     white-space: nowrap;
 }
 .event-player-name {
-    display: grid;
-    align-items: center;
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    line-height: var(--feed-icon);
     min-height: var(--feed-icon);
     padding-inline: clamp(3px, .43vw, 8px);
     background: var(--event-tint, #d8c7ae);
@@ -448,10 +486,10 @@
     display: grid;
     grid-template:
         "identity" clamp(33px, 3.15vw, 60px)
-        "health" clamp(29px, 2.34vw, 45px)
-        "stamina" clamp(7px, .68vw, 13px)
-        "souls" clamp(36px, 2.85vw, 54px)
-        "inventory" calc(2 * var(--inventory-slot) + var(--spacing) + 2 * var(--inventory-padding)) / minmax(0, 1fr);
+        "health" var(--health-row, clamp(29px, 2.34vw, 45px))
+        "stamina" var(--stamina-row, clamp(7px, .68vw, 13px))
+        "souls" var(--souls-row, clamp(36px, 2.85vw, 54px))
+        "inventory" var(--inventory-row, calc(2 * var(--inventory-slot) + var(--spacing) + 2 * var(--inventory-padding))) / minmax(0, 1fr);
 }
 .player-line { grid-area: identity; }
 #health { grid-area: health; }
