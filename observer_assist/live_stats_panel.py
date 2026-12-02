@@ -10,12 +10,13 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
 from .match_stats import StatsLanServer, is_lan_address
-from .observer_graphics import ObserverGraphics, PANELS, canonical_hotkey, ANALYTICS_ROUTE, analytics_mode, analytics_url
+from .observer_graphics import ObserverGraphics, PANELS, canonical_hotkey, ANALYTICS_ROUTE, analytics_mode, analytics_interval, analytics_url
+from .tournament_analytics import CAROUSEL_MIN_SECONDS, CAROUSEL_MAX_SECONDS
 from .hero_stats import PLAYER_CARD_FIELDS
 
 
@@ -118,6 +119,29 @@ class LiveStatsPanel(QGroupBox):
         self.analytics_mode.currentIndexChanged.connect(self._save_analytics_mode)
         mode_row.addWidget(self.analytics_mode, 1)
         layout.addLayout(mode_row)
+        interval_row = QHBoxLayout()
+        interval_row.addWidget(QLabel('Секунд на слайд'))
+        self.analytics_seconds = QSpinBox()
+        self.analytics_seconds.setAccessibleName('Секунд на слайд')
+        self.analytics_seconds.setRange(CAROUSEL_MIN_SECONDS, CAROUSEL_MAX_SECONDS)
+        self.analytics_seconds.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.analytics_seconds.setValue(analytics_interval(settings))
+        self.analytics_seconds.valueChanged.connect(self._save_analytics_interval)
+        self.analytics_interval_controls = QWidget()
+        steps = QHBoxLayout(self.analytics_interval_controls)
+        steps.setContentsMargins(0, 0, 0, 0)
+        steps.setSpacing(3)
+        minus, plus = QPushButton('−'), QPushButton('+')
+        for button, name, callback in ((minus, 'seriesMinus', self.analytics_seconds.stepDown), (plus, 'seriesPlus', self.analytics_seconds.stepUp)):
+            button.setObjectName(name)
+            button.setFixedWidth(32)
+            button.clicked.connect(callback)
+        steps.addWidget(minus)
+        steps.addWidget(self.analytics_seconds, 1)
+        steps.addWidget(plus)
+        interval_row.addWidget(self.analytics_interval_controls, 1)
+        self.analytics_interval_controls.setEnabled(self.analytics_mode.currentData() == 'carousel')
+        layout.addLayout(interval_row)
         section = QWidget()
         fields = QVBoxLayout(section)
         fields.setContentsMargins(12, 0, 0, 0)
@@ -279,7 +303,16 @@ class LiveStatsPanel(QGroupBox):
             row.addWidget(preview)
         layout.addLayout(row)
 
+    def _save_analytics_interval(self, seconds):
+        self.settings.setValue('tournamentCarouselSeconds', seconds)
+        self.settings.sync()
+        try:
+            self.start_server().set_tournament_analytics_interval(seconds)
+        except (OSError, ValueError) as error:
+            self._status(f'Графика недоступна. {error}')
+
     def _save_analytics_mode(self):
+        self.analytics_interval_controls.setEnabled(self.analytics_mode.currentData() == 'carousel')
         self.settings.setValue('tournamentAnalyticsMode', self.analytics_mode.currentData())
         self.settings.sync()
         if self.graphics.route == ANALYTICS_ROUTE:
@@ -390,7 +423,8 @@ class LiveStatsPanel(QGroupBox):
             self._export = StatsLanServer(address, token, bridge.stats, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
                                           assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats,
                                           all_snapshot=bridge.all_stats, pov_snapshot=bridge.pov_match,
-                                          player_card_snapshot=bridge.player_card, analytics_snapshot=bridge.tournament_analytics)
+                                          player_card_snapshot=bridge.player_card, analytics_snapshot=bridge.tournament_analytics,
+                                          tournament_snapshot=bridge.tournament_sync_snapshot)
         except (OSError, ValueError) as exc:
             self._status(f'Сетевой доступ недоступен. {exc}')
             return

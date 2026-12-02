@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from .hotkeys import HotkeyManager, parse_hotkey
 from .hud_desktop import DesktopHud
 from .win32 import WindowsApi
+from .tournament_analytics import CAROUSEL_DEFAULT_SECONDS, valid_carousel_seconds
 
 
 PANELS = {
@@ -28,6 +29,14 @@ ANALYTICS_ROUTE = '/tournament-analytics/'
 
 def analytics_mode(settings):
     return 'carousel' if settings is not None and settings.value('tournamentAnalyticsMode', 'summary', type=str) == 'carousel' else 'summary'
+
+def analytics_interval(settings):
+    try:
+        value = settings.value('tournamentCarouselSeconds', CAROUSEL_DEFAULT_SECONDS, type=int) if settings is not None else CAROUSEL_DEFAULT_SECONDS
+    except (ValueError, TypeError):
+        return CAROUSEL_DEFAULT_SECONDS
+    return value if valid_carousel_seconds(value) else CAROUSEL_DEFAULT_SECONDS
+
 
 def analytics_url(route, settings):
     if route.startswith(ANALYTICS_ROUTE) or ('://' in route and ANALYTICS_ROUTE in route):

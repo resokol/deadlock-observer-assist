@@ -366,3 +366,58 @@ def test_gold_readonly_analytics_and_export_routes(tmp_path):
             assert response.read().strip()
     finally:
         bridge.close()
+
+
+def test_tournament_analytics_live_interval_is_validated_and_streamed():
+    bridge = PanoramaTelemetryServer(port=0)
+    try:
+        assert bridge.tournament_analytics()['carouselSeconds'] == 6
+        with urlopen(bridge.url + '/api/v1/tournament-analytics/events', timeout=2) as stream:
+            assert json.loads(stream.readline().removeprefix(b'data: '))['carouselSeconds'] == 6
+            assert stream.readline() == b'\n'
+            bridge.set_tournament_analytics_interval(12)
+            assert json.loads(stream.readline().removeprefix(b'data: '))['carouselSeconds'] == 12
+        for bad in (2, 61, True, '7', None):
+            with pytest.raises(ValueError):
+                bridge.set_tournament_analytics_interval(bad)
+        assert bridge.tournament_analytics()['carouselSeconds'] == 12
+    finally:
+        bridge.close()
+
+
+def test_gold_sync_wire_to_stat_history_uses_confirmed_tournament_only(tmp_path):
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+    from observer_assist.match_stats import StatsLanServer
+    from stat_manager.history import HistoryStore
+    from stat_manager.hud_import import apply_hud_import
+    from stat_manager.stat_manager import get_tournament_sync, tournament_sync_endpoint
+
+    with TournamentStore(tmp_path / 'hud.sqlite3') as store:
+        tid = store.create('Sync Cup')
+        frame = {'matchId': '123456', 'gameClock': '12:00', 'teams': [
+            {'side': 2, 'players': [{'name': 'A', '_accountId': 11, 'heroId': 1, 'souls': 7000}]},
+            {'side': 3, 'players': [{'name': 'B', '_accountId': 12, 'heroId': 2, 'souls': 5000}]},
+        ]}
+        left, right, _ = store.import_match(tid, frame)
+        store.record(tid, left, right, 2, frame)
+        bridge = PanoramaTelemetryServer(port=0)
+        lane = StatsLanServer('127.0.0.1/8', 'secret', bridge.stats, port=0,
+                              tournament_snapshot=bridge.tournament_sync_snapshot)
+        try:
+            bridge.set_tournament_history(TournamentHistory(store.get(tid), left, right))
+            bridge.publish(frame, match_id='123456')
+            endpoint = tournament_sync_endpoint(lane.url)
+            exported = get_tournament_sync(endpoint)
+            assert exported['current'] is None and exported['history'] == []
+            stat = HistoryStore(tmp_path / 'stat.sqlite3')
+            try:
+                initial = apply_hud_import(stat, exported)
+                repeated = apply_hud_import(stat, exported)
+                assert initial['applied'] and initial['new_matches'] == 1
+                assert repeated['applied'] and repeated['new_matches'] == 0
+                assert len(stat.matches()) == 1 and stat.matches()[0]['winning_side'] == 2
+            finally:
+                stat.close()
+        finally:
+            lane.close()
+            bridge.close()

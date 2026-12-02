@@ -42,7 +42,7 @@ def test_qt_shell_restores_legacy_settings(app, tmp_path):
     window = ui.StatManagerWindow(path, start_workers=False)
     try:
         assert isinstance(window, QWidget)
-        assert window.sections.count() == 5
+        assert {'connection', 'players', 'incoming', 'exports', 'history'} <= set(window.page_indexes)
         assert window.source_kind.currentData() == 'source_tv'
         assert window.destination_mode.currentData() == 'csv'
         assert window.inputs['match_id'].text() == '1890'

@@ -5,15 +5,16 @@ import csv
 import json
 import re
 import sys
+from ipaddress import IPv4Address, IPv4Network
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 from time import monotonic
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
 if __package__:
     from .source_tv import match_snapshot, read_records, validate_match_id
@@ -40,6 +41,85 @@ def panorama_endpoints(url):
     if source.hostname in ('localhost', '127.0.0.1') and source.port == 53557:
         routes['panorama'] = urlunsplit(source._replace(path='/doa-telemetry', fragment=''))
     return routes
+
+
+TOURNAMENT_SYNC_ROUTE = '/api/v1/tournament-sync'
+# Bound the optional network import; the full archive remains on disk.
+MAX_TOURNAMENT_SYNC_BYTES = 32 * 1024 * 1024
+_SYNC_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
+
+
+def tournament_sync_endpoint(url):
+    """Construct one companion endpoint from the operator-selected HUD source only."""
+    try:
+        source = urlsplit(url)
+        if source.scheme not in ('http', 'https') or not source.hostname or source.username is not None or source.password is not None:
+            return None
+        # The HUD shares direct loopback/private IPv4 URLs; no DNS resolution or
+        # alternative hosts are introduced by tournament synchronization.
+        local = source.hostname in ('localhost', '127.0.0.1')
+        if not local:
+            address = IPv4Address(source.hostname)
+            if not any(address in network for network in _SYNC_NETWORKS):
+                return None
+        if source.port is None:
+            return None
+        keys = parse_qs(source.query, keep_blank_values=True).get('token', [])
+        if len(keys) > 1 or keys and (not keys[0] or not keys[0].isascii()) or not local and not keys:
+            return None
+        query = urlencode({'token': keys[0]}) if keys else ''
+        return urlunsplit(source._replace(path=TOURNAMENT_SYNC_ROUTE, query=query, fragment=''))
+    except (ValueError, TypeError):
+        return None
+
+
+def validate_tournament_sync(document):
+    """Network import accepts only the confirmed tournament scope of Gold JSON."""
+    if (not isinstance(document, dict) or set(document) != {'schema', 'version', 'kind', 'current', 'history', 'tournaments', 'rows'}
+            or document['schema'] != 'deadlock-hud-export' or type(document['version']) is not int
+            or document['version'] != 1 or document['kind'] != 'all'
+            or document['current'] is not None or document['history'] != []
+            or not isinstance(document['tournaments'], list) or len(document['tournaments']) > 1
+            or not isinstance(document['rows'], list)):
+        raise ValueError('Некорректный пакет синхронизации турнира.')
+    tournaments, rows = document['tournaments'], document['rows']
+    if not tournaments and rows:
+        raise ValueError('Некорректный пакет синхронизации турнира.')
+    if tournaments:
+        tournament = tournaments[0]
+        if (not isinstance(tournament, dict) or not isinstance(tournament.get('id'), str)
+                or not isinstance(tournament.get('teams'), list) or not isinstance(tournament.get('matches'), list)
+                or any(not isinstance(row, dict) or row.get('scope') not in ('roster', 'confirmed')
+                       or row.get('tournament_id') != tournament['id'] for row in rows)):
+            raise ValueError('Некорректный пакет синхронизации турнира.')
+    if any(row.get('record_type') in ('current_snapshot', 'archived_snapshot') for row in rows):
+        raise ValueError('Некорректный пакет синхронизации турнира.')
+    return document
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def get_tournament_sync(url):
+    # Never forward an authenticated LAN link through a redirect or proxy.
+    request = Request(url, headers={'Accept': 'application/json'})
+    opener = build_opener(ProxyHandler({}), _NoRedirect())
+    with opener.open(request, timeout=3) as response:
+        raw = response.read(MAX_TOURNAMENT_SYNC_BYTES + 1)
+    if len(raw) > MAX_TOURNAMENT_SYNC_BYTES:
+        raise ValueError('Слишком большой пакет синхронизации турнира.')
+    return validate_tournament_sync(json.loads(raw))
+
+
+def poll_tournament_sync(url, receive, stopped):
+    while not stopped.is_set():
+        try:
+            receive(get_tournament_sync(url))
+        except (OSError, ValueError) as error:
+            receive(error)
+        stopped.wait(3)
 
 
 def number(value):
@@ -477,6 +557,31 @@ def run(args, *, stop=None, observe=None):
     last_stream = float('-inf')
     last_saved = {}
     match_problem = False
+    tournament_status = None
+    tournament_document = None
+
+    def receive_tournament(snapshot):
+        nonlocal tournament_status, tournament_document
+        if isinstance(snapshot, Exception):
+            status = ('HUD не поддерживает синхронизацию турнира. Обновите HUD Manager.'
+                      if isinstance(snapshot, HTTPError) and snapshot.code == 404 else
+                      'HUD отклонил синхронизацию турнира. Проверьте URL и ключ.'
+                      if isinstance(snapshot, HTTPError) and snapshot.code == 403 else
+                      'Некорректный пакет синхронизации турнира.' if isinstance(snapshot, ValueError) else
+                      'Синхронизация турнира временно недоступна.')
+        else:
+            try:
+                snapshot = validate_tournament_sync(snapshot)
+            except ValueError:
+                status = 'Некорректный пакет синхронизации турнира.'
+            else:
+                status = 'Турнир HUD подключён.' if snapshot['tournaments'] else 'На HUD не выбран турнир.'
+                if snapshot['tournaments'] and snapshot != tournament_document:
+                    observe('tournament_sync', snapshot)
+                tournament_document = snapshot
+        if status != tournament_status:
+            observe('tournament_sync_status', status)
+            tournament_status = status
 
     def from_stream(snapshot):
         nonlocal last_stream
@@ -485,6 +590,12 @@ def run(args, *, stop=None, observe=None):
 
     def receive(kind, snapshot):
         nonlocal match_problem
+        if kind == 'tournament_sync':
+            # Do not include tournament contents in outgoing live exports,
+            # match state, or the ordinary observation JSONL.
+            if observe:
+                receive_tournament(snapshot)
+            return
         if isinstance(snapshot, Exception):
             if kind == 'match':
                 update_prediction(None)
@@ -551,6 +662,14 @@ def run(args, *, stop=None, observe=None):
         skip = (lambda: monotonic() - last_stream < 2) if kind == 'match' else (lambda: False)
         sources.append(Thread(target=poll_endpoint, args=(url, lambda value, kind=kind: incoming.put((kind, value)), stopped),
                               kwargs={'skip': skip}, daemon=True))
+    if endpoints and observe and getattr(args, 'tournament_sync', False):
+        sync_url = tournament_sync_endpoint(args.source)
+        if sync_url is not None:
+            sources.append(Thread(target=poll_tournament_sync,
+                                  args=(sync_url, lambda value: incoming.put(('tournament_sync', value)), stopped),
+                                  daemon=True))
+        else:
+            observe('tournament_sync_status', 'Для синхронизации турнира используйте локальный URL HUD Manager.')
     writer = None
     if write:
         writer = Thread(target=export_updates, args=(updates, publish, stopped, report),

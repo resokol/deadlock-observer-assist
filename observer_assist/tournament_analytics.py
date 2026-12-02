@@ -191,3 +191,12 @@ def tournament_analytics(data):
                            key=lambda r: (-r[1]['matches'], r[0][0], tuple(map(_sort_id, r[0][1])),
                                           tuple(map(_sort_id, r[0][2]))))][:_LIMIT]
     return report
+
+
+CAROUSEL_DEFAULT_SECONDS = 6
+CAROUSEL_MIN_SECONDS = 3
+CAROUSEL_MAX_SECONDS = 60
+
+
+def valid_carousel_seconds(value):
+    return type(value) is int and CAROUSEL_MIN_SECONDS <= value <= CAROUSEL_MAX_SECONDS

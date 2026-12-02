@@ -123,6 +123,23 @@ class HistoryStore:
                 );
                 CREATE INDEX IF NOT EXISTS tournament_pair ON tournament_matches(tournament_id, amber_team_id,
                     sapphire_team_id);
+                CREATE TABLE IF NOT EXISTS hud_gold_tournaments (
+                    source_id TEXT PRIMARY KEY, local_id INTEGER NOT NULL UNIQUE REFERENCES tournaments(id),
+                    payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS hud_gold_teams (
+                    tournament_id TEXT NOT NULL REFERENCES hud_gold_tournaments(source_id),
+                    source_id TEXT NOT NULL, local_id INTEGER NOT NULL UNIQUE REFERENCES tournament_teams(id),
+                    PRIMARY KEY(tournament_id,source_id)
+                );
+                CREATE TABLE IF NOT EXISTS hud_gold_players (
+                    tournament_id TEXT NOT NULL REFERENCES hud_gold_tournaments(source_id),
+                    source_id TEXT NOT NULL, identity TEXT NOT NULL REFERENCES players(identity),
+                    PRIMARY KEY(tournament_id,source_id)
+                );
+                CREATE TABLE IF NOT EXISTS hud_gold_history (
+                    match_id TEXT PRIMARY KEY REFERENCES matches(match_id), payload TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS tournament_result_outbox (
                     match_id TEXT PRIMARY KEY REFERENCES matches(match_id), request_id TEXT NOT NULL UNIQUE,
                     address TEXT NOT NULL, port INTEGER NOT NULL, request TEXT NOT NULL, receipt TEXT
@@ -253,6 +270,62 @@ class HistoryStore:
             if _on_record is not None:
                 _on_record(self._db)
         return len(records)
+
+    def hud_tournament_data(self, tournament_id=None):
+        """Return detached canonical HUD Gold data; local ID is DSM's integer ID."""
+        with self._lock:
+            if tournament_id is None:
+                return [json.loads(row['payload']) for row in self._db.execute(
+                    'SELECT payload FROM hud_gold_tournaments ORDER BY local_id')]
+            row = self._db.execute('SELECT payload FROM hud_gold_tournaments WHERE local_id=?',
+                                   (tournament_id,)).fetchone()
+            return json.loads(row['payload']) if row else None
+
+    def hud_match_data(self, match_id):
+        """Exact locally imported archive, never a live snapshot."""
+        with self._lock:
+            row = self._db.execute('SELECT payload FROM hud_gold_history WHERE match_id=?',
+                                   (str(match_id),)).fetchone()
+            return json.loads(row['payload']) if row else None
+
+    def tournament_analytics_data(self, tournament_id=None):
+        """Canonical Gold tournaments plus native DSM tournaments, for Alt7 analytics."""
+        with self._lock:
+            result = []
+            for tournament in self.tournaments():
+                local_id = tournament['id']
+                if tournament_id is not None and tournament_id != local_id:
+                    continue
+                gold = self.hud_tournament_data(local_id)
+                if gold is not None:
+                    result.append({**gold, 'localId': local_id})
+                    continue
+                teams = {t['id']: {'id': str(t['id']), 'name': t['name'], 'players': {}}
+                         for t in self._tournament_teams(local_id)}
+                matches = []
+                for match in self.matches(tournament_id=local_id):
+                    left, right = match['amber_team_id'], match['sapphire_team_id']
+                    if left not in teams or right not in teams or match['winning_side'] not in (2,3):
+                        continue
+                    players = []
+                    for p in match['players']:
+                        team = teams[left if p['side'] == 2 else right]
+                        ident = p['identity']
+                        # Stable account/match-specific identity; team membership is explicit.
+                        player_id = f"{team['id']}:{ident}"
+                        team['players'][player_id] = {'id': player_id, 'name': p['name'],
+                                                       'accountId': p['account_id']}
+                        hero = p['hero_id']
+                        players.append({'playerId': player_id, 'side': p['side'],
+                                        'hero': int(hero) if hero and hero.isdecimal() else hero,
+                                        **{PLAYER_FIELDS.get(key,key):p[key] for key in METRICS}})
+                    matches.append({'id':match['match_id'],'left':str(left),'right':str(right),
+                                    'winner':match['winning_side'],'durationSeconds':match['duration_seconds'],
+                                    'players':players})
+                result.append({'id':f'dsm:{local_id}', 'localId':local_id, 'name':tournament['name'],
+                               'teams':[{**t,'players':list(t['players'].values())} for t in teams.values()],
+                               'matches':matches})
+            return result
 
     def tournaments(self):
         with self._lock:

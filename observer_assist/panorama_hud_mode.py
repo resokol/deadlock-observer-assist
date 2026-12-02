@@ -24,7 +24,8 @@ from .match_analytics import player_rates, win_estimate
 from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
-from .tournament_analytics import tournament_analytics as build_tournament_analytics
+from .tournament_analytics import (tournament_analytics as build_tournament_analytics,
+                                   CAROUSEL_DEFAULT_SECONDS, valid_carousel_seconds)
 
 
 PORT = 53557
@@ -121,6 +122,7 @@ class PanoramaTelemetryServer:
         self._match_backup = match_backup
         self._tournament_provider = tournament_provider
         self._analytics = build_tournament_analytics(None)
+        self._carousel_seconds = CAROUSEL_DEFAULT_SECONDS
         self.language = 'ru'
         self.explicit_team_names = set()
         self._updates = Condition()
@@ -426,10 +428,27 @@ class PanoramaTelemetryServer:
             result = self._recap_preview if preview else self._fight_recap.state(aliases)
             return {**result, **self._overlay_context(preview)}
 
+    def set_tournament_analytics_interval(self, seconds):
+        if not valid_carousel_seconds(seconds):
+            raise ValueError('Недопустимая длительность слайда.')
+        with self._updates:
+            if self._carousel_seconds != seconds:
+                self._carousel_seconds = seconds
+                self._revision += 1
+                self._updates.notify_all()
+
+    def tournament_sync_snapshot(self):
+        # The opt-in LAN feed carries only the active confirmed tournament;
+        # the private local replay/backup archive remains local-only.
+        from .hud_export import full_export
+        with self._updates:
+            data = deepcopy(getattr(self._tournament_history, 'data', None))
+        return full_export(None, tournaments=(data,) if data else ())
+
     def tournament_analytics(self, preview=False):
         # Preview is intentionally real tournament data, never fabricated results.
         with self._updates:
-            return {**self._analytics, **self._overlay_context(), 'language': self.language}
+            return {**self._analytics, **self._overlay_context(), 'language': self.language, 'carouselSeconds': self._carousel_seconds}
 
     def _overlay_export_data(self, scope):
         if scope == 'stats':
@@ -587,6 +606,8 @@ class PanoramaTelemetryServer:
             return self._json({'language': self.language})
         if path == '/doa-telemetry':
             return self._json(self.telemetry)
+        if path == '/api/v1/tournament-sync':
+            return self._json(self.tournament_sync_snapshot())
         if path == '/api/v1/export':
             query = parse_qs(address.query)
             scope, fmt = query.get('scope', ['all']), query.get('format', ['json'])

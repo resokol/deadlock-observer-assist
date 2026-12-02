@@ -60,3 +60,26 @@ def test_carousel_english_and_sample_counts(hud):
     assert js(page, "document.querySelector('#report').innerText.includes('Standings')")
     wait_for(lambda: js(page, "document.querySelector('#report').innerText.includes('Category leaders')"))
     assert js(page, "document.querySelector('#report').innerText.includes('n=1')")
+
+
+def test_carousel_duration_changes_live_without_reopening(hud):
+    view, page, _, server, _ = hud
+    server.set_tournament_analytics_interval(60)
+    server.set_tournament_history(TournamentHistory(data()))
+    view.setUrl(QUrl(server.url + '/tournament-analytics/?mode=carousel'))
+    wait_for(lambda: js(page, "document.querySelector('h1')?.textContent === 'Winter Cup' && document.querySelector('#slide')?.textContent === '1 / 8'"))
+    server.set_tournament_analytics_interval(3)
+    wait_for(lambda: js(page, "document.querySelector('#report').dataset.carouselSeconds === '3'"))
+    QTest.qWait(500)
+    assert js(page, "document.querySelector('#slide').textContent") == '1 / 8'
+    wait_for(lambda: js(page, "document.querySelector('#slide')?.textContent === '2 / 8'"))
+    server.set_tournament_analytics_interval(60)
+    wait_for(lambda: js(page, "document.querySelector('#report').dataset.carouselSeconds === '60'"))
+    current = js(page, "document.querySelector('#slide').textContent")
+    QTest.qWait(3200)
+    assert js(page, "document.querySelector('#slide').textContent") == current
+    view.setUrl(QUrl(server.url + '/tournament-analytics/?mode=carousel&interval=10'))
+    wait_for(lambda: js(page, "document.querySelector('#report').dataset.carouselSeconds === '10'"))
+    server.set_tournament_analytics_interval(3)
+    QTest.qWait(500)
+    assert js(page, "document.querySelector('#report').dataset.carouselSeconds") == '10'

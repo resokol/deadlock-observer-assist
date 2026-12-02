@@ -17,7 +17,7 @@ from uuid import uuid4
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QButtonGroup, QComboBox, QFileDialog, QFormLayout, QFrame,
+    QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
     QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -36,6 +36,7 @@ from .network_export import (
     VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
 )
 from .qt_history import HistoryPanel
+from .qt_gold_import import GoldImportPanel
 from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
 from .qt_tournaments import TournamentSetupDialog, choice, identity_choices
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
@@ -50,8 +51,8 @@ APP_DIR = Path.home() / '.deadlock-stat-manager'
 SETTINGS = APP_DIR / 'settings.json'
 APP_ICON = Path(__file__).with_name('dsm.ico')
 THEMES = {'light': 'Светлая тема', 'dark': 'Тёмная тема'}
-PAGES = {'connection': 'Подключение', 'players': 'Игроки', 'incoming': 'Входящие данные',
-         'exports': 'Экспорт', 'history': 'История'}
+PAGES = {'dashboard': 'Обзор', 'connection': 'Подключение', 'players': 'Игроки', 'incoming': 'Входящие данные',
+         'exports': 'Экспорт', 'history': 'История', 'analytics': 'Аналитика', 'import_gold': 'Импорт Gold'}
 FIELD_HEADERS = ('Источник', 'Показатель', 'Значение', 'Путь JSON')
 HERO_HISTORY_HINTS = {
     None: 'История героев ещё не получена. Её передаёт HUD Manager.',
@@ -63,6 +64,11 @@ HERO_HISTORY_HINTS = {
 }
 EMPTY = ('', ())
 TABLE_STYLE = '''
+QFrame#operatorCard { background: %(panel)s; border: 1px solid %(line)s; border-radius: 8px; }
+QLabel#operatorValue { color: %(accent)s; font-size: 20pt; font-weight: 650; }
+QLabel#operatorStatus { color: %(accent)s; font-size: 14pt; font-weight: 650; }
+QLabel#operatorCardTitle { color: %(text)s; font-weight: 650; font-size: 11pt; }
+QPushButton#section { padding: 8px 10px; }
 QTableView { alternate-background-color: %(row)s; gridline-color: %(line)s; }
 QHeaderView { padding: 0; border: 0; background: %(head)s; }
 QHeaderView::section { padding: 4px 6px; }
@@ -152,13 +158,17 @@ class StatManagerWindow(QWidget):
         self.connection_notice = self.dynamic_label()
         self.connection_notice.hide()
         layout.addWidget(self.connection_notice)
+        self.gold_sync_notice = self.button('Конфликт Gold · открыть обзор', lambda: self.open_section('dashboard'))
+        self.gold_sync_notice.hide()
+        layout.addWidget(self.gold_sync_notice)
 
         self.workspace = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.workspace.setSpacing(14)
         layout.addLayout(self.workspace, 1)
         self.rail = QWidget()
         self.rail.setObjectName('rail')
-        self.navigation = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.rail)
+        self.navigation = QGridLayout(self.rail)
+        self.navigation.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.navigation.setContentsMargins(6, 6, 6, 6)
         self.navigation.setSpacing(4)
         self.workspace.addWidget(self.rail)
@@ -168,6 +178,7 @@ class StatManagerWindow(QWidget):
         self.section_buttons.idClicked.connect(self.sections.setCurrentIndex)
         self.page_indexes = {}
 
+        self.build_dashboard()
         self.build_connection()
         self.build_players()
         self.build_incoming()
@@ -176,6 +187,13 @@ class StatManagerWindow(QWidget):
                                           configure_tournaments=self.configure_tournaments,
                                           copy_tournament_url=self.copy_tournament_url)
         self.add_page('history').addWidget(self.history_panel, 1)
+        from .qt_gold_analytics import GoldAnalyticsPanel
+        self.analytics_panel = GoldAnalyticsPanel(
+            lambda: self.history_store.tournament_analytics_data() if self.history_store else [], self.t, self)
+        self.add_page('analytics').addWidget(self.analytics_panel, 1)
+        self.gold_import_panel = GoldImportPanel(self.history_store, self.t, self)
+        self.gold_import_panel.imported.connect(self.gold_data_changed)
+        self.add_page('import_gold', scrolling=True).addWidget(self.gold_import_panel, 1)
 
         footer = QHBoxLayout()
         self.status = self.dynamic_label()
@@ -189,7 +207,7 @@ class StatManagerWindow(QWidget):
         self.sections.currentChanged.connect(self.section_changed)
         self.set_theme(self.settings.value('theme', 'dark', type=str), save=False)
         self.arrange(self.width())
-        self.open_section(self.settings.value('section', 'connection', type=str))
+        self.open_section(self.settings.value('section', 'dashboard', type=str))
         self.refresh_profiles()
         self.update_network_choices()
         self.update_views()
@@ -281,7 +299,7 @@ class StatManagerWindow(QWidget):
         button.setObjectName('section')
         button.setCheckable(True)
         self.section_buttons.addButton(button, index)
-        self.navigation.addWidget(button)
+        self.navigation.addWidget(button, index, 0)
         return layout
 
     def open_section(self, key):
@@ -297,12 +315,25 @@ class StatManagerWindow(QWidget):
             self.refresh_interfaces()
         if key == 'history':
             self.history_panel.refresh()
+        if key == 'analytics':
+            self.analytics_panel.refresh_tournaments()
+        if key == 'dashboard':
+            self.render_dashboard()
 
     def arrange(self, width):
         wide = width >= 870
         self.workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
-        self.navigation.setDirection(QBoxLayout.Direction.TopToBottom if wide else QBoxLayout.Direction.LeftToRight)
-        self.navigation.setAlignment(Qt.AlignmentFlag.AlignTop if wide else Qt.AlignmentFlag.AlignLeft)
+        if getattr(self, '_wide_navigation', None) == wide:
+            return
+        self._wide_navigation = wide
+        columns = 1 if wide else 4
+        for button in self.section_buttons.buttons():
+            self.navigation.removeWidget(button)
+        for col in range(4):
+            self.navigation.setColumnStretch(col, int(col < columns))
+        for index in range(self.sections.count()):
+            button = self.section_buttons.button(index)
+            self.navigation.addWidget(button, index // columns, index % columns)
         self.rail.setMinimumWidth(180 if wide else 0)
         self.rail.setMaximumWidth(180 if wide else 16777215)
 
@@ -350,6 +381,135 @@ class StatManagerWindow(QWidget):
             row.addWidget(self.button('Выбрать…', lambda: self.choose_file(key, file_mode)))
         self.form_row(form, caption, widget)
         return field
+
+    def build_dashboard(self):
+        layout = self.add_page('dashboard', scrolling=True)
+        self.dashboard_status = self.dynamic_label()
+        self.dashboard_status.setObjectName('operatorStatus')
+        self.dashboard_match = self.dynamic_label()
+        self.dashboard_match.setObjectName('operatorValue')
+        self.dashboard_source = self.dynamic_label()
+        self.dashboard_context = self.dynamic_label()
+        card = QFrame()
+        card.setObjectName('operatorCard')
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(16, 14, 16, 14)
+        card_layout.setSpacing(8)
+        card_layout.addWidget(self.texts.bind(label('', subtle=True), 'Текущая сессия'))
+        card_layout.addWidget(self.dashboard_match)
+        card_layout.addWidget(self.dashboard_status)
+        card_layout.addWidget(self.dashboard_source)
+        card_layout.addWidget(self.dashboard_context)
+        actions = QHBoxLayout()
+        actions.addWidget(self.button('Настроить подключение', lambda: self.open_section('connection'), primary=True))
+        actions.addWidget(self.button('Игроки', lambda: self.open_section('players')))
+        actions.addStretch()
+        card_layout.addLayout(actions)
+        layout.addWidget(card)
+
+        sync_card = QFrame()
+        sync_card.setObjectName('operatorCard')
+        sync_layout = QVBoxLayout(sync_card)
+        sync_layout.setContentsMargins(16, 12, 16, 12)
+        sync_title = self.texts.bind(QLabel(), 'Синхронизация турнира')
+        sync_title.setObjectName('operatorCardTitle')
+        sync_layout.addWidget(sync_title)
+        self.sync_enabled = self.texts.bind(QCheckBox(), 'Автоматически импортировать Gold из HUD Manager')
+        self.sync_enabled.setChecked(self.settings.value('tournament_sync', True, type=bool))
+        self.sync_enabled.toggled.connect(self.sync_preference_changed)
+        sync_layout.addWidget(self.sync_enabled)
+        self.gold_sync_message = 'Ожидание подключения к HUD Manager.'
+        self.gold_sync_status = self.dynamic_label()
+        self.gold_sync_report = self.dynamic_label()
+        self.gold_sync_report_message = ('', {})
+        sync_layout.addWidget(self.gold_sync_status)
+        sync_layout.addWidget(self.gold_sync_report)
+        sync_layout.addWidget(self.texts.bind(label('', subtle=True),
+            'Новые подтверждённые матчи сохраняются без дубликатов. Изменения настройки действуют при следующем подключении.'))
+        sync_actions = QHBoxLayout()
+        sync_actions.addWidget(self.button('Импорт Gold', lambda: self.open_section('import_gold')))
+        sync_actions.addWidget(self.button('Аналитика', lambda: self.open_section('analytics')))
+        sync_actions.addWidget(self.button('История', lambda: self.open_section('history')))
+        sync_actions.addStretch()
+        sync_layout.addLayout(sync_actions)
+        layout.addWidget(sync_card)
+
+        export_card = QFrame()
+        export_card.setObjectName('operatorCard')
+        export_layout = QHBoxLayout(export_card)
+        export_layout.setContentsMargins(16, 12, 16, 12)
+        details = QVBoxLayout()
+        title = self.texts.bind(QLabel(), 'Эфирные данные')
+        title.setObjectName('operatorCardTitle')
+        details.addWidget(title)
+        self.dashboard_export = self.dynamic_label()
+        details.addWidget(self.dashboard_export)
+        export_layout.addLayout(details, 1)
+        export_layout.addWidget(self.button('Настроить экспорт', lambda: self.open_section('exports')))
+        layout.addWidget(export_card)
+        layout.addStretch()
+
+    def sync_preference_changed(self, checked):
+        self.settings.setValue('tournament_sync', checked)
+        if self.worker is None:
+            self.gold_sync_message = ('Ожидание подключения к HUD Manager.' if checked
+                                      else 'Автоматическая синхронизация отключена.')
+            self.gold_sync_status.setText(self.t(self.gold_sync_message))
+        self.save_settings()
+
+    def render_dashboard(self):
+        if not hasattr(self, 'source_kind'):
+            return
+        self.dashboard_status.setText(self.t(self.status_message[0], **self.status_message[1]))
+        title, values = self.display_match
+        if 'clock' in values and not values['clock']:
+            values = {**values, 'clock': self.t('таймер недоступен')}
+        self.dashboard_match.setText(self.t(title, **values))
+        self.dashboard_source.setText(self.t('Источник: {name} · Игроков: {count}',
+            name=self.source_kind.currentText() or '—', count=len(self.slots)))
+        self.dashboard_context.setText(self.t('Новые матчи: {name}', name=self.capture_tournament.currentText()))
+        profile = self.active_profile.name
+        if self.active_id == 'default' and profile == DEFAULT_PROFILE.name:
+            profile = self.t(profile)
+        self.dashboard_export.setText(self.t('Профиль: {name} · {status}', name=profile,
+            status=self.t('LAN-доступ открыт.' if self.export else 'Сетевой доступ отключён.')))
+        self.gold_sync_status.setText(self.t(self.gold_sync_message if self.sync_enabled.isChecked()
+                                            or self.worker is not None else 'Автоматическая синхронизация отключена.'))
+        self.gold_sync_report.setText(self.t(self.gold_sync_report_message[0], **self.gold_sync_report_message[1]))
+        self.gold_sync_report.setVisible(bool(self.gold_sync_report_message[0]))
+
+    def gold_data_changed(self):
+        self.refresh_tournaments()
+        self.history_panel.refresh()
+
+    def import_sync_gold(self, document):
+        """Use the same atomic importer as manual previews, off the GUI thread."""
+        from .hud_import import preview_hud_import, apply_hud_import
+        if self.history_store is None or document is None:
+            return None, None
+        try:
+            report = preview_hud_import(self.history_store, document)
+            if not report.get('conflicts'):
+                report = apply_hud_import(self.history_store, document)
+            return report, None
+        except (ValueError, OSError, SqliteError) as error:
+            return None, str(error)
+
+    def sync_gold(self, result):
+        report, error = result
+        if error is not None:
+            self.gold_sync_report_message = ('Не удалось импортировать: {error}', {'error': error})
+        elif report is not None:
+            if report.get('conflicts'):
+                self.gold_sync_report_message = ('Конфликты синхронизации: {details}', {
+                    'details': '\n'.join(map(str, report['conflicts']))})
+            elif report.get('applied'):
+                self.gold_sync_report_message = ('Gold сохранён · новые матчи: {new} · существующие: {existing}',
+                    {'new': report.get('new_matches', 0), 'existing': report.get('existing_matches', 0)})
+                self.gold_data_changed()
+        conflict = bool(error or (report and report.get('conflicts')))
+        self.gold_sync_notice.setVisible(conflict)
+        self.render_dashboard()
 
     def build_connection(self):
         layout = self.add_page('connection', scrolling=True)
@@ -419,6 +579,7 @@ class StatManagerWindow(QWidget):
         layout.addWidget(history_group)
         layout.addStretch(1)
         self.source_kind.currentIndexChanged.connect(self.show_connection_options)
+        self.source_kind.currentIndexChanged.connect(lambda *_: self.render_dashboard())
         self.destination_mode.currentIndexChanged.connect(self.show_connection_options)
 
     def show_connection_options(self, *_):
@@ -557,7 +718,10 @@ class StatManagerWindow(QWidget):
         self.render_players()
         self.refresh_tournaments(refresh_history=False)
         self.history_panel.retranslate()
+        self.analytics_panel.retranslate()
+        self.gold_import_panel.retranslate()
         self.render_status()
+        self.render_dashboard()
 
     def refresh_tournaments(self, *, refresh_history=True):
         events = self.history_store.tournaments() if self.history_store else []
@@ -566,11 +730,14 @@ class StatManagerWindow(QWidget):
         self.change_tournament_context()
         if refresh_history:
             self.history_panel.refresh_tournaments()
+        if hasattr(self, 'analytics_panel'):
+            self.analytics_panel.refresh_tournaments()
 
     def change_tournament_context(self, *_):
         # The collector reads the value from its thread without calling a Qt widget.
         self.tournament_context = self.capture_tournament.currentData() or 0
         self.tournament_indicator.setText(self.t('Новые матчи: {name}', name=self.capture_tournament.currentText()))
+        self.render_dashboard()
 
     def configure_tournaments(self):
         if self.history_store is None:
@@ -651,7 +818,8 @@ class StatManagerWindow(QWidget):
                          csv=Path(inputs['csv']) if mode == 'csv' else None,
                          sheet=inputs['sheet'] if mode == 'sheets' else None,
                          tab=inputs['tab'], credentials=inputs['credentials'],
-                         profile_provider=lambda: self._active_profile)
+                         profile_provider=lambda: self._active_profile,
+                         tournament_sync=self.sync_enabled.isChecked())
         self.generation += 1
         self.stop_event = Event()
         self.snapshots = {'prediction': win_probability(None)}
@@ -675,8 +843,12 @@ class StatManagerWindow(QWidget):
 
     def collect(self, args, generation, stop, capture):
         def observe(kind, value):
+            if kind == 'tournament_sync':
+                if not stop.is_set():
+                    self.events.put((generation, 'tournament_sync_result', self.import_sync_gold(value)))
+                return
             self.events.put((generation, kind, value))
-            if capture is not None:
+            if capture is not None and kind not in ('tournament_sync', 'tournament_sync_status'):
                 try:
                     if capture.observe(kind, value):
                         self.events.put((generation, 'history', None))
@@ -701,6 +873,12 @@ class StatManagerWindow(QWidget):
         self.start_button.setVisible(not collecting)
         self.stop_button.setVisible(collecting)
         self.stop_button.setEnabled(collecting)
+        self.sync_enabled.setEnabled(not collecting)
+        self.gold_sync_message = ('Синхронизация турнира доступна только через HUD Manager.'
+                                  if collecting and self.source_kind.currentData() == 'source_tv'
+                                  else 'Ожидание подключения к HUD Manager.' if self.sync_enabled.isChecked()
+                                  else 'Автоматическая синхронизация отключена.')
+        self.render_dashboard()
 
     def stop(self):
         self.stop_event.set()
@@ -740,7 +918,7 @@ class StatManagerWindow(QWidget):
             if self.stop_event.is_set():
                 self.set_status('Сбор остановлен.')
         if self.closing:
-            if self.worker is None and self.lan_job is None:
+            if self.worker is None and self.lan_job is None and not self.gold_import_panel.busy:
                 self.close()
             return
         if changed:
@@ -751,7 +929,15 @@ class StatManagerWindow(QWidget):
             return self.end_prediction()
         if kind == 'prediction' and self.prediction_stopped and not confirmed_result(value):
             return False
-        if kind == 'status':
+        if kind == 'tournament_sync_status':
+            self.gold_sync_message = value
+            self.gold_sync_status.setText(self.t(value))
+        elif kind == 'tournament_sync_result':
+            self.sync_gold(value)
+        elif kind == 'tournament_sync':
+            # Only the importer report may reach the live GUI dispatcher.
+            return False
+        elif kind == 'status':
             self.set_status(value)
         elif kind == 'source_error':
             self.source_error(value)
@@ -807,6 +993,7 @@ class StatManagerWindow(QWidget):
     def set_status(self, message, **values):
         self.status_message = message, values
         self.status.setText(self.t(message, **values))
+        self.render_dashboard()
 
     def render_status(self):
         message, values = self.status_message
@@ -829,6 +1016,7 @@ class StatManagerWindow(QWidget):
         if self.history_dirty:
             self.history_dirty = False
             self.history_panel.refresh()
+        self.render_dashboard()
 
     def render_profile(self, profile):
         headers, rows = render_export(self.snapshots, profile, self.slots, self.match_id, self.base_rows)
@@ -1167,13 +1355,14 @@ class StatManagerWindow(QWidget):
     def set_lan_message(self, message):
         self.lan_message = message
         self.lan_notice.setText(self.t(message))
+        self.render_dashboard()
 
     def closeEvent(self, event):
         self.closing = True
         self.stop_event.set()
         if self.end_prediction():
             self.update_views()
-        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None:
+        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None or self.gold_import_panel.busy:
             self.set_status('Остановка…')
             event.ignore()
             return

@@ -29,6 +29,7 @@ from .i18n_qt import LanguageController, ui_text
 from .spectator_camera import SpectatorCameraPanel
 from .hud_theme import hud_palette, hud_stylesheet, theme_icon
 from .live_stats_panel import LiveStatsPanel, saved_player_card_fields
+from .observer_graphics import analytics_interval
 from .numeric_input import install_numeric_wheel_filter
 from .minimap_local import LocalMinimapOverlay
 from .native_hud_config import NATIVE_HUD_ELEMENTS, normalize_native_hud_options
@@ -70,7 +71,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current == '0.4.21' else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -462,6 +463,7 @@ class HudManager(QWidget):
             self._telemetry.set_language(self.settings.value('language', 'ru', type=str))
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
             self._telemetry.set_player_card_fields(saved_player_card_fields(self.settings))
+            self._telemetry.set_tournament_analytics_interval(analytics_interval(self.settings))
             self._telemetry.set_series(*self._series)
             self._telemetry.set_tournament_history(self.tournaments.history)
             if not self.settings.contains('heroHistoryEnabled'):

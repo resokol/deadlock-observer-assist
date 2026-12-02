@@ -23,6 +23,7 @@ EXPORT_PROFILE_ROUTE = re.compile(EXPORTS_ROUTE + rf'/({EXPORT_PROFILE_ID.patter
 STATS_PORT = 53558
 LAN_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 ANALYTICS_ROUTE = '/api/v1/tournament-analytics'
+TOURNAMENT_SYNC_ROUTE = '/api/v1/tournament-sync'
 STATS_PAGES = ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/', '/tournament-analytics/')
 STATS_WEB_FILES = {
     '/hud-language-watch.js': ('language-watch.js', 'text/javascript; charset=utf-8'),
@@ -116,7 +117,7 @@ class StatsLanServer:
     def __init__(self, address, token, snapshot, port=STATS_PORT, *, hero_snapshot=None,
                  fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None,
                  allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None,
-                 analytics_snapshot=None):
+                 analytics_snapshot=None, tournament_snapshot=None):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -133,6 +134,9 @@ class StatsLanServer:
         if analytics_snapshot is not None:
             routes[ANALYTICS_ROUTE] = analytics_snapshot
         streams = {path + '/events': read for path, read in routes.items()} if stream else {}
+        # Tournament sync is explicit, read-only and never a public asset or SSE stream.
+        if tournament_snapshot is not None:
+            routes[TOURNAMENT_SYNC_ROUTE] = tournament_snapshot
         if all_snapshot is not None:
             routes[ALL_STATS_ROUTE] = all_snapshot
         if pov_snapshot is not None:

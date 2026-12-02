@@ -31,6 +31,30 @@ const displayMetric = (name, value) => name === 'killParticipation' ? percent(va
     ['shortestMatch', 'longestMatch'].includes(name) ? clock(value) : integer(value);
 const limit = carousel ? 8 : 4;
 let catalog = null, baked = null, latest = null, serialized = null, slideIndex = 0;
+let carouselTimer = null, activeSeconds = null;
+const validSeconds = value => Number.isInteger(value) && value >= 3 && value <= 60;
+const requestedSeconds = Number(query.get('interval'));
+
+function scheduleCarousel(data, reset = false) {
+    if (!carousel) return;
+    const seconds = validSeconds(requestedSeconds) ? requestedSeconds :
+        (validSeconds(data?.carouselSeconds) ? data.carouselSeconds : 6);
+    if (!data?.matches || !data?.tournamentName) {
+        clearInterval(carouselTimer);
+        carouselTimer = null;
+        activeSeconds = null;
+        delete node('report').dataset.carouselSeconds;
+        return;
+    }
+    if (carouselTimer !== null && activeSeconds === seconds && !reset) return;
+    clearInterval(carouselTimer);
+    activeSeconds = seconds;
+    node('report').dataset.carouselSeconds = String(seconds);
+    carouselTimer = setInterval(() => {
+        const size = node('sections').children.length;
+        if (size) { slideIndex = (slideIndex + 1) % size; showSlide(); }
+    }, seconds * 1000);
+}
 
 function element(tag, cls, text) {
     const result = document.createElement(tag);
@@ -163,6 +187,7 @@ function render(data, disconnected = false) {
     node('sections').hidden = empty;
     node('sections').replaceChildren(...(empty ? [] : cards(data)));
     showSlide();
+    scheduleCarousel(data, changed);
 }
 
 render(null);
@@ -176,10 +201,6 @@ events.onmessage = ({data}) => {
     } catch {}
 };
 events.onerror = () => { serialized = null; render(null, true); };
-if (carousel) setInterval(() => {
-    const size = node('sections').children.length;
-    if (size) {slideIndex = (slideIndex + 1) % size; showSlide();}
-}, 6000);
 
 fetch('/game-icons/catalog.json').then(response => response.ok ? response.json() : null).then(data => {
     if (data && /^icons-[0-9a-f]{16}\.webp$/.test(data.image) && Number.isFinite(data.columns) &&

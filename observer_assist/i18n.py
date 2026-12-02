@@ -803,7 +803,48 @@ vMix не подтвердил создание копии. Повторяем �
 Новая копия связана с другим GUID. Проверьте исходный вход.	The new copy is linked to another GUID. Check the source input.'''
 
 
-_STAT_ROWS = '''CSV профиля	Profile CSV
+_STAT_ROWS = '''Синхронизация турнира доступна только через HUD Manager.	Tournament sync is only available through HUD Manager.
+Проверяем файл Gold…	Checking Gold file…
+Сохраняем Gold…	Saving Gold…
+Конфликт Gold · открыть обзор	Gold sync issue · open overview
+Обзор	Overview
+Аналитика	Analytics
+Импорт Gold	Import Gold
+Текущая сессия	Current session
+Настроить подключение	Connection settings
+Синхронизация турнира	Tournament sync
+Автоматически импортировать Gold из HUD Manager	Automatically import Gold from HUD Manager
+Ожидание подключения к HUD Manager.	Waiting for HUD Manager connection.
+Автоматическая синхронизация отключена.	Automatic sync disabled.
+Новые подтверждённые матчи сохраняются без дубликатов. Изменения настройки действуют при следующем подключении.	New confirmed matches are saved once. This setting takes effect on the next connection.
+Эфирные данные	Broadcast data
+Настроить экспорт	Export settings
+Источник: {name} · Игроков: {count}	Source: {name} · Players: {count}
+Профиль: {name} · {status}	Profile: {name} · {status}
+Конфликты синхронизации: {details}	Sync conflicts: {details}
+Gold сохранён · новые матчи: {new} · существующие: {existing}	Gold saved · new matches: {new} · existing: {existing}
+Импорт архива HUD Manager (.json или .csv). Проверка не изменяет историю. Совпадающие матчи не дублируются, конфликты не перезаписываются.	Import a HUD Manager archive (.json or .csv). Preview does not change history. Duplicate matches are skipped; conflicts are not overwritten.
+Выберите файл Gold для предварительной проверки.	Choose a Gold file to preview.
+Файл Gold	Gold file
+Новые матчи	New matches
+Уже сохранены	Already saved
+Конфликты импорта	Import conflicts
+Проверить файл	Preview file
+Импортировать	Import
+История недоступна. Импорт отключён.	History unavailable. Import disabled.
+Не удалось проверить файл: {error}	Could not preview file: {error}
+Не удалось импортировать: {error}	Could not import: {error}
+Обнаружены конфликты. Изменения не внесены.	Conflicts found. No changes made.
+Импорт завершён. История обновлена.	Import complete. History updated.
+Проверка завершена. Для сохранения нажмите «Импортировать».	Preview complete. Select Import to save.
+HUD не поддерживает синхронизацию турнира. Обновите HUD Manager.	HUD does not support tournament sync. Update HUD Manager.
+HUD отклонил синхронизацию турнира. Проверьте URL и ключ.	HUD rejected tournament sync. Check the URL and token.
+Синхронизация турнира временно недоступна.	Tournament sync temporarily unavailable.
+Некорректный пакет синхронизации турнира.	Invalid tournament sync package.
+Турнир HUD подключён.	HUD tournament connected.
+На HUD не выбран турнир.	No tournament selected in HUD.
+Для синхронизации турнира используйте локальный URL HUD Manager.	Use a local HUD Manager URL for tournament sync.
+CSV профиля	Profile CSV
 JSON профиля	Profile JSON
 Все источники · JSON	All sources · JSON
 Стандартные поля игроков · JSON	Default player fields · JSON
@@ -1163,6 +1204,7 @@ URL живого предпросмотра скопирован.	Live preview U
 Обзор команд	Team overview
 Мегасводка турнира	Tournament overview
 Режим мегасводки	Tournament overview mode
+Секунд на слайд	Seconds per slide
 Единая сводка	Unified overview
 Карусель	Carousel
 Экспорт JSON / CSV	Export JSON / CSV

@@ -287,3 +287,31 @@ def test_gold_analytics_binding_preserves_legacy_alt7_and_mode(tmp_path):
     finally:
         panel.stop()
         panel.close()
+
+
+def test_carousel_duration_is_persistent_and_updates_existing_server(tmp_path):
+    from PySide6.QtCore import QSettings
+    from observer_assist.live_stats_panel import LiveStatsPanel
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / 'carousel.ini'), QSettings.Format.IniFormat)
+    bridge = Mock()
+    factory = Mock(return_value=bridge)
+    first = LiveStatsPanel(settings, factory)
+    try:
+        assert first.analytics_seconds.value() == 6
+        factory.assert_not_called()
+        assert not first.analytics_seconds.isEnabled()
+        first.analytics_mode.setCurrentIndex(first.analytics_mode.findData('carousel'))
+        assert first.analytics_seconds.isEnabled()
+        first.analytics_seconds.setValue(12)
+        assert settings.value('tournamentCarouselSeconds', type=int) == 12
+        bridge.set_tournament_analytics_interval.assert_called_once_with(12)
+    finally:
+        first.stop()
+        first.close()
+    second = LiveStatsPanel(settings, factory)
+    try:
+        assert second.analytics_seconds.value() == 12
+    finally:
+        second.stop()
+        second.close()
