@@ -1,7 +1,7 @@
-# Esports Tools Constellation 0.3.5
+# Esports Tools Constellation 0.3.6
 
-В библиотеке кнопка **Запустить** открывает установленный EXE Deadlock HUD Manager. Для оверлеев и горячих клавиш Constellation используйте профиль **HUD Manager → Deadlock** с официальным HUD Manager 0.4.14.
+HUD, POV и Stat Manager можно установить при отказе GitHub API. Лаунчер скачивает официальный установщик менеджера по прямой ссылке. В библиотеке осталась кнопка «Удалить с ПК» для установленных приложений.
 
-Кнопка **Удалить с ПК** открывает штатный деинсталлятор Deadlock HUD, POV или Stat Manager. После удаления можно установить менеджер заново из той же карточки. При запуске лаунчер ищет установленные менеджеры, ранее убранные из библиотеки.
+Закройте ранее открытый HUD Manager, установите обновление и нажмите «Запустить» на карточке HUD или «HUD Manager → Deadlock». Обе кнопки открывают HUD Manager 0.4.14 с оверлеями Constellation. Если пакет Panorama в папке игры изменён, выберите «Запустить с текущим пакетом» либо «Сохранить копию и применить режим».
 
-[Скачать для Windows x64](https://github.com/resokol/deadlock-observer-assist/blob/constellation-downloads/0.3.5/Esports-Tools-Constellation-Setup-0.3.5.exe?raw=true)
+[Скачать для Windows x64](https://github.com/resokol/deadlock-observer-assist/blob/constellation-downloads/0.3.6/Esports-Tools-Constellation-Setup-0.3.6.exe?raw=true)
