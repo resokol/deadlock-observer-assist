@@ -497,8 +497,15 @@ html[data-hide-items] .player { --inventory-row: 0px; }
 .center-vitals .player {
     grid-template:
         "identity" var(--identity-row)
+        "investment" clamp(30px, 2.5vw, 48px)
         "souls" var(--souls-row)
         "inventory" var(--inventory-row) / minmax(0, 1fr);
+}
+.center-vitals .player .hud-investment {
+    grid-area: investment;
+    margin: 0;
+    min-height: 0;
+    overflow: hidden;
 }
 .vitals-dock {
     position: absolute;
