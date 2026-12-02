@@ -38,6 +38,7 @@ class GraphicsControls(QGroupBox):
         self.error_box = None
         self.error_queue = deque()
         self.native_errors = {}
+        self.close_sequence = 0
         self.raise_sequence = 0
         self.refresh_sequence = 0
         self.queue = deque()
@@ -103,7 +104,22 @@ class GraphicsControls(QGroupBox):
         self.poll.start()
         QTimer.singleShot(0, self.start)
 
+    def present_manager(self):
+        manager = self.manager
+        if manager.isMinimized():
+            manager.showNormal()
+        manager.show()
+        if not any(screen.availableGeometry().contains(manager.frameGeometry().center())
+                   for screen in QApplication.screens()):
+            area = QApplication.primaryScreen().availableGeometry()
+            frame = manager.frameGeometry()
+            frame.moveCenter(area.center())
+            manager.move(frame.topLeft())
+        manager.raise_()
+        manager.activateWindow()
+
     def start(self):
+        self.present_manager()
         try:
             self.manager._start_overlay_server()
         except (OSError, RuntimeError, ValueError) as exc:
@@ -186,6 +202,13 @@ class GraphicsControls(QGroupBox):
             self.base.setChecked(bool(state.get('base')))
 
     def apply_status(self, action, state):
+        closing = state.get('closeSequence', 0)
+        if closing > self.close_sequence:
+            self.close_sequence = closing
+            self.present_manager()
+            if not self.manager.close():
+                self.command('close-cancelled')
+            return
         if action == 'ready':
             self.ready = True
         displays = [('Основной экран', 'primary')] + [
@@ -210,11 +233,7 @@ class GraphicsControls(QGroupBox):
 
         sequence = int(state.get('raiseSequence') or 0)
         if sequence > self.raise_sequence:
-            if self.manager.isMinimized():
-                self.manager.showNormal()
-            self.manager.show()
-            self.manager.raise_()
-            self.manager.activateWindow()
+            self.present_manager()
         self.raise_sequence = sequence
         refresh = int(state.get('refreshSequence') or 0)
         if refresh > self.refresh_sequence:
@@ -294,9 +313,36 @@ def install_class(manager_class):
         return
     original = manager_class.__init__
 
+    toggle_overlay = manager_class._toggle_desktop_hud
+    original_close = manager_class.closeEvent
+
+    @wraps(toggle_overlay)
+    def toggle(manager, checked):
+        if checked and getattr(manager, '_constellation_initializing', False):
+            with QSignalBlocker(manager.hud_library.desktop_overlay):
+                manager.hud_library.desktop_overlay.setChecked(False)
+            return
+        return toggle_overlay(manager, checked)
+
+    @wraps(original_close)
+    def close(manager, event):
+        original_close(manager, event)
+        if event.isAccepted():
+            controls = getattr(manager, '_constellation_graphics', None)
+            if controls and controls.endpoint:
+                controls.poll.stop()
+                QApplication.instance().quit()
+
+    manager_class._toggle_desktop_hud = toggle
+    manager_class.closeEvent = close
+
     @wraps(original)
     def initialize(manager, *args, **kwargs):
-        original(manager, *args, **kwargs)
+        manager._constellation_initializing = True
+        try:
+            original(manager, *args, **kwargs)
+        finally:
+            manager._constellation_initializing = False
         install(manager)
 
     manager_class.__init__ = initialize

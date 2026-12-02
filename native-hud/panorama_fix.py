@@ -77,8 +77,8 @@ def _recover_mount(original, citadel, options, ask, check_stopped, report):
             raise
 
     installed = Path(citadel) / 'addons' / PACK
-    expected = _digest(installed)
-    choice = ask(installed)
+    expected = _digest(installed) if ask else None
+    choice = ask(installed) if ask else 'keep'
     if choice == 'keep':
         check_stopped()
         report('keep', None)
@@ -163,9 +163,19 @@ def install(manager):
 
     original = getattr(panorama_mount.mount, '_constellation_original', panorama_mount.mount)
 
+    ask_on_conflict = False
+
+    def launch_with_choice():
+        nonlocal ask_on_conflict
+        ask_on_conflict = True
+        try:
+            manager.launch_button.click()
+        finally:
+            ask_on_conflict = False
+
     @wraps(original)
     def mount(citadel, **options):
-        return _recover_mount(original, citadel, options, choose, check_stopped, report)
+        return _recover_mount(original, citadel, options, choose if ask_on_conflict else None, check_stopped, report)
 
     def restore_saved():
         try:
@@ -194,6 +204,9 @@ def install(manager):
         except (OSError, RuntimeError, ValueError) as error:
             QMessageBox.warning(manager, 'Восстановление Panorama', str(error))
 
+    choose_action = QAction('Выбрать действие при конфликте Panorama…', manager.launch_button)
+    choose_action.triggered.connect(launch_with_choice)
+    manager.launch_button.addAction(choose_action)
     action = QAction('Восстановить сохранённый пакет Panorama…', manager.launch_button)
     action.triggered.connect(restore_saved)
     manager.launch_button.addAction(action)

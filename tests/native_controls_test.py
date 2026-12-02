@@ -66,12 +66,16 @@ class NativeGraphicsTest(unittest.TestCase):
             'CONSTELLATION_HUD_TOKEN': 'test-token',
         }):
             settings = QSettings(str(Path(temp)/'test.ini'), QSettings.Format.IniFormat)
+            settings.setValue('desktopHudEnabled', True)
             hud_controls.install_class(HudManager)
             manager = HudManager(settings, Path(temp)/'HUDs')
             manager.show()
             controls = manager._constellation_graphics
             try:
                 until(lambda: controls.enabled.isChecked())
+                self.assertTrue(manager.isVisible())
+                self.assertFalse(manager.hud_library.desktop_overlay.isChecked())
+                self.assertIsNone(manager._desktop_hud)
                 self.assertTrue(server.authorized)
                 self.assertEqual(actions[:2], ['ready', 'enable'])
                 self.assertIs(manager.hud_library.layout().itemAt(0).widget(), controls)

@@ -78,24 +78,22 @@ function spectatorWorkspace(service, reloadOverlays) {
   async function command(action, value) {
     switch (action) {
       case 'enable':
-        if (controls.enable(value).enabled && (!baseWindow || baseWindow.isDestroyed())) {
-          const bounds = controls.selectedDisplay().bounds;
-          await loadBase('', bounds);
-          if (requestedBase) {
-            try { await loadBase(await graphics.resolveBaseHUD(), bounds); }
-            catch { displayError = 'Основной HUD ожидает Deadlock HUD Manager. После его запуска нажмите Alt+R.'; }
-          }
-        }
+        controls.enable(value);
         break;
-      case 'disable': controls.disable(); break;
+      case 'disable':
+        requestedBase = false;
+        controls.disable();
+        if (brandingWindow && !brandingWindow.isDestroyed()) brandingWindow.close();
+        break;
       case 'monitor': controls.setDisplay(value); break;
       case 'toggle': await controls.toggle(value); break;
       case 'refresh': await controls.refresh(); break;
       case 'base':
         if (!controls.status().enabled) throw Error('Включите режим наблюдателя');
         requestedBase = value === true;
+        if (!requestedBase) { closeBase(); break; }
         try {
-          const hud = requestedBase ? await graphics.resolveBaseHUD() : '';
+          const hud = await graphics.resolveBaseHUD();
           await loadBase(hud, controls.selectedDisplay().bounds);
         } catch (error) { displayError = error.message; }
         break;

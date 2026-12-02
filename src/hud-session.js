@@ -5,29 +5,36 @@ const {launchNativeHUD} = require('./native-hud');
 const {resolveBaseHUD} = require('./deadlock-graphics');
 const path = require('node:path');
 
-function createHudSession(dataDir, spectator, onExit) {
+function createHudSession(dataDir, spectator, onExit, onCloseCancelled) {
   let session;
   let opening;
+  let closing = false;
 
   async function start(executable) {
     // A standalone copy serves the same native port. Two managers would contend for the match and hotkeys.
     if (await resolveBaseHUD().then(()=>true,()=>false)) {
       throw Error('Уже открыт отдельный Deadlock HUD Manager. Закройте его окно и снова откройте HUD Manager → Deadlock в Constellation.');
     }
+    if (closing) return;
     const logPath = path.join(dataDir, 'native-hud.log');
     let ready;
     const handshake = new Promise(resolve => { ready=resolve; });
-    const bridge = await createHudBridge(spectator,ready);
+    const bridge = await createHudBridge(spectator,ready,() => {
+      closing = false;
+      onCloseCancelled?.();
+    });
     try {
       const child = await launchNativeHUD(executable,{dataDir,env:bridge.env});
       const current = {child,bridge};
       session = current;
+      if (closing) bridge.requestClose();
       let timer;
       const stopped = new Promise((_,reject) => {
         function end(reason) {
           bridge.close();
           if (current === session) {
             session = undefined;
+            closing = false;
             spectator.command('disable').catch(console.error);
             onExit();
           }
@@ -59,12 +66,16 @@ function createHudSession(dataDir, spectator, onExit) {
   return {
     active:()=>Boolean(session || opening),
     raise:()=>session?.bridge.raise(),
+    requestClose() {
+      closing = true;
+      session?.bridge.requestClose();
+    },
     async open(path) {
       if (opening) return opening;
       if (session) { session.bridge.raise(); return; }
       opening=start(path);
       try { await opening; }
-      finally { opening=undefined; }
+      finally { opening=undefined; if (closing && !session) { closing=false; onExit(); } }
     },
   };
 }
