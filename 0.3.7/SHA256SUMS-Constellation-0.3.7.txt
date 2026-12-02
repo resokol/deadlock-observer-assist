@@ -1,0 +1,2 @@
+bec3d1fd6d8b957041d00865eb6d6fdc101b360a35533cd2740402495d1ac269  Esports-Tools-Constellation-Setup-0.3.7.exe
+c998889e839539ae389a397fa10ff456a5b1f34e259a043409ef1ea8af80a09c  Esports-Tools-Constellation-0.3.7-source.zip
