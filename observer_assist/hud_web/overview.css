@@ -34,7 +34,7 @@ main {
     inset: 7.5vh 7.5vw;
     padding: .6rem;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
     gap: .45rem;
     background: var(--bg);
     border: 1px solid var(--rule);
@@ -150,3 +150,5 @@ footer { display: flex; justify-content: space-between; font-size: .72rem; color
     .inventory { --item-size: min(calc((100cqw - 5 * var(--slot-gap)) / 6), 11cqh, 3.2rem); }
     .abilities { --ability-size: min(calc((100cqw - 3 * var(--slot-gap)) / 4), 13cqh, 4rem); }
 }
+
+#preview { position: absolute; right: .9rem; top: .9rem; color: var(--muted); font-size: .72rem; }

@@ -341,3 +341,28 @@ def test_tournament_nicknames_and_logos_are_display_only_and_follow_team_side(tm
             assert server.stats()['teams'][0]['players'][0]['displayName'] == 'Changed'
         finally:
             server.close()
+
+
+def test_gold_readonly_analytics_and_export_routes(tmp_path):
+    from observer_assist.hud_packages import HudPackages
+    from observer_assist.tournaments import TournamentHistory
+
+    bridge = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path), game_icons=tmp_path)
+    try:
+        bridge.set_tournament_history(TournamentHistory({'id': 'gold', 'name': 'Gold Cup', 'teams': [], 'matches': []}))
+        with urlopen(bridge.url + '/tournament-analytics/?mode=carousel', timeout=2) as response:
+            assert b'tournament-analytics.js' in response.read()
+        with urlopen(bridge.url + '/tournament-analytics/tournament-analytics.js', timeout=2) as response:
+            assert b'/api/v1/tournament-analytics/events' in response.read()
+        with urlopen(bridge.url + '/api/v1/tournament-analytics', timeout=2) as response:
+            value = json.load(response)
+        assert value['tournamentName'] == 'Gold Cup' and value['matches'] == 0
+        with urlopen(bridge.url + '/api/v1/tournament-analytics/events', timeout=2) as response:
+            assert json.loads(response.readline().removeprefix(b'data: '))['tournamentName'] == 'Gold Cup'
+        with urlopen(bridge.url + '/api/v1/export?scope=tournament-analytics&format=json', timeout=2) as response:
+            assert json.load(response)['kind'] == 'overlay'
+        with urlopen(bridge.url + '/api/v1/export?scope=all&format=csv', timeout=2) as response:
+            assert 'csv' in response.headers['Content-Type']
+            assert response.read().strip()
+    finally:
+        bridge.close()

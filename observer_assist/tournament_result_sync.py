@@ -10,11 +10,12 @@ from threading import RLock
 from uuid import uuid4
 
 from .hud_sync import lan_address, TIMEOUT, TOKEN_HEADER
+from .tournaments import confirmed_player_extras, confirmed_team_extras
 
 CONTEXT_PATH = '/tournament/context'
 RESULT_PATH = '/tournament/result'
 MAX_RESULT_BYTES = 64 * 1024
-_PLAYER_FIELDS = ('name', '_accountId', 'heroId', 'hero', 'lane', 'heroDamage', 'souls',
+_PLAYER_FIELDS = ('name', '_accountId', 'accountId', 'heroId', 'hero', 'lane', 'heroDamage', 'souls',
                   'kills', 'deaths', 'assists', 'accuracy', 'headshotRate')
 
 
@@ -70,8 +71,14 @@ def normalize_snapshot(snapshot):
                     row[key] = value
                 else:
                     raise ValueError('Некорректная статистика игрока.')
+            extras = confirmed_player_extras(player)
+            # Legacy request fingerprints must survive upgrades. heroName is
+            # derived during record() if a legacy request only supplied hero.
+            if 'heroName' not in player:
+                extras.pop('heroName', None)
+            row.update(extras)
             selected.append(row)
-        output['teams'].append({'side': side, 'players': selected})
+        output['teams'].append({'side': side, 'players': selected, **confirmed_team_extras(team)})
     output['teams'].sort(key=lambda item: item['side'])
     return output
 
@@ -100,8 +107,8 @@ def build_request(context, winner, snapshot):
 
 
 class TournamentResultService:
-    def __init__(self, store, changed):
-        self._store, self._changed = store, changed
+    def __init__(self, store, changed, failed=None):
+        self._store, self._changed, self._failed = store, changed, failed
         self._context = None
         self._lock = RLock()
 
@@ -132,11 +139,17 @@ class TournamentResultService:
             receipt = self._store.confirmed_receipt(request)
             if receipt is not None:
                 return receipt
-            context = self.context()
-            if (request['tournamentId'], request['left'], request['right'], request['matchId']) != (
-                    context['tournamentId'], context['teams'][0]['id'], context['teams'][1]['id'], context['matchId']):
-                raise ValueError('Турнир, команды или ID матча изменились на Main. Обновите контекст.')
-            receipt, created = self._store.record_confirmed_result(request)
+            if not self._store.has_pending_request(request):
+                context = self.context()
+                if (request['tournamentId'], request['left'], request['right'], request['matchId']) != (
+                        context['tournamentId'], context['teams'][0]['id'], context['teams'][1]['id'], context['matchId']):
+                    raise ValueError('Турнир, команды или ID матча изменились на Main. Обновите контекст.')
+            try:
+                receipt, created = self._store.record_confirmed_result(request)
+            except Exception:
+                if self._failed is not None:
+                    self._failed()
+                raise
         if created:
             self._changed()
         return receipt

@@ -1,8 +1,8 @@
+import { visibleInvestment } from '/hud-inventory.js';
 import { BossClock } from '/hud-match-clock.js';
-import { createClaimWindow, selectedRosterMember } from '/hud/packages/deadlock-default/signals.js';
+import { selectedRosterMember } from '/hud/packages/deadlock-default/signals.js';
 
 const clock = new BossClock();
-const claimWindow = createClaimWindow();
 const node = id => document.getElementById(id);
 const english = () => /^en(?:-|$)/i.test(document.documentElement.lang);
 const numbers = {
@@ -31,9 +31,11 @@ const language = () => english() ? 'en' : 'ru';
 const wordsFor = () => words[language()];
 const colors = {2: '#efad45', 3: '#94b8ff'};
 let latest = null;
+let latestCatalog, latestAssets;
 let styleReady = false;
-let root, outlook, structures, claims, investment, ownTimer;
-let lastStructures, lastClaims, lastInvestment;
+let root, outlook, structures, investment, ownTimer;
+let lastStructures, lastInvestment;
+let previousInvestment;
 const element = (tag, className, text) => {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -49,11 +51,9 @@ function attach() {
     root.hidden = true;
     outlook = element('div', 'hud-outlook');
     structures = element('div', 'hud-structures');
-    claims = element('div', 'hud-claims');
-    claims.hidden = true;
     ownTimer = element('div', 'hud-boss-clock');
     ownTimer.hidden = true;
-    root.append(structures, outlook, claims, ownTimer);
+    root.append(structures, outlook, ownTimer);
     const score = seal.querySelector('.match-score');
     if (score) score.after(root);
     else seal.append(root);
@@ -67,7 +67,7 @@ function attach() {
     // stylesheet is being loaded, including in the visible live HUD.
     css.addEventListener('load', () => {
         styleReady = true;
-        if (latest) renderMatchExtras(latest);
+        if (latest) renderMatchExtras(latest, latestCatalog, latestAssets);
     });
     document.head.append(css);
     setInterval(updateTimer, 100);
@@ -114,13 +114,19 @@ function structureMarker(group, value, label) {
     marker.setAttribute('aria-label', marker.title);
     return marker;
 }
-function paintStructures(teams, settings) {
+function nativeObjectivesInDesktop(telemetry) {
+    if (telemetry?.nativeObjectivesVisible !== true) return false;
+    try { return new URLSearchParams(window.parent.location.search).get('desktop') === '1'; }
+    catch { return false; }
+}
+function paintStructures(teams, settings, nativeVisible = false) {
     const data = [2,3].map(side => teams?.find(t => t.side === side)?.structures);
     const laneSizes = new Set(data.flatMap(t => ['guardians', 'walkers'].map(group => t?.[group])
         .filter(values => Array.isArray(values) && [3, 4].includes(values.length)).map(values => values.length)));
     const lanes = laneSizes.size === 1 ? [...laneSizes][0] : null;
-    structures.hidden = !lanes || settings?.showStructures === false;
-    if (structures.hidden) return;
+    structures.hidden = settings?.showStructures === false || !lanes && !nativeVisible;
+    structures.toggleAttribute('data-native-visible', nativeVisible && !structures.hidden);
+    if (structures.hidden || nativeVisible) return;
     const labels = wordsFor();
     const names = [2, 3].map(side => teamName(side, settings, labels));
     const key = JSON.stringify([data, language(), names]);
@@ -154,40 +160,34 @@ function paintStructures(teams, settings) {
     }
     structures.replaceChildren(map);
 }
-function paintClaims(telemetry, settings) {
-    const rows = claimWindow(telemetry);
-    claims.hidden = !rows.length || (settings?.showRejuvenators === false || settings?.showRejuvenatorClaims === false);
-    if (claims.hidden) return;
-    const names = rows.map(claim => {
-        const player = selectedRosterMember({player: claim.player, side: claim.side}, telemetry?.teams)?.player;
-        return player?.displayName || claim.player || '—';
-    });
-    const key = JSON.stringify([rows, names, language()]);
-    if (key === lastClaims) return;
-    lastClaims = key;
-    const labels = wordsFor();
-    claims.setAttribute('role', 'group');
-    claims.setAttribute('aria-label', labels.claims);
-    claims.title = labels.claims;
-    const list = element('div', 'hud-claim-list');
-    for (const [i, claim] of rows.entries()) {
-        const label = names[i];
-        const chip = element('span', 'hud-claim hud-side-' + claim.side);
-        chip.append(element('i', '', String(i+1)), element('b', '', label));
-        chip.title = label + ' · ' + labels.orb + ' ' + (i+1);
-        list.append(chip);
-    }
-    claims.replaceChildren(list);
-}
-function paintInvestment(telemetry, settings) {
+function paintInvestment(telemetry, settings, catalog, assets) {
     if (!investment) return;
     const selected = telemetry?.selected;
     const player = selectedRosterMember(selected, telemetry?.teams)?.player;
-    const metrics = selected?.estimatedInvestment ?? player?.estimatedInvestment;
-    const lower = !metrics && (selected?.estimatedInvestmentLowerBound ?? player?.estimatedInvestmentLowerBound);
+    const identity = selected?.player ? JSON.stringify([telemetry?.matchId, telemetry?.selection, selected.player]) : null;
+    const clockParts = /^(\d+):([0-5]\d)$/.exec(telemetry?.gameClock ?? '');
+    const gameSeconds = clockParts ? Number(clockParts[1])*60 + Number(clockParts[2]) : null;
+    if (!identity || previousInvestment?.identity !== identity ||
+        Number.isFinite(gameSeconds) && Number.isFinite(previousInvestment?.gameSeconds) && gameSeconds < previousInvestment.gameSeconds)
+        previousInvestment = undefined;
+    let metrics = selected?.estimatedInvestment ?? player?.estimatedInvestment;
+    let lower = selected?.estimatedInvestmentLowerBound ?? player?.estimatedInvestmentLowerBound;
+    if (metrics || lower) previousInvestment = {identity, gameSeconds, metrics, lower};
+    else if (previousInvestment) {
+        ({metrics, lower} = previousInvestment);
+    }
     investment.hidden = !selected?.player || settings?.showInvestment === false;
     if (investment.hidden) return;
     const categories = ['weapon','vitality','spirit'];
+    const nativeLower = visibleInvestment([...(selected.itemSlots ?? []), ...(selected.passiveItemSlots ?? [])], catalog, assets?.itemAliases);
+    // Missing replay updates must not claim a stale exact estimate when the
+    // current native inventory already proves a higher lower bound.
+    if (categories.some(type => Number.isFinite(nativeLower[type]) &&
+        (!Number.isFinite(metrics?.[type]) || nativeLower[type] > metrics[type]))) {
+        metrics = undefined;
+        lower = Object.fromEntries(categories.filter(type => Number.isFinite(nativeLower[type]) || Number.isFinite(lower?.[type]))
+            .map(type => [type, Math.max(nativeLower[type] ?? 0, lower?.[type] ?? 0)]));
+    }
     const values = categories.map(k => Number.isFinite(metrics?.[k]) && metrics[k] >= 0 ? metrics[k] : null);
     const key = JSON.stringify([values, lower, language()]);
     if (lastInvestment === key) return;
@@ -196,6 +196,7 @@ function paintInvestment(telemetry, settings) {
     const num = numbers[language()];
     const row = element('div', 'hud-investment-row');
     const complete = values.every(value => value !== null);
+    const lowerTotal = categories.reduce((total, type) => total + (Number.isFinite(lower?.[type]) ? lower[type] : 0), 0);
     const total = complete ? values.reduce((a, b) => a + b, 0) : 0;
     const entries = [];
     for (const [index, type] of categories.entries()) {
@@ -204,16 +205,17 @@ function paintInvestment(telemetry, settings) {
         const fill = element('i');
         const value = values[index];
         const percent = complete ? (total ? Math.round(100 * value / total) : 0) : null;
-        fill.style.height = (percent ?? 0) + '%';
+        const minimum = lower?.[type];
+        const partial = percent === null && Number.isFinite(minimum) && lowerTotal > 0;
+        fill.style.height = (percent ?? (partial ? Math.round(100 * minimum / lowerTotal) : 0)) + '%';
         track.append(fill);
         cell.append(track);
-        const minimum = lower?.[type];
         const label = labels[type] + ': ' + (value === null
             ? (Number.isFinite(minimum) && minimum >= 0 ? labels.atLeast + ' ' + num.format(minimum) + ' ' + labels.souls : labels.unknown)
             : num.format(value) + ' ' + labels.souls);
         cell.title = label;
         cell.setAttribute('aria-label', label);
-        cell.dataset.state = percent === null ? 'unknown' : 'known';
+        cell.dataset.state = percent === null ? (partial ? 'partial' : 'unknown') : 'known';
         if (percent === null) {
             cell.setAttribute('role', 'img');
         } else {
@@ -244,20 +246,20 @@ function updateTimer() {
         ownTimer.hidden = !text;
         if (text) ownTimer.textContent = wordsFor().boss + ' · ' + text;
     }
-    paintClaims(latest.telemetry, latest.settings);
-    root.hidden = [outlook, structures, claims, ownTimer].every(e => e.hidden);
+    root.hidden = [outlook, structures, ownTimer].every(e => e.hidden);
 }
-export function renderMatchExtras(state) {
+export function renderMatchExtras(state, catalog, assets) {
     attach();
     if (!root) return;
     latest = state;
+    latestCatalog = catalog; latestAssets = assets;
     if (!styleReady) return;
     root.setAttribute('aria-label', wordsFor().extras);
     const telemetry = state?.telemetry;
     clock.observe(telemetry);
     for (const side of [2,3]) root.style.setProperty('--hud-side-' + side, teamColor(side, state?.settings));
     paintOutlook(telemetry?.winEstimate, state?.settings);
-    paintStructures(telemetry?.teams, state?.settings);
-    paintInvestment(telemetry, state?.settings);
+    paintStructures(telemetry?.teams, state?.settings, nativeObjectivesInDesktop(telemetry));
+    paintInvestment(telemetry, state?.settings, catalog, assets);
     updateTimer();
 }

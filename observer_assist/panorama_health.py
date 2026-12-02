@@ -413,6 +413,7 @@ class PanoramaHealthLog:
             if clock is not None:
                 snapshot = {'version': 1, 'selected': {}, 'gameClock': clock,
                             **_boss_countdown(self._roster),
+                            **({'nativeObjectivesVisible': True} if self._roster.get('nativeObjectivesVisible') is True else {}),
                             'teams': self._respawns.project(self._roster['teams'], clock),
                             **({'paused': self._roster['paused']} if type(self._roster.get('paused')) is bool else {})}
         if objectives:
@@ -503,6 +504,7 @@ class PanoramaHealthLog:
             'gameClock': clock,
             **({'paused': paused} if type(paused) is bool else {}),
             **_boss_countdown(self._roster, clock),
+            **({'nativeObjectivesVisible': True} if self._roster.get('nativeObjectivesVisible') is True else {}),
             'teams': self._respawns.project(self._roster['teams'], clock),
             'sampledAt': self._frame.get('sampledAt'),
             'selection': self._frame.get('selection'),

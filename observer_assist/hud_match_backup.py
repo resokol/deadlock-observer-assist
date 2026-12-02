@@ -283,20 +283,33 @@ class MatchBackup:
                 ORDER BY m.last_observed DESC, m.match_id DESC''').fetchall()
             return [dict(row) for row in rows]
 
-    def match(self, match_id):
-        ident = _match_id(match_id)
-        if ident is None:
-            return None
+    def records(self, match_id=None):
+        """Consistent committed archive view across raw and comparison tables."""
+        where, args = (' WHERE m.match_id=?', (match_id,)) if match_id is not None else ('', ())
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
             db.row_factory = sqlite3.Row
-            row = db.execute('SELECT * FROM matches WHERE match_id=?', (ident,)).fetchone()
-            if row is None:
-                return None
+            db.execute('BEGIN')
+            matches = db.execute('''SELECT m.*, h.payload FROM matches m
+                LEFT JOIN hud_snapshots h USING(match_id)''' + where +
+                ' ORDER BY m.last_observed DESC, m.match_id DESC', args)
+            records = {}
+            for row in matches:
+                match = dict(row)
+                payload = match.pop('payload')
+                records[match['match_id']] = {'match': match, 'players': [],
+                                               'snapshot': json.loads(payload) if payload else None}
+            where = ' WHERE r.match_id=?' if match_id is not None else ''
             players = db.execute('''SELECT r.*, p.account_id FROM player_results r
-                JOIN players p USING(identity) WHERE match_id=? ORDER BY r.side, r.slot''', (ident,)).fetchall()
-            raw = db.execute('SELECT payload FROM hud_snapshots WHERE match_id=?', (ident,)).fetchone()
-            return {'match': dict(row), 'players': [dict(player) for player in players],
-                    'snapshot': json.loads(raw[0]) if raw else None}
+                JOIN players p USING(identity)''' + where + ' ORDER BY r.match_id, r.side, r.slot', args)
+            for player in players:
+                records[player['match_id']]['players'].append(dict(player))
+            return list(records.values())
+
+    def match(self, match_id):
+        ident = _match_id(match_id)
+        if ident is not None:
+            return next(iter(self.records(ident)), None)
+        return None
 
     def close(self):
         with self._condition:

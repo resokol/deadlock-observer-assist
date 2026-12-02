@@ -166,6 +166,23 @@ def test_midboss_separates_kill_and_claim_and_keeps_roster_in_free_camera(tmp_pa
     assert reader.telemetry() is None
 
 
+def test_native_objective_visibility_follows_the_current_roster_only(tmp_path):
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def roster(**fields):
+        packet = dict(version=1, kind='roster', stream='match', gameClock='03:00', teams=[], **fields)
+        with path.open('a') as stream:
+            stream.write('[DOA-TELEMETRY] ' + json.dumps(packet) + '\n')
+        reader.poll()
+        return reader.telemetry()
+
+    assert roster(nativeObjectivesVisible=True)['nativeObjectivesVisible'] is True
+    assert 'nativeObjectivesVisible' not in roster(nativeObjectivesVisible='true')
+    assert 'nativeObjectivesVisible' not in roster()
+
+
 def test_telemetry_is_published_only_after_all_log_parts_arrive(tmp_path):
     log = tmp_path / 'console.log'
     log.touch()

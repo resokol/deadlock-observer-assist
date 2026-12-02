@@ -5,6 +5,9 @@ from binascii import Error as Base64Error
 from collections import Counter
 import json
 import hashlib
+import os
+import time
+import tempfile
 from math import isfinite
 from pathlib import Path
 import re
@@ -132,6 +135,90 @@ def _metric(value):
     return None
 
 
+def confirmed_player_extras(player):
+    """Keep only actually observed measurements and ordered purchase events."""
+    result = {}
+    for key in ('heroHealing', 'selfHealing', 'healing', 'objectiveDamage', 'netWorth', 'killParticipation'):
+        value = _metric(player.get(key))
+        if value is not None:
+            result[key] = value
+    name = player.get('heroName') or player.get('hero')
+    if isinstance(name, str) and 0 < len(name.strip()) <= 120:
+        result['heroName'] = name.strip()
+    def item_id(value):
+        return value if type(value) is int and 0 < value < 2**32 else None
+    items = player.get('ownedItems', player.get('ownedItemIds'))
+    if isinstance(items, list):
+        result['ownedItems'] = list(dict.fromkeys(i for x in items[:64] if (i := item_id(x)) is not None))
+    purchases = player.get('purchaseHistory')
+    if isinstance(purchases, list):
+        rows = []
+        for event in purchases[:100]:
+            if not isinstance(event, dict):
+                continue
+            row = {}
+            if (i := item_id(event.get('itemId'))) is not None:
+                row['itemId'] = i
+            if isinstance(event.get('name'), str) and 0 < len(event['name']) <= 120:
+                row['name'] = event['name']
+            if not row:
+                continue
+            if (t := _metric(event.get('gameSeconds'))) is not None and t <= 86400:
+                row['gameSeconds'] = t
+            if type(event.get('tier')) is int and 1 <= event['tier'] <= 4:
+                row['tier'] = event['tier']
+            rows.append(row)
+        result['purchaseHistory'] = rows
+    loadout = player.get('loadout')
+    if isinstance(loadout, list):
+        rows = []
+        for item in loadout[:64]:
+            if not isinstance(item, dict) or not (i := item_id(item.get('id'))):
+                continue
+            row = {'id': i}
+            for key in ('slot', 'level'):
+                if type(item.get(key)) is int and 0 <= item[key] <= 255:
+                    row[key] = item[key]
+            rows.append(row)
+        result['loadout'] = rows
+    return result
+
+
+def confirmed_team_extras(team):
+    result = {key: value for key in ('kills', 'netWorth') if (value := _metric(team.get(key))) is not None}
+    structures = team.get('structures')
+    if isinstance(structures, dict):
+        observed = {}
+        for key, value in structures.items():
+            if key not in ('guardians', 'walkers', 'base', 'shrines', 'patron'):
+                continue
+            if isinstance(value, list) and len(value) <= 12 and all(v is None or type(v) is bool for v in value):
+                observed[key] = value
+            elif type(value) is bool:
+                observed[key] = value
+        if observed:
+            result['structures'] = observed
+    return result
+
+
+def _json_snapshot(value):
+    # Preserve the actual snapshot, but represent unavailable nonfinite values
+    # as JSON null rather than emitting unparsable recovery files.
+    if isinstance(value, dict):
+        return {k: _json_snapshot(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_snapshot(v) for v in value]
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    return value
+
+
+def _match_identifier(value):
+    if isinstance(value, bool) or not re.fullmatch(r'[0-9]{1,20}', str(value)) or not int(value):
+        raise ValueError('Нет подтверждённого ID текущего матча.')
+    return str(int(value))
+
+
 def _hero(player):
     hero = player.get('heroId')
     if type(hero) is int and hero > 0:
@@ -239,9 +326,12 @@ class TournamentStore:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
+        self.recovery_directory = path.with_suffix('.recovery')
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.execute('CREATE TABLE IF NOT EXISTS tournaments (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
         self._db.execute('CREATE TABLE IF NOT EXISTS result_receipts (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL)')
+        self._db.execute('CREATE TABLE IF NOT EXISTS attempt_receipts (id TEXT PRIMARY KEY, tournamentId TEXT NOT NULL, matchId TEXT NOT NULL)')
+        self._db.execute('CREATE TABLE IF NOT EXISTS deleted_matches (tournamentId TEXT NOT NULL, matchId TEXT NOT NULL, deletedAt INTEGER NOT NULL, PRIMARY KEY(tournamentId, matchId))')
         self._db.commit()
 
     def close(self):
@@ -463,59 +553,209 @@ class TournamentStore:
                 raise ValueError('Этот код записи уже использован для другого результата.')
             return json.loads(row[1])
 
+    def attempt_path(self, attempt_id):
+        if not isinstance(attempt_id, str) or not re.fullmatch(r'[0-9a-f]{32}', attempt_id):
+            raise ValueError('Некорректный ID резервной записи.')
+        return self.recovery_directory / f'result-{attempt_id}.json'
+
+    def _archive(self, path, payload):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(_json_snapshot(payload), ensure_ascii=False, allow_nan=False,
+                         separators=(',', ':')).encode('utf-8')
+        if len(raw) > 8 * 1024 * 1024:
+            raise ValueError('Слишком большой снимок результата.')
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.result-', delete=False) as fp:
+                temporary = Path(fp.name)
+                fp.write(raw)
+                fp.flush()
+                os.fsync(fp.fileno())
+            os.replace(temporary, path)
+            temporary = None
+            if os.name != 'nt':
+                directory = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    def _attempt(self, attempt_id):
+        path = self.attempt_path(attempt_id)
+        if path.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError('Слишком большой снимок результата.')
+        value = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(value, dict) or value.get('version') != 1 or value.get('attemptId') != attempt_id:
+            raise ValueError('Некорректный снимок результата.')
+        if _match_identifier(value['snapshot'].get('matchId')) != value.get('matchId'):
+            raise ValueError('ID матча или данные результата не совпадают.')
+        return value
+
+    def stage_result(self, tournament_id, left, right, winner, snapshot, *, request=None):
+        """Durably journal exact confirmed input before applying roster/DB validation."""
+        with self._lock:
+            data = self._require(tournament_id)
+            if left == right or type(winner) is not int or winner not in (2, 3):
+                raise ValueError('Выберите две разные команды и победителя.')
+            _team(data, left); _team(data, right)
+            match_id = _match_identifier((snapshot or {}).get('matchId'))
+            attempt_id = request['requestId'] if request is not None else uuid4().hex
+            path = self.attempt_path(attempt_id)
+            if path.exists():
+                previous = self._attempt(attempt_id)
+                if previous.get('request') != request:
+                    raise ValueError('Этот код записи уже использован для другого результата.')
+                return attempt_id
+            payload = {'version': 1, 'attemptId': attempt_id, 'tournamentId': tournament_id,
+                       'left': left, 'right': right, 'winner': winner, 'matchId': match_id,
+                       'createdAt': time.time_ns(), 'snapshot': snapshot}
+            if request is not None:
+                payload['request'] = request
+            self._archive(path, payload)
+            return attempt_id
+
+    def _deleted_after(self, attempt):
+        row = self._db.execute('SELECT deletedAt FROM deleted_matches WHERE tournamentId=? AND matchId=?',
+                               (attempt['tournamentId'], attempt['matchId'])).fetchone()
+        return row is not None and row[0] >= attempt['createdAt']
+
+    def pending_results(self, tournament_id):
+        with self._lock:
+            data = self.get(tournament_id)
+            if not data:
+                return []
+            matches = {m['id'] for m in data['matches']}
+            committed = {row[0] for row in self._db.execute('SELECT id FROM attempt_receipts')}
+            pending = []
+            for path in self.recovery_directory.glob('result-*.json'):
+                ident = path.stem.removeprefix('result-')
+                if ident in committed:
+                    continue
+                try:
+                    attempt = self._attempt(ident)
+                    if attempt['tournamentId'] == tournament_id and attempt['matchId'] not in matches and not self._deleted_after(attempt):
+                        pending.append(attempt)
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    # Corrupt files are never deleted; operator can inspect the archive.
+                    continue
+            return sorted(pending, key=lambda row: row['createdAt'], reverse=True)
+
+    def has_pending_request(self, request):
+        """Allow an exact, previously accepted DSM request to retry after live ends."""
+        with self._lock:
+            path = self.attempt_path(request['requestId'])
+            if not path.exists():
+                return False
+            attempt = self._attempt(request['requestId'])
+            if attempt.get('request') != request:
+                raise ValueError('Этот код записи уже использован для другого результата.')
+            if self._deleted_after(attempt):
+                raise ValueError('Этот матч был удалён из турнира.')
+            return True
+
+    def commit_attempt(self, attempt_id):
+        with self._lock:
+            row = self._db.execute('SELECT matchId FROM attempt_receipts WHERE id=?', (attempt_id,)).fetchone()
+            if row:
+                return row[0]
+            attempt = self._attempt(attempt_id)
+            if self._deleted_after(attempt):
+                raise ValueError('Этот матч был удалён из турнира.')
+            request = attempt.get('request')
+            receipt = None
+            if request is not None:
+                existing = self.confirmed_receipt(request)
+                if existing is not None:
+                    return existing['matchId']
+                receipt = (request, {k: request[k] for k in ('requestId', 'tournamentId', 'left', 'right', 'matchId', 'winner')})
+            return self.record(attempt['tournamentId'], attempt['left'], attempt['right'], attempt['winner'],
+                               attempt['snapshot'], _receipt=receipt, _attempt=attempt_id)
+
     def record_confirmed_result(self, request):
         """Store result and idempotent receipt in exactly one SQLite transaction."""
         with self._lock:
             existing = self.confirmed_receipt(request)
             if existing is not None:
                 return existing, False
-            receipt = {k: request[k] for k in ('requestId', 'tournamentId', 'left', 'right', 'matchId', 'winner')}
-            self.record(request['tournamentId'], request['left'], request['right'], request['winner'],
-                        request['snapshot'], _receipt=(request, receipt))
-            return receipt, True
+            attempt = self.stage_result(request['tournamentId'], request['left'], request['right'],
+                                        request['winner'], request['snapshot'], request=request)
+            self.commit_attempt(attempt)
+            return self.confirmed_receipt(request), True
 
-    def record(self, tournament_id, left, right, winner, snapshot, *, _receipt=None):
+    def delete_match(self, tournament_id, match_id):
+        """Archive, then remove one result from totals without erasing backups/receipts."""
+        with self._lock:
+            data = self._require(tournament_id)
+            match_id = _match_identifier(match_id)
+            match = next((m for m in data['matches'] if m['id'] == match_id), None)
+            if match is None:
+                raise ValueError('Матч не найден в турнире.')
+            path = self.recovery_directory / f'delete-{uuid4().hex}.json'
+            timestamp = time.time_ns()
+            self._archive(path, {'version': 1, 'tournamentId': tournament_id, 'deletedAt': timestamp,
+                                 'match': match})
+            data['matches'].remove(match)
+            with self._db:
+                self._write(data)
+                self._db.execute('INSERT INTO deleted_matches VALUES (?,?,?) ON CONFLICT(tournamentId,matchId) DO UPDATE SET deletedAt=excluded.deletedAt',
+                                 (tournament_id, match_id, timestamp))
+            return path
+
+    def record(self, tournament_id, left, right, winner, snapshot, *, _receipt=None, _attempt=None):
         """Capture current match at operator confirmation, not on connection or restart."""
         with self._lock:
             data = self._require(tournament_id)
-            match_id = (snapshot or {}).get('matchId')
-            if isinstance(match_id, bool) or not re.fullmatch(r'[0-9]{1,20}', str(match_id)) or int(match_id) == 0:
-                raise ValueError('Нет подтверждённого ID текущего матча.')
-            match_id = str(int(match_id))
+            match_id = _match_identifier((snapshot or {}).get('matchId'))
             if any(m['id'] == match_id for m in data['matches']):
                 raise ValueError('Этот матч уже записан в турнире.')
             if len(data['matches']) >= MAX_MATCHES:
                 raise ValueError('Достигнут лимит матчей турнира.')
-            if left == right or winner not in (2, 3):
+            if left == right or type(winner) is not int or winner not in (2, 3):
                 raise ValueError('Выберите две разные команды и победителя.')
             teams = {2: _team(data, left), 3: _team(data, right)}
-            sides = {t.get('side'): t.get('players', []) for t in snapshot.get('teams', [])}
-            if not sides.get(2) or not sides.get(3) or any(len(sides[side]) > 6 for side in (2, 3)):
+            raw_teams = snapshot.get('teams')
+            if not isinstance(raw_teams, list) or len(raw_teams) != 2 or not all(isinstance(t, dict) for t in raw_teams):
+                raise ValueError('Нет полного состава двух сторон текущего матча.')
+            sides = {t.get('side'): t.get('players', []) for t in raw_teams}
+            if any(not isinstance(sides.get(side), list) or not 1 <= len(sides[side]) <= 6 for side in (2, 3)):
                 raise ValueError('Нет полного состава двух сторон текущего матча.')
             seconds = _seconds(snapshot.get('gameClock'))
             entries, seen = [], set()
             for side, team in teams.items():
                 for observed in sides[side]:
+                    if observed is None:
+                        continue
+                    if not isinstance(observed, dict):
+                        raise ValueError('Некорректный игрок матча.')
                     player = _resolve(team['players'], observed)
                     if player is None:
                         raise ValueError(f"Игрок {observed.get('name', '—')} не найден в команде {team['name']}.")
                     if player['id'] in seen:
                         raise ValueError('Один игрок присутствует в матче дважды.')
                     seen.add(player['id'])
-                    hero = _hero(observed)
-                    if hero is None:
-                        raise ValueError(f"Нет героя игрока {player['name']}.")
-                    entries.append({'playerId': player['id'], 'side': side, 'hero': hero,
+                    entries.append({'playerId': player['id'], 'side': side, 'hero': _hero(observed),
                                     'lane': observed.get('lane') if observed.get('lane') in (1, 4, 6) else None,
-                                    **{k: _metric(observed.get(k)) for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate')}})
-            data['matches'].append({'id': match_id, 'left': left, 'right': right, 'winner': winner,
-                                    'durationSeconds': seconds, 'players': entries})
+                                    **{k: _metric(observed.get(k)) for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate')},
+                                    **confirmed_player_extras(observed)})
+                if not any(row['side'] == side for row in entries):
+                    raise ValueError('Нет полного состава двух сторон текущего матча.')
+            match = {'id': match_id, 'left': left, 'right': right, 'winner': winner,
+                     'durationSeconds': seconds, 'players': entries}
+            metrics = {str(t['side']): extras for t in raw_teams if (extras := confirmed_team_extras(t))}
+            if metrics:
+                match['teamMetrics'] = metrics
+            data['matches'].append(match)
             with self._db:
                 self._write(data)
                 if _receipt is not None:
                     request, receipt = _receipt
                     self._db.execute('INSERT INTO result_receipts(id, fingerprint, receipt) VALUES (?, ?, ?)',
                                      (request['requestId'], self._fingerprint(request), json.dumps(receipt, ensure_ascii=False)))
+                if _attempt is not None:
+                    self._db.execute('INSERT INTO attempt_receipts VALUES (?,?,?)', (_attempt, tournament_id, match_id))
             return match_id
 
 
@@ -569,6 +809,10 @@ def validate_tournament(data):
         duration = match.get('durationSeconds')
         if duration is not None and (type(duration) is not int or not 0 < duration <= 86400):
             raise ValueError('Некорректная длительность матча.')
+        metrics = match.get('teamMetrics')
+        if metrics is not None and (not isinstance(metrics, dict) or any(side not in ('2', '3') or
+                not isinstance(values, dict) or confirmed_team_extras(values) != values for side, values in metrics.items())):
+            raise ValueError('Некорректный показатель матча.')
         entries = match.get('players')
         if not isinstance(entries, list) or len(entries) > 12:
             raise ValueError('Некорректная статистика матча.')
@@ -576,9 +820,14 @@ def validate_tournament(data):
         for p in entries:
             if (not isinstance(p, dict) or p.get('side') not in (2, 3) or p.get('playerId') not in players or
                     p['playerId'] in match_players or player_teams[p['playerId']] != match['left' if p['side'] == 2 else 'right'] or
-                    not isinstance(p.get('hero'), (str, int))):
+                    (p.get('hero') is not None and type(p['hero']) not in (str, int))):
                 raise ValueError('Некорректный игрок матча.')
             match_players.add(p['playerId'])
+            extras = confirmed_player_extras(p)
+            for key in ('heroName', 'heroHealing', 'selfHealing', 'healing', 'objectiveDamage', 'netWorth',
+                        'killParticipation', 'ownedItems', 'purchaseHistory', 'loadout'):
+                if key in p and (key not in extras or extras[key] != p[key]):
+                    raise ValueError('Некорректный показатель матча.')
             for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate'):
                 if p.get(k) is not None and (type(p[k]) not in (int, float) or _metric(p[k]) is None):
                     raise ValueError('Некорректный показатель матча.')
@@ -630,7 +879,7 @@ class TournamentHistory:
         # The ordinary broadcast alias map is keyed by raw name, not ID or
         # side. Do not publish a map entry that could rename the wrong player.
         people = [(team.get('side'), p) for team in (telemetry or {}).get('teams', ())
-                  for p in team.get('players', ()) if isinstance(p.get('name'), str)]
+                  for p in team.get('players', ()) if isinstance(p, dict) and isinstance(p.get('name'), str)]
         counts = Counter(p['name'] for _, p in people)
         return {p['name']: nickname for side, p in people if counts[p['name']] == 1
                 and (nickname := self.player_display_name(side, p))}
@@ -643,6 +892,8 @@ class TournamentHistory:
             team_id = self.left if team.get('side') == 2 else self.right
             players = [p for t in self.data['teams'] if not team_id or t['id'] == team_id for p in t['players']]
             for observed in team.get('players', []):
+                if not isinstance(observed, dict):
+                    continue
                 player = _resolve(players, observed)
                 if player is None:
                     continue

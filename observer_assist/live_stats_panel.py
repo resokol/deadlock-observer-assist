@@ -2,18 +2,20 @@
 
 from ipaddress import IPv4Interface
 from secrets import token_urlsafe
+from pathlib import Path
+from urllib.parse import urlencode
 import sys
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
 from .match_stats import StatsLanServer, is_lan_address
-from .observer_graphics import ObserverGraphics, PANELS, canonical_hotkey
+from .observer_graphics import ObserverGraphics, PANELS, canonical_hotkey, ANALYTICS_ROUTE, analytics_mode, analytics_url
 from .hero_stats import PLAYER_CARD_FIELDS
 
 
@@ -107,6 +109,15 @@ class LiveStatsPanel(QGroupBox):
             button.clicked.connect(lambda _checked=False, route=path: self.graphics.handle(route))
             self.graphics_buttons[path] = (button, title)
             self._add_hotkey_row(layout, button, path, title)
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(QLabel('Режим мегасводки'))
+        self.analytics_mode = QComboBox()
+        self.analytics_mode.addItem('Единая сводка', 'summary')
+        self.analytics_mode.addItem('Карусель', 'carousel')
+        self.analytics_mode.setCurrentIndex(self.analytics_mode.findData(analytics_mode(settings)))
+        self.analytics_mode.currentIndexChanged.connect(self._save_analytics_mode)
+        mode_row.addWidget(self.analytics_mode, 1)
+        layout.addLayout(mode_row)
         section = QWidget()
         fields = QVBoxLayout(section)
         fields.setContentsMargins(12, 0, 0, 0)
@@ -178,6 +189,16 @@ class LiveStatsPanel(QGroupBox):
         menu.addAction('Копировать XQuery для CharacterWorks', self._copy_characterworks_query)
         self.broadcast_links.setMenu(menu)
         layout.addWidget(self.broadcast_links)
+
+        export_button = QPushButton('Экспорт JSON / CSV')
+        export_menu = QMenu(export_button)
+        for scope, label in [('all', 'Все данные'), ('tournament', 'Выбранный турнир'), ('match', 'Текущий матч'), *[(path.strip('/'), title) for path, (_, title) in PANELS.items()]]:
+            category = export_menu.addMenu(label)
+            for fmt in ('json', 'csv'):
+                category.addAction('Сохранить ' + fmt.upper(), lambda _checked=False, s=scope, f=fmt: self._save_gold_export(s, f))
+                category.addAction('Копировать URL ' + fmt.upper(), lambda _checked=False, s=scope, f=fmt: self._copy_gold_export(s, f))
+        export_button.setMenu(export_menu)
+        layout.addWidget(export_button)
         self.message = QLabel()
         self.message.setObjectName('subtle')
         self.message.setWordWrap(True)
@@ -198,6 +219,23 @@ class LiveStatsPanel(QGroupBox):
             self.hero_history.blockSignals(True)
             self.hero_history.setChecked(True)
             self.hero_history.blockSignals(False)
+
+    def _copy_gold_export(self, scope, fmt):
+        url = self._table_url('/api/v1/export?' + urlencode({'scope': scope, 'format': fmt}))
+        if url:
+            QApplication.clipboard().setText(url)
+            self._status('URL экспорта скопирован.')
+
+    def _save_gold_export(self, scope, fmt):
+        path, _ = QFileDialog.getSaveFileName(self, 'Сохранить экспорт', f'hud-{scope}.{fmt}', fmt.upper() + f' (*.{fmt})')
+        if not path:
+            return
+        try:
+            body, _kind = self.start_server().export_data(scope, fmt)
+            Path(path).write_bytes(body)
+            self._status('Экспорт сохранён.')
+        except (OSError, RuntimeError, ValueError) as error:
+            self._status(f'Не удалось сохранить экспорт: {error}')
 
     def _status(self, value):
         self.message.setText(value)
@@ -241,15 +279,23 @@ class LiveStatsPanel(QGroupBox):
             row.addWidget(preview)
         layout.addLayout(row)
 
+    def _save_analytics_mode(self):
+        self.settings.setValue('tournamentAnalyticsMode', self.analytics_mode.currentData())
+        self.settings.sync()
+        if self.graphics.route == ANALYTICS_ROUTE:
+            self.graphics.hide()
+            self.graphics.handle(ANALYTICS_ROUTE)
+
     def _live_preview_url(self, route):
         if route not in PANELS:
             return None
         if self._export is not None:
-            return self._export.graphic_url(route)
+            return analytics_url(self._export.graphic_url(route), self.settings)
         if self.share.isChecked():
             self._status('Сетевой доступ недоступен. Проверьте выбранный интерфейс.')
             return None
-        return self._table_url(route)
+        url = self._table_url(route)
+        return analytics_url(url, self.settings) if url else None
 
     def _open_live_preview(self, route):
         url = self._live_preview_url(route)
@@ -344,7 +390,7 @@ class LiveStatsPanel(QGroupBox):
             self._export = StatsLanServer(address, token, bridge.stats, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
                                           assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats,
                                           all_snapshot=bridge.all_stats, pov_snapshot=bridge.pov_match,
-                                          player_card_snapshot=bridge.player_card)
+                                          player_card_snapshot=bridge.player_card, analytics_snapshot=bridge.tournament_analytics)
         except (OSError, ValueError) as exc:
             self._status(f'Сетевой доступ недоступен. {exc}')
             return

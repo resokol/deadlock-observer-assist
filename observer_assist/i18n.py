@@ -1161,6 +1161,23 @@ URL живого предпросмотра скопирован.	Live preview U
 Показывает статистику игроков из матчей выбранного турнира.	Shows player statistics from the selected tournament's matches.
 Полноэкранная статистика команд	Full-screen team statistics
 Обзор команд	Team overview
+Мегасводка турнира	Tournament overview
+Режим мегасводки	Tournament overview mode
+Единая сводка	Unified overview
+Карусель	Carousel
+Экспорт JSON / CSV	Export JSON / CSV
+Все данные	All data
+Выбранный турнир	Selected tournament
+Текущий матч	Current match
+Сохранить JSON	Save JSON
+Сохранить CSV	Save CSV
+Копировать URL JSON	Copy JSON URL
+Копировать URL CSV	Copy CSV URL
+Сохранить экспорт	Save export
+URL экспорта скопирован.	Export URL copied.
+Экспорт сохранён.	Export saved.
+Уменьшить	Decrease
+Увеличить	Increase
 Получены данные игроков ·	Player data received ·
 Поля карточки игрока	Player card fields
 Помощь	Help
@@ -1432,6 +1449,9 @@ TEMPLATES = {
     'Поток SourceTV закрыт. Повтор через {seconds} с.': 'SourceTV stream closed. Retrying in {seconds} s.',
 }
 TEMPLATES.update({
+    'Не удалось сохранить экспорт: {error}': 'Could not save export: {error}',
+    'Уменьшить · {name}': 'Decrease · {name}',
+    'Увеличить · {name}': 'Increase · {name}',
     'Живой предпросмотр: {title}': 'Live preview: {title}',
     'Назначить горячую клавишу: {name}': 'Assign hotkey: {name}',
     'Матч #{id} сохранён в турнире.': 'Match #{id} saved in the tournament.',
@@ -1481,12 +1501,37 @@ CATALOG.update({
     'Не подтверждён': 'Unconfirmed',
     'Обновить историю': 'Refresh history',
     'Сохранить матч в JSON…': 'Export match as JSON…',
+    'Сохранить матч в CSV…': 'Export match as CSV…',
     'Открыть папку базы': 'Open database folder',
     'Матч не найден.': 'Match not found.',
     'Резервная копия матча сохранена.': 'Match backup exported.',
     'Не удалось открыть папку.': 'Could not open the folder.',
 })
 TEMPLATES['Не удалось сохранить резервную историю: {error}'] = 'Could not save the match backup: {error}'
+CATALOG.update({
+    'Восстановить данные матча': 'Recover match data',
+    'Вернуться к текущему матчу': 'Return to live match',
+    'Повторить сохранение': 'Retry save',
+    'Удалить выбранный матч': 'Delete selected match',
+    'Нет несохранённых результатов': 'No unsaved results',
+    'Не удалось сохранить результат': 'Could not save result',
+    'ID матча (пусто — последний сохранённый)': 'Match ID (blank — latest saved)',
+    'Сохранённые данные матча не найдены.': 'Saved match data not found.',
+    'Запись доступна только на Main.': 'Saving is available on Main only.',
+    'Некорректный ID резервной записи.': 'Invalid recovery record ID.',
+    'Слишком большой снимок результата.': 'Result snapshot is too large.',
+    'Некорректный снимок результата.': 'Invalid result snapshot.',
+    'Этот матч был удалён из турнира.': 'This match was deleted from the tournament.',
+    'Матч не найден в турнире.': 'Match not found in the tournament.',
+    'Результат DSM не сохранён. Проверьте несохранённые результаты.': 'DSM result not saved. Check unsaved results.',
+})
+TEMPLATES.update({
+    'Восстановленный матч #{match_id} · {clock}': 'Recovered match #{match_id} · {clock}',
+    'Снимок для повторной записи: {path}': 'Snapshot for retry: {path}',
+    'Удалить матч #{id} из турнира? Статистика будет пересчитана, резервные данные сохранятся.':
+        'Delete match #{id} from the tournament? Statistics will be recalculated; backup data will be kept.',
+    'Матч #{id} удалён из турнира.': 'Match #{id} deleted from the tournament.',
+})
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}
 _SOURCE_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[0]), reverse=True)

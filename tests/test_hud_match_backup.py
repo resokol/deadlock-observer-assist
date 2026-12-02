@@ -176,3 +176,25 @@ def test_history_dialog_exports_selected_match_as_comparison_json(tmp_path, monk
             assert record['players'][0]['account_id'] == '11'
         finally:
             dialog.close()
+
+
+def test_history_dialog_exports_selected_match_csv(tmp_path, monkeypatch):
+    import csv
+    from PySide6.QtWidgets import QApplication, QFileDialog
+    from observer_assist.hud_match_history_ui import MatchHistoryDialog
+    app = QApplication.instance() or QApplication([])
+    with MatchBackup(tmp_path / 'history.sqlite3') as backup:
+        backup.observe(frame(), '12345')
+        backup.flush()
+        dialog = MatchHistoryDialog(backup)
+        try:
+            assert dialog.export_csv.isEnabled()
+            destination = tmp_path / 'comparison.csv'
+            monkeypatch.setattr(QFileDialog, 'getSaveFileName', staticmethod(lambda *_: (str(destination), '')))
+            dialog.save_match_csv()
+            with destination.open(encoding='utf-8', newline='') as source:
+                records = list(csv.DictReader(source))
+            player = next(r for r in records if r['record_type'] == 'player_match' and r['account_id'] == '11')
+            assert player['match_id'] == '12345' and player['hero_damage'] == '3200.0'
+        finally:
+            dialog.close()

@@ -89,6 +89,7 @@ QPushButton, QToolButton {
 QPushButton:hover, QToolButton:hover { background: %(hover)s; }
 QPushButton:focus, QToolButton:focus { border-color: %(accent)s; }
 QPushButton:disabled, QToolButton:disabled { color: %(quiet)s; background: %(field)s; }
+QPushButton#seriesPlus, QPushButton#seriesMinus { font-size: 15pt; padding: 1px 3px; font-weight: 650; }
 QPushButton#primary {
     background: %(primary)s; color: %(ink)s; border-color: %(primary)s; font-weight: 650;
 }

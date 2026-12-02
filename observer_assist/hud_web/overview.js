@@ -71,10 +71,13 @@ function itemList(player, observed) {
     const seen = new Set();
     // Prefer real Panorama item identity over a replay slot; replay also includes
     // passive items which do not appear in the selected HUD's active slots.
-    const visible = observed?.itemSlots ?? player.itemSlots ?? [];
-    const replay = (observed?.loadout ?? player.loadout ?? []).filter(item => itemIds.has(String(idOf(item))));
+    const visible = [...(observed?.itemSlots ?? player.itemSlots ?? []), ...(observed?.passiveItemSlots ?? [])];
+    const ownership = observed?.ownedItemIds ?? player.ownedItemIds;
+    const ids = Array.isArray(ownership) ? new Set(ownership.map(String)) : itemIds;
+    const replay = (observed?.loadout ?? player.loadout ?? []).filter(item => ids.has(String(idOf(item))));
+    if (Array.isArray(ownership)) replay.push(...ownership.map(id => ({id})));
     for (const item of [...visible, ...replay]) {
-        if (!item) continue;
+        if (!item || item.empty) continue;
         const id = idOf(item);
         const key = id != null ? 'id:' + id : normalize(item.name ?? item.icon);
         if (!key || seen.has(key)) continue;
@@ -268,8 +271,8 @@ refreshAtlas(builtIn + 'icons.json', data => {
 function refreshNative() {
     refreshAtlas('/game-icons/catalog.json', data => {
         if (!/^icons-[0-9a-f]{16}\.webp$/.test(data.image) ||
-            data.image === catalog?.image && JSON.stringify(data.itemTiers) === JSON.stringify(catalog.itemTiers)) return false;
-        catalog = {...data, uri: '/game-icons/' + data.image};
+            JSON.stringify(data) === catalog?.catalogKey) return false;
+        catalog = {...data, catalogKey: JSON.stringify(data), uri: '/game-icons/' + data.image};
         itemIds = new Set((data.items ?? []).map(String));
         namesById = new Map();
         for (const [name, id] of Object.entries(data.abilityNames ?? {})) {
@@ -281,7 +284,7 @@ function refreshNative() {
     });
 }
 refreshNative();
-setInterval(refreshNative, 10000);
+setInterval(refreshNative, 1500);
 const query = token !== null ? '?' + new URLSearchParams({token}) : (preview ? '?preview=1' : '');
 const stream = new EventSource('/api/v1/stats/events' + query);
 stream.onmessage = ({data}) => render(JSON.parse(data));

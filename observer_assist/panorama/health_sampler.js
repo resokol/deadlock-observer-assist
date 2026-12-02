@@ -23,6 +23,8 @@ const nativeHudOptions = null;
     let riftSequence = 0;
     let riftWatching = false;
     let riftWarningDeadline = null;
+    let hiddenRiftWarning = null;
+    let savedRiftWarningStyle = null;
     let nextRiftCheck = 0;
     let lastRiftPacket = 0;
     let midBoss = null;
@@ -61,7 +63,68 @@ const nativeHudOptions = null;
         }
     }
 
+    const nativeObjectiveStyles = new Map();
+    let nativeObjectivesVisible = false;
+
+    function restoreObjectiveStyles(active = new Map()) {
+        for (const [panel, saved] of nativeObjectiveStyles) {
+            for (const [property, original] of saved) {
+                if (active.get(panel)?.has(property)) continue;
+                try {
+                    if (validPanel(panel)) {
+                        if (!original && typeof panel.ClearPropertyFromCode === 'function') {
+                            panel.ClearPropertyFromCode(property.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase()));
+                        } else panel.style[property] = original;
+                    }
+                } catch (_) { /* Reconnect can destroy a panel while restoring it. */ }
+                saved.delete(property);
+            }
+            if (!saved.size) nativeObjectiveStyles.delete(panel);
+        }
+    }
+
+    // Valve's current TopBar already owns this live widget. Its own stylesheet
+    // collapses both the widget and the LiveGame ObjectiveCtn. Reveal only
+    // those exact panels; never build a second copy of game assets.
+    function updateNativeObjectives(minimap, hud) {
+        const top = activeTopBar(minimap, hud);
+        const map = wantsMinimapOnly && nativeHudOptions?.nativeObjectives === true && isSpectating(minimap)
+            ? top?.FindChildTraverse('ObjectivesMap') : null;
+        const containers = validPanel(map) && map.paneltype === 'CitadelObjectivesMap'
+            ? map.FindChildrenWithClassTraverse('ObjectiveCtn') : [];
+        const container = containers.length === 1 ? containers[0] : null;
+        const active = new Map();
+        nativeObjectivesVisible = false;
+        if (validPanel(container) && Boolean(hasAncestorClass(map, 'ThreeLane')) !== Boolean(hasAncestorClass(map, 'FourLane')) &&
+                !hasAncestorClass(map, 'GameStatePreGame') && !hasAncestorClass(map, 'GameStatePreGameWait') &&
+                !hasAncestorClass(map, 'gStreetBrawl') && structureRows(top, true)) {
+            const set = (panel, property, value) => {
+                if (!nativeObjectiveStyles.has(panel)) nativeObjectiveStyles.set(panel, new Map());
+                if (!nativeObjectiveStyles.get(panel).has(property))
+                    nativeObjectiveStyles.get(panel).set(property, panel.style[property] || '');
+                if (!active.has(panel)) active.set(panel, new Set());
+                active.get(panel).add(property);
+                panel.style[property] = value;
+            };
+            set(map, 'visibility', 'visible');
+            set(map, 'marginTop', '100px');
+            set(container, 'visibility', 'visible');
+            const colors = nativeHudOptions.minimapTeamColors;
+            if (colors) for (const icon of container.FindChildrenWithClassTraverse('Icon')) {
+                const team1 = icon.BHasClass('Team1'), team2 = icon.BHasClass('Team2');
+                if (validPanel(icon) && team1 !== team2 && icon.BHasClass('Alive')) {
+                    set(icon, 'backgroundColor', colors[team1 ? 'left' : 'right']);
+                }
+            }
+            nativeObjectivesVisible = true;
+        }
+        restoreObjectiveStyles(active);
+        return nativeObjectivesVisible ? map : null;
+    }
+
     function restoreHud() {
+        restoreObjectiveStyles();
+        nativeObjectivesVisible = false;
         const wasHidden = hidden.size > 0;
         for (const [panel, opacity] of hidden) {
             restorePanelOpacity(panel, opacity);
@@ -87,12 +150,13 @@ const nativeHudOptions = null;
         const samePanels = appliedMap === minimap && appliedPause === pause && appliedCrosshair === crosshair;
         if (samePanels && (!nativeHudOptions || now < nextHudRefresh)) return;
         nextHudRefresh = now + 200;
-        const hud = root.id === 'Hud' ? root : (root.FindChildTraverse('Hud') || root);
+        const hud = activeHud(minimap);
         const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions) : {show: [], hide: []};
+        const nativeObjectives = updateNativeObjectives(minimap, hud);
         const desired = new Set(hide);
         const keep = new Set();
         const parents = new Set();
-        for (const target of wantsMinimapOnly ? [minimap, pause, crosshair, ...show] : []) {
+        for (const target of wantsMinimapOnly ? [minimap, pause, crosshair, nativeObjectives, ...show] : []) {
             if (!target) continue;
             const path = [];
             let node = target;
@@ -112,8 +176,13 @@ const nativeHudOptions = null;
                 parents.add(child.GetParent());
             }
         }
+        if (nativeObjectives) {
+            // The explicit native objectives request preserves its parent path
+            // even when the rest of the stock top bar is explicitly hidden.
+            for (let panel = nativeObjectives; panel && panel !== hud; panel = panel.GetParent()) desired.delete(panel);
+        }
         for (const parent of parents) {
-            if (parent === minimap || parent === pause || parent === crosshair || show.includes(parent)) continue;
+            if (parent === minimap || parent === pause || parent === crosshair || parent === nativeObjectives || show.includes(parent)) continue;
             for (let index = 0; index < parent.GetChildCount(); index += 1) {
                 const panel = parent.GetChild(index);
                 if (!panel || !panel.IsValid() || keep.has(panel)) continue;
@@ -212,6 +281,28 @@ const nativeHudOptions = null;
             for (let i = panel.GetChildCount() - 1; i >= 0; i -= 1) pending.push(panel.GetChild(i));
         }
         return null;
+    }
+
+    function activeHud(minimap) {
+        for (let panel = minimap; validPanel(panel); panel = panel.GetParent?.()) {
+            if (panel.id === 'Hud') return panel;
+        }
+        return root.id === 'Hud' ? root : (root.FindChildTraverse('Hud') || root);
+    }
+
+    function activeTopBar(minimap, hud = activeHud(minimap)) {
+        // The top bar is a sibling branch of the minimap in Valve's live Hud.
+        // A previous HUD tree can survive reconnect, so do not pair its hidden
+        // objective widget with the current match's minimap.
+        for (let panel = minimap; validPanel(panel); panel = panel.GetParent?.()) {
+            for (let i = 0; i < panel.GetChildCount?.(); i++) {
+                const child = panel.GetChild(i);
+                if (child?.id === 'TopBar' && visibleMap(child)) return child;
+            }
+            if (panel === hud) break;
+        }
+        const found = hud?.FindChildTraverse('TopBar');
+        return typeof found?.IsValid === 'function' && visibleMap(found) ? found : null;
     }
 
     function minimapMarkerTeam(marker) {
@@ -428,6 +519,43 @@ const nativeHudOptions = null;
         if (changed || midBoss && now - lastBossPacket >= 500) publishMidBoss(now);
     }
 
+    function updateRiftWarningMarker(minimap, hide) {
+        // The native MinimapKothSnippet's map_button.capture_point has its
+        // own koth_warning animation, which also animates opacity. Suppress
+        // only that single verified warning, not its native visibility or
+        // classes (the sampler relies on those to observe the real phase).
+        const candidates = hide ? minimap.FindChildrenWithClassTraverse('capture_point').filter(point =>
+            validPanel(point) && point.visible !== false && point.BHasClass('map_button') &&
+            point.BHasClass('koth_warning')) : [];
+        const target = candidates.length === 1 && candidates[0].style ? candidates[0] : null;
+        if (hiddenRiftWarning !== target) {
+            if (hiddenRiftWarning) {
+                try {
+                    if (validPanel(hiddenRiftWarning)) {
+                        // Both properties belong to the native warning stylesheet,
+                        // so removing our override lets its new phase style win.
+                        if (typeof hiddenRiftWarning.ClearPropertyFromCode === 'function') {
+                            hiddenRiftWarning.ClearPropertyFromCode('opacity');
+                            hiddenRiftWarning.ClearPropertyFromCode('animation-name');
+                        } else {
+                            hiddenRiftWarning.style.opacity = savedRiftWarningStyle.opacity;
+                            hiddenRiftWarning.style.animationName = savedRiftWarningStyle.animationName;
+                        }
+                    }
+                } catch (_) { /* Map replacement may invalidate its previous marker. */ }
+            }
+            hiddenRiftWarning = target;
+            savedRiftWarningStyle = target ? {opacity: target.style.opacity || '',
+                animationName: target.style.animationName || ''} : null;
+        }
+        if (target) {
+            try {
+                target.style.animationName = 'none';
+                target.style.opacity = '0.0';
+            } catch (_) { /* Keep phase sampling independent of marker styling. */ }
+        }
+    }
+
     function updateRift(minimap, top, now) {
         if (now < nextRiftCheck) return;
         nextRiftCheck = now + 100;
@@ -437,7 +565,10 @@ const nativeHudOptions = null;
         const wasWatching = riftWatching;
         riftWatching = watching;
         riftMap = minimap;
-        if (!rift && !phase) return;
+        if (!rift && !phase) {
+            updateRiftWarningMarker(minimap, false);
+            return;
+        }
         const changed = !sameMap || rift?.phase !== phase;
         if (changed) {
             const witnessed = sameMap && rift?.phase === 'warning' && phase === 'spawned';
@@ -452,13 +583,17 @@ const nativeHudOptions = null;
                 gameClock,
             } : null;
         }
+        let hideWarning = false;
         if (rift?.phase === 'warning' && riftWarningDeadline !== null) {
             const seconds = clockSeconds(labelText(top?.FindChildTraverse('GameTime')));
             if (seconds !== null) {
-                rift.secondsUntil = Math.min(20, Math.max(0, riftWarningDeadline - seconds));
+                const remaining = riftWarningDeadline - seconds;
+                rift.secondsUntil = Math.min(20, Math.max(0, remaining));
                 rift.estimated = true;
+                hideWarning = remaining > 15 && remaining <= 20;
             }
         }
+        updateRiftWarningMarker(minimap, hideWarning);
         if (changed || now - lastRiftPacket >= 500) {
             logJson('[DOA-TELEMETRY] ', { version: 1, kind: 'rift', stream: session, rift });
             lastRiftPacket = now;
@@ -834,6 +969,7 @@ const nativeHudOptions = null;
             paused: nativePaused(),
             gameClock,
             midBossTimer,
+            ...(nativeObjectivesVisible ? {nativeObjectivesVisible: true} : {}),
             midBossRespawnAt: midBossTimer ? bossCountdown.deadline : null,
             teams,
         });
@@ -861,11 +997,12 @@ const nativeHudOptions = null;
             const health = root.FindChildTraverse('health_and_abilities_container');
             const hp = readNumber(firstLabel(health, 'currentHealthLabel'));
             const maxHp = readNumber(firstLabel(health, 'totalHealthLabel'));
-            const top = root.FindChildTraverse('TopBar');
+            const top = minimap && activeTopBar(minimap) || root.FindChildTraverse('TopBar');
             updateSpectatorMinimap(minimap, now);
             updateRift(minimap, top, now);
             updateMidBoss(minimap, top, now);
             updateNativeFeed(minimap, top, now);
+            updateHud(minimap, !!player || nativeHudOptions && minimap?.IsValid() && isSpectating(minimap), now);
             if (player !== previousPlayer && (selectedPlayer || !player)) {
                 // The spectator name can change before the health and loadout panels settle.
                 selectedPlayer = '';
@@ -881,6 +1018,7 @@ const nativeHudOptions = null;
                 }
                 const abilities = root.FindChildTraverse('hud_signature');
                 const items = root.FindChildTraverse('ActiveAbilitiesMenu');
+                const passiveItems = root.FindChildTraverse('hud_passive_items');
                 if (switched || refreshRoster) {
                     selectedDetails = {
                         abilities: visibleLabels(abilities, 16),
@@ -894,6 +1032,11 @@ const nativeHudOptions = null;
                     techShield: visibleLabels(health.FindChildTraverse('TechShieldNumbers'), 2),
                     abilitySlots: abilitySlots(abilities, 8, true),
                     itemSlots: abilitySlots(items, 8, false, true),
+                    // Some stock layouts expose passive item artwork in the native
+                    // item container before SourceTV has published the entity.
+                    // Emit only identified native slots, never infer balance or count.
+                    passiveItemSlots: abilitySlots(passiveItems, 12, false, true)
+                        .filter(slot => !slot.empty && !slot.key && (slot.name || slot.image)),
                     ...selectedResources(minimap),
                     ...selectedDetails,
                 };
@@ -911,7 +1054,6 @@ const nativeHudOptions = null;
                 lastRoster = now;
             }
             previousPlayer = player;
-            updateHud(minimap, !!player || nativeHudOptions && minimap?.IsValid() && isSpectating(minimap), now);
         } catch (error) {
             previousPlayer = '';
             if (!reportedError) {

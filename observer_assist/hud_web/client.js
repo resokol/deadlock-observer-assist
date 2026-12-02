@@ -111,6 +111,12 @@ window.DeadlockHUD = Object.freeze({
         let latest;
         let riftNotice;
         let midBossNotice;
+        // Stock broadcast HUDs already combine the warning and capture in
+        // their own notice/feed. Do not also spawn a duplicate floating card.
+        const sharedRift = Boolean(document.getElementById('rift-warning'));
+        const sharedFeed = Boolean(document.getElementById('event-feed'));
+        const bossNoticeEvent = telemetry => sharedFeed && telemetry?.midBoss ?
+            {...telemetry.midBoss, claimId: undefined, claimedAt: null} : telemetry?.midBoss;
         const appliedNames = new WeakMap();
         const watchedLabels = new WeakSet();
         const nameObserver = new MutationObserver(decoratePlayers);
@@ -135,7 +141,7 @@ window.DeadlockHUD = Object.freeze({
         }
         if (themed) {
             import('/hud-rift.js').then(({ createRiftNotice }) => {
-                if (stopped) return;
+                if (stopped || sharedRift) return;
                 riftNotice = createRiftNotice(document.body, { floating: true });
                 riftNotice.update(latest?.telemetry?.rift);
             }).catch(() => {});
@@ -144,7 +150,7 @@ window.DeadlockHUD = Object.freeze({
                 paintRejuvenator = setRejuvenatorBadge;
                 midBossNotice = createMidBossNotice(document.body, { floating: true });
                 const teams = latest?.telemetry?.teams;
-                midBossNotice.update(latest?.telemetry?.midBoss, { teams, settings: latest?.settings });
+                midBossNotice.update(bossNoticeEvent(latest?.telemetry), { teams, settings: latest?.settings });
                 decoratePlayers();
             }).catch(() => {});
         }
@@ -162,7 +168,7 @@ window.DeadlockHUD = Object.freeze({
                 latest = state;
                 const teams = state.telemetry?.teams;
                 riftNotice?.update(state.telemetry?.rift);
-                midBossNotice?.update(state.telemetry?.midBoss, { teams, settings: state.settings });
+                midBossNotice?.update(bossNoticeEvent(state.telemetry), { teams, settings: state.settings });
                 onState(state);
                 applyPlayerState(state.telemetry?.selected, themed);
                 observeNames();

@@ -1,0 +1,11 @@
+# HUD Manager 0.4.21 Gold — согласованный дизайн
+
+Alt+7 opens a legible unified tournament report by default, title = active tournament name; independently selectable rotating carousel. Use only confirmed matches in the active tournament; include sample counts and explicit missing metrics rather than fabricated figures. Leaderboards: per-player heroes, observed builds, economy, damage/healing/kill participation, hero picks, objectives, match/team records, lanes when recorded. Retain raw match history for future Stat integration.
+
+All data known to HUD Manager may be exported together and per overlay as JSON/CSV, including confirmed match/tournament CSV with stable IDs and versioned schema. Local data persists across restarts/upgrades. Do not make changes to Stat Manager application today; keep existing result integration compatible.
+
+Save failures must be visible, with recoverable emergency snapshot of the attempted match and a retry path. Deleting a confirmed match requires confirmation, recomputes totals and retains an emergency archive; never silently erase raw backup. Do not alter existing records just by migrating. Use the active tournament identity, not display aliases, for joins.
+
+HUD: remove all unnecessary Alt+6 header/footer legends; active HUD name + package version clearly visible in manager; improve +/- controls. Evidence-first fix minimap icon positioning/line colors (native panel lifecycle, floors and map perspectives); preserve official game asset/design by enabling existing native structure indicator if available, otherwise keep a distinct functional graphic. Rejuvenator claims appear together in one highlighted row within the existing Kill Feed with team colors; rift warning and countdown coalesce, display countdown beginning 15 seconds prior, including minimap if reliable native telemetry exists. Fix transient item metadata/icon lag and unsecured-souls display without inventing data (show last reliable value for same observed entity, clear on new context). Existing UI language and settings preserved.
+
+A release can be published only after regression tests, signed installer validation and channel download proof. Actual in-game rejoin is a separate real-world acceptance test; never claim verified unless actually observed.

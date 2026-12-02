@@ -161,15 +161,18 @@ def test_bo_rift_and_midboss_can_be_hidden_independently(hud):
     server._series = {'bestOf': 3, 'wins': [1, 0]}
     sample['rift'] = {'id': 'rift-test', 'phase': 'warning', 'secondsUntil': 20}
     server.telemetry = sample
-    wait_for(lambda: js(page, "!document.querySelector('#series').hidden && !document.querySelector('#rift-status').hidden"))
+    wait_for(lambda: js(page, "!document.querySelector('#series').hidden && document.querySelector('#rift-warning').hidden"))
+    sample['rift']['secondsUntil'] = 15
+    server.telemetry = sample
+    wait_for(lambda: js(page, "!document.querySelector('#series').hidden && !document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden"))
     packages.set_settings('battle-report', {**settings, 'showSeries': False, 'showRiftTimer': False})
     server.telemetry = {**sample, 'gameClock': '12:02'}
-    wait_for(lambda: js(page, "document.querySelector('#series').hidden && document.querySelector('#rift-status').hidden"))
+    wait_for(lambda: js(page, "document.querySelector('#series').hidden && document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden"))
     assert js(page, "!document.querySelector('#boss-timer').hidden") is True
     packages.set_settings('battle-report', {**settings, 'showMidBossTimer': False})
     server.telemetry = {**sample, 'gameClock': '12:03'}
     wait_for(lambda: js(page, "document.querySelector('#boss-timer').hidden"))
-    assert js(page, "!document.querySelector('#series').hidden && !document.querySelector('#rift-status').hidden") is True
+    assert js(page, "!document.querySelector('#series').hidden && !document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden") is True
 
 
 def test_individual_blocks_hide_without_disabling_other_sections(hud):
@@ -243,6 +246,8 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
     assert js(page, "document.querySelector('.hud-investment .weapon').getAttribute('aria-valuenow')") == '60'
     assert js(page, "document.querySelector('.hud-investment .vitality').getAttribute('aria-valuenow')") == '30'
     assert js(page, "document.querySelectorAll('.hud-claim.hud-side-2').length") == 2
+    assert js(page, "document.querySelectorAll('#event-feed > .hud-claims').length") == 1
+    assert js(page, "document.querySelector('.hud-live-extras .hud-claims') === null")
     assert js(page, "document.querySelectorAll('.hud-tower.unknown').length") == 2
     for size in [(1280,720),(1920,1080),(3440,1440)]:
         view.resize(*size)
@@ -511,14 +516,14 @@ def test_claims_expire_from_their_confirmed_time_and_preserve_the_full_nickname(
     sample['midBoss'] = {'id':'boss:claim', 'claims':[
         {'id':'claim:recent','side':2,'player':nickname,'at':now - 7400}]}
     server.telemetry = sample
-    wait_for(lambda: js(page, "!document.querySelector('.hud-claims').hidden && document.querySelector('.hud-claim b')?.textContent"))
+    wait_for(lambda: js(page, "document.querySelector('#event-feed .hud-claim b')?.textContent"))
     assert js(page, "document.querySelector('.hud-claim b').textContent") == nickname
     assert js(page, "getComputedStyle(document.querySelector('.hud-claim b')).textOverflow") != 'ellipsis'
     # Neither repeated frames nor a frozen replay clock renew the claim.
-    wait_for(lambda: js(page, "document.querySelector('.hud-claims').hidden"))
+    wait_for(lambda: js(page, "document.querySelector('.hud-claims') === null"))
     server.telemetry = {**sample, 'sampledAt': int(time() * 1000)}
     QTest.qWait(200)
-    assert js(page, "document.querySelector('.hud-claims').hidden")
+    assert js(page, "document.querySelector('.hud-claims') === null")
 
 
 @pytest.mark.parametrize('variant', ['', 'center-vitals'])
@@ -574,3 +579,25 @@ def test_adaptive_names_keep_realistic_long_nicknames_visible_at_720p(hud):
     assert sizes[2]['title'] == team_name
     assert all(n['font'] >= 8 and n['contentWidth'] <= n['width'] + 1 and
                n['contentHeight'] <= n['height'] + 1 for n in sizes), sizes
+
+
+def test_insecure_souls_persist_through_partial_frame_but_clear_on_camera_change(hud):
+    from copy import deepcopy
+    _, page, _, server, sample = hud
+    sample = deepcopy(sample)
+    sample['selection'] = 1
+    sample['selected']['insecureSouls'] = 986
+    server.telemetry = sample
+    wait_for(lambda: js(page, "!document.querySelector('#insecure').hidden && document.querySelector('#insecure-value').textContent === '986'"))
+    next_frame = deepcopy(sample)
+    del next_frame['selected']['insecureSouls']
+    server.telemetry = next_frame
+    QTest.qWait(200)
+    assert js(page, "!document.querySelector('#insecure').hidden && document.querySelector('#insecure-value').textContent === '986'")
+    next_frame['selected']['insecureSouls'] = 0
+    server.telemetry = deepcopy(next_frame)
+    wait_for(lambda: js(page, "document.querySelector('#insecure-value').textContent === '0'"))
+    del next_frame['selected']['insecureSouls']
+    next_frame['selection'] = 2
+    server.telemetry = next_frame
+    wait_for(lambda: js(page, "document.querySelector('#insecure').hidden"))

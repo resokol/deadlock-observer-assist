@@ -2,7 +2,7 @@
   "id": "battle-report",
   "name": "Боевая сводка",
   "author": "Deadlock HUD Manager",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "game": "deadlock",
   "variants": [
     "scoreboard",

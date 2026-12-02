@@ -17,6 +17,7 @@ test('reports the native rift warning, then the verified spawn independently of 
     let markerVisible = true;
     const marker = {
         get visible() { return markerVisible; },
+        style: {opacity: '0.3', animationName: 'koth_spawn'},
         IsValid: () => true,
         BHasClass: name => classes.has(name),
     };
@@ -55,21 +56,48 @@ test('reports the native rift warning, then the verified spawn independently of 
     assert.equal(warning.gameClock, '12:13');
     assert.equal(warning.secondsUntil, 20);
     assert.equal(warning.estimated, true);
+    assert.equal(marker.style.opacity, '0.0');
+    assert.equal(marker.style.animationName, 'none');
     gameClock = '12:14';
     now = 2500;
     tick();
     assert.equal(observed.at(-1).secondsUntil, 19);
-
-    classes.delete('koth_warning');
+    assert.equal(marker.style.opacity, '0.0');
+    // A missing game-clock frame must not hide a genuine native warning.
+    gameClock = '';
+    now += 100;
+    tick();
+    assert.equal(marker.style.opacity, '0.3');
+    gameClock = '12:14';
+    now += 100;
+    tick();
+    assert.equal(marker.style.opacity, '0.0');
+    gameClock = '12:18';
     now = 3000;
     tick();
-    assert.deepEqual(observed.at(-1), {id: warning.id, phase: 'spawned', gameClock: '12:14', spawnedAt: 3000});
-    now = 4000;
+    assert.equal(observed.at(-1).secondsUntil, 15);
+    assert.equal(marker.style.opacity, '0.3');
+    assert.equal(marker.style.animationName, 'koth_spawn');
+
+    classes.delete('koth_warning');
+    now = 3500;
     tick();
-    assert.equal(observed.at(-1).spawnedAt, 3000);
+    assert.deepEqual(observed.at(-1), {id: warning.id, phase: 'spawned', gameClock: '12:18', spawnedAt: 3500});
+    now = 4500;
+    tick();
+    assert.equal(observed.at(-1).spawnedAt, 3500);
 
     spectating = false;
     now += 100;
     tick();
     assert.equal(observed.at(-1), null);
+    // Joining while an already active warning exists has no reliable start.
+    spectating = true;
+    classes.add('koth_warning');
+    now += 500;
+    tick();
+    assert.equal(observed.at(-1).phase, 'warning');
+    assert.equal(observed.at(-1).secondsUntil, undefined);
+    assert.equal(marker.style.opacity, '0.3');
+    assert.equal(marker.style.animationName, 'koth_spawn');
 });

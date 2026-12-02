@@ -455,3 +455,36 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     overflow: hidden;
 }
 .team b.wrap-name, #player-name.wrap-name { flex: 1 1 auto !important; }
+
+/* One highlighted shared kill-feed row for all confirmed sphere claimants. */
+.event-feed li.hud-claims[data-kind="rejuvenatorClaimed"] {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 3px;
+    width: 100%;
+    padding: 4px;
+    border: 1px solid #d9c18c;
+    border-inline-end: 3px solid #d9c18c;
+    background: #171a20f5;
+    color: #f9f1e2;
+    text-shadow: none;
+}
+.hud-claims .rejuvenator-feed-title { color: #e9d6a3; font-size: .78em; letter-spacing: .05em; text-align: end; }
+.hud-claims .hud-claim-list { display: flex; justify-content: end; align-items: stretch; flex-wrap: wrap; gap: 3px; }
+.hud-claims .hud-claim {
+    --claim-team: var(--left, #efad45);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    min-width: 0;
+    border: 1px solid var(--claim-team);
+    background: var(--claim-team);
+    color: #11161b;
+    padding: 2px 4px;
+    font-weight: 750;
+    line-height: 1.2;
+}
+.hud-claims .hud-claim[data-side="3"] { --claim-team: var(--right, #94b8ff); }
+.hud-claims .hud-claim b { min-width: 0; overflow-wrap: anywhere; white-space: normal; text-overflow: clip; }
+.hud-claims .hud-claim i { font-style: normal; flex: none; }

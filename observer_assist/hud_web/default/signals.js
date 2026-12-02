@@ -269,3 +269,26 @@ export function createPurchaseNotice() {
         return nextIdentity && (!seed || initial) ? fresh.at(-1) ?? null : null;
     };
 }
+
+// A missing label during a partial native frame is not a measured zero.
+// Preserve the last measurement only within the same observed entity/clock.
+export function createObservedReading() {
+    let previousIdentity, previousSeconds, previousValue;
+    return (value, identity, seconds) => {
+        if (identity == null || identity !== previousIdentity ||
+            Number.isFinite(seconds) && Number.isFinite(previousSeconds) && seconds < previousSeconds) previousValue = undefined;
+        previousIdentity = identity;
+        previousSeconds = seconds;
+        if (identity != null && Number.isFinite(value) && value >= 0) previousValue = value;
+        return previousValue;
+    };
+}
+
+export function riftWarningState(rift, settings = {}) {
+    if (settings.showObjectives === false || settings.showRiftTimer === false && settings.showRiftNotice !== true) return null;
+    if (!['warning','spawned'].includes(rift?.phase)) return null;
+    const seconds = Number.isFinite(rift.secondsUntil) && rift.secondsUntil >= 0 ? Math.ceil(rift.secondsUntil) : undefined;
+    if (rift.phase === 'warning' && seconds > 15) return null;
+    return {phase: rift.phase, seconds: rift.phase === 'warning' ? seconds : undefined,
+        estimated: rift.estimated === true, location: rift.location};
+}

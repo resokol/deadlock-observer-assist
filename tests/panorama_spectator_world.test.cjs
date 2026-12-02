@@ -70,3 +70,71 @@ test('reads the live native three-lane objective map and actual pause state; tin
     objectives.classes.delete('ThreeLane');objectives.classes.add('FourLane');
     assert.deepEqual(snapshot().teams[1].structures.guardians,[null,true,null,null]);
 });
+
+
+test('retains the existing native ObjectivesMap and its container in selective HUD mode only', () => {
+    const icon = panel('Team1Tier1_1','Panel',['Icon','Team1','Tier1','Alive']);
+    const destroyed = panel('Team2Tier1_3','Panel',['Icon','Team2','Tier1']);
+    const objectiveCtn = panel('','Panel',['ObjectiveCtn'], [panel('','Panel',['IconCtn'],[icon,destroyed])]);
+    objectiveCtn.style.visibility = 'collapse';
+    const objectives = panel('ObjectivesMap','CitadelObjectivesMap',['ThreeLane','LiveGame'],[objectiveCtn]);
+    objectives.style.visibility = 'collapse';
+    const time = panel('GameTime','Label'); time.text = '10:00';
+    const teams = panel('TeamsContainer','Panel');
+    const top = panel('TopBar','CitadelHudTopBar',[],[objectives,time,teams]);
+    const minimap = panel('minimap_persp','Panel',['TeamSpectator']);
+    const root = panel('Hud','Panel',[],[top,minimap]);
+    let tick, now=2000;
+    const chunks = new Map(), packets = [];
+    const configured = source.replace('const nativeHudOptions = null;', 'const nativeHudOptions = {nativeObjectives:true,minimapTeamColors:{left:"#aa2211",right:"#3344ff"}};')
+        .replace('const wantsMinimapOnly = false;', 'const wantsMinimapOnly = true;');
+    vm.runInNewContext(configured,{Date:{now:()=>now},$:{
+        GetContextPanel:()=>root, Schedule:(_,fn)=>{tick=fn;},
+        Msg(text) {
+            const prefix = '[DOA-TELEMETRY-PART] ';
+            if (!text.startsWith(prefix)) return;
+            const part = JSON.parse(text.slice(prefix.length));
+            if (!chunks.has(part.sequence)) chunks.set(part.sequence,[]);
+            const parts=chunks.get(part.sequence); parts[part.index]=part.part;
+            if (parts.filter(Boolean).length===part.total) packets.push(JSON.parse(parts.join('')));
+        },
+    }});
+    const snapshot=()=>{now+=1000;tick();return packets.filter(p=>p.kind==='roster').at(-1);};
+    assert.equal(snapshot().nativeObjectivesVisible,true);
+    assert.equal(objectives.style.visibility,'visible');
+    assert.equal(objectiveCtn.style.visibility,'visible');
+    assert.notEqual(top.style.opacity,'0.0');
+    assert.equal(teams.style.opacity,'0.0');
+    assert.equal(time.style.opacity,'0.0');
+    assert.equal(icon.style.backgroundColor,'#aa2211');
+    assert.equal(destroyed.style.backgroundColor,undefined);
+    icon.classes.delete('Alive'); destroyed.classes.add('Alive');
+    snapshot();
+    assert.equal(icon.style.backgroundColor,'');
+    assert.equal(destroyed.style.backgroundColor,'#3344ff');
+    minimap.classes.delete('TeamSpectator');
+    snapshot();
+    assert.equal(objectives.style.visibility,'collapse');
+    assert.equal(objectiveCtn.style.visibility,'collapse');
+    assert.notEqual(teams.style.opacity,'0.0');
+    assert.equal(destroyed.style.backgroundColor,'');
+
+    // Reconnect while the old Hud remains in the root tree. Keep only the
+    // fresh native objective widget and return no stale team-1 overrides.
+    top.visible = false;
+    minimap.visible = false;
+    const nextIcon = panel('Team1Core','Panel',['Icon','Team1','Core','Alive']);
+    const nextContainer = panel('','Panel',['ObjectiveCtn'],[nextIcon]);
+    const nextObjectives = panel('ObjectivesMap','CitadelObjectivesMap',['FourLane','LiveGame'],[nextContainer]);
+    const nextTime = panel('GameTime','Label'); nextTime.text = '03:00';
+    const nextTop = panel('TopBar','CitadelHudTopBar',[],[nextObjectives,nextTime]);
+    const nextMap = panel('minimap_persp','Panel',['TeamSpectator']);
+    const nextHud = panel('Hud','Panel',[],[nextTop,nextMap]);
+    root.children.push(nextHud); nextHud.parent = root;
+    assert.equal(snapshot().nativeObjectivesVisible,true);
+    assert.equal(nextObjectives.style.visibility,'visible');
+    assert.equal(nextContainer.style.visibility,'visible');
+    assert.equal(nextTime.style.opacity,'0.0');
+    assert.equal(nextIcon.style.backgroundColor,'#aa2211');
+    assert.equal(objectives.style.visibility,'collapse');
+});

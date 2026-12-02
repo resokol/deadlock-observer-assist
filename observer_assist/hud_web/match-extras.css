@@ -72,27 +72,12 @@
 }
 .hud-tower.unknown { background: transparent; opacity: .70; border-style: dotted; }
 
-.hud-claims, .hud-boss-clock {
+.hud-boss-clock {
     width: 100%;
     box-sizing: border-box;
     background: #171d22ed;
     border: 1px solid #d1cbb127;
     padding: .18em .36em;
-}
-.hud-claims { width: max-content; max-width: min(70vw, 40em); padding: 0; background: transparent; border: 0; }
-.hud-claim-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
-.hud-claim {
-    --claim-background: var(--hud-side-2);
-    display: inline-flex; align-items: center; max-width: 100%; gap: 3px;
-    background: #222732; color: var(--claim-background);
-    border: 1px solid #384651; border-top: 2px solid var(--claim-background);
-    border-radius: 3px; padding: 1px 4px 1px 2px; min-width: 0;
-}
-.hud-claim.hud-side-3 { --claim-background: var(--hud-side-3); }
-.hud-claim b { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
-.hud-claim i {
-    background: #171a20f5; border: 1px solid #384651; border-radius: 3px; color: var(--claim-background); font: 800 .9em/1 Bahnschrift, 'Segoe UI', sans-serif;
-    width: 1.4em; height: 1.4em; display: grid; place-items: center; flex: 0 0 auto;
 }
 .hud-boss-clock { text-align: center; }
 
@@ -151,3 +136,14 @@
 .purchase #purchase-art { flex: 0 0 clamp(25px, 1.9vw, 36px); }
 .purchase strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(11px, .85vw, 16px); }
 .purchase > div:last-child { min-width: 0; }
+
+/* The game owns the actual structures indicator in verified desktop view. */
+.hud-structures[data-native-visible] {
+    visibility: hidden;
+    min-height: clamp(44px, 6.5vh, 96px);
+}
+/* Partial native evidence is a lower bound, visually distinct from a verified complete total. */
+.hud-investment-cell[data-state="partial"] .hud-investment-track i {
+    opacity: .65;
+    border-top: 1px dashed #fff;
+}

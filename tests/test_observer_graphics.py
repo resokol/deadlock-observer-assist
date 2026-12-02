@@ -16,7 +16,7 @@ def test_global_graphics_switch_and_release():
                                   lambda: 'screen', backend=backend, overlay_factory=factory)
     try:
         controller.enable()
-        assert backend.register.call_count == 7
+        assert backend.register.call_count == len(PANELS) + 1
         for route in PANELS:
             if route == '/purchases/':
                 continue
@@ -31,13 +31,13 @@ def test_global_graphics_switch_and_release():
         controller.handle('refresh')
         controller.overlay.view.reload.assert_called_once()
         previous = controller.overlay
-        controller.toggle('/overview/')
+        controller.toggle(controller.route)
         previous.close.assert_called_once()
         assert controller.overlay is None
     finally:
         controller.stop()
         owner.close()
-    assert backend.unregister.call_count == 7
+    assert backend.unregister.call_count == len(PANELS) + 1
 
 
 def test_occupied_refresh_uses_fallback_without_disabling_panels():
@@ -68,7 +68,7 @@ def test_unavailable_panel_leaves_other_global_keys_registered():
         assert '/stats/' not in bindings
         assert bindings['/hero-stats/'] == 'Alt+2'
         assert bindings['refresh'] == 'Alt+R'
-        assert len(controller.hotkeys.actions) == 6
+        assert len(controller.hotkeys.actions) == len(PANELS)
     finally:
         controller.stop()
         owner.close()
@@ -263,6 +263,27 @@ def test_live_preview_urls_are_available_without_toggling_observer_graphics(tmp_
         panel._export.graphic_url.return_value = 'http://192.168.0.2:53558/stats/?token=example'
         panel._copy_live_preview('/stats/')
         assert QApplication.clipboard().text() == panel._export.graphic_url.return_value
+    finally:
+        panel.stop()
+        panel.close()
+
+
+def test_gold_analytics_binding_preserves_legacy_alt7_and_mode(tmp_path):
+    from PySide6.QtCore import QSettings
+    from observer_assist.live_stats_panel import LiveStatsPanel
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / 'gold.ini'), QSettings.Format.IniFormat)
+    settings.setValue('observerGraphicsBindings/overview', 'Alt+7')
+    server = Mock(url='http://127.0.0.1:53557')
+    panel = LiveStatsPanel(settings, lambda: server)
+    try:
+        assert PANELS['/tournament-analytics/'][0] == 'Alt+7'
+        assert panel.graphics.configured_bindings['/overview/'] == 'Alt+7'
+        assert panel.graphics.configured_bindings['/tournament-analytics/'] != 'Alt+7'
+        assert panel.analytics_mode.currentData() == 'summary'
+        panel.analytics_mode.setCurrentIndex(panel.analytics_mode.findData('carousel'))
+        assert settings.value('tournamentAnalyticsMode') == 'carousel'
+        assert panel._live_preview_url('/tournament-analytics/').endswith('?mode=carousel')
     finally:
         panel.stop()
         panel.close()

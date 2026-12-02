@@ -251,12 +251,32 @@ class BroadcastKda(QObject):
         self.history = deque(maxlen=180)
         self._item_names = {}
         self._item_economy = {}
+        self._item_catalog_stamp = None
+        self._item_catalog_check = 0
+
+    def _refresh_item_catalog(self, force=False):
+        now = monotonic()
+        if not force and now < self._item_catalog_check:
+            return
+        self._item_catalog_check = now + 1
+        try:
+            stat = (icon_root() / 'catalog.json').stat()
+            stamp = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            stamp = None
+        if force or stamp != self._item_catalog_stamp:
+            self._item_catalog_stamp = stamp
+            self._item_names, self._item_economy = _item_catalog()
 
     def update(self, source, snapshot):
         if source != self.source:
             self.source, self._retry_at = source, 0
             self.history.clear()
-            self._item_names, self._item_economy = _item_catalog() if source else ({}, {})
+            if source:
+                self._refresh_item_catalog(force=True)
+            else:
+                self._item_names, self._item_economy = {}, {}
+                self._item_catalog_stamp = None
             if self.process.state() != QProcess.ProcessState.NotRunning:
                 self.process.kill()
         if source and snapshot and self.process.state() == QProcess.ProcessState.NotRunning and monotonic() >= self._retry_at:
@@ -268,6 +288,8 @@ class BroadcastKda(QObject):
                 self.process.start(node, [str(SOURCE_TV / 'reader.mjs'), source, '60'])
         if not snapshot:
             return None
+        if source:
+            self._refresh_item_catalog()
         snapshot = use_current_team_kills(snapshot)
         return fill_kda(snapshot, self.history, self._item_names, self._item_economy)
 

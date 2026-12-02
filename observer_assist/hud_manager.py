@@ -9,7 +9,7 @@ from tempfile import mkdtemp
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
+    QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
     QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -70,6 +70,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
+        current = current + ' Gold' if current == '0.4.21' else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -139,7 +140,27 @@ class HudManager(QWidget):
             label = QLabel(caption)
             label.setBuddy(control)
             field.addWidget(label)
-            field.addWidget(control)
+            if key:
+                stepper = QWidget()
+                steps = QHBoxLayout(stepper)
+                steps.setContentsMargins(0, 0, 0, 0)
+                steps.setSpacing(3)
+                control.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+                for symbol, name, callback, description in (
+                    ('−', 'seriesMinus', control.stepDown, 'Уменьшить'),
+                    ('+', 'seriesPlus', control.stepUp, 'Увеличить'),
+                ):
+                    button = QPushButton(symbol)
+                    button.setObjectName(name)
+                    button.setAccessibleName(description + ' · ' + caption)
+                    button.setFixedWidth(32)
+                    button.clicked.connect(callback)
+                    if name == 'seriesPlus':
+                        steps.addWidget(control, 1)
+                    steps.addWidget(button)
+                field.addWidget(stepper)
+            else:
+                field.addWidget(control)
             controls.addLayout(field)
             if key:
                 control.setValue(self.settings.value(key, 0, type=int))
@@ -173,7 +194,8 @@ class HudManager(QWidget):
         self._backup_timer.start()
         self.tournament_store = TournamentStore(database_path)
         self.tournaments = TournamentPanel(self.tournament_store, self.settings,
-                                           lambda: self._telemetry.tournament_match() if self._telemetry else None)
+                                           lambda: self._telemetry.tournament_match() if self._telemetry else None,
+                                           recover_match=self._recover_match)
         self.tournaments.changed.connect(self._tournament_changed)
         self.hud_sync = HudSyncPanel(self.settings, self._shared_hud_state, self._apply_shared_hud_state,
                                      result_service=self.tournaments.result_service)
@@ -398,6 +420,15 @@ class HudManager(QWidget):
             self._match_backup = MatchBackup(self._match_backup_path)
         return self._match_backup
 
+    def _recover_match(self, match_id=None):
+        backup = self._ensure_match_backup()
+        backup.flush()
+        if match_id is None:
+            matches = backup.matches()
+            match_id = matches[0]['match_id'] if matches else None
+        record = backup.match(match_id) if match_id else None
+        return record.get('snapshot') if record else None
+
     def _backup_failed(self, error):
         text = ui_text(self, 'Не удалось сохранить резервную историю: {error}', error=str(error))
         if text != self.match_backup_status.text():
@@ -425,7 +456,8 @@ class HudManager(QWidget):
             except (OSError, SqliteError, ValueError) as error:
                 self._backup_failed(error)
                 backup = None
-            self._telemetry = PanoramaTelemetryServer(packages=self.hud_packages, match_backup=backup)
+            self._telemetry = PanoramaTelemetryServer(packages=self.hud_packages, match_backup=backup,
+                                                    tournament_provider=lambda: [self.tournament_store.get(tid) for tid, _ in self.tournament_store.list()])
             self._telemetry.explicit_team_names = self.hud_library.explicit_team_names
             self._telemetry.set_language(self.settings.value('language', 'ru', type=str))
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
@@ -480,7 +512,7 @@ class HudManager(QWidget):
         if slave and previous != 'slave':
             self._local_series = self._series
         self.tournaments.set_slave(slave)
-        for control in (self.series_best_of, self.series_left_wins, self.series_right_wins):
+        for control in (self.series_best_of, self.series_left_wins.parentWidget(), self.series_right_wins.parentWidget()):
             control.setEnabled(not slave)
         if previous == 'slave' and not slave and self._local_series is not None:
             self._show_synced_series(self._local_series)
@@ -661,6 +693,8 @@ class HudManager(QWidget):
             configured = package is not None and (not package.built_in or any(
                 colors.get(field.key) != field.default or self.settings.contains(f'customHud/{package_id}/{field.key}')
                 for field in package.fields if field.key in ('leftColor', 'rightColor')))
+            if selective and colors.get('showStructures') is True:
+                native['nativeObjectives'] = True
             if configured and colors.get('leftColor') and colors.get('rightColor'):
                 native['minimapTeamColors'] = {'left': colors['leftColor'], 'right': colors['rightColor']}
         try:

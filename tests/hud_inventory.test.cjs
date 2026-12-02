@@ -69,7 +69,7 @@ test('preserves confirmed identity across alternating partial snapshots, never a
         assert.equal(String(read([{key:'Z', name:'Unknown item', cooldown}])[0].id), '100');
         assert.equal(read([{key:'Z', cooldown}])[0].cooldown, cooldown);
     }
-    assert.equal(String(read([{key:'Z', image:'s2r://panorama/images/items/new_item_png.vtex'}])[0].id), '101');
+    assert.equal(String(read([{key:'Z', image:'s2r://panorama/images/items/new_item_png_abcdef12.vtex'}])[0].id), '101');
     assert.equal(read([{key:'Z', empty:true}])[0], null);
     assert.equal(read([{key:'Z', cooldown:12}])[0], null);
     read([{key:'Z', name:'Known Item'}]);
@@ -86,4 +86,20 @@ test('display a stable item ID even during catalog extraction, reconcile confirm
         {itemIds:new Set(['100'])})[0], null);
     const replacement = inventory([{key:'Z', id:101}], [{slot:4,id:100}], null, {ownedIds:[100]});
     assert.equal(String(replacement[0].id), '101');
+});
+
+test('confirmed owned IDs render immediately even before their entity slot appears', async () => {
+    const { inventory } = await modulePromise;
+    const owned = inventory([{key:'Z',id:100}], [{slot:4,id:100}], null, {ownedIds:[100,200,300]});
+    assert.deepEqual(owned.filter(Boolean).map(item => String(item.id)), ['100','200','300']);
+    assert.equal(owned[0].key,'Z');
+    const next = inventory([{key:'Z',id:100}], [{slot:4,id:100}], null, {ownedIds:[100,300]});
+    assert.deepEqual(next.filter(Boolean).map(item => String(item.id)), ['100','300']);
+});
+
+test('native visible item valuations are conservative deduplicated lower bounds', async () => {
+    const { visibleInvestment } = await modulePromise;
+    const catalog = {abilityNames:{alpha:100}, itemEconomy:{100:{category:'weapon',cost:800},200:{category:'spirit',cost:1600}}};
+    assert.deepEqual(visibleInvestment([{name:'Alpha'},{id:100},{id:200},{id:999}], catalog), {weapon:800,spirit:1600});
+    assert.deepEqual(visibleInvestment([{key:'Z',cooldown:30},{id:999}], catalog), {});
 });

@@ -18,11 +18,22 @@ PANELS = {
     '/fight-recap/': ('Alt+4', 'Сводка боя'),
     '/purchases/': ('Alt+5', 'Показать / скрыть покупки в HUD'),
     '/overview/': ('Alt+6', 'Обзор команд'),
+    '/tournament-analytics/': ('Alt+7', 'Мегасводка турнира'),
 }
 
 
 DEFAULT_BINDINGS = {**{path: key for path, (key, _) in PANELS.items()}, 'refresh': 'Alt+R'}
 REFRESH_FALLBACKS = ('Alt+Shift+R', 'Ctrl+Alt+R')
+ANALYTICS_ROUTE = '/tournament-analytics/'
+
+def analytics_mode(settings):
+    return 'carousel' if settings is not None and settings.value('tournamentAnalyticsMode', 'summary', type=str) == 'carousel' else 'summary'
+
+def analytics_url(route, settings):
+    if route.startswith(ANALYTICS_ROUTE) or ('://' in route and ANALYTICS_ROUTE in route):
+        if analytics_mode(settings) == 'carousel':
+            return route + ('&' if '?' in route else '?') + 'mode=carousel'
+    return route
 
 
 def canonical_hotkey(value):
@@ -69,6 +80,11 @@ class ObserverGraphics(QObject):
             try:
                 configured = {action: canonical_hotkey(settings.value(binding_setting(action), key, type=str))
                               for action, key in DEFAULT_BINDINGS.items()}
+                # On upgrade, Alt+7 may already be a user's existing shortcut.
+                # Assign only the new action an unused fallback rather than resetting all keys.
+                other = {key for action, key in configured.items() if action != ANALYTICS_ROUTE}
+                if not settings.contains(binding_setting(ANALYTICS_ROUTE)) and configured[ANALYTICS_ROUTE] in other:
+                    configured[ANALYTICS_ROUTE] = next(key for key in ('Alt+Shift+7', 'Ctrl+Alt+7', 'Ctrl+Shift+7', 'Alt+F7', 'Ctrl+F7', 'Alt+F8', 'Ctrl+F8', 'Alt+F9') if key not in other)
                 if len(set(configured.values())) == len(configured):
                     self.configured_bindings = configured
             except ValueError:
@@ -164,7 +180,7 @@ class ObserverGraphics(QObject):
             return
         overlay = self.overlay_factory(
             self.start_server().url, self.owner, monitor_id=self.monitor(),
-            route=route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/') else route,
+            route=route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/') else analytics_url(route, self.settings),
             preview_when_idle=False, exclude_capture=False,
         )
         try:

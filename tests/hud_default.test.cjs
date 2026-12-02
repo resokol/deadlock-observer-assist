@@ -208,3 +208,25 @@ test('the same actual spectator selection does not change identity when SourceTV
     assert.equal(observe({...base,gameClock:'00:22',selected:{...base.selected,side:2,heroId:45,purchaseHistory:[recent]},
         teams:[{side:2,players:[{name:'A',heroId:45,_accountId:11}]}]}).id,'confirmed');
 });
+
+test('retains the current observed entity resource through partial frames, never across camera or match reset', async () => {
+    const { createObservedReading } = await signals();
+    const read = createObservedReading();
+    assert.equal(read(15, 'match:camera1', 100), 15);
+    assert.equal(read(undefined, 'match:camera1', 101), 15);
+    assert.equal(read(0, 'match:camera1', 102), 0);
+    assert.equal(read(null, 'match:camera1', 103), 0);
+    assert.equal(read(undefined, 'match:camera2', 103), undefined);
+    assert.equal(read(50, 'match:camera2', 105), 50);
+    assert.equal(read(undefined, 'match:camera2', 90), undefined);
+    assert.equal(read(undefined, 'other-match:camera2', 100), undefined);
+});
+
+test('rift warning starts no earlier than 15 seconds and never invents countdown', async () => {
+    const { riftWarningState } = await signals();
+    assert.equal(riftWarningState({phase:'warning',secondsUntil:16}), null);
+    assert.deepEqual(riftWarningState({phase:'warning',secondsUntil:15,estimated:true}), {phase:'warning',seconds:15,estimated:true,location:undefined});
+    assert.equal(riftWarningState({phase:'warning'}).seconds, undefined);
+    assert.equal(riftWarningState({phase:'spawned'}).phase,'spawned');
+    assert.equal(riftWarningState({phase:'warning',secondsUntil:5}, {showRiftTimer:false}), null);
+});

@@ -8,6 +8,7 @@ from mimetypes import guess_type
 from pathlib import Path, PurePosixPath
 import re
 import sys
+from sqlite3 import Error as SqliteError
 from threading import Condition, Thread
 from time import monotonic
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -20,13 +21,14 @@ from .hud_web_language import STOCK_PACKAGES, localize
 from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry
 from .match_analytics import player_rates, win_estimate
-from .match_stats import ALL_STATS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
+from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
+from .tournament_analytics import tournament_analytics as build_tournament_analytics
 
 
 PORT = 53557
-STATS_READERS = {STATS_ROUTE: 'stats', HERO_STATS_ROUTE: 'hero_stats', FIGHT_RECAP_ROUTE: 'fight_recap', PLAYER_CARD_ROUTE: 'player_card'}
+STATS_READERS = {STATS_ROUTE: 'stats', HERO_STATS_ROUTE: 'hero_stats', FIGHT_RECAP_ROUTE: 'fight_recap', PLAYER_CARD_ROUTE: 'player_card', ANALYTICS_ROUTE: 'tournament_analytics'}
 WEB_FILES = {
     '/hud/': ('active.html', 'text/html; charset=utf-8'),
     '/hud-active.js': ('active.js', 'text/javascript; charset=utf-8'),
@@ -115,8 +117,10 @@ def video_origin(url):
 
 
 class PanoramaTelemetryServer:
-    def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None, *, match_backup=None):
+    def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None, *, match_backup=None, tournament_provider=None):
         self._match_backup = match_backup
+        self._tournament_provider = tournament_provider
+        self._analytics = build_tournament_analytics(None)
         self.language = 'ru'
         self.explicit_team_names = set()
         self._updates = Condition()
@@ -174,7 +178,7 @@ class PanoramaTelemetryServer:
                         self.events(request, lambda: self._state(package_id, preview))
                         return
                     result = self._route(path)
-                except (OSError, ValueError):
+                except (OSError, ValueError, SqliteError):
                     request.send_error(404)
                     return
                 if result is None:
@@ -244,7 +248,7 @@ class PanoramaTelemetryServer:
                     self._tournament_match = None
                 if match_id and value and value.get('teams') and all(t.get('players') for t in value['teams']):
                     snapshot = match_stats(value, broadcast_url)
-                    self._tournament_match = {**snapshot, 'matchId': str(match_id)}
+                    self._tournament_match = {**value, **snapshot, 'matchId': str(match_id)}
                 self._fight_match = match_id
                 self._hero_source = value
                 self._telemetry = public
@@ -322,6 +326,7 @@ class PanoramaTelemetryServer:
     def set_tournament_history(self, history):
         with self._updates:
             self._tournament_history = history
+            self._analytics = build_tournament_analytics(getattr(history, 'data', None))
             self._hero_statistics.set_tournament_history(history)
             self._revision += 1
             self._updates.notify_all()
@@ -420,6 +425,62 @@ class PanoramaTelemetryServer:
                 aliases = {**aliases, **self._tournament_history.display_aliases(self._hero_source)}
             result = self._recap_preview if preview else self._fight_recap.state(aliases)
             return {**result, **self._overlay_context(preview)}
+
+    def tournament_analytics(self, preview=False):
+        # Preview is intentionally real tournament data, never fabricated results.
+        with self._updates:
+            return {**self._analytics, **self._overlay_context(), 'language': self.language}
+
+    def _overlay_export_data(self, scope):
+        if scope == 'stats':
+            return self.stats()
+        if scope == 'hero-stats':
+            return self.hero_stats()
+        if scope == 'player-card':
+            return self.player_card()
+        if scope == 'fight-recap':
+            return self.fight_recap()
+        if scope == 'tournament-analytics':
+            return self.tournament_analytics()
+        if scope in ('overview', 'purchases'):
+            active = self.packages.active() if self.packages else None
+            return {'telemetry': self._graphics_telemetry(False),
+                    'match': self.stats(), 'panel': scope,
+                    **({'hud': self._state(active['id'], False)} if active else {})}
+        raise ValueError('Неизвестный набор данных.')
+
+    def export_data(self, scope='all', fmt='json'):
+        from .hud_export import full_export, overlay_export, encode_export
+        with self._updates:
+            match_id = self._fight_match
+            if scope in ('all', 'match', 'tournament'):
+                current = {**self.all_stats(), 'rawTelemetry': self._hero_source,
+                           'hudTelemetry': self._hud_telemetry,
+                           'tournamentMatch': self._tournament_match,
+                           'overlays': {scope: self._overlay_export_data(scope) for scope in (
+                               'stats', 'hero-stats', 'player-card', 'fight-recap', 'purchases', 'overview', 'tournament-analytics')},
+                           'pov': self.pov_match(),
+                           'broadcast': {table: self.broadcast_stats(table) for table in set(BROADCAST_ROUTES.values())}}
+                current = deepcopy(current)
+                tournament = deepcopy(getattr(self._tournament_history, 'data', None))
+            else:
+                current = deepcopy(self._overlay_export_data(scope))
+        if scope not in ('all', 'match', 'tournament'):
+            return encode_export(overlay_export('/' + scope + '/', current, match_id=None if scope == 'tournament-analytics' else match_id), fmt)
+        if scope == 'match':
+            return encode_export(full_export(current, (), ()), fmt)
+        if scope == 'tournament':
+            return encode_export(full_export({'tournamentAnalytics': self.tournament_analytics()}, (),
+                                             (tournament,) if tournament else ()), fmt)
+        # Read the archive only on explicit local export, outside the live lock.
+        history = []
+        if self._match_backup:
+            self._match_backup.flush()
+            history = self._match_backup.records()
+        tournaments = list(self._tournament_provider()) if self._tournament_provider else []
+        if tournament:
+            tournaments = [t for t in tournaments if t and t.get('id') != tournament.get('id')] + [tournament]
+        return encode_export(full_export(current, history, tournaments), fmt)
 
     def all_stats(self):
         with self._updates:
@@ -526,6 +587,12 @@ class PanoramaTelemetryServer:
             return self._json({'language': self.language})
         if path == '/doa-telemetry':
             return self._json(self.telemetry)
+        if path == '/api/v1/export':
+            query = parse_qs(address.query)
+            scope, fmt = query.get('scope', ['all']), query.get('format', ['json'])
+            if len(scope) != 1 or len(fmt) != 1:
+                raise ValueError('Недопустимый запрос экспорта.')
+            return self.export_data(scope[0], fmt[0])
         if path == ALL_STATS_ROUTE:
             return self._json(data_query(self.all_stats(), address.query))
         if path == POV_MATCH_ROUTE:

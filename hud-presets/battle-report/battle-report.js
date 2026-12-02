@@ -68,7 +68,7 @@ function previewState(state) {
     };
     return { ...state, telemetry: {
         ...sample, teams, selected, midBossTimer: '1:08',
-        rift: { phase: 'warning', secondsUntil: 18, estimated: true },
+        rift: { phase: 'warning', secondsUntil: 15, estimated: true },
         events: [
             { kind: 'urnDelivery', id: 'sample-urn', at: now - 1000, gameClock: '14:27', actor: 'Marrow',
                 actorSide: 2, souls: 980, durationSeconds: 22 },
@@ -247,21 +247,15 @@ function updateStamina(selected) {
 }
 
 function updateObjectives(state) {
-    const { rift, midBoss } = state.telemetry;
+    const { midBoss } = state.telemetry;
     const midBossTimer = bossCountdown(state.telemetry);
     const enabled = state.settings?.showObjectives !== false;
     const timer = enabled && state.settings?.showMidBossTimer !== false && usable(midBossTimer);
     node('boss-timer').hidden = !timer;
     if (timer) node('boss-time').textContent = midBossTimer;
-    const portal = enabled && state.settings?.showRiftTimer !== false && (rift?.phase === 'warning' || rift?.phase === 'spawned');
-    node('rift-status').hidden = !portal;
-    if (portal) {
-        const spawned = rift.phase === 'spawned';
-        const eta = Number.isFinite(rift.secondsUntil) ? (rift.estimated ? '≈ ' : '') + Math.ceil(rift.secondsUntil) + ' с' : '';
-        node('rift-label').textContent = spawned ? 'Рифт открыт' : 'До рифта';
-        node('rift-detail').textContent = [spawned ? '' : eta, rift.location].filter(Boolean).join(' · ') || '—';
-    }
-    const winner = enabled && state.settings?.showBossResult !== false && !Number.isFinite(midBoss?.claimedBy ? midBoss.claimedAt : midBoss?.killedAt) &&
+    // The shared match-notices warning is the single rift indicator.
+    node('rift-status').hidden = true;
+    const winner = enabled && state.settings?.showBossResult !== false && !(midBoss?.claims?.length) && !Number.isFinite(midBoss?.claimedBy ? midBoss.claimedAt : midBoss?.killedAt) &&
         teamName(midBoss?.claimedBy ?? midBoss?.killedBy, state);
     node('boss-result').hidden = !winner;
     if (winner) {

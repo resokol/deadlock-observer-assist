@@ -248,7 +248,7 @@ def test_manager_passes_the_selected_mode_and_remembers_it(app, settings, monkey
         assert not window.selective_hud.isChecked()
         window.selective_hud.click()
         window.launch_button.click()
-        start.assert_called_once_with(True)
+        start.assert_called_once_with(True, native_hud={'minimapBackground': True, 'elements': {}, 'nativeObjectives': True})
         assert 'Steam' in window.status.text()
     finally:
         window.close()
@@ -551,7 +551,10 @@ def test_saved_statistics_initialize_the_hud_server_with_the_series(app, setting
 
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
-        factory.assert_called_once_with(packages=window.hud_packages, match_backup=window._match_backup)
+        factory.assert_called_once()
+        assert factory.call_args.kwargs['packages'] is window.hud_packages
+        assert factory.call_args.kwargs['match_backup'] is window._match_backup
+        assert factory.call_args.kwargs['tournament_provider']() == []
         server.set_series.assert_called_once_with(3, 1, 0)
         server.set_hero_history_enabled.assert_called_once_with(True)
     finally:
@@ -708,5 +711,25 @@ def test_manager_launch_uses_configured_palette_of_builtin_hud(app, settings, mo
         window.launch_button.click()
         assert start.call_args.kwargs['native_hud']['minimapTeamColors'] == {
             'left': '#10d9e0', 'right': '#d9d235'}
+    finally:
+        window.close()
+
+
+def test_gold_active_hud_caption_and_series_step_buttons(app, settings, tmp_path):
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        active = window.hud_packages.get(window.hud_library.selector.currentData())
+        assert window.hud_library.package_identity.text() == f'{active.name} · {active.version}'
+        window.series_best_of.setCurrentIndex(window.series_best_of.findData(3))
+        field = window.series_left_wins.parentWidget()
+        plus = field.findChild(__import__('PySide6.QtWidgets', fromlist=['QPushButton']).QPushButton, 'seriesPlus')
+        minus = field.findChild(__import__('PySide6.QtWidgets', fromlist=['QPushButton']).QPushButton, 'seriesMinus')
+        assert plus.text() == '+' and minus.text() == '−'
+        plus.click()
+        assert window.series_left_wins.value() == 1
+        minus.click()
+        assert window.series_left_wins.value() == 0
+        window._sync_role_changed('slave')
+        assert not plus.isEnabled()
     finally:
         window.close()

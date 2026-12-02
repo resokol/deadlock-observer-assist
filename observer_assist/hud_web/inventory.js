@@ -9,7 +9,7 @@ function binding(slot, fallback) {
 
 const labelKey = text => String(text ?? '').normalize('NFKC').trim().toLowerCase();
 const validLabel = text => text && !/^(unknown(?: item)?|item|\?|—|-|none|null|undefined)$/i.test(labelKey(text));
-const imageKey = image => labelKey(image).split('/').at(-1)?.split('.')[0]?.replace(/_(?:png|psd|vsvg|tga|jpg)$/, '');
+const imageKey = image => labelKey(image).split('/').at(-1)?.split('.')[0]?.replace(/_[a-f0-9]{8}$/, '')?.replace(/_(?:png|psd|vsvg|tga|jpg)$/, '');
 const validImage = image => Boolean(image) && !/(?:^|[_/])(?:empty|unknown|placeholder|default|missing|error)(?:[_/.]|$)/i.test(image);
 export function itemId(item, catalog, aliases) {
     if (!item) return undefined;
@@ -69,6 +69,13 @@ export function inventory(reported = [], equipped, catalog, {ownedIds, aliases, 
         place(index, { ...(index < HOTKEYS.length && { key: HOTKEYS[index] }), ...visible, id: liveId ?? fallbackId });
     }
     const passive = owned.filter(item => item.slot < 4 || item.slot >= 8);
+    // The complete SourceTV ownership vector arrives before some corresponding
+    // ability entities. Render its confirmed unbound items in the bag now;
+    // never invent a keyboard binding while waiting for the entity's slot.
+    const represented = new Set(owned.map(item => String(item.id)));
+    for (const id of ownership ?? []) {
+        if (/^[1-9]\d*$/.test(id) && !represented.has(id) && !reportedIds.has(id)) passive.push({id});
+    }
     for (const item of [...loose, ...passive]) {
         const index = slots.findIndex((slot, i) => slot === null && i >= HOTKEYS.length);
         const free = index >= 0 ? index : slots.indexOf(null);
@@ -156,4 +163,22 @@ export function createInventoryTracker() {
         }
         return slots;
     };
+}
+
+// Native visible items are evidence only for a conservative investment lower
+// bound, not a complete inventory. Never count one reported ID twice.
+export function visibleInvestment(items, catalog, aliases) {
+    const totals = {};
+    const seen = new Set();
+    for (const item of items ?? []) {
+        if (!item || item.empty) continue;
+        const id = String(itemId(item, catalog, aliases) ?? '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const definition = catalog?.itemEconomy?.[id];
+        if (['weapon', 'vitality', 'spirit'].includes(definition?.category) &&
+            Number.isFinite(definition.cost) && definition.cost >= 0)
+            totals[definition.category] = (totals[definition.category] ?? 0) + definition.cost;
+    }
+    return totals;
 }

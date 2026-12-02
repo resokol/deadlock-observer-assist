@@ -84,7 +84,7 @@ html[data-hide-items] #items,
 html[data-hide-abilities] .ability-dock,
 html[data-hide-activeitems] .active-item-dock,
 html[data-hide-protection] :is(#shield-status, #protection, #player-stealth),
-html[data-hide-riftnotice] :is(.hud-rift-card, #rift-warning),
+html[data-hide-riftnotice] .hud-rift-card,
 html[data-hide-bossnotices] .hud-midboss-feed { display: none !important; }
 html[data-hide-health] .player { --health-row: 0px; }
 html[data-hide-stamina] .player { --stamina-row: 0px; }

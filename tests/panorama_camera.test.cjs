@@ -45,7 +45,8 @@ test('clears a changing camera then sends the new player with HP and loadout in 
         GetContextPanel: () => ({
             IsValid: () => true,
             FindChildTraverse: id => id === 'hud_signature' ? loadout(() => signature, () => abilityClasses, '1', '30') :
-                id === 'ActiveAbilitiesMenu' ? loadout(() => item, () => itemClasses, 'Z', '89') : panels[id],
+                id === 'ActiveAbilitiesMenu' ? loadout(() => item, () => itemClasses, 'Z', '89') :
+                id === 'hud_passive_items' ? loadout(() => 'Passive ' + player, () => [], null, null) : panels[id],
         }),
         Schedule: (delay, callback) => { interval = delay; sample = callback; },
         Msg: message => lines.push(message),
@@ -71,6 +72,7 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     assert.equal(first.itemSlots.length, 1);
     assert.equal(first.itemSlots[0].empty, true, 'NoAbility slots explicitly clear stale item identity');
     assert.equal(first.itemSlots[0].cooldown, undefined);
+    assert.equal(first.passiveItemSlots[0].name, 'Passive A');
     player = 'B';
     const changing = tick();
     assert.equal(changing?.switching, true);
@@ -87,6 +89,7 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     assert.equal(frame.selected.hp, 35);
     assert.equal(frame.selected.abilitySlots[0].name, signature);
     assert.equal(frame.selected.itemSlots[0].name, item);
+    assert.equal(frame.selected.passiveItemSlots[0].name, 'Passive B');
     assert.equal(frame.selected.abilitySlots[0].cooldown, 30);
     assert.equal(frame.selected.itemSlots[0].cooldown, 89);
     assert.equal(frame.selected.abilities[0].text, signature);

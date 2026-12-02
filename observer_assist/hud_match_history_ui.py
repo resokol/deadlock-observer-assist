@@ -1,4 +1,4 @@
-"""Local archive viewer and comparison-ready JSON export."""
+"""Local archive viewer and comparison-ready JSON/CSV export."""
 from datetime import datetime
 import json
 from pathlib import Path
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from .i18n_qt import ui_text
+from .hud_export import SCHEMA, VERSION, full_export, encode_export
 
 
 class MatchHistoryDialog(QDialog):
@@ -46,6 +47,9 @@ class MatchHistoryDialog(QDialog):
         self.export.clicked.connect(self.save_match)
         self.table.itemSelectionChanged.connect(self._selection)
         controls.addWidget(self.export)
+        self.export_csv = QPushButton(ui_text(self, 'Сохранить матч в CSV…'))
+        self.export_csv.clicked.connect(self.save_match_csv)
+        controls.addWidget(self.export_csv)
         folder = QPushButton(ui_text(self, 'Открыть папку базы'))
         folder.clicked.connect(self.open_folder)
         controls.addWidget(folder)
@@ -102,14 +106,24 @@ class MatchHistoryDialog(QDialog):
         return item.text() if item else None
 
     def _selection(self):
-        self.export.setEnabled(self.selected_match_id() is not None)
+        enabled = self.selected_match_id() is not None
+        self.export.setEnabled(enabled)
+        self.export_csv.setEnabled(enabled)
 
     def save_match(self):
+        self._save_match('json')
+
+    def save_match_csv(self):
+        self._save_match('csv')
+
+    def _save_match(self, file_format):
         ident = self.selected_match_id()
         if not ident:
             return
-        path, _ = QFileDialog.getSaveFileName(self, ui_text(self, 'Сохранить матч в JSON…'),
-                                              f'HUD-match-{ident}.json', 'JSON (*.json)')
+        label = 'Сохранить матч в JSON…' if file_format == 'json' else 'Сохранить матч в CSV…'
+        path, _ = QFileDialog.getSaveFileName(self, ui_text(self, label),
+                                              f'HUD-match-{ident}.{file_format}',
+                                              f'{file_format.upper()} (*.{file_format})')
         if not path:
             return
         try:
@@ -119,7 +133,12 @@ class MatchHistoryDialog(QDialog):
             destination = QSaveFile(str(Path(path)))
             if not destination.open(QIODevice.OpenModeFlag.WriteOnly):
                 raise OSError(destination.errorString())
-            payload = json.dumps(record, ensure_ascii=False, allow_nan=False, indent=2).encode('utf-8')
+            if file_format == 'json':
+                # Keep the existing comparison JSON shape for DSM imports.
+                payload = json.dumps({'schema': SCHEMA, 'version': VERSION, 'kind': 'match-history', **record},
+                                     ensure_ascii=False, allow_nan=False, indent=2).encode('utf-8')
+            else:
+                payload, _ = encode_export(full_export(None, history=[record]), file_format)
             if destination.write(payload) != len(payload) or not destination.commit():
                 raise OSError(destination.errorString())
             self._status(ui_text(self, 'Резервная копия матча сохранена.'))

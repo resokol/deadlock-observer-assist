@@ -1,5 +1,6 @@
 """Tournament operator workspace; peer snapshots never write to the local store."""
 import sqlite3
+from copy import deepcopy
 from base64 import b64decode, b64encode
 from pathlib import Path
 
@@ -57,15 +58,19 @@ def read_team_logo(path):
 class TournamentPanel(QWidget):
     changed = Signal()
     remote_result = Signal()
+    remote_failure = Signal()
 
-    def __init__(self, store, settings, current_match, parent=None):
+    def __init__(self, store, settings, current_match, parent=None, *, recover_match=None):
         super().__init__(parent)
         self.store, self.settings, self.current_match = store, settings, current_match
+        self.recover_match = recover_match
+        self._recovered = None
         self._slave = False
         self._remote = None
         self.history = TournamentHistory(None)
-        self.result_service = TournamentResultService(store, self.remote_result.emit)
+        self.result_service = TournamentResultService(store, self.remote_result.emit, self.remote_failure.emit)
         self.remote_result.connect(self._remote_result, Qt.ConnectionType.QueuedConnection)
+        self.remote_failure.connect(self._remote_failure, Qt.ConnectionType.QueuedConnection)
         layout = QVBoxLayout(self)
         tournament = QGroupBox('Турнир')
         form = QFormLayout(tournament)
@@ -138,10 +143,24 @@ class TournamentPanel(QWidget):
         self.current = QLabel('Нет данных текущего матча')
         self.current.setWordWrap(True)
         form.addRow(self.current)
+        self.recover_result = QPushButton('Восстановить данные матча')
+        self.recover_result.clicked.connect(self._recover)
+        self.live_result = QPushButton('Вернуться к текущему матчу')
+        self.live_result.clicked.connect(self._return_live)
+        form.addRow(self.recover_result, self.live_result)
         self.record = QPushButton('Подтвердить и сохранить результат')
         self.record.setObjectName('primary')
         self.record.clicked.connect(self._record)
         form.addRow(self.record)
+        self.result_status = QLabel()
+        self.result_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.result_status.setWordWrap(True)
+        form.addRow(self.result_status)
+        self.pending_attempts = QComboBox()
+        self.retry_result = QPushButton('Повторить сохранение')
+        self.retry_result.clicked.connect(self._retry)
+        self.pending_attempts.currentIndexChanged.connect(self._refresh_result_controls)
+        form.addRow(self.pending_attempts, self.retry_result)
         hint = QLabel('Сохраните результат после окончания матча, пока данные ещё доступны. '
                       'Запись учитывается только в выбранном турнире. Для каждого ID — одна запись.')
         hint.setWordWrap(True)
@@ -150,6 +169,10 @@ class TournamentPanel(QWidget):
         self.matches.setMinimumHeight(90)
         self.matches.setMaximumHeight(180)
         form.addRow('Сыгранные матчи', self.matches)
+        self.delete_result = QPushButton('Удалить выбранный матч')
+        self.delete_result.clicked.connect(self._delete)
+        self.matches.currentItemChanged.connect(self._refresh_result_controls)
+        form.addRow(self.delete_result)
         layout.addWidget(match)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -158,7 +181,8 @@ class TournamentPanel(QWidget):
         self._editors = (self.tournament, self.name, self.create, self.team_name, self.add_team,
                          self.player_name, self.player_account, self.add_player, self.amber, self.sapphire,
                          self.winner, self.record, self.import_players, self.rename_team,
-                         self.upload_logo, self.clear_logo, self.edit_nickname)
+                         self.upload_logo, self.clear_logo, self.edit_nickname, self.recover_result,
+                         self.live_result, self.pending_attempts, self.retry_result, self.delete_result)
         self.tournament.currentIndexChanged.connect(self._select)
         self.team.currentIndexChanged.connect(self._show_players)
         self.players.currentItemChanged.connect(self._refresh_controls)
@@ -198,12 +222,15 @@ class TournamentPanel(QWidget):
         names = dict(rows)
         for m in data['matches'] if data else []:
             winner = names[m['left' if m['winner'] == 2 else 'right']]
-            self.matches.addItem(f"#{m['id']} · {names[m['left']]} — {names[m['right']]} · {winner}")
+            item = QListWidgetItem(f"#{m['id']} · {names[m['left']]} — {names[m['right']]} · {winner}")
+            item.setData(Qt.ItemDataRole.UserRole, m['id'])
+            self.matches.addItem(item)
         summary = (ui_text(self, '{name} · {teams} команд · {matches} матчей',
                            name=data['name'], teams=len(rows), matches=len(data['matches'])) if data else
                    ui_text(self, 'Нет активного турнира. История игроков не отображается.'))
         if self.summary.text() != summary:
             self.summary.setText(summary)
+        self._refresh_pending()
         self._refresh_match()
         self.changed.emit()
 
@@ -211,6 +238,8 @@ class TournamentPanel(QWidget):
         if self._slave:
             return
         self.winner.setCurrentIndex(0)
+        self._recovered = None
+        self.result_status.clear()
         self.settings.setValue('tournament/active', self.tournament.currentData() or '')
         self.settings.remove('tournament/amber')
         self.settings.remove('tournament/sapphire')
@@ -236,7 +265,12 @@ class TournamentPanel(QWidget):
     def _remote_result(self):
         if not self._slave:
             self._refresh_local()
-            self.status.setText(ui_text(self, 'Подтверждённый результат DSM сохранён в турнире.'))
+            self.result_status.setText(ui_text(self, 'Подтверждённый результат DSM сохранён в турнире.'))
+
+    def _remote_failure(self):
+        if not self._slave:
+            self._refresh_pending()
+            self.result_status.setText(ui_text(self, 'Результат DSM не сохранён. Проверьте несохранённые результаты.'))
 
     def _selected_team(self):
         return next((t for t in self.history.data['teams'] if t['id'] == self.team.currentData()), None) if self.history.data else None
@@ -285,7 +319,7 @@ class TournamentPanel(QWidget):
     def _import_match(self):
         if self._slave:
             return
-        snapshot = self.current_match()
+        snapshot = self._recovered if self._recovered is not None else self.current_match()
         count = 0
         def operation():
             nonlocal count
@@ -362,30 +396,136 @@ class TournamentPanel(QWidget):
                                                      self.player_name.text(), self.player_account.text())):
             self.player_name.clear(); self.player_account.clear()
 
+    def _refresh_result_controls(self, *_):
+        active = not self._slave and self.history.data is not None
+        self.retry_result.setEnabled(bool(active and self.pending_attempts.currentData()))
+        self.delete_result.setEnabled(bool(active and self.matches.currentItem()))
+        self.recover_result.setEnabled(bool(active and self.recover_match is not None))
+        self.live_result.setEnabled(bool(active and self._recovered is not None))
+
+    def _refresh_pending(self):
+        selected = self.pending_attempts.currentData()
+        try:
+            rows = [] if self._slave else [(p['attemptId'], f"#{p['matchId']}")
+                                             for p in self.store.pending_results(self.tournament.currentData())]
+        except (OSError, sqlite3.Error, ValueError):
+            # A full database/disk error must not mask the primary save failure.
+            rows = []
+        self._fill(self.pending_attempts, rows, selected, 'Нет несохранённых результатов')
+        if rows and self.pending_attempts.currentIndex() == 0:
+            self.pending_attempts.setCurrentIndex(1)
+        self.pending_attempts.setEnabled(bool(rows))
+        self._refresh_result_controls()
+
     def _refresh_match(self):
-        snap = self.current_match() or {}
+        live = self.current_match() or {}
+        self.result_service.set_context(None if self._slave else self.history.data, self.history.left,
+                                        self.history.right, live.get('matchId'))
+        snap = self._recovered if self._recovered is not None else live
         ident = snap.get('matchId')
-        self.result_service.set_context(None if self._slave else self.history.data, self.history.left, self.history.right, ident)
-        text = (ui_text(self, 'ID матча {match_id} · {clock}', match_id=ident, clock=snap.get('gameClock') or '—')
+        template = 'Восстановленный матч #{match_id} · {clock}' if self._recovered is not None else 'ID матча {match_id} · {clock}'
+        text = (ui_text(self, template, match_id=ident, clock=snap.get('gameClock') or '—')
                 if ident else ui_text(self, 'Нет данных текущего матча'))
         if self.current.text() != text:
             self.current.setText(text)
         self.record.setEnabled(bool(not self._slave and self.history.data and ident and snap.get('teams')))
         self.import_players.setEnabled(bool(not self._slave and self.history.data and can_import_match(snap)))
+        self._refresh_result_controls()
+
+    def _result_error(self, exc, attempt=None):
+        message = ui_text(self, str(exc))
+        if attempt is not None:
+            message += '\n' + ui_text(self, 'Снимок для повторной записи: {path}',
+                                        path=str(self.store.attempt_path(attempt)))
+        self.result_status.setText(message)
+        QMessageBox.critical(self, ui_text(self, 'Не удалось сохранить результат'), message)
+
+    def _recover(self):
+        if self._slave or self.recover_match is None:
+            return
+        ident, ok = QInputDialog.getText(self, ui_text(self, 'Восстановить данные матча'),
+                                        ui_text(self, 'ID матча (пусто — последний сохранённый)'))
+        if not ok:
+            return
+        try:
+            snap = self.recover_match(ident.strip() or None)
+            if not isinstance(snap, dict) or not snap.get('matchId') or not snap.get('teams'):
+                raise ValueError('Сохранённые данные матча не найдены.')
+            if ident.strip() and str(snap['matchId']) != str(int(ident.strip())):
+                raise ValueError('Сохранённые данные матча не найдены.')
+            self._recovered = deepcopy(snap)
+            self.winner.setCurrentIndex(0)
+            self._refresh_match()
+        except Exception as exc:
+            self._result_error(exc)
+
+    def _return_live(self):
+        self._recovered = None
+        self.winner.setCurrentIndex(0)
+        self._refresh_match()
 
     def _record(self):
-        snap = self.current_match() or {}
-        ident, winner = snap.get('matchId'), self.winner.currentData()
-        left, right = self.amber.currentData(), self.sapphire.currentData()
-        if not ident or not winner or not left or not right or left == right:
-            self.status.setText(ui_text(self, 'Выберите команды, победителя и дождитесь данных матча.'))
+        if self._slave:
             return
-        if QMessageBox.question(self, ui_text(self, 'Записать результат'),
-                                ui_text(self, 'Подтвердить, что матч #{id} завершён и его результат верен?', id=ident)) != QMessageBox.StandardButton.Yes:
+        attempt = None
+        try:
+            snap = deepcopy(self._recovered if self._recovered is not None else self.current_match() or {})
+            ident, winner = snap.get('matchId'), self.winner.currentData()
+            left, right, tid = self.amber.currentData(), self.sapphire.currentData(), self.tournament.currentData()
+            if not ident or not winner or not left or not right or left == right:
+                raise ValueError('Выберите команды, победителя и дождитесь данных матча.')
+            if QMessageBox.question(self, ui_text(self, 'Записать результат'),
+                                    ui_text(self, 'Подтвердить, что матч #{id} завершён и его результат верен?', id=ident)) != QMessageBox.StandardButton.Yes:
+                return
+            if self._slave:
+                raise ValueError('Запись доступна только на Main.')
+            attempt = self.store.stage_result(tid, left, right, winner, snap)
+            self.store.commit_attempt(attempt)
+        except Exception as exc:
+            self._refresh_pending()
+            self._result_error(exc, attempt)
             return
-        if self._action(lambda: self.store.record(self.tournament.currentData(), left, right, winner, snap)):
-            self.winner.setCurrentIndex(0)
-            self.status.setText(ui_text(self, 'Матч #{id} сохранён в турнире.', id=ident))
+        self._record_success(ident)
+
+    def _record_success(self, ident):
+        self._refresh_local()
+        self.winner.setCurrentIndex(0)
+        message = ui_text(self, 'Матч #{id} сохранён в турнире.', id=ident)
+        self.result_status.setText(message)
+        self.status.setText(message)
+
+    def _retry(self):
+        if self._slave:
+            return
+        attempt = self.pending_attempts.currentData()
+        if not attempt:
+            return
+        try:
+            ident = self.store.commit_attempt(attempt)
+        except Exception as exc:
+            self._result_error(exc, attempt)
+            return
+        self._record_success(ident)
+
+    def _delete(self):
+        if self._slave:
+            return
+        item = self.matches.currentItem()
+        if item is None:
+            return
+        ident, tid = item.data(Qt.ItemDataRole.UserRole), self.tournament.currentData()
+        if QMessageBox.question(self, ui_text(self, 'Удалить выбранный матч'),
+                                ui_text(self, 'Удалить матч #{id} из турнира? Статистика будет пересчитана, резервные данные сохранятся.', id=ident)) != QMessageBox.StandardButton.Yes:
+            return
+        if self._slave:
+            return
+        try:
+            self.store.delete_match(tid, ident)
+        except Exception as exc:
+            self._result_error(exc)
+            return
+        self._refresh_local()
+        self.result_status.setText(ui_text(self, 'Матч #{id} удалён из турнира.', id=ident))
 
     def shared_state(self):
         return {'tournament': self.history.data, 'amber': self.history.left, 'sapphire': self.history.right}
@@ -397,6 +537,8 @@ class TournamentPanel(QWidget):
         for editor in self._editors:
             editor.setEnabled(not enabled)
         if enabled:
+            self._recovered = None
+            self.result_status.clear()
             self.apply_shared({'tournament': None, 'amber': None, 'sapphire': None})
         else:
             self._remote = None

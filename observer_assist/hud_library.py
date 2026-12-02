@@ -141,6 +141,12 @@ class HudLibrary(QGroupBox):
         self.opacity.valueChanged.connect(self._change_opacity)
         self._change_opacity(self.opacity.value())
 
+        self.package_identity = QLabel()
+        self.package_identity.setProperty('i18nUserData', True)
+        self.package_identity.setTextFormat(Qt.TextFormat.PlainText)
+        self.package_identity.setObjectName('subtle')
+        self.package_identity.setWordWrap(True)
+        layout.addWidget(self.package_identity)
         self.message = QLabel()
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setObjectName('subtle')
@@ -241,7 +247,8 @@ class HudLibrary(QGroupBox):
             widget.setVisible(bool(package.variants))
         self._refresh_variant_tools()
         self.stock_battle.setVisible(is_battle_report_id(package.id))
-        self.show_message(f'{package.author} · {package.version}', user_data=True)
+        self.package_identity.setText(f'{package.name} · {package.version}')
+        self.show_message('')
 
 
     def _change_variant(self):

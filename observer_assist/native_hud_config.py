@@ -18,22 +18,25 @@ NATIVE_HUD_MARKER = b'const nativeHudOptions = null;'
 def normalize_native_hud_options(options):
     if options is None:
         return None
-    if not isinstance(options, dict) or options.keys() - {'minimapBackground', 'elements', 'minimapTeamColors'}:
+    if not isinstance(options, dict) or options.keys() - {'minimapBackground', 'elements', 'minimapTeamColors', 'nativeObjectives'}:
         raise ValueError('Некорректные настройки игрового HUD.')
     background = options.get('minimapBackground', True)
     elements = options.get('elements', {})
     colors = options.get('minimapTeamColors')
-    if (type(background) is not bool or not isinstance(elements, dict) or
+    objectives = options.get('nativeObjectives', False)
+    if (type(background) is not bool or type(objectives) is not bool or not isinstance(elements, dict) or
             elements.keys() - set(NATIVE_HUD_ELEMENTS) or any(type(value) is not bool for value in elements.values())):
         raise ValueError('Некорректные настройки элементов игрового HUD.')
     if colors is not None and (not isinstance(colors, dict) or colors.keys() != {'left', 'right'} or
                                any(not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value)
                                    for value in colors.values())):
         raise ValueError('Некорректные цвета команд на миникарте.')
-    if background and not elements and colors is None:
+    if background and not elements and colors is None and not objectives:
         return None
     normalized = {key: elements[key] for key in NATIVE_HUD_ELEMENTS if key in elements}
     result = {'minimapBackground': background, 'elements': normalized}
+    if objectives:
+        result['nativeObjectives'] = True
     if colors is not None:
         result['minimapTeamColors'] = {side: value.lower() for side, value in colors.items()}
     return result

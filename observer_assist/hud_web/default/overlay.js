@@ -3,7 +3,7 @@
 import { inventory, createInventoryTracker, itemId } from '/hud-inventory.js';
 import { setRejuvenatorBadge } from '/hud-mid-boss.js';
 import { renderMatchExtras } from '/hud-match-extras.js';
-import { createPurchaseNotice, selectedRosterMember } from '/hud/packages/deadlock-default/signals.js';
+import { createPurchaseNotice, selectedRosterMember, createClaimWindow, createObservedReading, riftWarningState } from '/hud/packages/deadlock-default/signals.js';
 import { ACTIVE_KEYS, createAmmoReading, englishItemName, eventParticipant, heroPortraitState, meter, purchaseOrder, recentEvents, recentPlayerPurchases,
     recentPurchases, seriesScore, splitInventory } from './signals.js';
 
@@ -25,6 +25,8 @@ let eventSignature;
 let historySignature;
 let fixedPlayerLayout = false;
 const observePurchase = createPurchaseNotice();
+const observeClaims = createClaimWindow();
+const insecureReading = createObservedReading();
 const bagSlotsSeen = new Map();
 const trackInventory = createInventoryTracker();
 const previewStart = performance.now();
@@ -508,8 +510,12 @@ function renderLoadout(selected, preview, player, catalog) {
         aliases: battleAssets?.itemAliases, itemNames: battleAssets?.itemNames,
         ownedIds: selected.ownedItemIds ?? player?.ownedItemIds,
         sourceSeconds: selected.inventoryGameSeconds ?? player?.inventoryGameSeconds};
-    const items = preview ? inventory(selected.itemSlots, null, catalog, options) :
-        trackInventory(selected.itemSlots, selected.loadout ?? player?.loadout, catalog, options);
+    const activeItems = (selected.itemSlots ?? []).map((item, index, rows) =>
+        item && rows.length === 4 && item.index == null && !item.key ? {...item,index} : item);
+    const nativeItems = [...activeItems, ...(selected.passiveItemSlots ?? []).filter(item => !item.empty && !item.key)
+        .map(item => ({...item,index:-1}))];
+    const items = preview ? inventory(nativeItems, null, catalog, options) :
+        trackInventory(nativeItems, selected.loadout ?? player?.loadout, catalog, options);
     const { active, passive } = splitInventory(items);
     const activeSlots = fixedPlayerLayout || active.some(Boolean) ? active : [];
     renderSlots(node('active-item-slots'), activeSlots,
@@ -556,7 +562,7 @@ function formatQuantity(value, maximum) {
 function paintVitals(selected, identity, sampledAt) {
     const values = [
         ['stamina', formatQuantity(selected.stamina, selected.maxStamina)],
-        ['insecure', formatQuantity(selected.insecureSouls)],
+        ['insecure', formatQuantity(insecureReading(selected.insecureSouls, identity, purchaseClock))],
     ];
     if (node('ammo')) {
         const reading = ammoReading(selected, identity, sampledAt ?? performance.now());
@@ -632,9 +638,14 @@ const objectiveLabels = {
     midBossKilled: 'Мид-босса убили', rejuvenatorClaimed: 'Rejuvenator забрали',
 };
 
-function renderEventFeed(events, enabled, teams, catalog) {
+function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
+    const claims = observeClaims(telemetry);
+    const activeClaims = enabled && settings.showRejuvenators !== false && settings.showRejuvenatorClaims !== false ? claims : [];
     const feed = node('event-feed');
-    const cards = enabled ? recentEvents(events, Date.now()) : [];
+    const groupedClaims = (telemetry?.midBoss?.claims ?? []).length > 0;
+    const cards = enabled ? recentEvents(telemetry?.events, Date.now()).filter(event =>
+        event.kind !== 'rejuvenatorClaimed' || !groupedClaims) : [];
+    const claimNames = activeClaims.map(claim => selectedRosterMember({player: claim.player, side: claim.side}, teams)?.player?.displayName || claim.player || '—');
     const withPortraits = feed.hasAttribute('data-portraits');
     const mapped = cards.map(event => {
         const participants = withPortraits ? [
@@ -643,13 +654,13 @@ function renderEventFeed(events, enabled, teams, catalog) {
         ].filter(Boolean) : [];
         return [event, participants];
     });
-    feed.hidden = !cards.length;
-    const signature = JSON.stringify([cards, mapped.map(([, who]) => who.map(({name, side, player}) =>
+    feed.hidden = !cards.length && !activeClaims.length;
+    const signature = JSON.stringify([cards, activeClaims, claimNames, mapped.map(([, who]) => who.map(({name, side, player}) =>
         [name, side, player?.heroId, player?.hero])), withPortraits && Boolean(atlas),
         withPortraits && catalog?.fingerprint]);
     if (eventSignature === signature) return;
     eventSignature = signature;
-    feed.replaceChildren(...mapped.map(([event, participants]) => {
+    const rows = mapped.map(([event, participants]) => {
         const row = element('li', '');
         row.dataset.kind = event.kind;
         const objective = objectiveLabels[event.kind];
@@ -689,18 +700,37 @@ function renderEventFeed(events, enabled, teams, catalog) {
         } else if (names) row.append(element('span', 'event-names', names));
         if (!compact && details.length) row.append(element('small', '', details.join(' · ')));
         return row;
-    }));
+    });
+    if (activeClaims.length) {
+        const row = element('li', 'hud-claims');
+        row.dataset.kind = 'rejuvenatorClaimed';
+        row.dataset.compact = '';
+        row.setAttribute('role', 'group');
+        row.setAttribute('aria-label', 'Rejuvenator');
+        const title = element('strong', 'rejuvenator-feed-title', 'Rejuvenator');
+        row.append(title);
+        const list = element('span', 'hud-claim-list');
+        for (const [index, claim] of activeClaims.entries()) {
+            const chip = element('span', 'hud-claim hud-side-' + claim.side);
+            chip.dataset.side = String(claim.side);
+            chip.append(element('i', '', String(index + 1)), element('b', '', claimNames[index]));
+            list.append(chip);
+        }
+        row.append(list);
+        rows.unshift(row);
+    }
+    feed.replaceChildren(...rows);
 }
 
-function renderRiftWarning(rift) {
+function renderRiftWarning(rift, settings) {
     const warning = node('rift-warning');
-    warning.hidden = rift?.phase !== 'warning';
-    if (!warning.hidden) {
-        const seconds = Number.isFinite(rift.secondsUntil) && rift.secondsUntil >= 0
-            ? ' · ' + (rift.estimated === true ? '≈ ' : '') + Math.ceil(rift.secondsUntil) + ' с' : '';
-        const message = 'Предупреждение о рифте' + seconds;
-        if (warning.textContent !== message) warning.textContent = message;
-    }
+    const current = riftWarningState(rift, settings);
+    warning.hidden = !current;
+    if (!current) return;
+    const seconds = current.seconds !== undefined ? ' · ' + (current.estimated ? '≈ ' : '') + current.seconds + ' с' : '';
+    const message = (current.phase === 'spawned' ? 'Рифт открыт' : 'Предупреждение о рифте') + seconds +
+        (current.location ? ' · ' + current.location : '');
+    if (warning.textContent !== message) warning.textContent = message;
 }
 
 function observedHero(selected, teams) {
@@ -709,7 +739,9 @@ function observedHero(selected, teams) {
 
 function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, settings, purchaseNotice) {
     const player = observedHero(selected, teams);
-    const identity = JSON.stringify([purchaseMatch, selection, selected.side ?? player.side, selected.heroId ?? player.heroId, selected.player, preview]);
+    const identity = JSON.stringify(Number.isSafeInteger(selection)
+        ? [purchaseMatch, selection, localizedKey(selected.player), preview]
+        : [purchaseMatch, selected.side ?? player.side, selected.heroId ?? player.heroId, selected.player, preview]);
     const changed = displayedSelection !== identity;
     if (changed) hidePurchase();
     displayedSelection = identity;
@@ -750,6 +782,8 @@ function render({ telemetry, settings = {}, preview }) {
     node('hud').hidden = !telemetry;
     if (!telemetry) {
         displayedSelection = undefined;
+        insecureReading();
+        observeClaims();
         bagSlotsSeen.clear();
         trackInventory([], null, undefined, {});
         ammoReading();
@@ -767,8 +801,8 @@ function render({ telemetry, settings = {}, preview }) {
     const clock = node('clock');
     if (clock.textContent !== format(telemetry.gameClock)) clock.textContent = format(telemetry.gameClock);
     if (variant !== 'player') {
-        renderEventFeed(telemetry.events, settings.showEventFeed !== false, teams, catalog);
-        renderRiftWarning(telemetry.rift);
+        renderEventFeed(telemetry, settings.showEventFeed !== false, teams, catalog, settings);
+        renderRiftWarning(telemetry.rift, settings);
         const series = seriesScore(settings);
         const seriesBanner = node('series');
         seriesBanner.hidden = !series;
@@ -784,6 +818,7 @@ function render({ telemetry, settings = {}, preview }) {
     if (showPlayer && selected?.player) renderPlayer(selected, teams, preview, catalog, telemetry.selection, telemetry.sampledAt, settings, purchaseNotice);
     else {
         displayedSelection = undefined;
+        insecureReading();
         trackInventory([], null, undefined, {});
         ammoReading();
         renderPurchase(null, false, catalog);
@@ -822,7 +857,7 @@ export function startBroadcast({ transform = state => state, afterRender = () =>
     const paint = state => {
         render(state);
         afterRender(state, gameAtlas);
-        renderMatchExtras(state);
+        renderMatchExtras(state, gameAtlas, battleAssets);
         fitBroadcastNames();
     };
     window.addEventListener('resize', fitBroadcastNames);
@@ -839,7 +874,7 @@ export function startBroadcast({ transform = state => state, afterRender = () =>
     }
     const refreshGameArt = () => loadGameArt(paint);
     refreshGameArt();
-    setInterval(refreshGameArt, 10000);
+    setInterval(refreshGameArt, 1500);
 
     fetch('icons.json').then(response => response.ok ? response.json() : null).then(icons => {
         if (!icons) return;
@@ -865,9 +900,9 @@ export function startBroadcast({ transform = state => state, afterRender = () =>
         }
     }, 150);
     setInterval(() => {
-        if (variant !== 'player' && latest?.telemetry?.events?.length) {
-            renderEventFeed(latest.telemetry.events, latest.settings?.showEventFeed !== false,
-                latest.telemetry.teams ?? [], latest.preview ? undefined : gameAtlas);
+        if (variant !== 'player' && latest?.telemetry) {
+            renderEventFeed(latest.telemetry, latest.settings?.showEventFeed !== false,
+                latest.telemetry.teams ?? [], latest.preview ? undefined : gameAtlas, latest.settings);
         }
     }, 1000);
 }

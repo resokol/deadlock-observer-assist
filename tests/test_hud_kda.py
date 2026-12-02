@@ -156,3 +156,26 @@ def test_selected_private_id_is_not_exposed_in_public_telemetry():
     assert public['selected'] == {'player':'Twin','side':3,'heroId':27}
     assert public['teams'][0]['players'][0] == {'name':'Twin','heroId':27}
     assert raw['selected']['_accountId'] == 999
+
+
+def test_live_item_catalog_refreshes_when_atlas_is_built_midmatch(tmp_path, monkeypatch):
+    import json
+    import observer_assist.hud_kda as module
+    from observer_assist.hud_kda import BroadcastKda
+    from types import SimpleNamespace
+    monkeypatch.setattr(module, 'icon_root', lambda: tmp_path)
+    clock = [100]
+    monkeypatch.setattr(module, 'monotonic', lambda: clock[0])
+    worker = SimpleNamespace(_item_catalog_check=0, _item_catalog_stamp=None)
+    refresh = lambda **kwargs: BroadcastKda._refresh_item_catalog(worker, **kwargs)
+    refresh(force=True)
+    assert 1234567 not in worker._item_names
+    (tmp_path / 'catalog.json').write_text(json.dumps({
+        'items':[1234567], 'abilityNames':{'new confirmed item':1234567},
+        'itemEconomy':{'1234567':{'cost':900,'category':'weapon'}}}))
+    refresh()
+    assert 1234567 not in worker._item_names
+    clock[0] = 101.5
+    refresh()
+    assert worker._item_names[1234567] == 'New confirmed item'
+    assert worker._item_economy['1234567']['cost'] == 900
