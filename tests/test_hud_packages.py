@@ -239,7 +239,7 @@ def test_stock_layout_upgrade_is_non_destructive_and_preserves_custom_sources(tm
     from observer_assist import hud_packages as hp
     preset = Path(hp.WEB_ROOT).parents[1] / 'hud-presets' / 'battle-report'
     # Independent fixture for the exact-match migration rule.
-    legacy = {name: (preset / name).read_bytes() for name in hp.STOCK_BATTLE_REPORT}
+    legacy = {name: (preset / name).read_bytes().replace(b'\r\n', b'\n') for name in hp.STOCK_BATTLE_REPORT}
     legacy['hud.json'] = legacy['hud.json'].replace(b'1.9.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
     legacy['battle-report.js'] = b'// stock legacy script'
     legacy['overlay.css'] = b'/* stock legacy styles */'
