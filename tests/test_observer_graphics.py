@@ -70,3 +70,16 @@ def test_unavailable_panel_leaves_other_global_keys_registered():
     finally:
         controller.stop()
         owner.close()
+
+
+def test_refresh_has_second_fallback_when_both_alt_variants_are_reserved():
+    app = QApplication.instance() or QApplication([])
+    owner = QWidget()
+    backend = Mock()
+    backend.register.side_effect = lambda ident, mods, key: key != ord('R') or (mods & 0xF) == 3
+    controller = ObserverGraphics(owner, lambda: None, lambda: '', backend=backend)
+    try:
+        assert controller.enable()['refresh'] == 'Ctrl+Alt+R'
+    finally:
+        controller.stop()
+        owner.close()

@@ -50,7 +50,7 @@ class ObserverGraphics(QObject):
         if self.hotkeys is None or self.event_filter is not None:
             return self.bindings
         bindings = {path: (key,) for path, (key, _) in PANELS.items()}
-        bindings['refresh'] = ('Alt+R', 'Alt+Shift+R')
+        bindings['refresh'] = ('Alt+R', 'Alt+Shift+R', 'Ctrl+Alt+R')
         self.bindings = self.hotkeys.register_available(bindings)
         self.event_filter = GraphicsHotkeys(self.hotkeys, self.handle)
         QApplication.instance().installNativeEventFilter(self.event_filter)
