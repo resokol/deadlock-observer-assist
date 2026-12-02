@@ -348,7 +348,7 @@ def test_older_final_frame_is_archived_without_replacing_current_match(tmp_path,
         feeds['fight-recap']({'marker': 2})
         assert_csv(path, [headings, ['Игрок', '20:00', '70.0', '2']])
         assert ('match', final) not in seen
-        archived = [json.loads(line) for line in (tmp_path / 'frames.jsonl').read_text().splitlines()]
+        archived = [json.loads(line) for line in (tmp_path / 'frames.jsonl').read_text(encoding='utf-8').splitlines()]
         assert {'source': 'match', 'data': final} in archived
 
 
@@ -394,7 +394,7 @@ def test_rejected_live_frame_does_not_announce_source_recovery(tmp_path, monkeyp
         feeds['fight-recap']({'marker': 2})
         assert_csv(path, [headings, ['', '2']])
         assert ('source_ready', None) not in seen
-        archived = [json.loads(line) for line in (tmp_path / 'frames.jsonl').read_text().splitlines()]
+        archived = [json.loads(line) for line in (tmp_path / 'frames.jsonl').read_text(encoding='utf-8').splitlines()]
         assert {'source': 'match', 'data': stale} in archived
 
         feeds['stats']({**live, 'sampledAt': 3000})
