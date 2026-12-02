@@ -2,6 +2,35 @@
 
 const KEYS = ['Alt+1', 'Alt+2', 'Alt+3', 'Alt+4', 'Alt+R'];
 
+const PANELS = [
+  ['Таблица матча', 'Ожидание статистики матча от Deadlock HUD Manager'],
+  ['Статистика героев', 'Ожидание состава и статистики героев'],
+  ['Карточка игрока', 'Выберите игрока в режиме наблюдения Deadlock'],
+  ['Обзор драки', 'Ожидание данных о завершённой драке'],
+];
+const MESSAGE_STYLE = `
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: block; padding: 18px 26px; border-left: 4px solid #ffc778;
+  background: #18212bf2; color: #fff; font: 600 clamp(16px, 1.4vw, 26px)/1.5 system-ui;
+  text-align: center; white-space: pre-line; pointer-events: none;
+`;
+
+function waitingStyle(slot) {
+  const [name, hint] = PANELS[slot - 1];
+  // The actual 0.4.14 SSE renderers own <main hidden> and clear it on data.
+  return `body:has(> main[hidden])::after {
+    content: "${name}\\a ${hint}"; ${MESSAGE_STYLE}
+  }`;
+}
+
+function offlinePage(slot) {
+  const [title] = PANELS[slot - 1];
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(
+    `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">` +
+    '<style>body{background:transparent}main{' + MESSAGE_STYLE + '}</style><main>' + title +
+    '\nОжидание локального сервера Deadlock HUD Manager</main>');
+}
+
 function createSpectator({ BrowserWindow, globalShortcut, screen, resolveGraphic,
   refreshHUD, reloadOverlays, onChange = () => {} }) {
   const owned = new Set();
@@ -13,6 +42,8 @@ function createSpectator({ BrowserWindow, globalShortcut, screen, resolveGraphic
   let generation = 0;
   let error = null;
   let win = null;
+  let retryTimer;
+  let reloadPanel;
 
   function status() {
     return {
@@ -31,6 +62,8 @@ function createSpectator({ BrowserWindow, globalShortcut, screen, resolveGraphic
     return screen.getAllDisplays().find(d => String(d.id) === displayId) || screen.getPrimaryDisplay();
   }
   function dropWindow() {
+    clearTimeout(retryTimer);
+    reloadPanel = null;
     const old = win;
     win = null;
     activeSlot = null;
@@ -63,11 +96,6 @@ function createSpectator({ BrowserWindow, globalShortcut, screen, resolveGraphic
     error = null;
     if (hide) return notify();
     try {
-      const url = new URL(await resolveGraphic(slot - 1));
-      if (ticket !== generation) return status();
-      if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password) {
-        throw Error('Некорректный адрес локальной графики');
-      }
       const next = new BrowserWindow({
         ...selectedDisplay().bounds, transparent: true, backgroundColor: '#00000000',
         frame: false, roundedCorners: false, focusable: false, skipTaskbar: true,
@@ -96,12 +124,50 @@ function createSpectator({ BrowserWindow, globalShortcut, screen, resolveGraphic
       });
       next.setIgnoreMouseEvents(true);
       next.setAlwaysOnTop(true, 'screen-saver', 1);
-      await next.loadURL(url.href);
-      if (ticket !== generation) return status();
-      next.showInactive();
-      next.moveTop();
-      activeSlot = slot;
-      return notify();
+      const show = () => {
+        if (ticket !== generation || next.isDestroyed()) return;
+        next.showInactive();
+        activeSlot = slot;
+        notify();
+        next.moveTop();
+      };
+      // CSS is document-scoped, so install it again after Alt+R.
+      next.webContents.on('did-finish-load', () => {
+        if (ticket === generation && next.webContents.getURL().startsWith('http://127.0.0.1:')) {
+          next.webContents.insertCSS(waitingStyle(slot)).catch(() => {});
+        }
+      });
+      async function connect() {
+        try {
+          const url = new URL(await resolveGraphic(slot - 1));
+          if (ticket !== generation) return;
+          if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password) {
+            throw Error('Некорректный адрес локальной графики');
+          }
+          await next.loadURL(url.href, { extraHeaders: 'Cache-Control: no-cache\r\n' });
+          if (ticket !== generation) return;
+          error = null;
+          show();
+        } catch (cause) {
+          if (ticket !== generation) return;
+          const detail = cause?.code?.startsWith?.('ERR_') ? cause.code : cause?.message;
+          error = String(detail || 'Не удалось открыть графику').replace(/https?:\/\/\S+/gi, '[локальный адрес]');
+          if (next.webContents.getURL() !== offlinePage(slot)) await next.loadURL(offlinePage(slot));
+          if (ticket !== generation) return;
+          show();
+          retryTimer = setTimeout(() => reload().catch(() => {}), 2500);
+          retryTimer.unref?.();
+        }
+      }
+      let pending;
+      function reload() {
+        clearTimeout(retryTimer);
+        if (!pending) pending = connect().finally(() => { pending = null; });
+        return pending;
+      }
+      reloadPanel = reload;
+      await reload();
+      return status();
     } catch (cause) {
       if (ticket !== generation) return status();
       targetSlot = null;
@@ -117,7 +183,7 @@ function createSpectator({ BrowserWindow, globalShortcut, screen, resolveGraphic
     const current = generation;
     error = null;
     const tasks = [];
-    if (win && activeSlot) tasks.push(() => win.webContents.reloadIgnoringCache());
+    if (reloadPanel) tasks.push(reloadPanel);
     if (refreshHUD) tasks.push(refreshHUD);
     if (reloadOverlays) tasks.push(reloadOverlays);
     const results = await Promise.allSettled(tasks.map(task => Promise.resolve().then(task)));
@@ -164,6 +230,7 @@ function createSpectator({ BrowserWindow, globalShortcut, screen, resolveGraphic
   for (const event of events) screen.on(event, updateScreens);
   return {
     status, selectedDisplay, setDisplay, enable, disable, toggle, refresh,
+    raise() { if (win && activeSlot && !win.isDestroyed()) win.moveTop(); },
     dispose() {
       if (disposed) return;
       disposed = true;

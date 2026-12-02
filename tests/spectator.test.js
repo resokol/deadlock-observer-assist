@@ -18,7 +18,8 @@ function setup(opts = {}) {
     constructor(options) {
       super(); this.options = options; this.webContents = new EventEmitter();
       this.webContents.setWindowOpenHandler = fn => { this.openHandler = fn; };
-      this.webContents.reloadIgnoringCache = () => { this.reloaded = true; };
+      this.webContents.getURL = () => this.url || '';
+      this.webContents.insertCSS = async sheet => { this.css = sheet; };
       windows.push(this);
     }
     removeMenu() {}
@@ -26,7 +27,7 @@ function setup(opts = {}) {
     setIgnoreMouseEvents(value) { this.clickThrough = value; }
     isDestroyed() { return Boolean(this.destroyed); }
     destroy() { this.destroyed = true; this.emit('closed'); }
-    loadURL(url) { this.url = url; return Promise.resolve(); }
+    loadURL(url) { this.url = url; this.webContents.emit('did-finish-load'); return Promise.resolve(); }
     showInactive() { this.shown = true; }
     moveTop() { this.raised = true; }
     setBounds(bounds) { this.bounds = bounds; }
@@ -76,13 +77,14 @@ test('Alt+1–4 show one click-through graphic on chosen display; Alt+R refreshe
     assert.equal(current.clickThrough, true);
     assert.deepEqual(current.topmost, [true, 'screen-saver', 1]);
     assert.ok(current.shown && current.raised);
+    assert.match(current.css, /main\[hidden\]/);
     assert.deepEqual(current.openHandler(), { action: 'deny' });
     assert.equal(windows.filter(w => !w.isDestroyed()).length, 1);
   }
   assert.deepEqual(request, [0, 1, 2, 3]);
   await keys.get('Alt+R')();
   assert.deepEqual(reloaded, ['hud','other']);
-  assert.ok(windows.at(-1).reloaded);
+  assert.deepEqual(request, [0, 1, 2, 3, 3]);
   displays.pop();
   screen.emit('display-removed');
   assert.equal(controller.status().displayId, 'primary');
@@ -105,15 +107,35 @@ test('late lookups cannot resurrect a hidden or disabled graphic', async () => {
   controller.disable();
   answer('http://127.0.0.1:53557/graphics/1');
   await next;
-  assert.equal(windows.length, 0);
+  assert.equal(windows.length, 2);
+  assert.ok(windows.every(w => w.isDestroyed() && !w.shown));
   assert.equal(controller.status().activeSlot, null);
 });
 
-test('failed or external routes stay closed and failures reach operator', async () => {
+test('failed or external routes render an offline message and never navigate externally', async () => {
   const { controller, windows } = setup({ resolveGraphic: () => 'https://other.invalid/private' });
   assert.match((await controller.toggle(1)).error, /Включите/);
   controller.enable();
   assert.ok((await controller.toggle(1)).error);
-  assert.equal(windows.length, 0);
+  assert.match(windows[0].url, /^data:text\/html/);
+  assert.match(decodeURIComponent(windows[0].url), /Ожидание локального сервера/);
+  assert.ok(windows[0].shown);
+  controller.dispose();
+});
+
+test('Alt+R reconnects the open offline panel when its local source starts', async () => {
+  let available = false;
+  const { controller, windows, keys } = setup({ resolveGraphic() {
+    if (!available) throw Error('Сервер недоступен');
+    return 'http://127.0.0.1:53557/stats/';
+  } });
+  controller.enable();
+  await keys.get('Alt+1')();
+  assert.match(windows[0].url, /^data:/);
+  available = true;
+  await keys.get('Alt+R')();
+  assert.equal(windows.length, 1);
+  assert.equal(windows[0].url, 'http://127.0.0.1:53557/stats/');
+  assert.equal(controller.status().error, null);
   controller.dispose();
 });

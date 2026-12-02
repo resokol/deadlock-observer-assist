@@ -16,7 +16,6 @@
   <div class="layout">
     <aside><nav aria-label="Разделы лаунчера">
       <button data-tab="all" aria-current="page">Библиотека</button>
-      <button data-tab="spectator">Наблюдатель Deadlock</button>
       <button data-tab="installed">Установленные</button>
       <button data-tab="updates">Обновления</button>
     </nav></aside>
@@ -26,28 +25,6 @@
       <section id="releases">
         <div class="heading section-heading"><h2 id="releases-heading">Приложения из GitHub</h2><button id="add">Добавить репозиторий</button></div>
         <div id="cards" class="list"></div>
-      </section>
-      <section id="spectator" hidden>
-        <div class="spectator-settings">
-          <div class="heading"><h2>Оверлей наблюдателя</h2><button id="spectator-enable" class="primary" aria-pressed="false" disabled>Включить оверлей</button></div>
-          <label for="spectator-monitor">Монитор для вывода<select id="spectator-monitor" disabled><option value="primary">Основной монитор</option></select></label>
-          <label class="overlay-base"><input id="spectator-base" type="checkbox" disabled>Основной HUD Deadlock поверх игры</label>
-          <p class="panel-hint">При включённом основном HUD отключите дублирующий оверлей рабочего стола в Deadlock HUD Manager.</p>
-          <p id="spectator-status" role="status">Получение состояния…</p>
-          <p id="spectator-error" role="alert"></p>
-        </div>
-        <section aria-labelledby="spectator-panel-heading">
-          <h2 id="spectator-panel-heading">Панели трансляции</h2>
-          <p class="panel-hint">Повторное нажатие скрывает выбранную панель.</p>
-          <div class="overlay-controls">
-            <button data-slot="1" aria-pressed="false" disabled>Таблица матча <kbd>Alt+1</kbd></button>
-            <button data-slot="2" aria-pressed="false" disabled>Статистика героев <kbd>Alt+2</kbd></button>
-            <button data-slot="3" aria-pressed="false" disabled>Карточка выбранного игрока <kbd>Alt+3</kbd></button>
-            <button data-slot="4" aria-pressed="false" disabled>Итоги боя <kbd>Alt+4</kbd></button>
-            <button id="spectator-refresh" disabled>Обновить HUD <kbd>Alt+R</kbd></button>
-          </div>
-        </section>
-        <section><h2>Оформление трансляции</h2><button id="deadlock-branding">Настроить оформление команд</button></section>
       </section>
       <p id="status" role="status"></p>
     </main>
@@ -61,11 +38,14 @@
       <label>Префикс тега (необязательно)<input name="prefix" placeholder="v"></label>
       <label>Префикс имени файла (необязательно)<input name="asset"></label>
       <label id="python-entry" hidden>Файл запуска Python<input name="entry" placeholder="main.py"></label>
-      <p id="form-error" role="alert"></p>
       <div class="actions"><button type="button" id="cancel">Отмена</button><button class="primary" type="submit">Добавить</button></div>
     </form>
   </dialog>
-  <script src="spectator-ui.js"></script>
+  <dialog id="launcher-error" role="alertdialog" aria-labelledby="launcher-error-title" aria-describedby="launcher-error-message">
+    <h2 id="launcher-error-title">Ошибка лаунчера</h2>
+    <p id="launcher-error-message"></p>
+    <form method="dialog"><button class="primary" autofocus>Закрыть</button></form>
+  </dialog>
   <script src="launcher-update-ui.js"></script>
   <script src="renderer.js"></script>
 </body>

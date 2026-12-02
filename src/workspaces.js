@@ -40,6 +40,7 @@ function registerWorkspaces(dataDir, openDeadlock) {
 
   async function openManager(tool, game) {
     if (!['HUD', 'Stat', 'POV'].includes(tool)) throw Error('Неизвестный менеджер');
+    if (game === 'deadlock' && tool === 'HUD') return openDeadlock(tool);
     if (tool !== 'POV' || game !== 'universal') validateGame(game);
     const live = await service();
     const isPov = tool === 'POV';

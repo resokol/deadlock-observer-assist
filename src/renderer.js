@@ -1,12 +1,12 @@
 const api = window.launcher;
 const byId = id => document.getElementById(id);
-const games = { cs2: 'CS2', dota2: 'Dota 2', universal: 'Все игры' };
+const games = { deadlock: 'Deadlock', cs2: 'CS2', dota2: 'Dota 2', universal: 'Все игры' };
 const profiles = [
-  { tool: 'HUD', title: 'HUD Manager', description: 'Экранная графика матча', games: ['cs2', 'dota2'] },
+  { tool: 'HUD', title: 'HUD Manager', description: 'Экранная графика матча', games: ['deadlock', 'cs2', 'dota2'] },
   { tool: 'Stat', title: 'Stat Manager', description: 'Статистика матча', games: ['cs2', 'dota2'] },
   { tool: 'POV', title: 'POV Manager', description: 'Универсальный профиль камеры', games: ['universal'] }
 ];
-const tabs = { all: 'Библиотека', spectator: 'Наблюдатель Deadlock', installed: 'Установленные', updates: 'Обновления' };
+const tabs = { all: 'Библиотека', installed: 'Установленные', updates: 'Обновления' };
 const pending = new Set();
 const progress = new Map();
 const progressNodes = new Map();
@@ -28,7 +28,19 @@ function button(label, handler, className) {
 }
 
 function message(error) {
-  return error.message || String(error);
+  return error?.message || String(error);
+}
+
+function showLauncherError(error) {
+  const dialog = byId('launcher-error');
+  const body = byId('launcher-error-message');
+  const detail = message(error);
+  if (dialog.open) {
+    if (!body.textContent.split('\n\n').includes(detail)) body.textContent += '\n\n' + detail;
+  } else {
+    body.textContent = detail;
+    dialog.showModal();
+  }
 }
 
 async function load() {
@@ -41,7 +53,7 @@ async function openWorkspace(tool, game, trigger) {
   try {
     await api.workspace(tool, game);
   } catch (error) {
-    byId('status').textContent = message(error);
+    showLauncherError(error);
   } finally {
     trigger.disabled = false;
   }
@@ -92,7 +104,7 @@ async function appAction(app, operation, status) {
   try {
     await operation(app.id);
   } catch (error) {
-    byId('status').textContent = app.name + ' — ' + message(error);
+    showLauncherError(app.name + ' — ' + message(error));
   } finally {
     pending.delete(app.id);
     if (progress.get(app.id) === status) progress.delete(app.id);
@@ -100,7 +112,7 @@ async function appAction(app, operation, status) {
       await load();
     } catch (error) {
       render();
-      byId('status').textContent = message(error);
+      showLauncherError(error);
     }
   }
 }
@@ -136,11 +148,7 @@ function renderRelease(app) {
 function render() {
   const query = byId('search').value.trim().toLowerCase();
   byId('heading').textContent = tabs[tab];
-  const isSpectator = tab === 'spectator';
-  window.spectatorPanel.setVisible(isSpectator);
-  for (const id of ['search', 'releases', 'refresh', 'status']) byId(id).hidden = isSpectator;
   renderProfiles(query);
-  if (isSpectator) return;
   progressNodes.clear();
   const cards = byId('cards');
   cards.replaceChildren();
@@ -175,7 +183,6 @@ for (const control of document.querySelectorAll('nav button')) {
 const form = byId('form');
 const modal = byId('modal');
 byId('add').onclick = () => {
-  byId('form-error').textContent = '';
   modal.showModal();
 };
 byId('cancel').onclick = () => modal.close();
@@ -184,7 +191,6 @@ form.onsubmit = async event => {
   event.preventDefault();
   const submit = form.querySelector('[type=submit]');
   submit.disabled = true;
-  byId('form-error').textContent = '';
   try {
     await api.add(Object.fromEntries(new FormData(form)));
     modal.close();
@@ -192,7 +198,7 @@ form.onsubmit = async event => {
     form.elements.type.onchange();
     await load();
   } catch (error) {
-    (modal.open ? byId('form-error') : byId('status')).textContent = message(error);
+    showLauncherError(error);
   } finally {
     submit.disabled = false;
   }
@@ -219,10 +225,11 @@ async function refresh() {
   } finally {
     await selfCheck;
     trigger.disabled = false;
-    byId('status').textContent = errors.join('\n') || 'Проверка завершена.';
+    byId('status').textContent = 'Проверка завершена.';
+    if (errors.length) showLauncherError(errors.join('\n'));
   }
 }
 
 byId('refresh').onclick = refresh;
 render();
-load().then(refresh).catch(error => { byId('status').textContent = message(error); });
+load().then(refresh).catch(error => { showLauncherError(error); });

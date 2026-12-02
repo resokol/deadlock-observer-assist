@@ -1,6 +1,6 @@
 {
   "name": "esports-tools-constellation",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
@@ -47,7 +47,18 @@
       "GAMES.md",
       "README.txt"
     ],
-    "publish": []
+    "publish": [],
+    "extraResources": [
+      {
+        "from": "native-hud",
+        "to": "native-hud",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
+      }
+    ]
   },
   "description": "Esports Tools Constellation broadcast managers",
   "author": "Esports Tools Constellation",

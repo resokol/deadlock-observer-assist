@@ -27,7 +27,7 @@ const launcherUpdate = (() => {
   }
   button.onclick = async () => {
     try { await api.update(action); }
-    catch (error) {text.textContent = error.message;}
+    catch (error) {window.showLauncherError(error);}
   };
   api.onUpdateAccountClosed(check);
   return {check};

@@ -1,0 +1,63 @@
+'use strict';
+
+const {createHudBridge} = require('./hud-bridge');
+const {launchNativeHUD} = require('./native-hud');
+const {resolveBaseHUD} = require('./deadlock-graphics');
+const path = require('node:path');
+
+function createHudSession(dataDir, spectator, onExit) {
+  let session;
+  let opening;
+
+  async function start(executable) {
+    // A standalone copy serves the same native port. Two managers would contend for the match and hotkeys.
+    if (await resolveBaseHUD().then(()=>true,()=>false)) {
+      throw Error('Уже открыт отдельный Deadlock HUD Manager. Закройте его окно и снова откройте HUD Manager → Deadlock в Constellation.');
+    }
+    const logPath = path.join(dataDir, 'native-hud.log');
+    let ready;
+    const handshake = new Promise(resolve => { ready=resolve; });
+    const bridge = await createHudBridge(spectator,ready);
+    try {
+      const child = await launchNativeHUD(executable,{dataDir,env:bridge.env});
+      const current = {child,bridge};
+      session = current;
+      let timer;
+      const stopped = new Promise((_,reject) => {
+        function end(reason) {
+          bridge.close();
+          if (current === session) {
+            session = undefined;
+            spectator.command('disable').catch(console.error);
+            onExit();
+          }
+          reject(reason);
+        }
+        child.once('exit', (code,signal) => end(Error('HUD Manager завершился до открытия окна (' + (signal || code) + '). Журнал: ' + logPath)));
+        child.once('error', end);
+        if (child.exitCode != null || child.signalCode) end(Error('HUD Manager завершился при запуске.'));
+      });
+      try {
+        await Promise.race([handshake,stopped,new Promise((_,reject)=>{
+          timer=setTimeout(()=>reject(Error('HUD Manager не подтвердил готовность. Проверьте его окно. Журнал: ' + logPath)),90000);
+        })]);
+      } finally { clearTimeout(timer); }
+    } catch (error) {
+      if (!session) bridge.close();
+      throw error;
+    }
+  }
+
+  return {
+    active:()=>Boolean(session || opening),
+    raise:()=>session?.bridge.raise(),
+    async open(path) {
+      if (opening) return opening;
+      if (session) { session.bridge.raise(); return; }
+      opening=start(path);
+      try { await opening; }
+      finally { opening=undefined; }
+    },
+  };
+}
+module.exports={createHudSession};

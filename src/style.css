@@ -53,7 +53,7 @@ section > h2, .section-heading { margin-bottom: 10px; }
 .meta, .version, .progress, #status { font-size: 13px; overflow-wrap: anywhere; }
 .version { margin-top: 4px; color: #c6d6d5; }
 .progress { width: 100%; color: var(--accent); white-space: pre-wrap; max-height: 80px; overflow: auto; }
-.progress:empty, #form-error:empty, #status:empty { display: none; }
+.progress:empty, #status:empty { display: none; }
 #status { white-space: pre-line; margin-top: 14px; }
 dialog { width: min(460px, 94vw); max-height: 94vh; background: var(--panel); color: var(--text); border: 1px solid #52656c; border-radius: 7px; padding: 22px; }
 dialog::backdrop { background: #080c10b8; }
@@ -61,7 +61,6 @@ form, label { display: grid; gap: 5px; }
 form { gap: 12px; }
 label { font-size: 13px; color: var(--subtle); }
 form .actions { justify-content: flex-end; }
-#form-error { color: #ffbbb4; }
 @media (max-width: 950px) {
   .layout { grid-template-columns: 155px minmax(0, 1fr); }
   .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr)); }
@@ -74,16 +73,7 @@ form .actions { justify-content: flex-end; }
   .masthead { padding: 10px; flex-wrap: wrap; }
   main { padding: 14px; }
 }
-.spectator-settings { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; }
-.spectator-settings label { max-width: 24rem; margin: 14px 0 10px; }
-#spectator-status, .panel-hint { color: var(--subtle); }
-#spectator-error { color: #ffbbb4; white-space: pre-line; margin-top: 6px; }
-#spectator-error:empty { display: none; }
-.overlay-controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 240px), 1fr)); gap: 8px; margin-top: 12px; }
-.overlay-controls button { display: flex; justify-content: space-between; align-items: center; gap: .75rem; text-align: left; min-height: 44px; }
-.overlay-controls button[aria-pressed=true] { border-color: var(--accent); background: #25393b; }
-.overlay-controls button:disabled { cursor: default; }
-kbd { font: 12px Consolas, monospace; color: var(--accent); border: 1px solid #456460; background: var(--rail); border-radius: 3px; padding: .15rem .35rem; white-space: nowrap; }
-.spectator-settings .overlay-base { display: flex; align-items: center; gap: .55rem; max-width: none; }
-.overlay-base input { accent-color: var(--accent); }
-#spectator-status { margin-top: 10px; }
+
+#launcher-error { margin: auto; }
+#launcher-error-message { margin: 14px 0 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#launcher-error button { justify-self: end; }

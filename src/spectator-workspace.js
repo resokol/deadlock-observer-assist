@@ -9,7 +9,8 @@ function spectatorWorkspace(service, reloadOverlays) {
   let baseWindow = null;
   let brandingWindow = null;
   let nativeURL = '';
-  let requestedBase = true;
+  let requestedBase = false;
+  let refreshSequence = 0;
   let revision = 0;
   let displayError = '';
 
@@ -54,12 +55,14 @@ function spectatorWorkspace(service, reloadOverlays) {
       nativeURL = hud;
       displayError = '';
       window.showInactive();
+      controls.raise();
     }
   }
 
   const controls = createSpectator({
     BrowserWindow, globalShortcut, screen, resolveGraphic:graphics.resolveGraphic, reloadOverlays,
     refreshHUD: async () => {
+      refreshSequence++;
       if (requestedBase) await loadBase(await graphics.resolveBaseHUD(), controls.selectedDisplay().bounds);
       else if (baseWindow && !baseWindow.isDestroyed()) baseWindow.webContents.reloadIgnoringCache();
     },
@@ -70,7 +73,7 @@ function spectatorWorkspace(service, reloadOverlays) {
   });
   const status = () => {
     const current = controls.status();
-    return {...current, base:Boolean(nativeURL), error:[current.error,displayError].filter(Boolean).join('\n')};
+    return {...current, refreshSequence, base:Boolean(nativeURL), error:[current.error,displayError].filter(Boolean).join('\n')};
   };
   async function command(action, value) {
     switch (action) {
