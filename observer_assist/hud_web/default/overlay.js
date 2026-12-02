@@ -799,12 +799,16 @@ async function loadGameArt(paint) {
         const catalog = await response.json();
         if (!/^icons-[0-9a-f]{16}\.webp$/.test(catalog.image)) return;
         const cacheVersion = JSON.stringify(catalog);
-        if (gameAtlas?.cacheVersion === cacheVersion) return;
+        if (gameAtlas?.cacheVersion === cacheVersion && gameAtlas.artReady) return;
         // Do not advertise atlas cells until the new image can actually be decoded.
         const image = new Image();
         image.src = '/game-icons/' + catalog.image;
-        await image.decode();
-        gameAtlas = { ...catalog, cacheVersion, itemIds: new Set(catalog.items) };
+        const artReady = await image.decode().then(() => true, () => false);
+        if (!artReady && gameAtlas?.cacheVersion === cacheVersion) return;
+        // Names, IDs and tiers are useful even if the texture is temporarily
+        // unavailable; do not use stale coordinates from a different sheet.
+        gameAtlas = { ...catalog, ...(!artReady && {abilityIcons: {}, heroIcons: {}}),
+            artReady, cacheVersion, itemIds: new Set(catalog.items) };
         artRevision += 1;
         if (latest && !latest.preview) {
             for (const id of ['ability-slots', 'active-item-slots', 'item-slots']) node(id).replaceChildren();
