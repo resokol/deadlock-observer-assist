@@ -3,9 +3,11 @@
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QToolButton
 
+from .i18n import tr
 from .activation_access import LeaseMonitor
 from .activation_ui import ActivationAccess
 from .companion_update import config_for, fetch_update
+from .update_progress_qt import UpdateProgress
 from .release_update import available_update, download_update, https_url, install_update
 
 
@@ -17,6 +19,7 @@ class CompanionUpdates(QToolButton):
         self.release = config_for(product)
         self.settings = settings
         self.window = window
+        self.progress = UpdateProgress(window)
         self.finish = None
         self.license = None
         self.setText('Программа')
@@ -87,6 +90,7 @@ class CompanionUpdates(QToolButton):
             self._edit_channel()
             channel = self._channel()
         if channel:
+            self.progress.begin('check')
             self._start(lambda: available_update(channel, self.release['updateKey'], self.release['version'],
                                                  product=self.release['product']), self._offer)
 
@@ -96,6 +100,7 @@ class CompanionUpdates(QToolButton):
         fetch_update(operation, self.completed.emit)
 
     def _complete(self, result, error):
+        self.progress.hide()
         finish, self.finish = self.finish, None
         self.check.setEnabled(True)
         if error:
@@ -108,22 +113,20 @@ class CompanionUpdates(QToolButton):
             QMessageBox.information(self.window, 'Обновления', 'Установлена актуальная версия.')
         elif QMessageBox.question(self.window, 'Обновления',
                                   f'Скачать и установить версию {release.version}?') == QMessageBox.StandardButton.Yes:
-            self._start(lambda: download_update(release), self._install)
+            self.progress.begin('download', release.size)
+            self._start(lambda: download_update(release, progress=self.progress.changed.emit), self._install)
 
     def _install(self, installer):
-        try:
-            self.settings.sync()
-            install_update(installer)
-        except OSError as error:
-            QMessageBox.warning(self.window, 'Обновления', str(error))
-        else:
-            self.window.close()
+        self.settings.sync()
+        self.progress.begin('launch')
+        self._start(lambda: install_update(installer), lambda _: self.window.close())
 
 
 def authorize_pov(settings):
     try:
         access = ActivationAccess(config_for('dpm'), settings)
     except (OSError, ValueError) as error:
-        QMessageBox.warning(None, 'Активация Deadlock POV Manager', str(error))
+        language = settings.value('language', 'ru', type=str)
+        QMessageBox.warning(None, tr('Активация Deadlock POV Manager', language), tr(str(error), language))
         return None
     return access if access.usable or access.open_dialog() else None

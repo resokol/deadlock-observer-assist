@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from .hud_desktop import screen_by_id, screen_id
 from .hud_nicknames import MAX_ALIASES, MAX_DISPLAY_NAME, MAX_PLAYER_NAME, clean_aliases, roster_names
 from .hud_packages import DEFAULT_ID
+from .i18n_qt import USER_TEXT_ROLE, ui_text
 
 
 class HudLibrary(QGroupBox):
@@ -27,6 +28,7 @@ class HudLibrary(QGroupBox):
         self.packages = packages
         self.settings = settings
         self.start_server = start_server
+        self.explicit_team_names = set()
         try:
             self.player_aliases = clean_aliases(json.loads(settings.value('hudPlayerAliases', '{}', type=str)))
         except ValueError:
@@ -51,6 +53,7 @@ class HudLibrary(QGroupBox):
         picker = QHBoxLayout()
         label = QLabel('&Активный HUD')
         self.selector = QComboBox()
+        self.selector.setProperty('i18nUserData', True)
         self.selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.selector.setMinimumContentsLength(16)
         label.setBuddy(self.selector)
@@ -141,7 +144,8 @@ class HudLibrary(QGroupBox):
         if self.packages.unreadable:
             self.show_message('Пропущены повреждённые HUD: ' + ', '.join(self.packages.unreadable))
 
-    def show_message(self, message):
+    def show_message(self, message, *, user_data=False):
+        self.message.setProperty('i18nUserData', user_data)
         self.message.setText(message)
         self.message.setVisible(bool(message))
 
@@ -220,11 +224,13 @@ class HudLibrary(QGroupBox):
             for variant in package.variants:
                 title = labels.get(variant, variant) if package.id == 'battle-report' else variant
                 self.variants.addItem(title, variant)
+                if title == variant:
+                    self.variants.setItemData(self.variants.count()-1, True, USER_TEXT_ROLE)
             active = self.packages.active(package.id)
             self.variants.setCurrentIndex(max(0, self.variants.findData(active.get('variant', ''))))
         for widget in (self.variant_text, self.variants, self.variant_url):
             widget.setVisible(bool(package.variants))
-        self.show_message(f'{package.author} · {package.version}')
+        self.show_message(f'{package.author} · {package.version}', user_data=True)
 
     def _change_variant(self):
         package_id = self.selector.currentData()
@@ -233,6 +239,9 @@ class HudLibrary(QGroupBox):
         self.settings.setValue(f'hudVariants/{package_id}', variant)
 
     def _load_settings(self, package):
+        for key in ('leftName', 'rightName'):
+            if self.settings.contains(f'customHud/{package.id}/{key}'):
+                self.explicit_team_names.add((package.id, key))
         variant = self.settings.value(f'hudVariants/{package.id}', '', type=str)
         self.packages.set_variant(package.id, variant if variant in package.variants else '')
         values = {
@@ -242,13 +251,13 @@ class HudLibrary(QGroupBox):
         self.packages.set_settings(package.id, values)
 
     def _select_zip(self):
-        filename, _ = QFileDialog.getOpenFileName(self, 'Импорт HUD', '', 'Пакеты HUD (*.zip)')
+        filename, _ = QFileDialog.getOpenFileName(self, ui_text(self, 'Импорт HUD'), '', ui_text(self, 'Пакеты HUD (*.zip)'))
         if filename:
             self.install_package(Path(filename))
 
     def _export_template(self):
-        filename, _ = QFileDialog.getSaveFileName(self, 'Экспорт шаблона HUD', 'deadlock-hud-template.zip',
-                                                  'Пакеты HUD (*.zip)')
+        filename, _ = QFileDialog.getSaveFileName(self, ui_text(self, 'Экспорт шаблона HUD'), 'deadlock-hud-template.zip',
+                                                  ui_text(self, 'Пакеты HUD (*.zip)'))
         if filename:
             path = Path(filename)
             if path.suffix.lower() != '.zip':
@@ -368,6 +377,8 @@ class HudLibrary(QGroupBox):
         self.packages.set_settings(package.id, values)
         for key, value in values.items():
             self.settings.setValue(f'customHud/{package.id}/{key}', value)
+            if key in ('leftName', 'rightName'):
+                self.explicit_team_names.add((package.id, key))
         self.show_message('Настройки HUD сохранены.')
 
 
@@ -503,7 +514,7 @@ class HudSettingsDialog(QDialog):
         self.resize(455, min(560, 120 + 35 * len(package.fields)))
 
     def _select_color(self, button):
-        color = QColorDialog.getColor(QColor(button.text()), self, 'Цвет HUD')
+        color = QColorDialog.getColor(QColor(button.text()), self, ui_text(self, 'Цвет HUD'))
         if color.isValid():
             button.setText(color.name())
 

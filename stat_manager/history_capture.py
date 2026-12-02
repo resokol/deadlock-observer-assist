@@ -1,0 +1,141 @@
+"""Collect stable match records and enrich confirmed roster slots with account IDs."""
+
+from collections import defaultdict
+
+from .history import _account
+from .stat_manager import MatchState
+
+
+def roster_slots(frame):
+    teams = frame.get('teams')
+    if not isinstance(teams, list):
+        players = frame.get('players')
+        if not isinstance(players, list):
+            return {}
+        teams = [{'side': side, 'players': [player for player in players
+                                           if isinstance(player, dict) and player.get('team') == side]}
+                 for side in (2, 3)]
+    return {(team['side'], slot): player for team in teams if isinstance(team, dict) and
+            team.get('side') in (2, 3) and isinstance(team.get('players'), list)
+            for slot, player in enumerate(team['players'][:6]) if isinstance(player, dict) and
+            isinstance(player.get('name'), str) and player['name']}
+
+
+def same_player(player, other, *, require_hero=False):
+    if player['name'].casefold() != other['name'].casefold():
+        return False
+    for key in ('heroId', 'hero'):
+        left, right = player.get(key), other.get(key)
+        if left is not None and right is not None:
+            return str(left).casefold() == str(right).casefold()
+    return not require_hero
+
+
+def roster_frames(frame):
+    if not isinstance(frame, dict):
+        return
+    yield frame
+    for key in ('panorama_roster', 'roster', 'telemetry', 'match'):
+        candidate = frame.get(key)
+        if isinstance(candidate, dict):
+            parent_id = frame.get('matchId') or frame.get('panorama_match_id')
+            yield {**candidate, 'matchId': candidate.get('matchId') or parent_id}
+
+
+class HistoryCapture:
+    def __init__(self, store, *, season, tournament_provider=lambda: 0):
+        self.store = store
+        self.season = season
+        self.tournament_provider = tournament_provider
+        self.state = MatchState()
+        self.metadata = {}
+        self.sources = {}
+        self.fingerprint = None
+
+    def observe(self, kind, frame):
+        if not isinstance(frame, dict):
+            return False
+        if kind == 'match':
+            if not self.receive_match(frame):
+                return False
+        elif kind in ('pov', 'panorama', 'source_tv', 'hud'):
+            self.sources[kind] = frame
+        else:
+            return False
+        return self.record()
+
+    def receive_match(self, frame):
+        match_id = frame.get('matchId')
+        slots = roster_slots(frame)
+        if not match_id:
+            if not self.state.match_id or self.state.final:
+                return False
+            slots = {position: player for position, player in slots.items()
+                     if (known := self.state.players.get(position[0], {}).get(position[1])) and
+                     same_player(known, player, require_hero=True)}
+            if not slots:
+                return False
+            # Idless frames cannot supply the outcome or replace known roster slots.
+            return self.state.update({'teams': self.teams(slots)}, supplement=True)
+        match_id = str(match_id)
+        if match_id != self.state.match_id:
+            if not slots:
+                return False
+            if self.state.match_id:
+                self.sources = {kind: value for kind, value in self.sources.items()
+                                if any(str(source.get('matchId')) == match_id
+                                       for source in roster_frames(value))}
+            self.state = MatchState()
+            self.metadata = {}
+        if not any((slots, frame.get('final'), frame.get('startedAt'), frame.get('startTime'))):
+            return False
+        if not self.state.update({**frame, 'matchId': match_id, 'teams': self.teams(slots)}):
+            return False
+        self.metadata.update({key: frame[key] for key in
+                              ('startedAt', 'startTime', 'sampledAt', 'durationSeconds', 'gameClock')
+                              if frame.get(key) is not None})
+        return True
+
+    @staticmethod
+    def teams(slots):
+        teams = {}
+        for (side, index), player in slots.items():
+            teams.setdefault(side, [None] * 6)[index] = player
+        return [{'side': side, 'players': players} for side, players in teams.items()]
+
+    def record(self):
+        if not self.state.match_id:
+            return False
+        slots = {(side, index): dict(player) for side, index, player in self.state.player_slots()}
+        identities = defaultdict(set)
+        for source in self.sources.values():
+            for frame in roster_frames(source):
+                frame_id = frame.get('matchId')
+                if frame_id and str(frame_id) != self.state.match_id:
+                    continue
+                roster = roster_slots(frame)
+                for position, player in slots.items():
+                    if _account(player):
+                        continue
+                    side, _ = position
+                    if frame_id:
+                        candidates = [other for (team, _slot), other in roster.items()
+                                      if team == side and same_player(player, other)]
+                        if sum(team == side and same_player(player, other)
+                               for (team, _slot), other in slots.items()) != 1:
+                            continue
+                    else:
+                        other = roster.get(position)
+                        candidates = [other] if other and same_player(player, other, require_hero=True) else []
+                    if len(candidates) == 1 and (account := _account(candidates[0])):
+                        identities[position].add(account)
+        for position, accounts in identities.items():
+            if len(accounts) == 1:
+                slots[position]['accountId'] = next(iter(accounts))
+        snapshot = {**self.metadata, 'matchId': self.state.match_id, 'final': self.state.final,
+                    'winningSide': self.state.winner, 'teams': self.teams(slots)}
+        if snapshot == self.fingerprint:
+            return False
+        changed = self.store.record_match(snapshot, season=self.season, tournament_id=self.tournament_provider())
+        self.fingerprint = snapshot
+        return bool(changed)

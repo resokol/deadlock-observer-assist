@@ -6,10 +6,13 @@ from PySide6.QtWidgets import (QComboBox, QFormLayout, QGroupBox, QHBoxLayout, Q
                                QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from .tournaments import TournamentHistory, validate_tournament
+from .i18n_qt import USER_TEXT_ROLE
+from .tournament_result_sync import TournamentResultService
 
 
 class TournamentPanel(QWidget):
     changed = Signal()
+    remote_result = Signal()
 
     def __init__(self, store, settings, current_match, parent=None):
         super().__init__(parent)
@@ -17,6 +20,8 @@ class TournamentPanel(QWidget):
         self._slave = False
         self._remote = None
         self.history = TournamentHistory(None)
+        self.result_service = TournamentResultService(store, self.remote_result.emit)
+        self.remote_result.connect(self._remote_result, Qt.ConnectionType.QueuedConnection)
         layout = QVBoxLayout(self)
         tournament = QGroupBox('Турнир')
         form = QFormLayout(tournament)
@@ -59,8 +64,6 @@ class TournamentPanel(QWidget):
         form.addRow('Сапфировые', self.sapphire)
         self.winner = QComboBox()
         self.winner.addItem('Выберите победителя', None)
-        self.winner.addItem('Янтарные', 2)
-        self.winner.addItem('Сапфировые', 3)
         form.addRow('Победитель', self.winner)
         self.current = QLabel('Нет данных текущего матча')
         self.current.setWordWrap(True)
@@ -101,6 +104,7 @@ class TournamentPanel(QWidget):
             combo.addItem(placeholder, None)
             for ident, name in rows:
                 combo.addItem(name, ident)
+                combo.setItemData(combo.count() - 1, True, USER_TEXT_ROLE)
             combo.setCurrentIndex(max(0, combo.findData(selected)))
 
     def _refresh_local(self):
@@ -116,6 +120,7 @@ class TournamentPanel(QWidget):
         self._fill(self.amber, rows, amber, 'Выберите команду')
         self._fill(self.sapphire, rows, sapphire, 'Выберите команду')
         self.history = TournamentHistory(data, self.amber.currentData(), self.sapphire.currentData())
+        self._refresh_winner()
         self._show_players()
         self.matches.clear()
         names = dict(rows)
@@ -130,6 +135,7 @@ class TournamentPanel(QWidget):
     def _select(self):
         if self._slave:
             return
+        self.winner.setCurrentIndex(0)
         self.settings.setValue('tournament/active', self.tournament.currentData() or '')
         self.settings.remove('tournament/amber')
         self.settings.remove('tournament/sapphire')
@@ -142,7 +148,20 @@ class TournamentPanel(QWidget):
         self.settings.setValue('tournament/amber', left or '')
         self.settings.setValue('tournament/sapphire', right or '')
         self.history = TournamentHistory(self.history.data, left, right)
+        self._refresh_winner()
+        self._refresh_match()
         self.changed.emit()
+
+    def _refresh_winner(self):
+        selected = self.winner.currentData()
+        rows = [(side, combo.currentText()) for side, combo in ((2, self.amber), (3, self.sapphire))
+                if combo.currentData()]
+        self._fill(self.winner, rows, selected, 'Выберите победителя')
+
+    def _remote_result(self):
+        if not self._slave:
+            self._refresh_local()
+            self.status.setText('Подтверждённый результат DSM сохранён в турнире.')
 
     def _show_players(self):
         self.players.clear()
@@ -185,6 +204,7 @@ class TournamentPanel(QWidget):
     def _refresh_match(self):
         snap = self.current_match() or {}
         ident = snap.get('matchId')
+        self.result_service.set_context(None if self._slave else self.history.data, self.history.left, self.history.right, ident)
         self.current.setText(f"ID матча {ident} · {snap.get('gameClock') or '—'}" if ident else 'Нет данных текущего матча')
         self.record.setEnabled(bool(not self._slave and self.history.data and ident and snap.get('teams')))
 
@@ -232,3 +252,4 @@ class TournamentPanel(QWidget):
 
     def stop(self):
         self._timer.stop()
+        self.result_service.set_context(None, None, None, None)

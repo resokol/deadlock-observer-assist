@@ -17,10 +17,14 @@ from .pov_match_data import POV_MATCH_ROUTE
 
 STATS_ROUTE = '/api/v1/stats'
 ALL_STATS_ROUTE = STATS_ROUTE + '/all'
+EXPORTS_ROUTE = '/api/v1/exports'
+EXPORT_PROFILE_ID = re.compile(r'[A-Za-z0-9_-]+')
+EXPORT_PROFILE_ROUTE = re.compile(EXPORTS_ROUTE + rf'/({EXPORT_PROFILE_ID.pattern})\.(json|csv)')
 STATS_PORT = 53558
 LAN_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 STATS_PAGES = ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/')
 STATS_WEB_FILES = {
+    '/hud-language-watch.js': ('language-watch.js', 'text/javascript; charset=utf-8'),
     '/hud-overlay-palette.js': ('overlay-palette.js', 'text/javascript; charset=utf-8'),
     '/hud-overlay-palette.css': ('overlay-palette.css', 'text/css; charset=utf-8'),
     '/stats/': ('stats.html', 'text/html; charset=utf-8'),
@@ -46,6 +50,7 @@ STATS_WEB_FILES = {
 
 def is_stats_asset(path):
     return (path in STATS_WEB_FILES or path in (
+        '/hud-language.json',
         '/hud/packages/deadlock-default/icons.json', '/hud/packages/deadlock-default/icons.webp',
         '/game-icons/catalog.json',
     ) or bool(re.fullmatch(r'/game-icons/icons-[0-9a-f]{16}\.webp', path)))
@@ -53,6 +58,12 @@ def is_stats_asset(path):
 
 def is_lan_address(address):
     return any(address in network for network in LAN_NETWORKS)
+
+
+def validate_profile_id(identifier):
+    if not isinstance(identifier, str) or not EXPORT_PROFILE_ID.fullmatch(identifier):
+        raise ValueError('Недопустимый ID профиля экспорта.')
+    return identifier
 
 
 def data_value(snapshot, pointer):
@@ -100,7 +111,7 @@ def match_stats(telemetry, broadcast_url=None):
 class StatsLanServer:
     def __init__(self, address, token, snapshot, port=STATS_PORT, *, hero_snapshot=None,
                  fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None,
-                 allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None):
+                 allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -145,10 +156,11 @@ class StatsLanServer:
                 read = routes.get(path)
                 events = streams.get(path)
                 asset = assets is not None and is_stats_asset(path)
-                if read is None and events is None and not asset:
+                profile = EXPORT_PROFILE_ROUTE.fullmatch(path) if profile_response is not None else None
+                if read is None and events is None and profile is None and not asset:
                     request.send_error(404)
                     return
-                if read is not None or events is not None or path in STATS_PAGES:
+                if read is not None or events is not None or profile is not None or path in STATS_PAGES:
                     keys = parse_qs(address.query).get('token', [])
                     if len(keys) != 1 or not keys[0].isascii() or not compare_digest(keys[0], self._token):
                         request.send_error(403)
@@ -162,6 +174,12 @@ class StatsLanServer:
                         value = data_query(value, address.query)
                     body = json.dumps(value, ensure_ascii=False).encode('utf-8')
                     kind = 'application/json; charset=utf-8'
+                elif profile is not None:
+                    result = profile_response(*profile.groups())
+                    if result is None:
+                        request.send_error(404)
+                        return
+                    body, kind = result
                 else:
                     try:
                         result = assets(path)
@@ -173,7 +191,7 @@ class StatsLanServer:
                     body, kind = result
                 request.send_response(200)
                 request.send_header('Content-Type', kind)
-                if read is not None:
+                if read is not None or profile is not None:
                     request.send_header('Access-Control-Allow-Origin', '*')
                 request.send_header('Cache-Control', 'no-store')
                 request.send_header('X-Content-Type-Options', 'nosniff')
@@ -217,6 +235,12 @@ class StatsLanServer:
         if path not in BROADCAST_ROUTES:
             raise ValueError('Неизвестная таблица для графики.')
         return self._url(path)
+
+    def profile_url(self, identifier, file_format='json'):
+        identifier = validate_profile_id(identifier)
+        if file_format not in ('json', 'csv'):
+            raise ValueError('Неизвестный формат экспорта.')
+        return self._url(f'{EXPORTS_ROUTE}/{identifier}.{file_format}')
 
     def _url(self, path, **query):
         return f'http://{self.address}:{self.port}{path}?' + urlencode({'token': self._token, **query})

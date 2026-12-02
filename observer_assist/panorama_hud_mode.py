@@ -16,6 +16,7 @@ from .broadcast_tables import BROADCAST_ROUTES, broadcast_rows
 from .fight_recap import FIGHT_RECAP_ROUTE, FightRecap, example_recap
 from .hud_nicknames import clean_aliases, with_display_names
 from .hud_packages import WEB_ROOT
+from .hud_web_language import STOCK_PACKAGES, localize
 from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry
 from .match_analytics import player_rates, win_estimate
@@ -115,6 +116,8 @@ def video_origin(url):
 
 class PanoramaTelemetryServer:
     def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None):
+        self.language = 'ru'
+        self.explicit_team_names = set()
         self._updates = Condition()
         self._telemetry = None
         self._hud_telemetry = None
@@ -340,14 +343,15 @@ class PanoramaTelemetryServer:
         if self.packages is None:
             return {}
         active = self.packages.active() or {}
-        settings = self.packages.settings(active.get('id')) or {}
+        settings = self._display_settings(active.get('id')) or {}
         colors, names = {}, {}
         for side, key, default_color, default_name in ((2, 'left', '#efad45', 'Янтарные'),
                                                         (3, 'right', '#94b8ff', 'Сапфировые')):
             color = settings.get(key + 'Color')
             colors[key] = color if isinstance(color, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', color) else default_color
             name = self._tournament_history.team_name(side) if not preview and self._tournament_history else None
-            names[str(side)] = name or settings.get(key + 'Name') or default_name
+            fallback = ('Amber' if side == 2 else 'Sapphire') if self.language == 'en' else default_name
+            names[str(side)] = name or settings.get(key + 'Name') or fallback
         return {'teamColors': colors, 'teamNames': names,
                 'hudPackage': active.get('id'), 'hudVariant': active.get('variant', '')}
 
@@ -424,8 +428,16 @@ class PanoramaTelemetryServer:
             self._revision += 1
             self._updates.notify_all()
 
-    def _state(self, package_id, preview):
+    def _display_settings(self, package_id):
         settings = self.packages.settings(package_id) if self.packages else None
+        if settings and self.language == 'en' and package_id in STOCK_PACKAGES:
+            for key, russian, english in [('leftName', 'Янтарные', 'Amber'), ('rightName', 'Сапфировые', 'Sapphire')]:
+                if settings.get(key) == russian and (package_id, key) not in self.explicit_team_names:
+                    settings = {**settings, key: english}
+        return settings
+
+    def _state(self, package_id, preview):
+        settings = self._display_settings(package_id)
         if settings is None:
             return None
         if not preview and 'showPurchaseHistory' in settings:
@@ -483,8 +495,13 @@ class PanoramaTelemetryServer:
             with self._updates:
                 self._updates.wait_for(lambda: self._closing or stopped() or revision != self._revision, timeout=0.2)
 
+    def set_language(self, language):
+        self.language = 'en' if language == 'en' else 'ru'
+
     def _route(self, address):
         path = address.path
+        if path == '/hud-language.json':
+            return self._json({'language': self.language})
         if path == '/doa-telemetry':
             return self._json(self.telemetry)
         if path == ALL_STATS_ROUTE:
@@ -530,7 +547,7 @@ class PanoramaTelemetryServer:
             return None
         if path in WEB_FILES:
             filename, kind = WEB_FILES[path]
-            return (WEB_ROOT / filename).read_bytes(), kind
+            return localize((WEB_ROOT / filename).read_bytes(), kind, self.language), kind
         if path == '/api/v1/huds/active':
             package = parse_qs(address.query).get('package', [None])[0]
             active = self.packages.active(package)
@@ -551,6 +568,8 @@ class PanoramaTelemetryServer:
                     kind = kind or 'application/octet-stream'
                     if kind.startswith('text/') or kind == 'application/json':
                         kind += '; charset=utf-8'
+                    if package_id in STOCK_PACKAGES and (kind.startswith('text/') or 'javascript' in kind):
+                        data = localize(data, kind, self.language)
                     return data, kind
         return None
 

@@ -79,6 +79,7 @@ class PackageSourceEditor(QDialog):
         self.preview_location.setWordWrap(True)
         preview_layout.addWidget(self.preview_location)
         self.preview_snippet = QLabel()
+        self.preview_snippet.setProperty('i18nUserData', True)
         self.preview_snippet.setTextFormat(Qt.TextFormat.PlainText)
         self.preview_snippet.setWordWrap(True)
         self.preview_snippet.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))

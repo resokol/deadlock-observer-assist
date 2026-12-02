@@ -90,21 +90,43 @@ def available_update(channel, key, installed, *, product='dhm', opener=_open):
     return release if version_tuple(release.version) > version_tuple(installed) else None
 
 
-def download_update(release, *, opener=_open):
+PROGRESS_STAGES = {'check': 'Проверяем обновления…', 'download': 'Скачивание установщика',
+                   'verify': 'Проверяем размер и контрольную сумму…', 'launch': 'Запускаем установщик…'}
+
+
+def progress_amount(done, total):
+    if not total:
+        return ''
+    sizes = (f'{done} / {total} B' if total < 1024 ** 2 else
+             f'{done / 1024 ** 2:.1f} / {total / 1024 ** 2:.1f} MiB')
+    return f'{sizes}   {100 * done // total}%'
+
+
+def download_update(release, *, opener=_open, progress=lambda stage, done, size: None):
     directory = Path(mkdtemp(prefix=f'{release.product}-update-'))
     stage = directory / 'download.part'
     installer = directory / f'{PRODUCT_NAMES[release.product]}-Setup-{release.version}.exe'
     digest = sha256()
     total = 0
     try:
+        progress('download', 0, release.size)
         with opener(https_url(release.url)) as source, stage.open('xb') as output:
             while block := source.read(1024 * 1024):
                 total += len(block)
                 if total > release.size:
                     raise ValueError('Размер загрузки отличается от подписанного размера.')
-                digest.update(block)
                 output.write(block)
-        if total != release.size or digest.hexdigest() != release.sha256:
+                progress('download', total, release.size)
+        progress('verify', 0, release.size)
+        if total != release.size:
+            raise ValueError('Размер загрузки отличается от подписанного размера.')
+        verified = 0
+        with stage.open('rb') as staged:
+            while block := staged.read(1024 * 1024):
+                digest.update(block)
+                verified += len(block)
+                progress('verify', verified, release.size)
+        if verified != release.size or digest.hexdigest() != release.sha256:
             raise ValueError('Контрольная сумма установщика не совпала.')
         os.replace(stage, installer)
         return installer

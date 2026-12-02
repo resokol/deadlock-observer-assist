@@ -117,3 +117,104 @@ def test_slave_retries_connection_and_keeps_last_valid_snapshot(app, tmp_path):
         slave.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         server.stop()
+
+
+def test_result_endpoint_requires_extra_main_opt_in(app, tmp_path):
+    from observer_assist.tournament_result_sync import ResultClient, TournamentResultService
+    from observer_assist.tournaments import TournamentStore
+    from observer_assist.hud_sync import fetch_snapshot
+
+    settings = QSettings(str(tmp_path / 'result.ini'), QSettings.Format.IniFormat)
+    store = TournamentStore(tmp_path / 'cup.sqlite')
+    tid = store.create('Cup')
+    a = store.add_team(tid, 'Alpha')
+    b = store.add_team(tid, 'Beta')
+    service = TournamentResultService(store, lambda: None)
+    service.set_context(store.get(tid), a, b, '123')
+    main = HudSyncPanel(settings, lambda: {'state': 'view'}, lambda _: None, result_service=service)
+    try:
+        main.role_selector.setCurrentIndex(main.role_selector.findData('main'))
+        main.main_address.setCurrentIndex(main.main_address.findText('127.0.0.1'))
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            main.port.setValue(sock.getsockname()[1])
+        main.start_button.click()
+        assert main.role == 'main'
+        assert not main.results_enabled.isChecked() and not main.result_token.text()
+        assert fetch_snapshot('127.0.0.1', main.port.value(), main.token.text()).snapshot == {'state': 'view'}
+        with pytest.raises(ValueError):
+            ResultClient('127.0.0.1', main.port.value(), main.token.text()).context()
+        main.results_enabled.setChecked(True)
+        token = main.result_token.text()
+        result = ResultClient('127.0.0.1', main.port.value(), token)
+        assert result.context()['matchId'] == '123'
+        main.results_enabled.setChecked(False)
+        with pytest.raises(ValueError):
+            result.context()
+        assert not main.result_token.text()
+    finally:
+        main.stop()
+        main.close()
+        main.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()
+
+
+def test_confirmed_dsm_result_refreshes_authority_then_peer_without_writing_peer(app, tmp_path):
+    from observer_assist.tournament_panel import TournamentPanel
+    from observer_assist.tournaments import TournamentStore
+    from observer_assist.tournament_result_sync import ResultClient, PendingResult
+
+    authority = TournamentStore(tmp_path / 'authority.sqlite')
+    follower = TournamentStore(tmp_path / 'follower.sqlite')
+    tid = authority.create('Cup')
+    left, right = authority.add_team(tid, 'Alpha'), authority.add_team(tid, 'Beta')
+    authority.add_player(tid, left, 'Ada', '1')
+    authority.add_player(tid, right, 'Ben')
+    frame = {'matchId': '101', 'gameClock': '25:00', 'teams': [
+        {'side': 2, 'players': [{'name': 'Ada', '_accountId': 1, 'heroId': 11, 'heroDamage': 1000}]},
+        {'side': 3, 'players': [{'name': 'Ben', 'heroId': 22, 'heroDamage': 3000}]},
+    ]}
+    a_settings = QSettings(str(tmp_path / 'authority.ini'), QSettings.Format.IniFormat)
+    b_settings = QSettings(str(tmp_path / 'follower.ini'), QSettings.Format.IniFormat)
+    a_settings.setValue('tournament/active', tid)
+    a_settings.setValue('tournament/amber', left)
+    a_settings.setValue('tournament/sapphire', right)
+    a_panel = TournamentPanel(authority, a_settings, lambda: frame)
+    b_panel = TournamentPanel(follower, b_settings, lambda: None)
+    main = HudSyncPanel(a_settings, a_panel.shared_state, lambda _: None, result_service=a_panel.result_service)
+    slave = HudSyncPanel(b_settings, lambda: {}, b_panel.apply_shared)
+    slave.role_changed.connect(lambda role: b_panel.set_slave(role == 'slave'))
+    try:
+        main.role_selector.setCurrentIndex(main.role_selector.findData('main'))
+        main.main_address.setCurrentIndex(main.main_address.findText('127.0.0.1'))
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            main.port.setValue(sock.getsockname()[1])
+        main.start_button.click()
+        main.results_enabled.setChecked(True)
+        slave.role_selector.setCurrentIndex(slave.role_selector.findData('slave'))
+        slave.slave_address.setText('127.0.0.1')
+        slave.port.setValue(main.port.value())
+        slave.token.setText(main.token.text())
+        slave.start_button.click()
+        assert wait_for(app, lambda: b_panel.history.data is not None)
+        client = ResultClient('127.0.0.1', main.port.value(), main.result_token.text())
+        pending = PendingResult(tmp_path / 'pending.json')
+        request = pending.prepare(client.address, client.port, client.context(), 3, frame)
+        pending.acknowledge(client.submit(request))
+        assert wait_for(app, lambda: len(a_panel.history.data['matches']) == 1)
+        assert wait_for(app, lambda: len(b_panel.history.data['matches']) == 1)
+        assert b_panel.history.data['matches'][0]['winner'] == 3
+        assert follower.list() == []
+    finally:
+        slave.stop()
+        main.stop()
+        a_panel.stop()
+        b_panel.stop()
+        for panel in (slave, main, a_panel, b_panel):
+            panel.close()
+            panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        authority.close()
+        follower.close()

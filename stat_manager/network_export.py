@@ -33,9 +33,26 @@ def iter_fields(value, pointer='', player=''):
         yield from iter_fields(child, f'{pointer}/{segment}', player)
 
 
-def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None):
+def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, profiles_snapshot=None,
+                 history_profile=None):
+    def profile_response(identifier, file_format):
+        table = profiles_snapshot().get(identifier) if profiles_snapshot is not None else None
+        if table is None and history_profile is not None:
+            table = history_profile(identifier)
+        if table is None:
+            return None
+        if __package__:
+            from .export_profiles import csv_text, profile_rows
+        else:
+            from export_profiles import csv_text, profile_rows
+        if file_format == 'csv':
+            return csv_text(*table).encode('utf-8'), 'text/csv; charset=utf-8'
+        return json.dumps(profile_rows(*table), ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8'
+
     return StatsLanServer(address, token, lambda: snapshot()['sources'].get('match'),
-                          port=port, all_snapshot=snapshot, allow_all_trailing_slash=True, players_snapshot=players_snapshot)
+                          port=port, all_snapshot=snapshot, allow_all_trailing_slash=True,
+                          players_snapshot=players_snapshot,
+                          profile_response=profile_response if profiles_snapshot or history_profile else None)
 
 
 

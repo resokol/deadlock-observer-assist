@@ -55,6 +55,42 @@ Game&nbsp;&nbsp; core
 """
 
 
+SETUP_EN = """
+<h2>First launch on a new PC</h2>
+<h3>1. Prepare the game</h3>
+<p>Install Steam and Deadlock. Launch Deadlock once, then close it completely.
+When you use <b>Launch Deadlock</b>, HUD Manager adds <code>-condebug</code>
+to the launch command so the game writes its console log.</p>
+<h3>2. Check the mod search paths</h3>
+<p>With the game closed, back up <code>game/citadel/gameinfo.gi</code> in
+your Deadlock installation. Under <code>FileSystem → SearchPaths</code>,
+insert the first three lines below immediately before the existing
+<code>Game citadel</code> and <code>Game core</code> entries. Keep all other entries in order.</p>
+<pre>Mod   citadel
+Write citadel
+Game  citadel/addons
+Game  citadel
+Game  core</pre>
+<p>The last two lines show where to insert the new entries. They already exist.
+Adding only <code>Game citadel/addons</code> can make the game select
+<code>addons</code> as its <code>primarydir</code> and fail with
+<code>FATAL user_keys_default</code>. The Mod and Write entries set the base and log directories.
+Game updates may reset these paths.</p>
+<h3>3. Set up HUD Manager</h3>
+<p>Select <b>HUD and JSON</b>. Open <b>Statistics</b> and enable reading Deadlock
+data from Panorama. In <b>HUD</b>, select the active package and enable the desktop overlay.</p>
+<h3>4. Open a match</h3>
+<p>Launch Deadlock from the manager, select borderless windowed mode, spectate a match,
+and select a hero. Data can take a few seconds to arrive.</p>
+<h3>Troubleshooting</h3>
+<p><b>No Panorama data.</b> Check the launch method, Panorama setting, spectator mode,
+selected hero and console log. Recheck SearchPaths after a game update. Close Deadlock
+before editing again.</p>
+<p><b>Data is available but the overlay is hidden.</b> Check HUD and JSON mode, the active
+package, the desktop overlay checkbox and its monitor, and borderless windowed mode.</p>
+"""
+
+
 class SetupHelpDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
@@ -78,3 +114,6 @@ class SetupHelpDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Close).setText('Закрыть')
         buttons.rejected.connect(self.close)
         layout.addWidget(buttons)
+
+    def set_language(self, language):
+        self.instructions.setHtml(SETUP_EN if language == 'en' else SETUP_INSTRUCTIONS)

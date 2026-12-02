@@ -4,7 +4,8 @@ from ipaddress import IPv4Interface
 from secrets import token_urlsafe
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
@@ -100,6 +101,7 @@ class LiveStatsPanel(QGroupBox):
         self.graphics_enabled.toggled.connect(self._set_graphics_enabled)
         layout.addWidget(self.graphics_enabled)
         self.graphics_buttons = {}
+        self.preview_buttons = {}
         for path, (shortcut, title) in PANELS.items():
             button = QPushButton(f'{title} · {shortcut}')
             button.clicked.connect(lambda _checked=False, route=path: self.graphics.handle(route))
@@ -144,6 +146,7 @@ class LiveStatsPanel(QGroupBox):
         access = QHBoxLayout()
         self.share = QCheckBox('Доступ по локальной сети')
         self.network = QComboBox()
+        self.network.setProperty("i18nUserData", True)
         self.network.setAccessibleName('Сетевой адрес статистики')
         for name, address in lan_interfaces():
             self.network.addItem(f'{name} · {address.ip}', str(address))
@@ -224,7 +227,40 @@ class LiveStatsPanel(QGroupBox):
         change.setToolTip('Нажмите и введите новое сочетание клавиш')
         change.clicked.connect(lambda _checked=False: self._capture_hotkey(action, title))
         row.addWidget(change)
+        if action in PANELS:
+            preview = QToolButton()
+            preview.setText('URL')
+            preview.setAccessibleName('Живой предпросмотр: ' + title)
+            preview.setToolTip('Открыть или скопировать URL с актуальными данными')
+            menu = QMenu(preview)
+            menu.addAction('Открыть живой предпросмотр', lambda: self._open_live_preview(action))
+            menu.addAction('Копировать URL', lambda: self._copy_live_preview(action))
+            preview.setMenu(menu)
+            preview.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            self.preview_buttons[action] = preview
+            row.addWidget(preview)
         layout.addLayout(row)
+
+    def _live_preview_url(self, route):
+        if route not in PANELS:
+            return None
+        if self._export is not None:
+            return self._export.graphic_url(route)
+        if self.share.isChecked():
+            self._status('Сетевой доступ недоступен. Проверьте выбранный интерфейс.')
+            return None
+        return self._table_url(route)
+
+    def _open_live_preview(self, route):
+        url = self._live_preview_url(route)
+        if url and not QDesktopServices.openUrl(QUrl(url)):
+            self._status('Не удалось открыть предпросмотр. Скопируйте URL.')
+
+    def _copy_live_preview(self, route):
+        url = self._live_preview_url(route)
+        if url:
+            QApplication.clipboard().setText(url)
+            self._status('URL живого предпросмотра скопирован.')
 
     def _update_graphics_labels(self, enabled):
         for route, (button, title) in self.graphics_buttons.items():

@@ -1,0 +1,56 @@
+import os
+import time
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QApplication
+from observer_assist.hud_sync import HudSyncServer, SnapshotStore
+from observer_assist.tournament_result_sync import TournamentResultService
+from observer_assist.tournaments import TournamentStore
+from stat_manager.history import HistoryStore
+from stat_manager.qt_history import HistoryPanel
+
+
+def wait_for(app, condition, timeout=4):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if condition():
+            return True
+        time.sleep(.02)
+    return False
+
+
+def test_existing_dsm_result_save_sends_confirmed_winner_and_local_receipt(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    hud = TournamentStore(tmp_path / 'tournament.db')
+    dsm = HistoryStore(tmp_path / 'history.db')
+    tid = hud.create('Cup')
+    a, b = hud.add_team(tid, 'Alpha'), hud.add_team(tid, 'Beta')
+    hud.add_player(tid, a, 'Ada', '1')
+    hud.add_player(tid, b, 'Ben')
+    frame = {'matchId': '101', 'gameClock': '20:00', 'teams': [
+        {'side': 2, 'players': [{'name': 'Ada', 'accountId': 1, 'heroId': 11, 'kills': 2}]},
+        {'side': 3, 'players': [{'name': 'Ben', 'heroId': 22, 'kills': 3}]},
+    ]}
+    dsm.record_match(frame)
+    service = TournamentResultService(hud, lambda: None)
+    service.set_context(hud.get(tid), a, b, '101')
+    snapshots = SnapshotStore()
+    snapshots.publish({'state': 'view'})
+    server = HudSyncServer('127.0.0.1', 0, snapshots)
+    server.start()
+    server.enable_results(service)
+    panel = HistoryPanel(dsm, lambda text, **kw: text.format(**kw))
+    try:
+        panel.result_sync.connect_to('127.0.0.1', server.port, server.result_token)
+        assert wait_for(app, lambda: panel.result_sync.context is not None)
+        assert panel.apply_result('101', 'sapphire')
+        assert dsm.matches()[0]['winning_side'] == 3
+        assert wait_for(app, lambda: dsm.tournament_result_receipt('101') is not None)
+        assert hud.get(tid)['matches'][0]['winner'] == 3
+        assert not panel.apply_result('101', 'amber')
+        assert dsm.matches()[0]['winning_side'] == 3
+    finally:
+        panel.close(); panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        server.stop(); dsm.close(); hud.close()

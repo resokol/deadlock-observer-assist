@@ -1,6 +1,7 @@
 """Tournament-scoped results. Only explicitly confirmed live matches enter the database."""
 from copy import deepcopy
 import json
+import hashlib
 from math import isfinite
 from pathlib import Path
 import re
@@ -98,6 +99,7 @@ class TournamentStore:
         self._lock = RLock()
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.execute('CREATE TABLE IF NOT EXISTS tournaments (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+        self._db.execute('CREATE TABLE IF NOT EXISTS result_receipts (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL)')
         self._db.commit()
 
     def close(self):
@@ -134,10 +136,13 @@ class TournamentStore:
             raise ValueError('Выберите турнир.')
         return result
 
+    def _write(self, data):
+        self._db.execute('INSERT INTO tournaments(id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',
+                         (data['id'], json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':'))))
+
     def _save(self, data):
         with self._db:
-            self._db.execute('INSERT INTO tournaments(id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',
-                             (data['id'], json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':'))))
+            self._write(data)
 
     def add_team(self, tournament_id, name):
         with self._lock:
@@ -164,7 +169,34 @@ class TournamentStore:
             self._save(data)
             return player['id']
 
-    def record(self, tournament_id, left, right, winner, snapshot):
+    @staticmethod
+    def _fingerprint(request):
+        return hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True,
+                                         separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
+
+    def confirmed_receipt(self, request):
+        """Return an earlier committed receipt, rejecting reuse with changed content."""
+        with self._lock:
+            row = self._db.execute('SELECT fingerprint, receipt FROM result_receipts WHERE id=?',
+                                   (request['requestId'],)).fetchone()
+            if row is None:
+                return None
+            if row[0] != self._fingerprint(request):
+                raise ValueError('Этот код записи уже использован для другого результата.')
+            return json.loads(row[1])
+
+    def record_confirmed_result(self, request):
+        """Store result and idempotent receipt in exactly one SQLite transaction."""
+        with self._lock:
+            existing = self.confirmed_receipt(request)
+            if existing is not None:
+                return existing, False
+            receipt = {k: request[k] for k in ('requestId', 'tournamentId', 'left', 'right', 'matchId', 'winner')}
+            self.record(request['tournamentId'], request['left'], request['right'], request['winner'],
+                        request['snapshot'], _receipt=(request, receipt))
+            return receipt, True
+
+    def record(self, tournament_id, left, right, winner, snapshot, *, _receipt=None):
         """Capture current match at operator confirmation, not on connection or restart."""
         with self._lock:
             data = self._require(tournament_id)
@@ -200,7 +232,12 @@ class TournamentStore:
                                     **{k: _metric(observed.get(k)) for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate')}})
             data['matches'].append({'id': match_id, 'left': left, 'right': right, 'winner': winner,
                                     'durationSeconds': seconds, 'players': entries})
-            self._save(data)
+            with self._db:
+                self._write(data)
+                if _receipt is not None:
+                    request, receipt = _receipt
+                    self._db.execute('INSERT INTO result_receipts(id, fingerprint, receipt) VALUES (?, ?, ?)',
+                                     (request['requestId'], self._fingerprint(request), json.dumps(receipt, ensure_ascii=False)))
             return match_id
 
 

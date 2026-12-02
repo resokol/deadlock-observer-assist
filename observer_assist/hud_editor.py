@@ -16,6 +16,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox, QVBoxLayout
 
 from .hud_packages import COLOR, WEB_ROOT
+from .i18n_qt import ui_text
 
 
 STUDIO_LAYOUT = 'studio.json'
@@ -331,8 +332,8 @@ class StudioBridge(QObject):
         try:
             layout, images = _decode_project(raw, self.images)
             suggested = ''.join(c if c.isalnum() or c in '_- ' else '_' for c in layout['name'])
-            name, _ = QFileDialog.getSaveFileName(self.parent(), 'Экспорт HUD', suggested + '.zip',
-                                                 'Пакет HUD (*.zip)')
+            name, _ = QFileDialog.getSaveFileName(self.parent(), ui_text(self.parent(), 'Экспорт HUD'),
+                                                 suggested + '.zip', ui_text(self.parent(), 'Пакет HUD (*.zip)'))
             if not name:
                 return '{}'
             path = Path(name)

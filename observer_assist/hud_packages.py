@@ -25,11 +25,17 @@ MAX_EXPANDED = 240 * 1024 * 1024
 MAX_ASSET = 48 * 1024 * 1024
 MAX_METADATA = 64 * 1024
 SOURCE_EXTENSIONS = {'.html', '.htm', '.css', '.js', '.mjs'}
-# Upgrade the exact official 1.8 layout without overwriting installed archives.
+# Upgrade exact official 1.8 and 1.9 layouts without overwriting installed archives.
 STOCK_BATTLE_REPORT = {
     'hud.json': 'b860d9f81263dcfbdd82728159a3643c8bb335dd2b5cc1853842a84928d5fdc5',
     'battle-report.js': '3b9c3f7fb4cfaab7a8b4e511832d38e756114b626f23a4e66db3d5709c9bf113',
     'overlay.css': '43fdde7f049ba810bd95f3b146695ef8cb49f21e037b53e72144ca5e8b997b51',
+    'index.html': '33156bb4bd06aa68718952885903f0c2a4f81c28c3d07197f5a9a1b0896a873e',
+}
+STOCK_BATTLE_REPORT_19 = {
+    'hud.json': '41e412a27d7409d12d0fc89506ed77e33fb17b4491eb92de5e86faa93beed841',
+    'battle-report.js': 'bf8c443007433fde125d0d6aa7551fba7d20da8eae3c41a2c6ded3c4e45cf42d',
+    'overlay.css': 'b6c433bf74343789c1d7c87c842c65bb5daa000b439f059a302653de1b96e17b',
     'index.html': '33156bb4bd06aa68718952885903f0c2a4f81c28c3d07197f5a9a1b0896a873e',
 }
 STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
@@ -146,9 +152,10 @@ def _describe(path, read, files, built_in=False):
     if data.get('game') != 'deadlock':
         raise ValueError('В hud.json укажите "game": "deadlock".')
     stock_center_vitals = (package_id == 'battle-report' and
-        STOCK_BATTLE_REPORT.keys() <= files and
-        all(sha256(read(name).replace(b'\r\n', b'\n')).hexdigest() == digest
-            for name, digest in STOCK_BATTLE_REPORT.items()))
+        any(stock.keys() <= files and
+            all(sha256(read(name).replace(b'\r\n', b'\n')).hexdigest() == digest
+                for name, digest in stock.items())
+            for stock in (STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19)))
     if stock_center_vitals:
         data = _parse_json((WEB_ROOT / STOCK_BATTLE_REFRESH['hud.json']).read_bytes(), 'hud.json')
     variants = data.get('variants', [])

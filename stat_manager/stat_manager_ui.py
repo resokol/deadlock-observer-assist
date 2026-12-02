@@ -1,841 +1,1214 @@
-"""Desktop controls and data preview for Stat Manager."""
+"""Qt controls and data preview for the standalone Stat Manager."""
 
-import csv
-import io
 import json
-import tkinter as tk
+import sys
 from argparse import Namespace
+from dataclasses import dataclass, replace
 from errno import EADDRINUSE
 from pathlib import Path
-from queue import Empty, Queue
+from queue import Empty, SimpleQueue
 from secrets import token_urlsafe
+from sqlite3 import Error as SqliteError
 from subprocess import SubprocessError
 from threading import Event, Thread
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from types import MappingProxyType
+from uuid import uuid4
 
-from observer_assist.activation_access import LeaseMonitor
-from observer_assist.companion_update import config_for, fetch_update
-from observer_assist.release_update import available_update, install_update
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QApplication, QBoxLayout, QButtonGroup, QComboBox, QFileDialog, QFormLayout, QFrame,
+    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+)
 
-if __package__:
-    from .stat_manager import panorama_endpoints, run
-    from .column_picker import choose_columns
-    from .source_tv import validate_match_id
-    from .network_export import (
-        VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
-    )
-    from .table_layout import available_columns, display_table, valid_column_keys, vmix_rows
-    from .field_view import field_rows, visible_fields
-    from .theme import PALETTES, app_icon, apply_theme, theme_icon
-    from .license_ui import ActivationWindow, authorize_stat
-else:
-    from stat_manager import panorama_endpoints, run
-    from column_picker import choose_columns
-    from source_tv import validate_match_id
-    from network_export import (
-        VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
-    )
-    from table_layout import available_columns, display_table, valid_column_keys, vmix_rows
-    from field_view import field_rows, visible_fields
-    from theme import PALETTES, app_icon, apply_theme, theme_icon
-    from license_ui import ActivationWindow, authorize_stat
+from observer_assist.activation_ui import ActivationAccess
+from observer_assist.companion_update_qt import CompanionUpdates
+from observer_assist.hud_theme import COLORS, hud_palette, hud_stylesheet, theme_icon
+from observer_assist.i18n_qt import LanguageController
+from observer_assist.windows_paste import install_windows_paste
+
+from .export_profiles import DEFAULT_PROFILE, csv_text, profile_rows, render_export
+from .field_view import FIELD_CAPTIONS, SOURCE_CAPTIONS, field_records, visible_fields
+from .history import HistoryStore
+from .history_capture import HistoryCapture
+from .network_export import (
+    VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
+)
+from .qt_history import HistoryPanel
+from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
+from .qt_tournaments import TournamentSetupDialog, choice, identity_choices
+from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
+from .source_tv import validate_match_id
+from .stat_manager import MatchState, panorama_endpoints, run
+from .table_layout import DEFAULT_COLUMNS, available_columns
+from .tournament_exports import tournament_table
+from .win_probability import win_probability
 
 
 APP_DIR = Path.home() / '.deadlock-stat-manager'
 SETTINGS = APP_DIR / 'settings.json'
-PANORAMA = 'Panorama по LAN'
-SOURCE_TV = 'SourceTV по Match ID'
-NO_EXPORT = 'Без записи'
-ALL_SOURCES = 'Все источники'
-FIELD_COLUMNS = ('Источник', 'Показатель', 'Значение', 'Путь JSON')
+APP_ICON = Path(__file__).with_name('dsm.ico')
 THEMES = {'light': 'Светлая тема', 'dark': 'Тёмная тема'}
+PAGES = {'connection': 'Подключение', 'players': 'Игроки', 'incoming': 'Входящие данные',
+         'exports': 'Экспорт', 'history': 'История'}
+FIELD_HEADERS = ('Источник', 'Показатель', 'Значение', 'Путь JSON')
+HERO_HISTORY_HINTS = {
+    None: 'История героев ещё не получена. Её передаёт HUD Manager.',
+    'disabled': 'История героев отключена. Включите «История игроков через Deadlock API» в HUD Manager.',
+    'waiting': 'История героев появится, когда HUD Manager определит аккаунты Steam и героев игроков.',
+    'loading': 'HUD Manager загружает историю героев из Deadlock API…',
+    'unavailable': 'Deadlock API не вернул историю героев. HUD Manager повторит запрос.',
+    'ready': 'История героев получена. Пустые поля означают, что API не предоставил эти показатели.',
+}
+EMPTY = ('', ())
+TABLE_STYLE = '''
+QTableView { alternate-background-color: %(row)s; gridline-color: %(line)s; }
+QHeaderView { padding: 0; border: 0; background: %(head)s; }
+QHeaderView::section { padding: 4px 6px; }
+QTabWidget::pane { border: 1px solid %(line)s; }
+QTabBar::tab { background: %(row)s; color: %(text)s; border: 1px solid %(line)s; padding: 5px 10px; }
+QTabBar::tab:selected { background: %(head)s; border-bottom: 2px solid %(accent)s; }
+'''
 
 
-def read_settings():
-    try:
-        value = json.loads(SETTINGS.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+@dataclass(frozen=True)
+class ExportSnapshot:
+    """An immutable publication shared with HTTP handler threads."""
+
+    payload_json: str
+    profiles: MappingProxyType
+    players: tuple
+
+    def data(self):
+        return json.loads(self.payload_json)
+
+    def default_players(self):
+        return profile_rows(*self.players)
 
 
-def write_settings(settings):
-    APP_DIR.mkdir(exist_ok=True)
-    staged = SETTINGS.with_suffix('.tmp')
-    staged.write_text(json.dumps(settings, ensure_ascii=False), encoding='utf-8')
-    staged.replace(SETTINGS)
+def confirmed_result(prediction):
+    return (prediction.get('status') == 'final' and prediction.get('method') == 'result'
+            and (prediction.get('amber'), prediction.get('sapphire')) in ((100, 0), (0, 100)))
 
 
-def install_windows_paste(root):
-    if root.tk.call('tk', 'windowingsystem') != 'win32':
-        return
-
-    def paste(event):
-        if event.keycode == 0x56:
-            event.widget.event_generate('<<Paste>>')
-            return 'break'
-
-    for name in ('Entry', 'TEntry', 'TCombobox', 'Spinbox', 'TSpinbox', 'Text'):
-        root.bind_class(name, '<Control-KeyPress>', paste, add='+')
-
-
-class StatManagerWindow:
-    def __init__(self, root, access=None):
-        self.root = root
-        self.access = access
-        self.release = config_for('dsm')
-        root.title(f'Deadlock Stat Manager {self.release["version"]}')
-        icon = Path(__file__).with_name('dsm.ico')
-        if icon.is_file():
-            try:
-                root.iconbitmap(str(icon))
-            except tk.TclError:
-                pass
-        root.geometry('1080x740')
-        root.minsize(760, 600)
-        self.events = Queue()
-        self.stop_event = Event()
+class StatManagerWindow(QWidget):
+    def __init__(self, settings_path=None, *, start_workers=True):
+        super().__init__()
+        self.setObjectName('manager')
+        self.setWindowIcon(QIcon(str(APP_ICON)))
+        self.setMinimumSize(710, 590)
+        self.resize(1120, 760)
+        self.start_workers = start_workers
+        self.settings = JsonSettings(settings_path if settings_path is not None else SETTINGS)
+        self.directory = self.settings.path.parent
+        self.profiles, self.active_id = migrate_settings(self.settings)
+        self._active_profile = self.profiles[self.active_id]
+        self.events = SimpleQueue()
+        self.generation = 0
         self.worker = None
-        self.snapshots = {}
-        self.rows = []
-        self.base_player_rows = []
-        self.player_data = []
-        self.player_match_id = None
-        self.displayed_table = None
-        self.vmix_table = []
-        self.payload = snapshot_payload(self.snapshots, self.rows)
-        self.export = None
-        self.interface_choices = []
-        self.reading_interfaces = False
-        self.update_busy = False
+        self.stop_event = Event()
         self.closing = False
-        defaults = {'source_kind': PANORAMA, 'match_id': '', 'source': 'http://127.0.0.1:53557/api/v1/stats',
-                    'template': '', 'csv': str(Path.home() / 'Deadlock Stats.csv'), 'mode': NO_EXPORT,
-                    'tab': 'Статистика', 'credentials': '', 'sheet': '',
-                    'export_address': '127.0.0.1/8', 'export_token': '',
-                    'update_channel': self.release['channel']}
-        saved = read_settings()
-        theme = saved.pop('theme', 'dark')
-        self.selected_columns = valid_column_keys(saved.pop('player_columns', None))
-        self.theme = tk.StringVar(master=root, value=theme if isinstance(theme, str) and theme in THEMES else 'dark')
-        defaults.update(saved)
-        defaults.pop('final_source', None)
-        self.values = {key: tk.StringVar(master=root, value=value) for key, value in defaults.items()}
-        self.style = ttk.Style(root)
-        self.app_icon = app_icon(root)
+        self.history_dirty = False
+        self.snapshots = {'prediction': win_probability(None)}
+        self.prediction_stopped = False
+        self.slots = []
+        self.match_id = None
+        self.base_rows = []
+        self.template_table = ()
+        self.template_active = False
+        self.preview = ((), ())
+        self.mvp = None
+        self.display_match = ('Матч не получен', {})
+        self.status_message = ('Укажите источник и нажмите «Подключить».', {})
+        self.source_message = ('', {})
+        self.lan_message = 'Для другого ПК выберите интерфейс локальной сети. Для этого ПК подойдёт Loopback.'
+        self.export = None
+        self.lan_job = None
+        self.interface_job = None
+        self.interfaces_loaded = False
+        self.interface_choices = interface_options([])
+        self.field_rows = ()
+        self.field_sort = None
+        self.field_descending = False
+        self.history_store = None
+        self.tournament_context = 0
+        try:
+            self.history_store = HistoryStore(self.directory / 'history.sqlite3')
+        except (OSError, SqliteError, ValueError) as error:
+            history_error = str(error)
+        else:
+            history_error = ''
 
-        body = ttk.Frame(root, style='Shell.TFrame', padding=16)
-        body.pack(fill='both', expand=True)
-        toolbar = ttk.Frame(body, style='Header.TFrame', padding=(13, 8))
-        toolbar.pack(fill='x', pady=(0, 14))
-        if self.app_icon:
-            ttk.Label(toolbar, image=self.app_icon).pack(side='left', padx=(0, 10))
-        ttk.Label(toolbar, text='Deadlock Stat Manager', style='Title.TLabel').pack(side='left')
-        ttk.Label(toolbar, text=self.release['version'], style='Muted.TLabel').pack(side='left', padx=(8, 0))
+        self.language = LanguageController(self, self.settings)
+        self.t = self.language.tr
+        self.texts = TextBindings(self.t)
 
-        connection = ttk.Frame(toolbar)
-        connection.pack(side='right', padx=(8, 0))
-        self.start_button = ttk.Button(connection, text='Подключить', command=self.start, style='Accent.TButton')
-        self.stop_button = ttk.Button(connection, text='Остановить', command=self.stop, style='Accent.TButton',
-                                      state='disabled')
-        self.start_button.grid(row=0, column=0, sticky='ew')
-        self.stop_button.grid(row=0, column=0, sticky='ew')
-        self.stop_button.grid_remove()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 14)
+        layout.setSpacing(12)
+        layout.addWidget(self.build_header())
 
-        program_button = ttk.Menubutton(toolbar, text='Программа')
-        self.program = tk.Menu(program_button, tearoff=False)
-        self.program.add_command(label='Проверить обновления', command=self.check_updates)
-        self.program.add_command(label='Адрес канала обновлений…', command=self.edit_channel)
-        if access is not None:
-            self.program.add_separator()
-            self.program.add_command(label='Лицензия…', command=lambda: ActivationWindow(root, access).open())
-            self.program.add_command(label='Отвязать лицензию от этого ПК…', command=self.detach_license)
-            self.lease = LeaseMonitor(access)
-            root.after(2000, self.check_license)
-        program_button.configure(menu=self.program)
-        program_button.pack(side='right', padx=(8, 0))
-        theme_controls = ttk.Frame(toolbar)
-        theme_controls.pack(side='right')
+        self.connection_notice = self.dynamic_label()
+        self.connection_notice.hide()
+        layout.addWidget(self.connection_notice)
+
+        self.workspace = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.workspace.setSpacing(14)
+        layout.addLayout(self.workspace, 1)
+        self.rail = QWidget()
+        self.rail.setObjectName('rail')
+        self.navigation = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.rail)
+        self.navigation.setContentsMargins(6, 6, 6, 6)
+        self.navigation.setSpacing(4)
+        self.workspace.addWidget(self.rail)
+        self.sections = QStackedWidget()
+        self.workspace.addWidget(self.sections, 1)
+        self.section_buttons = QButtonGroup(self)
+        self.section_buttons.idClicked.connect(self.sections.setCurrentIndex)
+        self.page_indexes = {}
+
+        self.build_connection()
+        self.build_players()
+        self.build_incoming()
+        self.build_exports()
+        self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
+                                          configure_tournaments=self.configure_tournaments,
+                                          copy_tournament_url=self.copy_tournament_url)
+        self.add_page('history').addWidget(self.history_panel, 1)
+
+        footer = QHBoxLayout()
+        self.status = self.dynamic_label()
+        footer.addWidget(self.status, 1)
+        self.match_label = self.dynamic_label()
+        footer.addWidget(self.match_label)
+        self.tournament_indicator = self.dynamic_label()
+        footer.addWidget(self.tournament_indicator)
+        layout.addLayout(footer)
+
+        self.sections.currentChanged.connect(self.section_changed)
+        self.set_theme(self.settings.value('theme', 'dark', type=str), save=False)
+        self.arrange(self.width())
+        self.open_section(self.settings.value('section', 'connection', type=str))
+        self.refresh_profiles()
+        self.update_network_choices()
+        self.update_views()
+        self.retranslate()
+        self.language.languageChanged.connect(self.retranslate)
+        self.timer = QTimer(self, interval=100)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start()
+
+    @property
+    def active_profile(self):
+        return self._active_profile
+
+    def build_header(self):
+        header = QWidget()
+        header.setObjectName('header')
+        self.header_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, header)
+        self.header_layout.setContentsMargins(10, 7, 10, 7)
+        self.header_layout.setSpacing(8)
+        brand = QHBoxLayout()
+        icon = QLabel()
+        icon.setPixmap(self.windowIcon().pixmap(27, 27))
+        brand.addWidget(icon)
+        name = QLabel('Deadlock Stat Manager')
+        name.setObjectName('appName')
+        brand.addWidget(name)
+        self.updates = CompanionUpdates('dsm', self.settings, self)
+        version = self.updates.release['version']
+        self.setWindowTitle(f'Deadlock Stat Manager {version}')
+        version_label = QLabel(version)
+        version_label.setObjectName('appVersion')
+        brand.addWidget(version_label)
+        brand.addStretch()
+        self.header_layout.addLayout(brand, 1)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        controls.addStretch()
+        theme = QWidget()
+        theme.setObjectName('themeSwitch')
+        self.texts.bind(theme, 'Выбор темы', 'setAccessibleName')
+        theme_row = QHBoxLayout(theme)
+        theme_row.setContentsMargins(3, 3, 3, 3)
+        theme_row.setSpacing(2)
+        group = QButtonGroup(theme)
         self.theme_buttons = {}
-        for name, label in THEMES.items():
-            button = ttk.Radiobutton(theme_controls, text=label, compound='image', value=name,
-                                     variable=self.theme, command=self.change_theme, style='Theme.TRadiobutton')
-            button.pack(side='left', padx=(2, 0))
-            self.theme_buttons[name] = button
-        self.render_theme()
-        root.protocol('WM_DELETE_WINDOW', self.close)
-        self.connection_notice = ttk.Label(body, style='ErrorBanner.TLabel', wraplength=680)
-        self.connection_notice.pack(fill='x', pady=(0, 10))
-        self.connection_notice.pack_forget()
+        for value, caption in THEMES.items():
+            button = self.button('', lambda _checked=False, value=value: self.set_theme(value))
+            button.setObjectName('themeChoice')
+            button.setCheckable(True)
+            button.setFixedSize(32, 29)
+            button.setIconSize(QSize(18, 18))
+            self.texts.bind(button, caption, 'setToolTip')
+            self.texts.bind(button, caption, 'setAccessibleName')
+            group.addButton(button)
+            theme_row.addWidget(button)
+            self.theme_buttons[value] = button
+        controls.addWidget(theme)
+        controls.addWidget(self.language.selector)
+        controls.addWidget(self.updates)
+        self.start_button = self.button('Подключить', self.start, primary=True)
+        self.stop_button = self.button('Остановить', self.stop, primary=True)
+        self.stop_button.hide()
+        controls.addWidget(self.start_button)
+        controls.addWidget(self.stop_button)
+        self.header_layout.addLayout(controls)
+        return header
 
-        self.tabs = ttk.Notebook(body)
-        self.tabs.pack(fill='both', expand=True)
-        self.setup = ttk.Frame(self.tabs, padding=16)
-        self.preview = ttk.Frame(self.tabs, padding=12)
-        self.raw = ttk.Frame(self.tabs, padding=12)
-        self.fields = ttk.Frame(self.tabs, padding=12)
-        self.tabs.add(self.setup, text='Настройки')
-        self.tabs.add(self.preview, text='Игроки')
-        self.tabs.add(self.raw, text='Входящие данные')
-        self.tabs.add(self.fields, text='LAN-выдача')
-        self.setup.columnconfigure(1, weight=1)
-        ttk.Label(self.setup, text='Источник').grid(row=0, column=0, sticky='w')
-        source = ttk.Combobox(self.setup, textvariable=self.values['source_kind'],
-                              values=(PANORAMA, SOURCE_TV), state='readonly')
-        source.grid(row=0, column=1, sticky='w', pady=8)
-        source.bind('<<ComboboxSelected>>', self.show_source)
-        self.input_fields = ttk.Frame(self.setup)
-        self.input_fields.grid(row=1, columnspan=3, sticky='ew')
-        self.input_fields.columnconfigure(1, weight=1)
-        self.show_source()
-        ttk.Label(self.setup, text='Выгрузка').grid(row=2, column=0, sticky='w')
-        mode = ttk.Combobox(self.setup, textvariable=self.values['mode'],
-                            values=(NO_EXPORT, 'CSV', 'Google Sheets'), state='readonly')
-        mode.grid(row=2, column=1, sticky='w', pady=8)
-        mode.bind('<<ComboboxSelected>>', self.show_destination)
-        self.destination = ttk.Frame(self.setup)
-        self.destination.grid(row=3, columnspan=3, sticky='ew')
-        self.destination.columnconfigure(1, weight=1)
-        self.show_destination()
+    def add_page(self, key, *, scrolling=False):
+        panel = QWidget()
+        panel.setObjectName('workspace')
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(6, 4, 8, 4)
+        layout.setSpacing(10)
+        heading = self.texts.bind(label(''), PAGES[key])
+        heading.setObjectName('workspaceHeading')
+        layout.addWidget(heading)
+        if scrolling:
+            frame = QScrollArea()
+            frame.setObjectName('workspace')
+            frame.setFrameShape(QFrame.Shape.NoFrame)
+            frame.setWidgetResizable(True)
+            frame.setWidget(panel)
+        else:
+            frame = panel
+        index = self.sections.addWidget(frame)
+        self.page_indexes[key] = index
+        button = self.texts.bind(QPushButton(), PAGES[key])
+        button.setObjectName('section')
+        button.setCheckable(True)
+        self.section_buttons.addButton(button, index)
+        self.navigation.addWidget(button)
+        return layout
 
-        table_tools = ttk.Frame(self.preview)
-        table_tools.pack(fill='x', pady=(0, 8))
-        self.match = tk.StringVar(value='Матч не получен')
-        ttk.Label(table_tools, text='Игроки', style='Section.TLabel').pack(side='left')
-        self.mvp_name = tk.StringVar()
-        ttk.Label(table_tools, textvariable=self.mvp_name).pack(side='left', padx=14)
-        ttk.Label(table_tools, textvariable=self.match, style='Muted.TLabel').pack(side='left', padx=8)
-        ttk.Button(table_tools, text='Копировать CSV', command=self.copy_csv).pack(side='right')
-        ttk.Button(table_tools, text='Колонки…', command=self.change_columns).pack(side='right', padx=8)
-        self.table = self.scrollable_table(self.preview, show='headings')
-        self.update_player_table()
+    def open_section(self, key):
+        index = self.page_indexes.get(key, 0)
+        self.sections.setCurrentIndex(index)
+        self.section_buttons.button(index).setChecked(True)
 
-        self.build_fields()
-        self.status = tk.StringVar(value='Укажите источник и нажмите «Подключить».')
-        status = ttk.Frame(body, style='Shell.TFrame')
-        status.pack(fill='x', pady=(12, 0))
-        ttk.Label(status, textvariable=self.status, style='Status.TLabel').pack(side='left')
-        ttk.Label(status, textvariable=self.match, style='Status.TLabel').pack(side='right')
-        root.after(100, self.refresh)
+    def section_changed(self, index):
+        key = next(key for key, page in self.page_indexes.items() if page == index)
+        self.settings.setValue('section', key)
+        self.section_buttons.button(index).setChecked(True)
+        if key == 'exports' and self.start_workers and self.interface_job is None and len(self.interface_choices) == 1:
+            self.refresh_interfaces()
+        if key == 'history':
+            self.history_panel.refresh()
 
-    def build_fields(self):
-        ttk.Label(self.fields, text='LAN-выдача', style='Section.TLabel').pack(anchor='w', pady=(0, 12))
-        network = ttk.Frame(self.fields)
-        network.pack(fill='x', pady=(0, 10))
-        ttk.Label(network, text='Сетевой интерфейс').pack(side='left')
-        self.network = ttk.Combobox(network, state='disabled', width=28)
-        self.network.pack(side='left', fill='x', expand=True, padx=8)
-        self.network_refresh = ttk.Button(network, text='Обновить список', command=self.load_interfaces)
-        self.network_refresh.pack(side='left', padx=(0, 8))
-        self.share = ttk.Button(network, text='Открыть доступ', command=self.toggle_export, state='disabled')
-        self.share.pack(side='left')
-        self.lan_notice = ttk.Label(self.fields, wraplength=675)
-        self.lan_notice.pack(fill='x', pady=(0, 12))
-        self.notice(self.lan_notice, 'Для другого ПК выберите интерфейс локальной сети. Для этого ПК подойдёт Loopback.')
+    def arrange(self, width):
+        wide = width >= 870
+        self.workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+        self.navigation.setDirection(QBoxLayout.Direction.TopToBottom if wide else QBoxLayout.Direction.LeftToRight)
+        self.navigation.setAlignment(Qt.AlignmentFlag.AlignTop if wide else Qt.AlignmentFlag.AlignLeft)
+        self.rail.setMinimumWidth(180 if wide else 0)
+        self.rail.setMaximumWidth(180 if wide else 16777215)
 
-        links = ttk.Frame(self.fields)
-        links.pack(fill='x')
-        links.columnconfigure(1, weight=1)
-        self.lan_links = {None: tk.StringVar(), VMIX_PLAYERS: tk.StringVar()}
-        self.lan_copy = []
-        for row, (pointer, label) in enumerate(((None, 'Общий JSON'), (VMIX_PLAYERS, 'Таблица для vMix'))):
-            ttk.Label(links, text=label).grid(row=row, column=0, sticky='w', pady=4, padx=(0, 10))
-            ttk.Entry(links, textvariable=self.lan_links[pointer], state='readonly').grid(
-                row=row, column=1, sticky='ew', pady=4)
-            button = ttk.Button(links, text='Копировать URL', state='disabled',
-                                command=lambda key=pointer: self.copy_export(vmix=key == VMIX_PLAYERS))
-            button.grid(row=row, column=2, padx=(8, 0))
-            self.lan_copy.append(button)
-        ttk.Label(self.fields, text='Для ссылки на одно значение откройте «Входящие данные» и выберите показатель.',
-                  style='Muted.TLabel', wraplength=675).pack(anchor='w', pady=(10, 0))
-        actions = ttk.Frame(self.raw)
-        actions.pack(fill='x', pady=(0, 12))
-        ttk.Label(actions, text='Входящие данные', style='Section.TLabel').pack(side='left')
-        ttk.Button(actions, text='Сохранить JSON…', command=self.save_json).pack(side='right')
-        ttk.Button(actions, text='Копировать общий JSON', command=self.copy_json).pack(side='right', padx=8)
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'navigation'):
+            self.arrange(event.size().width())
 
-        tools = ttk.Frame(self.raw)
-        tools.pack(fill='x', pady=(0, 10))
-        tools.columnconfigure(1, weight=1)
-        ttk.Label(tools, text='Поиск').grid(row=0, column=0, sticky='w', padx=(0, 8))
-        self.query = tk.StringVar()
-        ttk.Entry(tools, textvariable=self.query, width=12).grid(row=0, column=1, sticky='ew')
-        self.field_source = tk.StringVar(value=ALL_SOURCES)
-        self.source_filter = ttk.Combobox(tools, textvariable=self.field_source, state='readonly', width=15,
-                                         values=(ALL_SOURCES,))
-        self.source_filter.grid(row=0, column=2, sticky='ew', padx=8)
-        self.source_filter.bind('<<ComboboxSelected>>', lambda _: self.show_fields())
-        self.field_count = tk.StringVar(value='Данные ещё не получены')
-        ttk.Label(tools, textvariable=self.field_count, style='Muted.TLabel').grid(row=0, column=3, sticky='w')
-        ttk.Button(tools, text='Копировать URL показателя', command=self.copy_field).grid(
-            row=0, column=4, sticky='e', padx=(10, 0))
-
-        self.raw_notice = ttk.Label(self.raw, wraplength=675)
-        self.raw_notice.pack(fill='x', pady=(0, 8))
-        self.raw_notice.pack_forget()
-        self.field_table = self.scrollable_table(self.raw, columns=FIELD_COLUMNS, show='headings',
-                                                 selectmode='browse')
-        self.sort_column = None
-        self.sort_descending = False
-        self._field_payload = None
-        self._field_rows = []
-        for index, (name, width) in enumerate(zip(FIELD_COLUMNS, (135, 210, 150, 460))):
-            self.field_table.heading(name, text=name, anchor='w',
-                                     command=lambda column=index: self.sort_fields(column))
-            self.field_table.column(name, width=width, anchor='w')
-        self.query.trace_add('write', lambda *_: self.show_fields())
-        self.tabs.bind('<<NotebookTabChanged>>', self.on_tab_changed)
-        self.field_table.bind('<<TreeviewSelect>>', lambda _: self.raw_notice.pack_forget())
-
-    def on_tab_changed(self, _):
-        if self.tabs.select() == str(self.fields) and not self.interface_choices:
-            self.load_interfaces()
-        self.show_fields()
+    def button(self, text, callback, *, primary=False):
+        button = QPushButton()
+        if text:
+            self.texts.bind(button, text)
+        if primary:
+            button.setObjectName('primary')
+        # Most action handlers take no arguments. Optional-argument methods can
+        # also be invoked directly with an intended value outside the signal.
+        button.clicked.connect(callback)
+        return button
 
     @staticmethod
-    def notice(label, message, *, error=False):
-        label.configure(text=message, style='ErrorBanner.TLabel' if error else 'InfoBanner.TLabel')
-
-    def source_notice(self, message):
-        self.notice(self.connection_notice, message, error=True)
-        self.connection_notice.pack(fill='x', pady=(0, 10), before=self.tabs)
-
-    def field_notice(self, message, *, error=False):
-        self.notice(self.raw_notice, message, error=error)
-        self.raw_notice.pack(fill='x', pady=(0, 8), before=self.field_table.master)
-
-
-    def render_theme(self):
-        theme = self.theme.get()
-        apply_theme(self.root, self.style, theme, self.program)
-        colors = PALETTES[theme]
-        self.theme_icons = {
-            name: theme_icon(self.root, name, colors['accent'] if name == theme else colors['muted'])
-            for name in THEMES
-        }
-        for name, button in self.theme_buttons.items():
-            button.configure(image=self.theme_icons[name])
-
-    def change_theme(self):
-        self.render_theme()
-        settings = read_settings()
-        settings['theme'] = self.theme.get()
-        try:
-            write_settings(settings)
-        except OSError as error:
-            messagebox.showerror('Настройки', str(error), parent=self.root)
-
-    def sort_fields(self, column):
-        self.sort_descending = self.sort_column == column and not self.sort_descending
-        self.sort_column = column
-        for index, name in enumerate(FIELD_COLUMNS):
-            arrow = (' ↓' if self.sort_descending else ' ↑') if column == index else ''
-            self.field_table.heading(name, text=f'{name}{arrow}')
-        self.show_fields()
-        selected = self.field_table.selection()
-        if selected:
-            self.field_table.see(selected[0])
-
-    def show_fields(self):
-        if self.tabs.select() != str(self.raw):
-            return
-        selected_source = self.field_source.get()
-        if self._field_payload is not self.payload:
-            self._field_payload = self.payload
-            self._field_rows = field_rows(self.payload)
-            sources = {row[0] for row in self._field_rows}
-            if selected_source != ALL_SOURCES:
-                sources.add(selected_source)
-            self.source_filter.configure(values=(ALL_SOURCES, *sorted(sources, key=str.casefold)))
-
-        source = '' if selected_source == ALL_SOURCES else selected_source
-        rows = visible_fields(self._field_rows, self.query.get(), source, self.sort_column, self.sort_descending)
-        paths = tuple(row[3] for row in rows)
-        previous = self.field_table.get_children()
-        removed = set(previous).difference(paths)
-        if removed:
-            self.field_table.delete(*removed)
-        previous_set = set(previous)
-        for row in rows:
-            path = row[3]
-            if path not in previous_set:
-                self.field_table.insert('', 'end', iid=path, values=row)
-            elif tuple(self.field_table.item(path, 'values')) != row:
-                self.field_table.item(path, values=row)
-        if paths != previous:
-            self.field_table.set_children('', *paths)
-        self.field_count.set(f'Полей · {len(rows)}' if self.snapshots else 'Данные ещё не получены')
-
-    def load_interfaces(self):
-        if self.reading_interfaces or self.export is not None:
-            return
-        self.reading_interfaces = True
-        self.network_refresh.configure(state='disabled')
-        self.network.configure(state='disabled')
-        self.share.configure(state='disabled')
-        self.notice(self.lan_notice, 'Читаем список сетевых интерфейсов…')
-        Thread(target=self.read_interfaces, daemon=True).start()
-
-    def read_interfaces(self):
-        try:
-            result = lan_interfaces(), ''
-        except (OSError, ValueError, SubprocessError):
-            result = interface_options(()), 'Не удалось получить сетевые интерфейсы. Обновите список.'
-        self.events.put(('interfaces', result))
-
-    def show_interfaces(self, choices, error):
-        index = self.network.current()
-        saved = self.interface_choices[index][1] if index >= 0 else self.values['export_address'].get()
-        self.interface_choices = choices
-        self.network.configure(values=[label for label, _ in choices], state='readonly')
-        self.network.current(selected_interface(choices, saved))
-        self.network_refresh.configure(state='normal')
-        self.share.configure(state='normal')
-        self.reading_interfaces = False
-        if not error and len(choices) == 1:
-            error = 'Сетевых IPv4-адресов нет. Подключите LAN или Wi-Fi и обновите список. Loopback работает на этом ПК.'
-        self.notice(self.lan_notice, error or 'Выберите интерфейс, доступный со второго ПК, и нажмите «Открыть доступ».',
-                    error=bool(error))
-
-    def toggle_export(self):
-        if self.export is not None:
-            self.export.close()
-            self.export = None
-            self.share.configure(text='Открыть доступ')
-            self.network.configure(state='readonly')
-            self.network_refresh.configure(state='normal')
-            for variable in self.lan_links.values():
-                variable.set('')
-            for button in self.lan_copy:
-                button.configure(state='disabled')
-            self.notice(self.lan_notice, 'Сетевой доступ отключён.')
-            return
-        index = self.network.current()
-        if index < 0:
-            self.notice(self.lan_notice, 'Выберите сетевой интерфейс и повторите.', error=True)
-            return
-        address = self.interface_choices[index][1]
-        token = self.values['export_token'].get() or token_urlsafe(24)
-        server = None
-        try:
-            server = start_export(address, token, lambda: self.payload, players_snapshot=lambda: self.vmix_table)
-            table_link = server.broadcast_url(VMIX_PLAYERS)
-            link = verify_export(server, table_link)
-        except OSError as error:
-            if server is not None:
-                server.close()
-            if getattr(error, 'winerror', None) == 10048 or error.errno == EADDRINUSE:
-                message = 'Порт DSM 53559 занят. Закройте другую копию Stat Manager и снова откройте доступ.'
-            else:
-                message = 'DSM не смог запустить выдачу JSON. Обновите список и выберите другой интерфейс.'
-            self.notice(self.lan_notice, message, error=True)
-            return
-        except ValueError as error:
-            if server is not None:
-                server.close()
-            self.notice(self.lan_notice, str(error), error=True)
-            return
-        self.values['export_address'].set(address)
-        self.values['export_token'].set(token)
-        try:
-            self.save_settings()
-        except OSError:
-            server.close()
-            self.notice(self.lan_notice, 'Не удалось сохранить настройки. Проверьте права на папку настроек DSM.',
-                        error=True)
-            return
-
-        self.export = server
-        self.share.configure(text='Остановить доступ')
-        self.network.configure(state='disabled')
-        self.network_refresh.configure(state='disabled')
-        self.lan_links[None].set(link)
-        self.lan_links[VMIX_PLAYERS].set(table_link)
-        for button in self.lan_copy:
-            button.configure(state='normal')
-        self.notice(self.lan_notice, 'JSON DSM доступен. Для vMix скопируйте URL рядом с «Таблица для vMix».')
-
-    def copy_field(self):
-        selected = self.field_table.selection()
-        if not selected:
-            self.field_notice('Выберите показатель и снова нажмите «Копировать URL показателя».', error=True)
-            return
-        self.copy_export(selected[0], from_fields=True)
-
-    def copy_export(self, pointer=None, *, from_fields=False, vmix=False):
-        message = 'Откройте доступ во вкладке «LAN-выдача», затем скопируйте URL.'
-        if self.export is None:
-            if from_fields:
-                self.field_notice(message, error=True)
-            else:
-                self.notice(self.lan_notice, message, error=True)
-            return
-        link = self.export.broadcast_url(VMIX_PLAYERS) if vmix else self.export.data_url(pointer)
-        self.copy(link)
-        if from_fields:
-            self.field_notice('URL показателя скопирован.')
-        else:
-            self.notice(self.lan_notice, 'URL скопирован. Откройте его на втором ПК или вставьте в vMix.')
-
-    def save_settings(self):
-        settings = {key: value.get().strip() for key, value in self.values.items()}
-        settings['theme'] = self.theme.get()
-        if self.selected_columns is not None:
-            settings['player_columns'] = self.selected_columns
-        write_settings(settings)
-
-    def edit_channel(self):
-        from observer_assist.release_update import https_url
-
-        current = self.values['update_channel']
-        channel = simpledialog.askstring('Обновления', 'HTTPS-адрес канала DSM',
-                                         initialvalue=current.get(), parent=self.root)
-        if channel is None:
-            return
-        try:
-            current.set(https_url(channel.strip()) if channel.strip() else self.release['channel'])
-            self.save_settings()
-        except (OSError, ValueError) as error:
-            messagebox.showerror('Обновления', str(error), parent=self.root)
-
-    def check_updates(self):
-        if not self.release['updateKey']:
-            messagebox.showinfo('Обновления', 'Для обновления нужна установленная сборка с ключом выпуска.',
-                                parent=self.root)
-            return
-        channel = self.values['update_channel'].get() or self.release['channel']
-        if not channel:
-            self.edit_channel()
-            channel = self.values['update_channel'].get()
-        if channel:
-            self.update_job(lambda: available_update(channel, self.release['updateKey'],
-                                                     self.release['version'], product='dsm'), self.offer_update)
-
-    def update_job(self, operation, complete, message='Проверяем обновления…'):
-        if self.update_busy:
-            return
-        self.update_busy = True
-        self.status.set(message)
-        fetch_update(operation, lambda value, error: self.events.put(('update', (complete, value, error))))
-
-    def offer_update(self, release):
-        if release is None:
-            messagebox.showinfo('Обновления', 'Установлена актуальная версия.', parent=self.root)
-        elif messagebox.askyesno('Обновления', f'Скачать и установить версию {release.version}?', parent=self.root):
-            from observer_assist.release_update import download_update
-
-            self.update_job(lambda: download_update(release), self.apply_update)
-
-    def apply_update(self, installer):
-        try:
-            self.save_settings()
-            install_update(installer)
-        except OSError as error:
-            messagebox.showerror('Обновления', str(error), parent=self.root)
-        else:
-            self.close()
-
-    def check_license(self):
-        if self.closing:
-            return
-        try:
-            valid = self.lease.valid()
-        except (OSError, ValueError) as error:
-            messagebox.showerror('Лицензия', str(error), parent=self.root)
-            valid = False
-        if valid:
-            self.root.after(2000, self.check_license)
-        else:
-            self.close()
-
-    def detach_license(self):
-        if self.update_busy or not self.access.record:
-            return
-        if messagebox.askyesno('Перенос лицензии',
-                               'Отвязать приложение от этого ПК? Для переноса понадобится исходный код.',
-                               parent=self.root):
-            identifier = self.access.record['license']
-            self.update_job(lambda: self.access.detach(identifier), self.finish_detach,
-                            'Отвязываем лицензию…')
-
-    def finish_detach(self, _):
-        self.access.revoke()
-        self.close()
-
-    def close(self):
-        if self.closing:
-            return
-        self.closing = True
-        self.stop_event.set()
-        if self.export is not None:
-            self.export.close()
-        self.root.destroy()
-
-    @staticmethod
-    def scrollable_table(frame, **options):
-        container = ttk.Frame(frame)
-        container.pack(fill='both', expand=True)
-        widget = ttk.Treeview(container, **options)
-        vertical = ttk.Scrollbar(container, command=widget.yview)
-        horizontal = ttk.Scrollbar(container, orient='horizontal', command=widget.xview)
-        widget.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
-        widget.grid(row=0, column=0, sticky='nsew')
-        vertical.grid(row=0, column=1, sticky='ns')
-        horizontal.grid(row=1, column=0, sticky='ew')
-        container.columnconfigure(0, weight=1)
-        container.rowconfigure(0, weight=1)
+    def dynamic_label():
+        widget = label('', subtle=True)
+        widget.setProperty('i18nUserData', True)
         return widget
 
-    def field(self, frame, row, label, key, action=None):
-        ttk.Label(frame, text=label).grid(row=row, column=0, sticky='w', padx=(0, 12), pady=6)
-        ttk.Entry(frame, textvariable=self.values[key]).grid(row=row, column=1, sticky='ew', pady=6)
-        if action:
-            ttk.Button(frame, text='Выбрать…', command=lambda: self.choose(key, action)).grid(
-                row=row, column=2, padx=(8, 0))
+    def group(self, title):
+        group = self.texts.bind(QGroupBox(), title, 'setTitle')
+        return group, QFormLayout(group)
 
-    def choose(self, key, action):
-        extension = 'json' if key == 'credentials' else 'csv'
-        picker = filedialog.asksaveasfilename if action == 'save' else filedialog.askopenfilename
-        options = {'initialdir': str(Path(__file__).parent)} if key == 'template' else {}
-        selected = picker(defaultextension=f'.{extension}', filetypes=[(extension.upper(), f'*.{extension}')],
-                          parent=self.root, **options)
-        if selected:
-            self.values[key].set(selected)
+    def form_row(self, form, caption, field):
+        name = self.texts.bind(QLabel(), caption)
+        name.setBuddy(field)
+        form.addRow(name, field)
 
-    def show_source(self, _=None):
-        for child in self.input_fields.winfo_children():
-            child.destroy()
-        if self.values['source_kind'].get() == SOURCE_TV:
-            self.field(self.input_fields, 0, 'Match ID', 'match_id')
-            hint = 'Подключение напрямую к трансляции SourceTV. Задержка зависит от ретрансляции.'
-        else:
-            self.field(self.input_fields, 0, 'URL JSON из HUD Manager', 'source')
-            hint = 'На ПК наблюдателя включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.'
-        ttk.Label(self.input_fields, text=hint, wraplength=650).grid(row=1, column=1, sticky='w', pady=(0, 8))
+    def edit_row(self, form, caption, key, *, default='', file_mode=None):
+        field = QLineEdit(self.settings.value(key, default, type=str))
+        field.setObjectName(key)
+        self.inputs[key] = field
+        widget = field
+        if file_mode:
+            widget = QWidget()
+            row = QHBoxLayout(widget)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(field, 1)
+            row.addWidget(self.button('Выбрать…', lambda: self.choose_file(key, file_mode)))
+        self.form_row(form, caption, widget)
+        return field
 
-    def show_destination(self, _=None):
-        for child in self.destination.winfo_children():
-            child.destroy()
-        mode = self.values['mode'].get()
-        if mode == NO_EXPORT:
+    def build_connection(self):
+        layout = self.add_page('connection', scrolling=True)
+        self.inputs = {}
+        source_group, source_form = self.group('Источник данных')
+        self.source_group = source_group
+        self.source_kind = QComboBox()
+        self.source_kind.setObjectName('sourceKind')
+        self.form_row(source_form, 'Источник', self.source_kind)
+
+        self.source_stack = QStackedWidget()
+        self.source_stack.setSizePolicy(self.source_stack.sizePolicy().horizontalPolicy(),
+                                        self.source_kind.sizePolicy().verticalPolicy())
+        for source, caption, key, hint in (
+                ('panorama', 'URL JSON из HUD Manager', 'source',
+                 'На ПК наблюдателя включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.'),
+                ('source_tv', 'Match ID', 'match_id',
+                 'Подключение напрямую к трансляции SourceTV. Задержка зависит от ретрансляции.')):
+            panel = QWidget()
+            form = QFormLayout(panel)
+            form.setContentsMargins(0, 0, 0, 0)
+            self.edit_row(form, caption, key,
+                          default='http://127.0.0.1:53557/api/v1/stats' if source == 'panorama' else '')
+            form.addRow(self.texts.bind(label('', subtle=True), hint))
+            self.source_stack.addWidget(panel)
+        source_form.addRow(self.source_stack)
+        layout.addWidget(source_group)
+
+        self.destination_group, destination = self.group('Запись данных')
+        self.destination_mode = QComboBox()
+        self.destination_mode.setObjectName('destinationMode')
+        self.form_row(destination, 'Выгрузка', self.destination_mode)
+        self.csv_destination = QWidget()
+        csv_form = QFormLayout(self.csv_destination)
+        csv_form.setContentsMargins(0, 0, 0, 0)
+        self.edit_row(csv_form, 'Файл для записи', 'csv',
+                      default=str(Path.home() / 'Deadlock Stats.csv'), file_mode='save')
+        destination.addRow(self.csv_destination)
+        self.sheet_destination = QWidget()
+        sheet_form = QFormLayout(self.sheet_destination)
+        sheet_form.setContentsMargins(0, 0, 0, 0)
+        self.edit_row(sheet_form, 'Ссылка Google Sheets', 'sheet')
+        self.edit_row(sheet_form, 'Вкладка', 'tab', default='Статистика')
+        self.edit_row(sheet_form, 'Сервисный аккаунт', 'credentials', file_mode='open')
+        destination.addRow(self.sheet_destination)
+        self.template_destination = QWidget()
+        form = QFormLayout(self.template_destination)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.edit_row(form, 'CSV-шаблон (необязательно)', 'template', file_mode='open')
+        form.addRow(self.texts.bind(label('', subtle=True),
+                                   'Шаблон RIO заменяет раскладку профиля в предпросмотре и записываемом файле.'))
+        destination.addRow(self.template_destination)
+        layout.addWidget(self.destination_group)
+
+        history_group, history_form = self.group('Локальная история')
+        self.season_input = self.edit_row(history_form, 'Сезон', 'season')
+        self.texts.bind(self.season_input, 'Название сезона (необязательно)', 'setPlaceholderText')
+        self.capture_tournament = choice()
+        self.capture_tournament.setEnabled(self.history_store is not None)
+        self.capture_tournament.currentIndexChanged.connect(self.change_tournament_context)
+        self.form_row(history_form, 'Турнир для новых матчей', self.capture_tournament)
+        setup_button = self.button('Настройка турниров', self.configure_tournaments)
+        setup_button.setEnabled(self.history_store is not None)
+        history_form.addRow(setup_button)
+        history_form.addRow(self.texts.bind(label('', subtle=True),
+                                            'Наблюдаемые матчи с Match ID сохраняются автоматически.'))
+        layout.addWidget(history_group)
+        layout.addStretch(1)
+        self.source_kind.currentIndexChanged.connect(self.show_connection_options)
+        self.destination_mode.currentIndexChanged.connect(self.show_connection_options)
+
+    def show_connection_options(self, *_):
+        self.source_stack.setCurrentIndex(1 if self.source_kind.currentData() == 'source_tv' else 0)
+        mode = self.destination_mode.currentData()
+        self.csv_destination.setVisible(mode == 'csv')
+        self.sheet_destination.setVisible(mode == 'sheets')
+        self.template_destination.setVisible(mode in ('csv', 'sheets'))
+
+    def build_players(self):
+        layout = self.add_page('players')
+        actions = QHBoxLayout()
+        self.mvp_label = self.dynamic_label()
+        actions.addWidget(self.mvp_label, 1)
+        actions.addWidget(self.button('Колонки…', self.edit_columns))
+        actions.addWidget(self.button('Копировать CSV', self.copy_csv))
+        actions.addWidget(self.button('Сохранить CSV…', self.choose_csv))
+        layout.addLayout(actions)
+        self.prediction_label = self.dynamic_label()
+        layout.addWidget(self.prediction_label)
+        self.preview_label = self.dynamic_label()
+        layout.addWidget(self.preview_label)
+        self.player_table = table_view(self)
+        layout.addWidget(self.player_table, 1)
+
+    def build_incoming(self):
+        layout = self.add_page('incoming')
+        actions = QHBoxLayout()
+        self.field_query = QLineEdit()
+        self.texts.bind(self.field_query, 'Название, ключ, путь JSON или игрок', 'setPlaceholderText')
+        self.texts.bind(self.field_query, 'Поиск', 'setAccessibleName')
+        self.field_query.textChanged.connect(self.update_field_table)
+        actions.addWidget(self.field_query, 1)
+        for key, caption in (('source', 'Источник'), ('category', 'Категория'), ('player', 'Игрок')):
+            combo = QComboBox()
+            combo.setProperty('i18nUserData', True)
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(11)
+            self.texts.bind(combo, caption, 'setAccessibleName')
+            combo.currentIndexChanged.connect(self.update_field_table)
+            setattr(self, 'field_' + key, combo)
+            actions.addWidget(combo)
+        actions.addWidget(self.button('Сбросить', self.reset_fields))
+        layout.addLayout(actions)
+
+        tools = QHBoxLayout()
+        self.field_count = self.dynamic_label()
+        tools.addWidget(self.field_count, 1)
+        self.field_link = self.button('Копировать URL показателя', self.copy_field)
+        tools.addWidget(self.field_link)
+        tools.addWidget(self.button('Копировать общий JSON', self.copy_json))
+        tools.addWidget(self.button('Сохранить JSON…', self.choose_json))
+        layout.addLayout(tools)
+        self.hero_history_hint = self.dynamic_label()
+        layout.addWidget(self.hero_history_hint)
+        self.field_table = table_view(self)
+        self.field_table.horizontalHeader().setStretchLastSection(True)
+        self.field_table.horizontalHeader().setSectionsClickable(True)
+        self.field_table.horizontalHeader().sectionClicked.connect(self.sort_fields)
+        self.field_table.selectionModel().selectionChanged.connect(self.field_selection_changed)
+        layout.addWidget(self.field_table, 1)
+
+    def build_exports(self):
+        layout = self.add_page('exports', scrolling=True)
+        group, form = self.group('Профиль выгрузки')
+        self.profile_selector = QComboBox()
+        self.profile_selector.setObjectName('exportProfile')
+        self.profile_selector.setProperty('i18nUserData', True)
+        self.profile_selector.currentIndexChanged.connect(self.profile_chosen)
+        self.form_row(form, 'Профиль', self.profile_selector)
+        self.layout_selector = QComboBox()
+        self.layout_selector.setObjectName('exportLayout')
+        self.layout_selector.currentIndexChanged.connect(self.layout_chosen)
+        self.form_row(form, 'Раскладка', self.layout_selector)
+        actions = QHBoxLayout()
+        actions.addWidget(self.button('Добавить профиль', self.new_profile))
+        actions.addWidget(self.button('Переименовать', self.prompt_rename))
+        self.delete_button = self.button('Удалить профиль', self.prompt_delete)
+        actions.addWidget(self.delete_button)
+        actions.addWidget(self.button('Колонки…', self.edit_columns))
+        actions.addStretch()
+        form.addRow(actions)
+        form.addRow(self.texts.bind(label('', subtle=True),
+                                    'Порядок и названия колонок общие для предпросмотра, CSV и ссылок профиля.'))
+        layout.addWidget(group)
+
+        network, rows = self.group('LAN-выдача')
+        network_controls = QHBoxLayout()
+        self.network_selector = QComboBox()
+        self.network_selector.setProperty('i18nUserData', True)
+        network_controls.addWidget(self.network_selector, 1)
+        self.network_refresh = self.button('Обновить список', self.refresh_interfaces)
+        network_controls.addWidget(self.network_refresh)
+        self.lan_button = self.button('', self.toggle_export, primary=True)
+        network_controls.addWidget(self.lan_button)
+        rows.addRow(network_controls)
+
+        self.lan_links, self.lan_copy = {}, {}
+        for key, caption, hint in (
+                ('raw', 'Все источники · JSON', 'Полный JSON с вложенными данными всех источников.'),
+                ('players', 'Стандартные поля игроков · JSON', 'Фиксированная таблица игроков для vMix.'),
+                ('json', 'Выбранные поля · JSON', 'Таблица JSON с колонками, псевдонимами и раскладкой профиля.'),
+                ('csv', 'Выбранные поля · CSV', 'Таблица CSV с колонками, псевдонимами и раскладкой профиля.')):
+            row = QHBoxLayout()
+            field = QLineEdit()
+            field.setReadOnly(True)
+            self.texts.bind(field, caption, 'setAccessibleName')
+            self.texts.bind(field, hint, 'setToolTip')
+            row.addWidget(field, 1)
+            button = self.button('Копировать URL', lambda _checked=False, field=field: self.copy(field.text()))
+            row.addWidget(button)
+            name = self.texts.bind(QLabel(), caption)
+            self.texts.bind(name, hint, 'setToolTip')
+            rows.addRow(name, row)
+            self.lan_links[key], self.lan_copy[key] = field, button
+        rows.addRow(self.texts.bind(label('', subtle=True),
+                                   'Общий JSON содержит все источники. vMix JSON использует стандартные колонки игроков.'))
+        rows.addRow(self.texts.bind(label('', subtle=True),
+                                   'Ссылки JSON и CSV используют выбранный профиль. Токен доступа включён в URL.'))
+        self.lan_notice = self.dynamic_label()
+        rows.addRow(self.lan_notice)
+        layout.addWidget(network)
+        layout.addStretch(1)
+
+    def retranslate(self, *_):
+        self.texts.update()
+        options(self.source_kind, [(key, self.t(name)) for name, key in SOURCE_IDS.items()],
+                self.source_kind.currentData() or self.settings.value('source_kind'))
+        options(self.destination_mode, [(key, self.t(name)) for name, key in MODE_IDS.items()],
+                self.destination_mode.currentData() or self.settings.value('mode'))
+        self.show_connection_options()
+        self.refresh_profiles()
+        self.update_network_choices()
+        self.update_field_filters()
+        self.update_field_table()
+        self.render_players()
+        self.refresh_tournaments(refresh_history=False)
+        self.history_panel.retranslate()
+        self.render_status()
+
+    def refresh_tournaments(self, *, refresh_history=True):
+        events = self.history_store.tournaments() if self.history_store else []
+        options(self.capture_tournament, [(0, self.t('Обычные матчи')), *identity_choices(events)],
+                self.tournament_context)
+        self.change_tournament_context()
+        if refresh_history:
+            self.history_panel.refresh_tournaments()
+
+    def change_tournament_context(self, *_):
+        # The collector reads the value from its thread without calling a Qt widget.
+        self.tournament_context = self.capture_tournament.currentData() or 0
+        self.tournament_indicator.setText(self.t('Новые матчи: {name}', name=self.capture_tournament.currentText()))
+
+    def configure_tournaments(self):
+        if self.history_store is None:
             return
-        if mode == 'CSV':
-            self.field(self.destination, 0, 'Файл для записи', 'csv', 'save')
-        else:
-            self.field(self.destination, 0, 'Ссылка Google Sheets', 'sheet')
-            self.field(self.destination, 1, 'Вкладка', 'tab')
-            self.field(self.destination, 2, 'Сервисный аккаунт', 'credentials', 'open')
-        self.field(self.destination, 3, 'CSV-шаблон (необязательно)', 'template', 'open')
-        ttk.Label(self.destination, text='Пустое поле даёт обычную таблицу игроков. Шаблон меняет раскладку выгрузки.',
-                  wraplength=650).grid(row=4, column=1, sticky='w', pady=(0, 8))
+        event = self.history_panel.tournament_filter.currentData() or self.tournament_context
+        dialog = TournamentSetupDialog(self, self.history_store, self.t, event)
+        dialog.exec()
+        if dialog.changed:
+            self.refresh_tournaments()
+        dialog.deleteLater()
+
+    def copy_tournament_url(self, identifier, file_format):
+        if self.export is None:
+            return False
+        self.copy(self.export.profile_url(identifier, file_format))
+        return True
+
+    def set_theme(self, theme, *, save=True):
+        theme = theme if theme in THEMES else 'dark'
+        self.theme = theme
+        self.theme_buttons[theme].setChecked(True)
+        for value, button in self.theme_buttons.items():
+            button.setIcon(theme_icon(theme, value))
+        self.setStyleSheet(hud_stylesheet(theme) + TABLE_STYLE % COLORS[theme])
+        self.setPalette(hud_palette(theme, QApplication.palette()))
+        self.settings.setValue('theme', theme)
+        if save:
+            self.save_settings()
+
+    def choose_file(self, key, mode):
+        field = self.inputs[key]
+        chooser = QFileDialog.getSaveFileName if mode == 'save' else QFileDialog.getOpenFileName
+        ext = 'JSON' if key == 'credentials' else 'CSV'
+        selected, _ = chooser(self, self.t('Выбрать файл'), field.text(), f'{ext} (*.{ext.lower()})')
+        if selected:
+            field.setText(selected)
+
+    def save_settings(self):
+        self.settings.setValue('source_kind', self.source_kind.currentData())
+        self.settings.setValue('mode', self.destination_mode.currentData())
+        for key, field in self.inputs.items():
+            self.settings.setValue(key, field.text())
+        self.settings.setValue('profiles', [profile.to_dict() for profile in self.profiles.values()])
+        self.settings.setValue('active_profile', self.active_id)
+        try:
+            self.settings.sync()
+        except OSError:
+            self.source_error('Не удалось сохранить настройки. Проверьте права на папку настроек DSM.')
+            return False
+        return True
 
     def start(self):
-        settings = {key: value.get().strip() for key, value in self.values.items()}
-        use_csv, use_sheet = settings['mode'] == 'CSV', settings['mode'] == 'Google Sheets'
-        required = ('csv',) if use_csv else ('sheet', 'tab', 'credentials') if use_sheet else ()
-        if any(not settings[key] for key in required):
-            self.tabs.select(self.setup)
-            self.source_notice('Заполните настройки выбранной выгрузки.')
+        if self.worker is not None or self.closing:
             return
+        mode = self.destination_mode.currentData()
+        inputs = {key: field.text().strip() for key, field in self.inputs.items()}
+        required = ('csv',) if mode == 'csv' else ('sheet', 'tab', 'credentials') if mode == 'sheets' else ()
+        if any(not inputs[key] for key in required):
+            self.open_section('connection')
+            self.source_error('Заполните настройки выбранной выгрузки.')
+            return
+        match_id = None
         try:
-            match_id = None
-            if settings['source_kind'] == SOURCE_TV:
-                match_id = validate_match_id(settings['match_id'])
+            if self.source_kind.currentData() == 'source_tv':
+                match_id = validate_match_id(inputs['match_id'])
             else:
-                panorama_endpoints(settings['source'])
-            self.save_settings()
-        except (OSError, ValueError) as error:
-            self.tabs.select(self.setup)
-            self.source_notice(str(error) if isinstance(error, ValueError) else
-                               'Не удалось сохранить настройки. Проверьте права на папку настроек DSM.')
+                panorama_endpoints(inputs['source'])
+        except ValueError as error:
+            self.open_section('connection')
+            self.source_error(str(error))
             return
-        self.connection_notice.pack_forget()
-        args = Namespace(**{**settings, 'match_id': match_id,
-                            'template': Path(settings['template']) if settings['template'] and required else None,
-                            'archive': APP_DIR / 'snapshots.jsonl', 'hidden_king_side': 3,
-                            'csv': Path(settings['csv']) if use_csv else None,
-                            'sheet': settings['sheet'] if use_sheet else None})
-        self.snapshots = {}
-        self.rows = []
-        self.payload = snapshot_payload(self.snapshots, self.rows)
-        self.base_player_rows = []
-        self.player_data = []
-        self.player_match_id = None
-        self.update_player_table()
-        self.match.set('Ожидание данных')
-        self.mvp_name.set('')
-        self.stop_event.clear()
-        self.start_button.configure(state='disabled')
-        self.start_button.grid_remove()
-        self.stop_button.configure(state='normal')
-        self.stop_button.grid()
-        self.status.set('Поиск трансляции SourceTV…' if match_id else 'Подключение к HUD Manager…')
-        self.worker = Thread(target=self.collect, args=(args,), daemon=True)
-        self.worker.start()
-        self.tabs.select(self.raw)
-        self.show_fields()
+        if not self.save_settings():
+            return
 
-    def collect(self, args):
+        template = Path(inputs['template']) if inputs['template'] and required else None
+        args = Namespace(match_id=match_id, source=inputs['source'], template=template, hidden_king_side=3,
+                         archive=self.directory / 'snapshots.jsonl',
+                         csv=Path(inputs['csv']) if mode == 'csv' else None,
+                         sheet=inputs['sheet'] if mode == 'sheets' else None,
+                         tab=inputs['tab'], credentials=inputs['credentials'],
+                         profile_provider=lambda: self._active_profile)
+        self.generation += 1
+        self.stop_event = Event()
+        self.snapshots = {'prediction': win_probability(None)}
+        self.prediction_stopped = False
+        self.slots, self.base_rows, self.template_table = [], [], ()
+        self.match_id = self.mvp = None
+        self.template_active = template is not None
+        self.display_match = ('Ожидание данных', {})
+        self.source_error('')
+        self.set_status('Поиск трансляции SourceTV…' if match_id else 'Подключение к HUD Manager…')
+        self.update_views()
+        if self.start_workers:
+            capture = (HistoryCapture(self.history_store, season=inputs['season'],
+                                      tournament_provider=lambda: self.tournament_context)
+                       if self.history_store else None)
+            self.worker = Thread(target=self.collect, args=(args, self.generation, self.stop_event, capture),
+                                 daemon=True)
+            self.set_collecting(True)
+            self.worker.start()
+        self.open_section('players')
+
+    def collect(self, args, generation, stop, capture):
+        def observe(kind, value):
+            self.events.put((generation, kind, value))
+            if capture is not None:
+                try:
+                    if capture.observe(kind, value):
+                        self.events.put((generation, 'history', None))
+                except (OSError, ValueError, SqliteError) as error:
+                    self.events.put((generation, 'history_error', str(error)))
+
         try:
-            run(args, stop=self.stop_event, observe=lambda key, value: self.events.put((key, value)))
+            # The collector opens the archive on the first observed frame.
+            args.archive.parent.mkdir(parents=True, exist_ok=True)
+            run(args, stop=stop, observe=observe)
         except Exception as error:
             message = str(error) if isinstance(error, (ValueError, ImportError)) else ''
-            self.events.put(('source_error', message or
+            self.events.put((generation, 'source_error', message or
                              'Сбор прерван. Проверьте настройки источника и доступ к файлам выгрузки.'))
         finally:
-            self.events.put(('stopped', None))
+            self.events.put((generation, 'stopped', None))
+
+    def set_collecting(self, collecting):
+        self.source_group.setEnabled(not collecting)
+        self.destination_group.setEnabled(not collecting)
+        self.season_input.setEnabled(not collecting)
+        self.start_button.setVisible(not collecting)
+        self.stop_button.setVisible(collecting)
+        self.stop_button.setEnabled(collecting)
 
     def stop(self):
         self.stop_event.set()
-        self.stop_button.configure(state='disabled')
-        self.status.set('Остановка…')
-        self.connection_notice.pack_forget()
+        if self.end_prediction():
+            self.update_views()
+        self.stop_button.setEnabled(False)
+        self.set_status('Остановка…')
+        self.source_error('')
+
+    def end_prediction(self):
+        self.prediction_stopped = True
+        current = self.snapshots['prediction']
+        unavailable = win_probability(None)
+        if current == unavailable or confirmed_result(current):
+            return False
+        self.snapshots['prediction'] = unavailable
+        return True
 
     def refresh(self):
         changed = False
-        players_changed = False
-        while True:
+        for _ in range(512):
             try:
-                key, value = self.events.get_nowait()
+                generation, kind, value = self.events.get_nowait()
             except Empty:
                 break
-            if key == 'status':
-                self.status.set(value)
-            elif key == 'source_error':
-                self.source_notice(value)
-            elif key == 'source_ready':
-                self.connection_notice.pack_forget()
-            elif key == 'interfaces':
-                self.show_interfaces(*value)
-            elif key == 'update':
-                complete, result, error = value
-                self.update_busy = False
-                self.status.set('')
-                if error:
-                    messagebox.showerror('Обновления', str(error), parent=self.root)
-                else:
-                    complete(result)
-                    if self.closing:
-                        return
-            elif key == 'stopped':
-                if self.stop_event.is_set():
-                    self.status.set('Сбор остановлен.')
-                self.start_button.configure(state='normal')
-                self.stop_button.configure(state='disabled')
-                self.stop_button.grid_remove()
-                self.start_button.grid()
-            elif key == 'table':
-                self.rows = value
-                changed = True
-            elif key == 'players':
-                self.base_player_rows = value
-                players_changed = True
-            elif key == 'player_data':
-                self.player_match_id, self.player_data = value
-                players_changed = True
-            elif key == 'mvp':
-                status, name = value
-                self.mvp_name.set(f'{status} · {name}' if name else '')
-            elif self.snapshots.get(key, object()) != value:
-                if value is not None and not self.snapshots:
-                    self.status.set('Данные получены.')
-                self.snapshots[key] = value
-                changed = True
-                if key == 'match' and isinstance(value, dict):
-                    match_id = value.get('matchId')
-                    if match_id:
-                        self.match.set(f'Матч {match_id}')
-                    elif value.get('teams'):
-                        clock = value.get('gameClock') or 'таймер недоступен'
-                        self.match.set(f'Текущий матч без ID · {clock}')
-                    else:
-                        self.match.set('Ожидание сигнала · последние полученные данные')
-        if changed:
-            self.payload = snapshot_payload(self.snapshots, self.rows)
-            self.show_fields()
-        if players_changed or changed and self.selected_columns is not None:
-            self.update_player_table()
-        self.root.after(100, self.refresh)
-
-    def change_columns(self):
-        choose_columns(self.root, available_columns(self.snapshots), self.selected_columns,
-                       PALETTES[self.theme.get()], self.apply_columns)
-
-    def apply_columns(self, columns):
-        selected = valid_column_keys(columns)
-        settings = read_settings()
-        if selected is None:
-            settings.pop('player_columns', None)
-        else:
-            settings['player_columns'] = selected
-        write_settings(settings)
-        self.selected_columns = selected
-        self.update_player_table()
-
-    def update_player_table(self):
-        table = display_table(self.snapshots, self.selected_columns, self.player_data, self.player_match_id,
-                              self.base_player_rows)
-        if table == self.displayed_table:
+            if kind == 'interfaces':
+                self.receive_interfaces(*value)
+            elif kind == 'lan':
+                self.receive_lan(*value)
+            elif generation == self.generation and not self.closing:
+                changed |= self.receive(kind, value)
+        if self.worker is not None and not self.worker.is_alive():
+            self.worker.join()
+            self.worker = None
+            changed |= self.end_prediction()
+            self.set_collecting(False)
+            if self.stop_event.is_set():
+                self.set_status('Сбор остановлен.')
+        if self.closing:
+            if self.worker is None and self.lan_job is None:
+                self.close()
             return
-        headers, rows = table
-        if self.displayed_table is None or self.displayed_table[0] != headers:
-            columns = tuple(f'column{index}' for index in range(len(headers)))
-            self.table.configure(columns=columns)
-            widths = (115, 120, 105, 65, 36, 36, 36, 72, 72, 72)
-            for index, (key, title) in enumerate(zip(columns, headers)):
-                self.table.heading(key, text=title)
-                width = widths[index] if self.selected_columns is None else max(95, min(360, len(title) * 8))
-                self.table.column(key, width=width, minwidth=width, anchor='w' if index < 3 else 'e')
-        existing = self.table.get_children()
-        if existing:
-            self.table.delete(*existing)
-        for row in rows:
-            self.table.insert('', 'end', values=row)
-        self.displayed_table = table
-        self.vmix_table = vmix_rows(headers, rows)
+        if changed:
+            self.update_views()
 
-    def copy(self, text):
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text)
-        self.status.set('Скопировано.')
+    def receive(self, kind, value):
+        if kind == 'stopped':
+            return self.end_prediction()
+        if kind == 'prediction' and self.prediction_stopped and not confirmed_result(value):
+            return False
+        if kind == 'status':
+            self.set_status(value)
+        elif kind == 'source_error':
+            self.source_error(value)
+        elif kind == 'source_ready':
+            self.source_error('')
+        elif kind == 'mvp':
+            self.mvp = value
+            return True
+        elif kind == 'table':
+            self.template_table = tuple(tuple(row) for row in value)
+            return True
+        elif kind == 'players':
+            return False
+        elif kind == 'player_slots':
+            self.match_id, self.slots = value
+            state = MatchState()
+            for side, slot, player in self.slots:
+                state.players.setdefault(side, {})[slot] = player
+            self.base_rows = state.player_rows()
+            return True
+        elif kind in ('history', 'history_error'):
+            if kind == 'history_error':
+                self.set_status('Не удалось обновить историю: {error}', error=value)
+            elif self.sections.currentIndex() == self.page_indexes['history']:
+                self.history_dirty = True
+        elif kind != 'player_data':
+            if kind == 'match' and isinstance(value, dict):
+                if value.get('matchId'):
+                    self.display_match = ('Матч {match}', {'match': value['matchId']})
+                elif value.get('teams'):
+                    self.display_match = ('Текущий матч без ID · {clock}', {
+                        'clock': value.get('gameClock')})
+                else:
+                    self.display_match = ('Ожидание сигнала · последние полученные данные', {})
+                self.set_status('Данные получены.' if any(team.get('players') for team in value.get('teams') or [])
+                                else 'Ожидание данных')
+            if self.snapshots.get(kind) != value:
+                self.snapshots[kind] = value
+                return True
+        return False
+
+    def source_error(self, message, **values):
+        self.source_message = message, values
+        prefix = 'Источник матча недоступен ('
+        if message.startswith(prefix):
+            code, separator, hint = message[len(prefix):].partition('). ')
+            if separator:
+                message = 'Источник матча недоступен ({code}). {hint}'
+                values = {'code': self.t(code), 'hint': self.t(hint)}
+        self.connection_notice.setText(self.t(message, **values))
+        self.connection_notice.setVisible(bool(message))
+
+    def set_status(self, message, **values):
+        self.status_message = message, values
+        self.status.setText(self.t(message, **values))
+
+    def render_status(self):
+        message, values = self.status_message
+        self.status.setText(self.t(message, **values))
+        message, values = self.source_message
+        self.source_error(message, **values)
+        self.lan_notice.setText(self.t(self.lan_message))
+
+    def update_views(self):
+        tables = {identifier: self.render_profile(profile) for identifier, profile in self.profiles.items()}
+        self.preview = ((self.template_table[0], self.template_table[1:]) if self.template_table else EMPTY
+                        ) if self.template_active else tables[self.active_id]
+        payload = snapshot_payload(self.snapshots, [self.preview[0], *self.preview[1]] if self.preview[0] else [])
+        raw = json.dumps(payload, ensure_ascii=False)
+        self.published = ExportSnapshot(raw, MappingProxyType(tables), self.render_profile(DEFAULT_PROFILE))
+        self.field_rows = tuple(field_records(payload))
+        self.update_field_filters()
+        self.update_field_table()
+        self.render_players()
+        if self.history_dirty:
+            self.history_dirty = False
+            self.history_panel.refresh()
+
+    def render_profile(self, profile):
+        headers, rows = render_export(self.snapshots, profile, self.slots, self.match_id, self.base_rows)
+        return tuple(headers), tuple(tuple(row) for row in rows)
+
+    def render_players(self):
+        title, values = self.display_match
+        if not values.get('clock') and 'clock' in values:
+            values = {**values, 'clock': self.t('таймер недоступен')}
+        self.match_label.setText(self.t(title, **values))
+        if self.mvp and self.mvp[1]:
+            mvp, player = self.mvp
+            self.mvp_label.setText(f'{self.t(mvp)} · {player}')
+        else:
+            self.mvp_label.setText('')
+        estimate = self.snapshots['prediction']
+        method = {'upstream': 'данные источника', 'result': 'окончательный результат',
+                  'souls_heuristic_uncalibrated': 'оценка по душам, без калибровки'}.get(estimate.get('method'))
+        if estimate.get('amber') is not None and estimate.get('sapphire') is not None and method is not None:
+            fit = self.t('Amber {amber}% · Sapphire {sapphire}% · {method}',
+                         amber=f"{estimate['amber']:g}", sapphire=f"{estimate['sapphire']:g}", method=self.t(method))
+            self.prediction_label.setText(f"{self.t('Оценка победы')} · {fit}")
+        else:
+            self.prediction_label.setText(self.t('Оценка победы недоступна'))
+        if self.template_active:
+            description = self.t('Шаблон RIO · профиль применяется только к ссылкам профиля.')
+        else:
+            description = self.t('Профиль «{profile}» · {layout}', profile=self.active_profile.name,
+                                 layout=self.t(LAYOUTS[self.active_profile.layout]))
+        self.preview_label.setText(description)
+
+        headers, rows = self.preview
+        labels = headers if self.template_active else self.preview_headers()
+        model = self.player_table.model()
+        changed_columns = headers != model.export_headers
+        model.replace(labels, rows, export_headers=headers)
+        if changed_columns and not self.template_active and self.active_profile.layout == 'players':
+            default_widths = dict(zip(DEFAULT_COLUMNS, (94, 120, 112, 72, 40, 40, 40, 83, 90, 88)))
+            for index, key in enumerate(self.active_profile.columns or DEFAULT_COLUMNS):
+                width = self.fontMetrics().horizontalAdvance(labels[index]) + 24
+                self.player_table.setColumnWidth(index, max(default_widths.get(key, 100), min(width, 320)))
+
+    def preview_headers(self):
+        profile = self.active_profile
+        keys = profile.columns or DEFAULT_COLUMNS
+        captions = {key: profile.aliases.get(key, column_caption(key, self.t)) for key in keys}
+        if profile.layout == 'players':
+            return tuple(captions.values())
+        return (*(captions[key] for key in keys if key.startswith('global:')),
+                *(f'{side}_{index}_{captions[key]}' for side in ('amber', 'sapphire')
+                  for index in range(1, 7) for key in keys if not key.startswith('global:')))
+
+    def refresh_profiles(self):
+        options(self.profile_selector, [(identifier, profile.name) for identifier, profile in self.profiles.items()],
+                self.active_id)
+        options(self.layout_selector, [(key, self.t(caption)) for key, caption in LAYOUTS.items()],
+                self.active_profile.layout)
+        self.delete_button.setEnabled(self.active_id != 'default')
+        self.update_lan_links()
+
+    def profile_chosen(self, *_):
+        self.set_active_profile(self.profile_selector.currentData())
+
+    def layout_chosen(self, *_):
+        layout = self.layout_selector.currentData()
+        if layout and layout != self.active_profile.layout:
+            try:
+                self.save_profile(replace(self.active_profile, layout=layout))
+            except ValueError as error:
+                self.source_error(str(error))
+                self.refresh_profiles()
+
+    def set_active_profile(self, identifier):
+        if identifier not in self.profiles:
+            return
+        self.active_id = identifier
+        self._active_profile = self.profiles[identifier]
+        self.refresh_profiles()
+        self.update_views()
+        self.save_settings()
+
+    def save_profile(self, profile):
+        self.profiles[profile.identifier] = profile
+        self.set_active_profile(profile.identifier)
+
+    def rename_profile(self, identifier, name):
+        self.save_profile(replace(self.profiles[identifier], name=name))
+
+    def delete_profile(self, identifier):
+        if identifier != 'default' and identifier in self.profiles:
+            del self.profiles[identifier]
+            self.set_active_profile('default' if self.active_id == identifier else self.active_id)
+
+    def prompt_profile_name(self, title, *, current=''):
+        name, accepted = QInputDialog.getText(self, self.t(title), self.t('Название профиля'), text=current)
+        return name.strip() if accepted else ''
+
+    def new_profile(self):
+        name = self.prompt_profile_name('Новый профиль')
+        if name:
+            self.save_profile(replace(self.active_profile, identifier=uuid4().hex, name=name))
+
+    def prompt_rename(self):
+        name = self.prompt_profile_name('Переименовать', current=self.active_profile.name)
+        if name:
+            self.rename_profile(self.active_id, name)
+
+    def prompt_delete(self):
+        if QMessageBox.question(self, self.t('Удалить профиль'),
+                                self.t('Удалить профиль «{profile}»?', profile=self.active_profile.name)
+                                ) == QMessageBox.StandardButton.Yes:
+            self.delete_profile(self.active_id)
+
+    def edit_columns(self):
+        dialog = ColumnDialog(self, self.active_profile, available_columns(self.snapshots), self.t)
+        if dialog.exec() == ColumnDialog.DialogCode.Accepted:
+            self.save_profile(dialog.result_profile)
+        dialog.deleteLater()
+
+    def update_field_filters(self):
+        sources = dict.fromkeys(row[0] for row in self.field_rows)
+        players = sorted({row[2] for row in self.field_rows if row[2]}, key=str.casefold)
+        items = [
+            (self.field_source, 'Все источники', [(key, self.t(SOURCE_CAPTIONS.get(key, key))) for key in sources]),
+            (self.field_category, 'Все категории', [(key, self.t(CATEGORIES[key])) for key in ('player', 'global')]),
+            (self.field_player, 'Все игроки', [(player, player) for player in players]),
+        ]
+        for combo, caption, choices in items:
+            options(combo, [('', self.t(caption)), *choices], combo.currentData())
+
+    def sort_fields(self, column):
+        self.field_descending = not self.field_descending if self.field_sort == column else False
+        self.field_sort = column
+        self.update_field_table()
+
+    def update_field_table(self, *_):
+        model = self.field_table.model()
+        selected = self.selected_pointer()
+        source, category, player = (combo.currentData() for combo in
+                                    (self.field_source, self.field_category, self.field_player))
+        terms = self.field_query.text().casefold().split()
+        rows = []
+        for row_source, row_category, owner, key, value, path in self.field_rows:
+            if ((source and source != row_source) or (category and category != row_category)
+                    or (player and player != owner)):
+                continue
+            stored = FIELD_CAPTIONS.get(key, key)
+            caption = self.t(stored)
+            group = self.t(SOURCE_CAPTIONS.get(row_source, row_source))
+            searchable = f'{row_source} {group} {caption} {stored} {key} {owner} {value} {path}'.casefold()
+            if all(term in searchable for term in terms):
+                rows.append((group, f'{owner} · {caption}' if owner else caption, value, path))
+        rows = visible_fields(rows, column=self.field_sort, descending=self.field_descending)
+        initialize_columns = not model.headers
+        model.replace((self.t(text) for text in FIELD_HEADERS), rows)
+        if initialize_columns:
+            for column, width in enumerate((135, 230, 115, 290)):
+                self.field_table.setColumnWidth(column, width)
+        if selected:
+            match = next((index for index, row in enumerate(rows) if row[3] == selected), None)
+            if match is not None:
+                self.field_table.selectRow(match)
+        self.field_count.setText(self.t('Показано {shown} из {total}', shown=len(rows), total=len(self.field_rows)))
+        heroes = self.snapshots.get('heroes')
+        status = heroes.get('historyStatus') if isinstance(heroes, dict) else None
+        status = status if isinstance(status, str) else None
+        self.hero_history_hint.setText(self.t(HERO_HISTORY_HINTS.get(status, HERO_HISTORY_HINTS[None])))
+        self.field_selection_changed()
+
+    def reset_fields(self):
+        with QSignalBlocker(self.field_query):
+            self.field_query.clear()
+        for combo in (self.field_source, self.field_category, self.field_player):
+            with QSignalBlocker(combo):
+                select(combo, '')
+        self.field_sort = None
+        self.field_descending = False
+        self.update_field_table()
+
+    def selected_pointer(self):
+        indexes = self.field_table.selectionModel().selectedRows()
+        return self.field_table.model().rows[indexes[0].row()][3] if indexes else None
+
+    def field_selection_changed(self, *_):
+        self.field_link.setEnabled(bool(self.export and self.selected_pointer()))
+
+    def copy_field(self):
+        pointer = self.selected_pointer()
+        if pointer and self.export is not None:
+            self.copy(self.export.data_url(pointer))
+
+    def copy(self, value):
+        if value:
+            QApplication.clipboard().setText(value)
+            self.set_status('Скопировано.')
 
     def copy_csv(self):
-        if self.rows:
-            output = io.StringIO(newline='')
-            csv.writer(output).writerows(self.rows)
-            self.copy(output.getvalue())
+        if self.preview[0]:
+            self.copy(csv_text(*self.preview))
 
     def copy_json(self):
-        self.copy(json.dumps(self.payload, indent=2, ensure_ascii=False))
+        self.copy(self.raw_json())
 
-    def save_json(self):
-        path = filedialog.asksaveasfilename(defaultextension='.json', filetypes=[('JSON', '*.json')])
+    def raw_json(self):
+        return json.dumps(self.published.data(), ensure_ascii=False, indent=2)
+
+    def choose_csv(self):
+        name = self.inputs['csv'].text()
+        path, _ = QFileDialog.getSaveFileName(self, self.t('Сохранить CSV…'), name, 'CSV (*.csv)')
         if path:
+            self.save_csv(path)
+
+    def choose_json(self):
+        path, _ = QFileDialog.getSaveFileName(self, self.t('Сохранить JSON…'), 'Deadlock Stats.json', 'JSON (*.json)')
+        if path:
+            self.save_file(path, self.raw_json())
+
+    def save_csv(self, path):
+        if self.preview[0]:
+            self.save_file(path, csv_text(*self.preview))
+
+    def save_file(self, path, document):
+        try:
+            Path(path).write_bytes(document.encode('utf-8'))
+        except OSError as error:
+            self.source_error('Не удалось записать файл: {error}', error=error)
+            return
+        self.set_status('Файл сохранён.')
+
+    def refresh_interfaces(self):
+        if self.interface_job is not None or self.lan_job is not None or self.export is not None:
+            return
+        self.network_refresh.setEnabled(False)
+        self.set_lan_message('Проверяем сетевые интерфейсы…')
+
+        def discover():
             try:
-                Path(path).write_text(json.dumps(self.payload, indent=2, ensure_ascii=False), encoding='utf-8')
-            except OSError as error:
-                messagebox.showerror('Stat Manager', str(error))
+                choices, error = lan_interfaces(), ''
+            except (OSError, SubprocessError, ValueError, KeyError):
+                choices, error = interface_options([]), 'Не удалось прочитать сетевые интерфейсы.'
+            self.events.put((None, 'interfaces', (choices, error)))
+
+        self.interface_job = Thread(target=discover, daemon=True)
+        self.interface_job.start()
+
+    def receive_interfaces(self, choices, error):
+        self.interface_job = None
+        self.interface_choices = choices
+        self.update_network_choices(restore_saved=not self.interfaces_loaded)
+        if not error:
+            self.interfaces_loaded = True
+        self.network_refresh.setEnabled(self.lan_job is None and self.export is None)
+        self.set_lan_message(error or ('Сетевых IPv4-адресов нет. Loopback работает на этом ПК.'
+                                      if len(choices) == 1 else
+                                      'Выберите интерфейс, доступный со второго ПК, и нажмите «Открыть доступ».'))
+
+    def update_network_choices(self, *, restore_saved=False):
+        saved = self.settings.value('export_address', '', type=str)
+        current = self.network_selector.currentData()
+        preferred = saved if restore_saved and saved else current or saved
+        _, address = self.interface_choices[selected_interface(self.interface_choices, preferred)]
+        choices = [(ip, f"{self.t('Этот ПК (Loopback)')} · {ip}" if ip == '127.0.0.1/8' else caption)
+                   for caption, ip in self.interface_choices]
+        options(self.network_selector, choices, address)
+
+    def toggle_export(self):
+        if self.lan_job is not None:
+            return
+        if self.export is not None:
+            server, self.export = self.export, None
+            server.close()
+            self.update_lan_links()
+            self.set_lan_message('Сетевой доступ отключён.')
+            return
+        address = self.network_selector.currentData()
+        if not address:
+            self.set_lan_message('Выберите сетевой интерфейс и повторите.')
+            return
+        token = self.settings.value('export_token', '', type=str) or token_urlsafe(24)
+        self.settings.setValue('export_address', address)
+        self.settings.setValue('export_token', token)
+        if not self.save_settings():
+            return
+        self.set_lan_message('Открываем сетевой доступ…')
+
+        def publish():
+            server = None
+            try:
+                server = start_export(address, token, lambda: self.published.data(),
+                                      players_snapshot=lambda: self.published.default_players(),
+                                      profiles_snapshot=lambda: self.published.profiles,
+                                      history_profile=lambda key: tournament_table(self.history_store, key))
+                verify_export(server, server.broadcast_url(VMIX_PLAYERS))
+                message = ''
+            except (ValueError, OSError) as error:
+                if server is not None:
+                    server.close()
+                server = None
+                if isinstance(error, ValueError):
+                    message = str(error)
+                elif getattr(error, 'winerror', None) == 10048 or error.errno == EADDRINUSE:
+                    message = 'Порт DSM 53559 занят. Закройте другую копию Stat Manager и снова откройте доступ.'
+                else:
+                    message = 'DSM не смог запустить выдачу JSON. Обновите список и выберите другой интерфейс.'
+            self.events.put((None, 'lan', (server, message)))
+
+        self.lan_job = Thread(target=publish, daemon=True)
+        self.update_lan_links()
+        self.lan_job.start()
+
+    def receive_lan(self, server, message):
+        self.lan_job = None
+        if self.closing and server is not None:
+            server.close()
+        else:
+            self.export = server
+            self.set_lan_message(message or 'LAN-доступ открыт.')
+            self.update_lan_links()
+
+    def update_lan_links(self):
+        server = self.export
+        urls = {}
+        if server is not None:
+            urls = {'raw': server.data_url(), 'players': server.broadcast_url(VMIX_PLAYERS),
+                    'json': server.profile_url(self.active_id), 'csv': server.profile_url(self.active_id, 'csv')}
+        for key, field in self.lan_links.items():
+            field.setText(urls.get(key, ''))
+            field.setCursorPosition(0)
+            self.lan_copy[key].setEnabled(key in urls)
+        self.lan_button.setText(self.t('Закрыть доступ' if server else 'Открыть доступ'))
+        self.lan_button.setEnabled(self.lan_job is None)
+        self.network_selector.setEnabled(self.lan_job is None and server is None)
+        self.network_refresh.setEnabled(self.lan_job is None and self.interface_job is None and server is None)
+        self.field_selection_changed()
+
+    def set_lan_message(self, message):
+        self.lan_message = message
+        self.lan_notice.setText(self.t(message))
+
+    def closeEvent(self, event):
+        self.closing = True
+        self.stop_event.set()
+        if self.end_prediction():
+            self.update_views()
+        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None:
+            self.set_status('Остановка…')
+            event.ignore()
+            return
+        self.timer.stop()
+        self.save_settings()
+        if self.export is not None:
+            self.export.close()
+            self.export = None
+        self.history_panel.result_sync.stop()
+        if self.history_store is not None:
+            self.history_store.close()
+            self.history_store = None
+        super().closeEvent(event)
 
 
 def main():
-    root = tk.Tk()
-    root.withdraw()
-    install_windows_paste(root)
-    release = config_for('dsm')
-    access = None
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName('Deadlock Stat Manager')
+    install_windows_paste(app)
+    window = StatManagerWindow()
+    release = window.updates.release
     if release.get('licenseKey') and release.get('activationRequired') is not False:
         try:
-            access = authorize_stat(root, release, APP_DIR / 'activation.json')
+            access = ActivationAccess(release, JsonSettings(APP_DIR / 'activation.json', strict=True))
+            if not access.usable and not access.open_dialog(window):
+                window.close()
+                return 0
         except (OSError, ValueError) as error:
-            messagebox.showerror('Активация Deadlock Stat Manager', str(error), parent=root)
-        if access is None:
-            root.destroy()
+            QMessageBox.warning(window, window.t('Активация Deadlock Stat Manager'), window.t(str(error)))
+            window.close()
             return 0
-    StatManagerWindow(root, access)
-    root.deiconify()
-    root.mainloop()
-    return 0
+        window.updates.attach_license(access)
+    window.show()
+    return app.exec()
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

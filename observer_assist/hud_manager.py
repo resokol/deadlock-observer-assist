@@ -22,6 +22,8 @@ from .hud_sync_panel import HudSyncPanel
 from .tournaments import TournamentStore
 from .tournament_panel import TournamentPanel
 from .hud_packages import HudPackages
+from .i18n_qt import LanguageController, ui_text
+from .spectator_camera import SpectatorCameraPanel
 from .hud_theme import hud_palette, hud_stylesheet, theme_icon
 from .live_stats_panel import LiveStatsPanel, saved_player_card_fields
 from .numeric_input import install_numeric_wheel_filter
@@ -157,7 +159,8 @@ class HudManager(QWidget):
         self.tournaments = TournamentPanel(self.tournament_store, self.settings,
                                            lambda: self._telemetry.tournament_match() if self._telemetry else None)
         self.tournaments.changed.connect(self._tournament_changed)
-        self.hud_sync = HudSyncPanel(self.settings, self._shared_hud_state, self._apply_shared_hud_state)
+        self.hud_sync = HudSyncPanel(self.settings, self._shared_hud_state, self._apply_shared_hud_state,
+                                     result_service=self.tournaments.result_service)
         self.hud_sync.role_changed.connect(self._sync_role_changed)
         statistics = self._statistics_panel()
 
@@ -202,6 +205,8 @@ class HudManager(QWidget):
         self.minimap_status.hide()
         modules_layout.addWidget(self.minimap_status)
         modules_layout.addWidget(self._native_hud_controls())
+        self.spectator_camera = SpectatorCameraPanel(self.settings)
+        modules_layout.addWidget(self.spectator_camera)
         self._match_section = self._add_section('Матч', overview)
         self._add_section('HUD', self.hud_library)
         self._statistics_section = self._add_section('Статистика', statistics)
@@ -222,6 +227,16 @@ class HudManager(QWidget):
         if not self.panorama_enabled.isChecked():
             self._start_panorama_log()
         self._set_work_mode(self.settings.value('hudWorkMode') == 'json')
+        self.language = LanguageController(self, self.settings)
+        self._header_actions.insertWidget(1, self.language.selector)
+        self.language.languageChanged.connect(self._set_language)
+        self._set_language(self.language.language)
+
+    def _set_language(self, language):
+        if self._telemetry:
+            self._telemetry.set_language(language)
+        if self._help_dialog is not None:
+            self._help_dialog.set_language(language)
 
     def _build_header(self, current, release):
         header = QWidget()
@@ -251,6 +266,7 @@ class HudManager(QWidget):
         self._header_layout.addLayout(left, 1)
 
         right = QHBoxLayout()
+        self._header_actions = right
         right.addStretch()
         self.light_theme = QPushButton()
         self.dark_theme = QPushButton()
@@ -283,6 +299,7 @@ class HudManager(QWidget):
     def _open_help(self):
         if self._help_dialog is None:
             self._help_dialog = SetupHelpDialog(self)
+        self._help_dialog.set_language(self.language.language)
         self._help_dialog.show()
         self._help_dialog.raise_()
         self._help_dialog.activateWindow()
@@ -363,6 +380,8 @@ class HudManager(QWidget):
     def _start_overlay_server(self):
         if self._telemetry is None:
             self._telemetry = PanoramaTelemetryServer(packages=self.hud_packages)
+            self._telemetry.explicit_team_names = self.hud_library.explicit_team_names
+            self._telemetry.set_language(self.settings.value('language', 'ru', type=str))
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
             self._telemetry.set_player_card_fields(saved_player_card_fields(self.settings))
             self._telemetry.set_series(*self._series)
@@ -572,6 +591,9 @@ class HudManager(QWidget):
         self.status.show()
         selective = self.selective_hud.isChecked()
         options = {}
+        speed = self.spectator_camera.launch_speed()
+        if speed is not None:
+            options['observer_speed'] = speed
         if self.panorama_enabled.isChecked():
             options['panorama_health'] = True
         number_mode = self.minimap_numbers.currentData()
@@ -600,7 +622,7 @@ class HudManager(QWidget):
                 self.status.setText('Команда запуска передана Steam.')
                 return
         except (OSError, RuntimeError, ValueError) as exc:
-            self.status.setText(f'Ошибка запуска: {exc}')
+            self.status.setText(ui_text(self, 'Ошибка запуска: {error}', error=ui_text(self, str(exc))))
             self._launch_warning(str(exc))
             return
 
@@ -617,7 +639,7 @@ class HudManager(QWidget):
             box.move(frame.topLeft())
 
     def _launch_warning(self, text):
-        box = QMessageBox(QMessageBox.Icon.Warning, 'Запуск Deadlock', text,
+        box = QMessageBox(QMessageBox.Icon.Warning, ui_text(self, 'Запуск Deadlock'), ui_text(self, text),
                           QMessageBox.StandardButton.Ok, self)
         QTimer.singleShot(0, lambda: self._center_box(box))
         box.exec()
@@ -636,7 +658,7 @@ class HudManager(QWidget):
         QTimer.singleShot(0, lambda: self._center_box(box))
         box.exec()
         if box.clickedButton() is keep:
-            steam.launch_deadlock(False)
+            steam.launch_deadlock(False, **{k: v for k, v in options.items() if k == 'observer_speed'})
             return True
         if box.clickedButton() is not apply:
             return False
@@ -720,13 +742,13 @@ class HudManager(QWidget):
             if self._telemetry:
                 self._telemetry.publish(telemetry, broadcast, match_id=match_id)
         self._refresh_local_minimap()
-        match_text = f'ID матча {match_id or "—"}'
+        match_text = ui_text(self, 'ID матча {match_id}', match_id=match_id or '—')
         if self.current_match_id.text() != match_text:
             self.current_match_id.setText(match_text)
         if not enabled:
             return
         if sample is None:
-            self.panorama_status.setText('Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.')
+            self.panorama_status.setText(ui_text(self, 'Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.'))
             return
         player, hp, maximum = sample
         description = f'Panorama · {player} · {hp} / {maximum} HP'
@@ -749,6 +771,7 @@ class HudManager(QWidget):
             if self._local_minimap is not None:
                 self._local_minimap.clear()
             message = f'Не удалось открыть локальные метки миникарты. {exc}'
+        message = ui_text(self, message)
         if message != self.minimap_status.text():
             self.minimap_status.setText(message)
             self.minimap_status.setVisible(bool(message))

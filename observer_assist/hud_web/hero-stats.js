@@ -116,7 +116,7 @@ function laneCard(lane, names) {
                   element('span', '', 'n=' + format(lane.matches)),
                   element('b', '', 'Души 15:00 ' + format(lane.soulsDiff15, signed)),
                   element('span', '', 'n=' + format(lane.sampleMatches)));
-    card.append(element('h3', '', lane.name + ' линия'), duos, values);
+    card.append(element('h3', '', (document.documentElement.lang === 'en' ? ({1: 'Yellow', 4: 'Blue', 6: 'Green'}[lane.id] || lane.name) : lane.name) + ' линия'), duos, values);
     return card;
 }
 

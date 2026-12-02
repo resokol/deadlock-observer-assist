@@ -1,0 +1,476 @@
+"""Offscreen Stat Manager workflows."""
+
+import csv
+from io import StringIO
+import json
+import os
+from pathlib import Path
+from threading import Event
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QApplication, QWidget
+
+import stat_manager.stat_manager_ui as ui
+from stat_manager.export_profiles import ExportProfile
+
+
+@pytest.fixture(scope='module')
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(app, tmp_path):
+    window = ui.StatManagerWindow(tmp_path / 'settings.json', start_workers=False)
+    yield window
+    window.close()
+
+
+def feed(window, kind, data, *, generation=None):
+    window.events.put((window.generation if generation is None else generation, kind, data))
+    window.refresh()
+
+
+def test_qt_shell_restores_legacy_settings(app, tmp_path):
+    path = tmp_path / 'settings.json'
+    path.write_text(json.dumps({'source_kind': 'SourceTV по Match ID', 'match_id': '1890',
+                                'mode': 'CSV', 'theme': 'light', 'csv': 'D:/work.csv',
+                                'player_columns': ['base:name']}), encoding='utf-8')
+    window = ui.StatManagerWindow(path, start_workers=False)
+    try:
+        assert isinstance(window, QWidget)
+        assert window.sections.count() == 5
+        assert window.source_kind.currentData() == 'source_tv'
+        assert window.destination_mode.currentData() == 'csv'
+        assert window.inputs['match_id'].text() == '1890'
+        assert window.inputs['csv'].text() == 'D:/work.csv'
+        assert window.active_profile.columns == ('base:name',)
+    finally:
+        window.close()
+
+
+def test_preview_clipboard_and_file_use_the_active_profile(window, app, tmp_path):
+    profile = ExportProfile('custom', 'Stream', ('base:name', 'global:prediction:/amber'),
+                            'single_row', {'base:name': 'Nickname', 'global:prediction:/amber': 'Odds'})
+    window.save_profile(profile)
+    feed(window, 'prediction', {'amber': 0})
+    feed(window, 'player_slots', ('1', [(2, 1, {'name': 'P, "é"'})]))
+    path = tmp_path / 'broadcast.csv'
+    window.save_csv(path)
+    window.copy_csv()
+    with path.open(encoding='utf-8', newline='') as file:
+        rows = list(csv.reader(file))
+    assert list(csv.reader(StringIO(app.clipboard().text(), newline=''))) == rows
+    assert rows[0][:3] == ['Odds', 'amber_1_Nickname', 'amber_2_Nickname']
+    assert rows[1][:3] == ['0', '', 'P, "é"']
+    assert window.player_table.model().index(0, 2).data() == 'P, "é"'
+
+
+def test_export_profile_can_be_renamed_reselected_and_removed(window):
+    window.save_profile(ExportProfile('stream', 'Stream', ('base:name',)))
+    window.rename_profile('stream', 'Main feed')
+    assert window.profile_selector.currentData() == 'stream'
+    assert window.profile_selector.currentText() == 'Main feed'
+    window.set_active_profile('default')
+    window.set_active_profile('stream')
+    assert window.active_profile.name == 'Main feed'
+    window.delete_profile('stream')
+    assert window.active_profile.identifier == 'default'
+    assert window.profile_selector.findData('stream') == -1
+
+
+def test_incoming_query_filters_on_player_category_and_path(window):
+    feed(window, 'match', {'matchId': '42', 'teams': [{'side': 2, 'players': [
+        {'name': 'Slate', 'heroHealing': 0}, {'name': 'Ruby', 'heroHealing': 23}]}]})
+    window.field_query.setText('heroHealing')
+    window.field_source.setCurrentIndex(window.field_source.findData('match'))
+    window.field_category.setCurrentIndex(window.field_category.findData('player'))
+    window.field_player.setCurrentIndex(window.field_player.findData('Slate'))
+    model = window.field_table.model()
+    assert model.rowCount() == 1
+    assert model.index(0, 2).data() == '0'
+    window.reset_fields()
+    assert model.rowCount() > 1
+
+
+def test_history_filter_applies_to_table_and_exports(window, tmp_path):
+    for match_id, start, hero, account, final in [('1', '2026-11-30T10:00:00', 8, 29, True),
+                                                   ('2', '2026-11-29T10:00:00', 8, 29, True),
+                                                   ('3', '2026-11-30T10:00:00', 9, 30, False)]:
+        window.history_store.record_match({'matchId': match_id, 'startedAt': start, 'final': final,
+                                           'winningSide': 2, 'teams': [{'side': 2, 'players': [
+                                               {'name': 'Slate', 'heroId': hero, 'accountId': account}]}]},
+                                          season='Winter')
+    history = window.history_panel
+    for field, value in [('start', '2026-11-30'), ('end', '2026-11-30'), ('season', 'Winter'),
+                         ('account_id', '29'), ('hero_id', '8')]:
+        history.filters[field].setText(value)
+    history.refresh()
+    path = tmp_path / 'history.json'
+    history.save_export(path, 'json')
+    data = json.loads(path.read_text(encoding='utf-8'))
+    assert [item['match_id'] for item in data['matches']] == ['1']
+    assert history.summary_table.model().rowCount() == 1
+    assert data['summary'][0]['matches'] == 1
+    history.filters['account_id'].clear()
+    history.filters['hero_id'].clear()
+    history.incomplete.setChecked(True)
+    history.refresh()
+    history.save_export(path, 'json')
+    assert {item['match_id'] for item in json.loads(path.read_text())['matches']} == {'1', '3'}
+
+
+def test_late_events_from_an_old_session_do_not_replace_current_data(window):
+    feed(window, 'match', {'matchId': '1'})
+    window.start()
+    feed(window, 'match', {'matchId': '2'})
+    feed(window, 'match', {'matchId': '1'}, generation=window.generation - 1)
+    assert window.snapshots['match']['matchId'] == '2'
+
+
+def test_close_waits_for_collector_to_finish(app, tmp_path, monkeypatch):
+    started, shutdown, finish = Event(), Event(), Event()
+
+    def collect(args, *, stop, observe):
+        started.set()
+        stop.wait(3)
+        shutdown.set()
+        finish.wait(3)
+
+    monkeypatch.setattr(ui, 'run', collect)
+    window = ui.StatManagerWindow(tmp_path / 'settings.json', start_workers=False)
+    window.start_workers = True
+    window.show()
+    window.start()
+    assert started.wait(1)
+    try:
+        assert not window.close()
+        assert shutdown.wait(1)
+        assert window.isVisible()
+    finally:
+        finish.set()
+        window.worker.join(1)
+        window.refresh()
+        window.close()
+    assert not window.isVisible()
+
+
+def test_history_joins_confirmed_match_sources_and_rejects_unconfirmed_slots(tmp_path):
+    from stat_manager.history import HistoryStore
+    from stat_manager.history_capture import HistoryCapture
+
+    store = HistoryStore(tmp_path / 'history.sqlite3')
+    try:
+        capture = HistoryCapture(store, season='Winter')
+        capture.observe('match', {'matchId': '48', 'teams': [{'side': 2, 'players': [
+            {'name': 'Slate', 'heroId': 3, 'kills': 0}, {'name': 'Ruby', 'heroId': 9}]}]})
+        capture.observe('pov', {'panorama_roster': {'matchId': '48', 'teams': [
+            {'side': 2, 'players': [{'name': 'Ruby', 'heroId': 9, 'accountId': '18'},
+                                    {'name': 'Slate', 'heroId': 3, 'accountId': '19'}]}]}})
+        capture.observe('panorama', {'teams': [{'side': 2, 'players': [
+            {'name': 'Slate', 'heroId': 99, '_accountId': 77},
+            {'name': 'Ruby', 'heroId': 9, '_accountId': 18},
+            {'name': 'New', 'heroId': 10, '_accountId': 60}]}]})
+        capture.observe('match', {'matchId': '48', 'final': True, 'winningSide': 2})
+        match = store.matches()[0]
+        assert match['season'] == 'Winter'
+        assert [(item['name'], item['account_id']) for item in match['players']] == [
+            ('Slate', '19'), ('Ruby', '18')]
+        assert match['players'][0]['kills'] == 0
+    finally:
+        store.close()
+
+
+def test_column_editor_search_add_order_and_alias(app):
+    from stat_manager.qt_widgets import ColumnDialog
+
+    dialog = ColumnDialog(None, ExportProfile('stream', 'Stream', ('base:name',)), {
+        'player:heroes:/history/soulsPerMinute': '',
+        'global:prediction:/amber': '',
+    }, lambda text: text)
+    dialog.query.setText('soulsPerMinute')
+    dialog.category.setCurrentIndex(dialog.category.findData('global'))
+    assert dialog.available.count() == 0
+    dialog.category.setCurrentIndex(dialog.category.findData('player'))
+    assert dialog.available.count() == 1
+    dialog.add_column()
+    dialog.edit_alias('Souls/min')
+    dialog.move_column(-1)
+    dialog.accept_profile()
+    assert dialog.result_profile.columns == ('player:heroes:/history/soulsPerMinute', 'base:name')
+    assert dialog.result_profile.aliases == {'player:heroes:/history/soulsPerMinute': 'Souls/min'}
+    dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
+
+
+def test_lan_serves_raw_default_and_active_profile_without_restarting(window, app, monkeypatch):
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
+    from PySide6.QtTest import QTest
+
+    real_start = ui.start_export
+    monkeypatch.setattr(ui, 'start_export', lambda *args, **kwargs: real_start(*args, port=0, **kwargs))
+    window.save_profile(ExportProfile('stream', 'Stream', ('base:name',), aliases={'base:name': 'Player'}))
+    feed(window, 'player_slots', ('7', [(2, 0, {'name': 'Slate'})]))
+    window.toggle_export()
+    for _ in range(80):
+        if window.export is not None:
+            break
+        QTest.qWait(15)
+        app.processEvents()
+    assert window.export is not None, window.lan_notice.text()
+    links = {key: field.text() for key, field in window.lan_links.items()}
+    with urlopen(links['raw'], timeout=2) as response:
+        assert json.load(response)['table'] == [['Player'], ['Slate']]
+    with urlopen(links['players'], timeout=2) as response:
+        assert json.load(response)[0]['Ник'] == 'Slate'
+    with urlopen(links['json'], timeout=2) as response:
+        assert json.load(response) == [{'Player': 'Slate'}]
+    with urlopen(links['csv'], timeout=2) as response:
+        assert response.read() == b'Player\r\nSlate\r\n'
+    with pytest.raises(HTTPError) as rejected:
+        urlopen(links['csv'].split('?')[0], timeout=2)
+    assert rejected.value.code == 403
+    window.rename_profile('stream', 'Main')
+    window.save_profile(ExportProfile('stream', 'Main', ('base:name',), aliases={'base:name': 'Nickname'}))
+    with urlopen(links['json'], timeout=2) as response:
+        assert json.load(response) == [{'Nickname': 'Slate'}]
+
+
+def test_rio_template_matches_preview_file_and_clipboard(window, app, tmp_path):
+    from stat_manager.stat_manager import BroadcastTemplate, MatchState
+
+    template = Path(ui.__file__).with_name('RIODEADLOCK2 - MVP.csv')
+    window.destination_mode.setCurrentIndex(window.destination_mode.findData('csv'))
+    window.inputs['template'].setText(str(template))
+    window.start()
+    state = MatchState()
+    state.update({'matchId': '43', 'teams': [{'side': 2, 'players': [
+        {'name': 'Slate', 'hero': 'Dynamo', 'kills': 0, 'deaths': 1, 'assists': 2}]}]})
+    rendered = BroadcastTemplate(template, 3).render(state)
+    feed(window, 'player_slots', ('43', state.player_slots()))
+    feed(window, 'table', rendered)
+    output = tmp_path / 'template.csv'
+    window.save_csv(output)
+    window.copy_csv()
+    assert window.player_table.model().headerData(0, ui.Qt.Orientation.Horizontal) == 'HIDDEN KING'
+    with output.open(encoding='utf-8', newline='') as file:
+        assert list(csv.reader(file)) == rendered
+    assert list(csv.reader(StringIO(app.clipboard().text(), newline=''))) == rendered
+
+
+def test_language_switch_preserves_user_data_and_export_headers(window):
+    window.save_profile(ExportProfile('stream', 'История', ('base:name',), 'single_row'))
+    window.source_kind.setCurrentIndex(window.source_kind.findData('source_tv'))
+    window.inputs['match_id'].setText('43299')
+    window.inputs['source'].setText('http://127.0.0.1:53557/custom?token=test')
+    window.set_theme('light')
+    feed(window, 'player_slots', ('7', [(2, 0, {'name': 'Источник'})]))
+    window.source_error('Источник матча недоступен (нет ответа). '
+                        'Включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.')
+    assert window.preview[0][0] == 'amber_1_Ник'
+    window.language.set_language('en')
+    assert window.section_buttons.button(window.page_indexes['history']).text() == 'History'
+    assert window.source_kind.currentData() == 'source_tv'
+    assert window.layout_selector.currentData() == 'single_row'
+    assert window.layout_selector.currentText() == 'One row per match'
+    assert window.profile_selector.currentText() == 'История'
+    assert window.inputs['match_id'].text() == '43299'
+    assert window.inputs['source'].text() == 'http://127.0.0.1:53557/custom?token=test'
+    assert window.theme == 'light'
+    assert window.preview[0][0] == 'amber_1_Ник'
+    assert window.player_table.model().index(0, 0).data() == 'Источник'
+    assert window.connection_notice.text() == (
+        'Match source unavailable (no response). Enable LAN access in HUD Manager and copy the match JSON URL.')
+    window.language.set_language('ru')
+    assert window.section_buttons.button(window.page_indexes['history']).text() == 'История'
+
+
+def test_running_collection_writes_active_profile_and_records_local_history(window, app, tmp_path, monkeypatch):
+    from PySide6.QtTest import QTest
+
+    from stat_manager import stat_manager
+
+    monkeypatch.setattr(stat_manager, 'match_events', lambda *_: None)
+
+    def poll(url, receive, *_args, **_kwargs):
+        if '/api/v1/stats?' in url:
+            receive({'matchId': '88', 'final': True, 'winningSide': 2, 'teams': [
+                {'side': 2, 'players': [{'name': 'Slate', 'accountId': 66, 'heroId': 8}]}]})
+
+    monkeypatch.setattr(stat_manager, 'poll_endpoint', poll)
+    window.destination_mode.setCurrentIndex(window.destination_mode.findData('csv'))
+    window.inputs['source'].setText('http://127.0.0.1:53557/api/v1/stats?token=test')
+    path = tmp_path / 'run.csv'
+    window.inputs['csv'].setText(str(path))
+    window.inputs['season'].setText('Winter')
+    window.save_profile(ExportProfile('stream', 'Stream', ('base:name',), aliases={'base:name': 'Player'}))
+    window.start_workers = True
+    window.start()
+    try:
+        for _ in range(100):
+            if path.exists() and path.read_bytes() == b'Player\r\nSlate\r\n':
+                break
+            QTest.qWait(15)
+            app.processEvents()
+        assert path.read_bytes() == b'Player\r\nSlate\r\n'
+        window.save_profile(ExportProfile('stream', 'Stream', ('base:name',), aliases={'base:name': 'Nickname'}))
+        for _ in range(100):
+            if path.read_bytes() == b'Nickname\r\nSlate\r\n':
+                break
+            QTest.qWait(15)
+            app.processEvents()
+        assert path.read_bytes() == b'Nickname\r\nSlate\r\n'
+        window.copy_csv()
+        assert app.clipboard().text().encode() == path.read_bytes()
+        results = window.history_store.summary(season='Winter', account_id=66)
+        assert [(row['name'], row['wins']) for row in results] == [('Slate', 1)]
+    finally:
+        window.stop()
+        if window.worker is not None:
+            window.worker.join(timeout=3)
+        window.refresh()
+
+
+def test_operator_result_updates_final_history_and_can_be_cleared(window):
+    window.history_store.record_match({'matchId': '38', 'teams': [{'side': 2, 'players': [
+        {'name': 'Slate', 'heroId': 8, 'accountId': 66}]}]})
+    history = window.history_panel
+    history.refresh()
+    assert history.summary_table.model().rowCount() == 0
+    assert history.apply_result('38', 'amber')
+    assert history.summary_table.model().rowCount() == 1
+    result = history.matches[0]
+    assert result['winning_side'] == 2
+    assert result['result_source'] == 'operator'
+    assert history.summaries[0]['wins'] == 1
+    assert history.apply_result('38', 'incomplete')
+    assert history.summary_table.model().rowCount() == 0
+    history.incomplete.setChecked(True)
+    assert history.match_table.model().rowCount() == 1
+    assert history.matches[0]['final'] == 0
+
+
+def test_stop_blanks_live_prediction_in_preview_and_lan_before_late_frames(window, app, monkeypatch):
+    from urllib.request import urlopen
+
+    from PySide6.QtTest import QTest
+
+    real_start = ui.start_export
+    monkeypatch.setattr(ui, 'start_export', lambda *args, **kwargs: real_start(*args, port=0, **kwargs))
+    window.save_profile(ExportProfile('estimate', 'Estimate', ('global:prediction:/amber',),
+                                      aliases={'global:prediction:/amber': 'Amber'}))
+    ready = {'status': 'ready', 'method': 'upstream', 'amber': 70.0, 'sapphire': 30.0}
+    feed(window, 'prediction', ready)
+    window.toggle_export()
+    for _ in range(80):
+        if window.export is not None:
+            break
+        QTest.qWait(15)
+        app.processEvents()
+    assert window.export is not None, window.lan_notice.text()
+    with urlopen(window.lan_links['json'].text(), timeout=2) as response:
+        assert json.load(response) == [{'Amber': 70.0}]
+
+    window.events.put((window.generation, 'prediction', {**ready, 'amber': 80.0, 'sapphire': 20.0}))
+    window.stop()
+    assert window.player_table.model().index(0, 0).data() == ''
+    assert window.prediction_label.text() == window.t('Оценка победы недоступна')
+    window.refresh()
+    with urlopen(window.lan_links['raw'].text(), timeout=2) as response:
+        assert json.load(response)['sources']['prediction']['status'] == 'unavailable'
+    with urlopen(window.lan_links['json'].text(), timeout=2) as response:
+        assert json.load(response) == [{'Amber': ''}]
+    with urlopen(window.lan_links['csv'].text(), timeout=2) as response:
+        assert list(csv.reader(StringIO(response.read().decode(), newline=''))) == [['Amber'], ['']]
+
+
+@pytest.mark.parametrize('final', [False, True])
+def test_unexpected_collector_exit_clears_live_prediction_and_keeps_a_final_result(window, monkeypatch, final):
+    observed, abort = Event(), Event()
+    prediction = ({'status': 'final', 'method': 'result', 'amber': 0.0, 'sapphire': 100.0} if final else
+                  {'status': 'ready', 'method': 'upstream', 'amber': 70.0, 'sapphire': 30.0})
+
+    def collect(args, *, stop, observe):
+        observe('prediction', prediction)
+        observed.set()
+        abort.wait(timeout=3)
+        raise RuntimeError('source terminated')
+
+    monkeypatch.setattr(ui, 'run', collect)
+    window.save_profile(ExportProfile('estimate', 'Estimate', ('global:prediction:/amber',),
+                                      aliases={'global:prediction:/amber': 'Amber'}))
+    window.start_workers = True
+    window.start()
+    try:
+        assert observed.wait(timeout=1)
+        window.refresh()
+        assert window.preview[1] == ((prediction['amber'],),)
+        abort.set()
+        window.worker.join(timeout=2)
+        window.refresh()
+        assert window.worker is None
+        value, status = (0.0, 'final') if final else ('', 'unavailable')
+        assert window.published.data()['sources']['prediction']['status'] == status
+        assert window.published.profiles['estimate'] == (('Amber',), ((value,),))
+        if final:
+            window.stop()
+            assert window.published.data()['sources']['prediction'] == prediction
+    finally:
+        abort.set()
+
+
+def test_initial_interface_discovery_restores_saved_adapter_and_refresh_keeps_selection(app, tmp_path):
+    path = tmp_path / 'settings.json'
+    path.write_text(json.dumps({'export_address': '192.168.1.101/24'}), encoding='utf-8')
+    window = ui.StatManagerWindow(path, start_workers=False)
+    choices = ui.interface_options([('Ethernet', '192.168.1.100', 24), ('Wi-Fi', '192.168.1.101', 24)])
+    try:
+        feed(window, 'interfaces', (choices, ''))
+        assert window.network_selector.currentData() == '192.168.1.101/24'
+        window.network_selector.setCurrentIndex(window.network_selector.findData('192.168.1.100/24'))
+        feed(window, 'interfaces', (choices, ''))
+        assert window.network_selector.currentData() == '192.168.1.100/24'
+    finally:
+        window.close()
+
+
+def test_incoming_explains_hero_history_status_and_retranslates(window):
+    window.open_section('incoming')
+    assert 'ещё не получена' in window.hero_history_hint.text()
+    feed(window, 'heroes', {'historyStatus': 'disabled'})
+    assert 'Включите «История игроков через Deadlock API»' in window.hero_history_hint.text()
+    feed(window, 'heroes', {'historyStatus': 'loading'})
+    assert 'загружает историю героев' in window.hero_history_hint.text()
+    window.language.set_language('en')
+    assert window.hero_history_hint.text() == 'HUD Manager is fetching hero history from the Deadlock API…'
+    feed(window, 'heroes', {'historyStatus': 'ready'})
+    assert window.hero_history_hint.text() == 'Hero history received. Blank fields mean the API did not supply those metrics.'
+
+
+def test_tournaments_switch_between_player_totals_and_a_pair(window):
+    from test_stat_tournaments import frame as tournament_frame
+
+    store = window.history_store
+    event = store.save_tournament('December')
+    x = store.save_team(event, 'X', ['100'])
+    y = store.save_team(event, 'Y', ['200'])
+    store.save_team(event, 'Z', ['300'])
+    store.record_match(tournament_frame('101', 100, 200), tournament_id=event)
+    store.record_match(tournament_frame('102', 100, 300), tournament_id=event)
+    store.record_match(tournament_frame('103', 100, 200))
+    window.refresh_tournaments()
+    panel = window.history_panel
+    panel.tournament_filter.setCurrentIndex(panel.tournament_filter.findData(event))
+    assert {p['account_id'] for p in panel.summaries} == {'100', '200', '300'}
+    panel.team_filter.setCurrentIndex(panel.team_filter.findData(x))
+    panel.opponent_filter.setCurrentIndex(panel.opponent_filter.findData(y))
+    assert [row['match_id'] for row in panel.matches] == ['101']
+    assert panel.team_table.model().rowCount() == 2
+    window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(event))
+    assert window.tournament_context == event
+    assert 'December' in window.tournament_indicator.text()

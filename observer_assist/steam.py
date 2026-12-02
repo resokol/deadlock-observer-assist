@@ -55,7 +55,16 @@ def find_deadlock_citadel():
     raise RuntimeError('Установка Deadlock не найдена в библиотеках Steam.')
 
 
-def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off', native_hud=None):
+# Valve's client archive cvar, listed in SteamTracking/GameTracking-Deadlock
+# DumpSource2/convars.txt. The manager offers half to double its default speed.
+OBSERVER_SPEED_CVAR = 'citadel_observer_roaming_speed'
+OBSERVER_SPEED_MIN = 300
+OBSERVER_SPEED_DEFAULT = 600
+OBSERVER_SPEED_MAX = 1200
+
+
+def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off', native_hud=None,
+                    observer_speed=None):
     if sys.platform != 'win32':
         raise RuntimeError('Запуск Deadlock через менеджер доступен в Windows.')
     try:
@@ -67,6 +76,10 @@ def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off',
 
     executable = find_steam()
     args = [str(executable), '-applaunch', '1422450', '-condebug']
+    if observer_speed is not None:
+        if type(observer_speed) is not int or not OBSERVER_SPEED_MIN <= observer_speed <= OBSERVER_SPEED_MAX:
+            raise ValueError('Некорректная скорость камеры наблюдателя.')
+        args.extend(['+' + OBSERVER_SPEED_CVAR, str(observer_speed)])
     from . import panorama_mount
 
     panorama_installed = os.environ.get('LOCALAPPDATA') and panorama_mount.packs()[0].is_file()

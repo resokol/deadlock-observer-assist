@@ -240,7 +240,7 @@ def test_stock_layout_upgrade_is_non_destructive_and_preserves_custom_sources(tm
     preset = Path(hp.WEB_ROOT).parents[1] / 'hud-presets' / 'battle-report'
     # Independent fixture for the exact-match migration rule.
     legacy = {name: (preset / name).read_bytes().replace(b'\r\n', b'\n') for name in hp.STOCK_BATTLE_REPORT}
-    legacy['hud.json'] = legacy['hud.json'].replace(b'1.9.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
+    legacy['hud.json'] = legacy['hud.json'].replace(b'1.10.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
     legacy['battle-report.js'] = b'// stock legacy script'
     legacy['overlay.css'] = b'/* stock legacy styles */'
     monkeypatch.setattr(hp, 'STOCK_BATTLE_REPORT', {name: sha256(data).hexdigest() for name, data in legacy.items()})
@@ -270,3 +270,26 @@ def test_stock_layout_upgrade_is_non_destructive_and_preserves_custom_sources(tm
     custom = packages.install(source)
     assert not custom.stock_center_vitals and 'center-vitals' not in custom.variants
     assert packages.asset(custom.id, 'overlay.css').endswith(b'/* customized */')
+
+
+def test_stock_19_refreshes_only_exact_unmodified_layout(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from observer_assist import hud_packages as hp
+    preset = hp.WEB_ROOT.parents[1] / 'hud-presets' / 'battle-report'
+    legacy = {name: (preset / name).read_bytes().replace(b'\r\n', b'\n') for name in hp.STOCK_BATTLE_REPORT}
+    manifest = json.loads(legacy['hud.json'])
+    manifest['version'] = '1.9.0'
+    legacy['hud.json'] = json.dumps(manifest).encode()
+    legacy['overlay.css'] = b'/* released stock 1.9 styles */'
+    monkeypatch.setattr(hp, 'STOCK_BATTLE_REPORT_19', {name: sha256(data).hexdigest() for name, data in legacy.items()}, raising=False)
+    package_file = tmp_path / 'stock.zip'
+    with ZipFile(package_file, 'w') as zip_file:
+        for name, value in legacy.items():
+            zip_file.writestr(name, value)
+        zip_file.writestr('panel.json', (preset / 'panel.json').read_bytes())
+    packages = HudPackages(tmp_path / 'installed')
+    package = packages.install(package_file)
+    assert package.stock_center_vitals
+    assert package.version == '1.10.0'
+    assert packages.asset(package.id, 'overlay.css') == (preset / 'overlay.css').read_bytes()
+    assert package.path.read_bytes() == package_file.read_bytes()

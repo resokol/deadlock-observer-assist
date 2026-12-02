@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-import io
 import json
 import re
 import sys
@@ -50,6 +49,68 @@ def number(value):
     return None
 
 
+def player_account(player):
+    for key in ('accountId', '_accountId'):
+        value = str(player.get(key))
+        if re.fullmatch(r'[0-9]{1,10}', value) and 0 < int(value) <= 0xffffffff:
+            return int(value)
+    return None
+
+
+def player_match_score(player, candidate):
+    """Prefer a confirmed account, then a matching nickname and hero."""
+    account, other_account = player_account(player), player_account(candidate)
+    if account is not None and other_account is not None:
+        return 3 if account == other_account else 0
+    name, other_name = player.get('name'), candidate.get('name')
+    if (not isinstance(name, str) or not name or not isinstance(other_name, str) or
+            name.casefold() != other_name.casefold()):
+        return 0
+    hero, other_hero = player.get('heroId'), candidate.get('heroId')
+    if hero is not None and other_hero is not None:
+        return 2 if str(hero) == str(other_hero) else 0
+    return 1
+
+
+def matching_player_slot(player, candidates):
+    scores = {index: player_match_score(player, candidate) for index, candidate in candidates.items()}
+    highest = max(scores.values(), default=0)
+    if not highest:
+        return None
+    matches = [index for index, score in scores.items() if score == highest]
+    return matches[0] if len(matches) == 1 else None
+
+
+def roster_assignments(slots, roster, *, supplement):
+    """Reserve returning players' slots before assigning any new arrivals."""
+    incoming = {index: player for index, player in enumerate(roster[:6])
+                if isinstance(player, dict) and isinstance(player.get('name'), str) and player['name']}
+    available = dict(slots)
+    unassigned = dict(incoming)
+    reserved = {}
+    priorities = {index: max((player_match_score(player, current) for current in slots.values()), default=0)
+                  for index, player in incoming.items()}
+    for index in sorted(incoming, key=priorities.get, reverse=True):
+        position = matching_player_slot(incoming[index], available)
+        if position is not None and matching_player_slot(available[position], unassigned) == index:
+            reserved[index] = position, available.pop(position)
+            del unassigned[index]
+    # Compact frames omit known players without identifying which positions
+    # are vacant. Only a full roster can replace an unconfirmed occupant.
+    occupied = {position for position, _ in reserved.values()} if len(incoming) == 6 else slots.keys()
+    vacant = set(range(6)) - occupied
+    for index, player in incoming.items():
+        if index in reserved:
+            position, current = reserved[index]
+        elif not supplement and vacant and not priorities[index]:
+            position = index if index in vacant else min(vacant, key=lambda slot: (slot in slots, slot))
+            vacant.remove(position)
+            current = {}
+        else:
+            continue
+        yield position, player, current
+
+
 @dataclass
 class MatchState:
     match_id: str | None = None
@@ -59,27 +120,36 @@ class MatchState:
 
     clock: int | None = None
     sampled_at: int | None = None
+    retired_match_ids: set[str] = field(default_factory=set, init=False, repr=False)
 
     def update(self, snapshot, *, supplement=False):
-        match_id = snapshot.get('matchId')
+        """Merge a current frame and report whether it was accepted."""
+        match_id = str(snapshot['matchId']) if snapshot.get('matchId') else None
         teams = snapshot.get('teams') or []
         final = snapshot.get('final')
-        if not any(team.get('players') for team in teams):
-            return
         clock = re.fullmatch(r'(\d+):([0-5]\d)', str(snapshot.get('gameClock')))
         seconds = int(clock[1]) * 60 + int(clock[2]) if clock else None
         stamp = snapshot.get('sampledAt')
+        has_players = any(team.get('players') for team in teams)
+        changed_id = bool(match_id and self.match_id and match_id != self.match_id)
         if supplement:
             if not self.players or match_id not in (None, self.match_id):
-                return
-        elif not final and type(stamp) is int and self.sampled_at is not None and stamp < self.sampled_at:
-            return
+                return False
+        else:
+            if match_id in self.retired_match_ids:
+                return False
+            comparable_stamp = type(stamp) is int and self.sampled_at is not None
+            if comparable_stamp and stamp < self.sampled_at:
+                return False
+            if changed_id and final and not (comparable_stamp and stamp > self.sampled_at):
+                return False
 
-        restarted = (not supplement and not final and seconds is not None and
+        restarted = (not supplement and not final and has_players and seconds is not None and
                      self.clock is not None and self.clock - seconds >= 15)
-        changed_id = bool(match_id and self.match_id and match_id != self.match_id)
         if self.final and not final and not (restarted or changed_id):
-            return
+            return False
+        if changed_id:
+            self.retired_match_ids.add(self.match_id)
         if restarted or changed_id:
             self.players = {}
             self.final = False
@@ -89,22 +159,18 @@ class MatchState:
         if not supplement:
             if match_id:
                 self.match_id = match_id
-            if seconds is not None:
+            if seconds is not None and (has_players or final):
                 self.clock = seconds
             if type(stamp) is int:
                 self.sampled_at = stamp
+        if not final and not has_players:
+            return not supplement
         for team in teams:
             side = team['side']
             if side not in (2, 3):
                 continue
             slots = self.players.setdefault(side, {})
-            for index, incoming in enumerate(team['players'][:6]):
-                current = slots.get(index, {})
-                name = incoming.get('name')
-                if not name or supplement and name.casefold() != current.get('name', '').casefold():
-                    continue
-                if current and name.casefold() != current['name'].casefold():
-                    current = {}
+            for index, incoming, current in roster_assignments(slots, team.get('players') or [], supplement=supplement):
                 updates = {key: value for key, value in incoming.items()
                            if value is not None and value != ''}
                 if 'healing' not in updates and 'heroHealing' in updates:
@@ -118,6 +184,7 @@ class MatchState:
             self.final = True
             if snapshot.get('winningSide') in (2, 3):
                 self.winner = snapshot['winningSide']
+        return True
 
     def mvp(self):
         sides = (self.winner,) if self.final and self.winner else (2, 3)
@@ -143,6 +210,9 @@ class MatchState:
 
     def player_data(self):
         return [(side, player) for side in (2, 3) for player in self.players.get(side, {}).values()]
+
+    def player_slots(self):
+        return [(side, index, player) for side in (2, 3) for index, player in self.players.get(side, {}).items()]
 
     def player_rows(self):
         return [('Amber' if side == 2 else 'Sapphire', player['name'], player.get('hero') or
@@ -198,9 +268,13 @@ class BroadcastTemplate:
 
 
 def write_csv(path, rows):
-    output = io.StringIO(newline='')
-    csv.writer(output).writerows(rows)
-    data = output.getvalue().encode('utf-8')
+    if __package__:
+        from .export_profiles import csv_text
+    else:
+        from export_profiles import csv_text
+    rows = iter(rows)
+    headers = next(rows, None)
+    data = csv_text(headers, rows).encode('utf-8') if headers is not None else b''
     with path.open('ab'):
         pass
     with path.open('r+b') as target:
@@ -264,6 +338,12 @@ def poll_endpoint(url, receive, stopped, *, skip=lambda: False):
         stopped.wait(2)
 
 
+@dataclass
+class ExportTable:
+    rows: list
+    has_prediction: bool = field(default=False, compare=False)
+
+
 def export_updates(updates, write, stopped, report, *, interval, missing=lambda: False):
     published = None
     pending = None
@@ -311,6 +391,20 @@ def main():
 
 
 def run(args, *, stop=None, observe=None):
+    """Collect snapshots and write the active profile. The optional provider returns an ExportProfile.
+
+    With a provider, the observer also receives player_slots as (match_id, triples),
+    where each triple contains the side, zero-based team slot and player dict.
+    """
+    if __package__:
+        from .export_profiles import DEFAULT_PROFILE, ExportProfile, render_export
+        from .table_layout import valid_column_keys
+        from .win_probability import win_probability
+    else:
+        from export_profiles import DEFAULT_PROFILE, ExportProfile, render_export
+        from table_layout import valid_column_keys
+        from win_probability import win_probability
+
     def report(message):
         if observe:
             observe('status', message)
@@ -336,10 +430,36 @@ def run(args, *, stop=None, observe=None):
         match_id = validate_match_id(match_id)
     endpoints = {} if match_id else panorama_endpoints(args.source)
     state = MatchState()
+    selected_columns = getattr(args, 'player_columns', getattr(args, 'selected_columns', None))
+    if isinstance(selected_columns, tuple):
+        selected_columns = list(selected_columns)
+    selected_columns = valid_column_keys(selected_columns)
+    default_profile = DEFAULT_PROFILE
+    if template is None and selected_columns is not None:
+        default_profile = ExportProfile(DEFAULT_PROFILE.identifier, DEFAULT_PROFILE.name, selected_columns)
+    profile_provider = getattr(args, 'profile_provider', None)
+    snapshots = {}
 
-    def apply(kind, snapshot):
-        if kind in ('match', 'heroes') and isinstance(snapshot, dict):
-            state.update(snapshot, supplement=kind == 'heroes')
+    def update_prediction(frame, *, notify=True):
+        if frame is None and state.final and state.winner is not None:
+            return
+        prediction = win_probability(frame)
+        if prediction != snapshots.get('prediction'):
+            snapshots['prediction'] = prediction
+            if notify and observe:
+                observe('prediction', prediction)
+            return prediction
+
+    def profile_table(profile, slots, players):
+        headers, rows = render_export(snapshots, profile, slots, state.match_id, players)
+        return ExportTable([headers, *rows], any(key.startswith('global:prediction:') for key in profile.columns or ()))
+
+    published = None
+
+    def publish(table):
+        nonlocal published
+        write(table.rows)
+        published = table
 
     previous = {}
     if args.archive.exists():
@@ -367,6 +487,7 @@ def run(args, *, stop=None, observe=None):
         nonlocal match_problem
         if isinstance(snapshot, Exception):
             if kind == 'match':
+                update_prediction(None)
                 hint = ('Включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.'
                         if not isinstance(snapshot, HTTPError) or snapshot.code != 403 else
                         'Скопируйте свежий URL JSON матча из HUD Manager. Проверьте ключ и локальную сеть.')
@@ -379,25 +500,34 @@ def run(args, *, stop=None, observe=None):
                     report(message)
             return
         if kind == 'source_tv_status':
+            update_prediction(None)
             if observe:
                 observe('source_error', snapshot)
                 match_problem = True
             else:
                 report(snapshot)
             return
-        if kind == 'match' and match_problem:
-            observe('source_ready', None)
-            match_problem = False
-        apply(kind, snapshot)
-        if observe:
-            observe(kind, snapshot)
-            if kind == 'hud' and 'panorama' not in endpoints and isinstance(snapshot, dict) and 'telemetry' in snapshot:
-                observe('panorama', snapshot['telemetry'])
+        rejected_match = kind == 'match' and (not isinstance(snapshot, dict) or not state.update(snapshot))
+        if kind == 'heroes' and isinstance(snapshot, dict):
+            state.update(snapshot, supplement=True)
+        if not rejected_match:
+            snapshots[kind] = snapshot
+            if kind == 'match':
+                if match_problem:
+                    observe('source_ready', None)
+                    match_problem = False
+                update_prediction(snapshot)
+            if observe:
+                observe(kind, snapshot)
         if kind == 'hud':
+            if 'panorama' not in endpoints and isinstance(snapshot, dict) and 'telemetry' in snapshot:
+                snapshots['panorama'] = snapshot['telemetry']
+                if observe:
+                    observe('panorama', snapshot['telemetry'])
             return  # This snapshot includes the per-source frames already archived below.
         now = monotonic()
         final = isinstance(snapshot, dict) and snapshot.get('final')
-        if snapshot != previous.get(kind) and (final or now - last_saved.get(kind, -2) >= 2):
+        if snapshot != previous.get(kind) and (final or rejected_match or now - last_saved.get(kind, -2) >= 2):
             with args.archive.open('a', encoding='utf-8') as archive:
                 archive.write(json.dumps({'source': kind, 'data': snapshot}, ensure_ascii=False) + '\n')
             previous[kind], last_saved[kind] = snapshot, now
@@ -412,23 +542,30 @@ def run(args, *, stop=None, observe=None):
         elif kind in ('error', 'end'):
             incoming.put(('source_tv_status', record.get('message') or 'Трансляция SourceTV завершена.'))
 
+    sources = []
     if match_id:
-        Thread(target=read_records, args=(match_id, from_source_tv, stopped), daemon=True).start()
+        sources.append(Thread(target=read_records, args=(match_id, from_source_tv, stopped), daemon=True))
     else:
-        Thread(target=match_events, args=(endpoints['match'], from_stream, stopped), daemon=True).start()
+        sources.append(Thread(target=match_events, args=(endpoints['match'], from_stream, stopped), daemon=True))
     for kind, url in endpoints.items():
         skip = (lambda: monotonic() - last_stream < 2) if kind == 'match' else (lambda: False)
-        Thread(target=poll_endpoint, args=(url, lambda value, kind=kind: incoming.put((kind, value)), stopped),
-               kwargs={'skip': skip}, daemon=True).start()
+        sources.append(Thread(target=poll_endpoint, args=(url, lambda value, kind=kind: incoming.put((kind, value)), stopped),
+                              kwargs={'skip': skip}, daemon=True))
     writer = None
     if write:
-        writer = Thread(target=export_updates, args=(updates, write, stopped, report),
+        writer = Thread(target=export_updates, args=(updates, publish, stopped, report),
                         kwargs={'interval': 1.2 if args.sheet else 0,
                                 'missing': lambda: args.csv is not None and not args.csv.exists()}, daemon=True)
-        writer.start()
     displayed = None
     last_player_data = None
+    last_player_slots = None
+    last_profile = None
     try:
+        for source in sources:
+            source.start()
+        if writer:
+            writer.start()
+        update_prediction(None)
         while stop is None or not stop.is_set():
             try:
                 receive(*incoming.get(timeout=0.15))
@@ -436,14 +573,26 @@ def run(args, *, stop=None, observe=None):
                     receive(*incoming.get_nowait())
             except Empty:
                 pass
-            if not state.players:
+            profile = (profile_provider() if profile_provider is not None and template is None else None)
+            profile = profile or default_profile
+            if not state.players and displayed is None and (template is not None or profile == DEFAULT_PROFILE):
                 continue
             players = state.player_rows()
             player_data = (state.match_id, state.player_data())
             if observe and player_data != last_player_data:
                 observe('player_data', player_data)
                 last_player_data = player_data
-            rows = template.render(state) if template else [PLAYER_HEADERS, *players]
+            slots = state.player_slots()
+            player_slots = (state.match_id, slots)
+            if observe and profile_provider is not None and player_slots != last_player_slots:
+                observe('player_slots', player_slots)
+                last_player_slots = player_slots
+            if template is not None:
+                table = ExportTable(template.render(state))
+            else:
+                table = profile_table(profile, slots, players)
+                last_profile = profile
+            rows = table.rows
             status = 'MVP матча' if state.final and state.winner else 'MVP (предварительно)'
             mvp = state.mvp()
             name = mvp[1]['name'] if mvp else ''
@@ -454,13 +603,32 @@ def run(args, *, stop=None, observe=None):
                     observe('players', players)
                     observe('mvp', (status, name))
                 if writer:
-                    updates.put(rows)
+                    updates.put(table)
     except KeyboardInterrupt:
         return
     finally:
         stopped.set()
-        if writer:
-            writer.join()
+        try:
+            if writer is not None and writer.ident is not None:
+                writer.join()
+            result = {'final': True, 'winningSide': state.winner} if state.final and state.winner is not None else None
+            prediction = update_prediction(result, notify=False)
+            if writer is not None and last_profile is not None:
+                final_table = profile_table(last_profile, state.player_slots(), state.player_rows())
+                needs_prediction_flush = final_table.has_prediction or (published is not None and published.has_prediction)
+                if needs_prediction_flush and final_table != published:
+                    try:
+                        publish(final_table)
+                    except Exception as error:
+                        report(f'Ошибка записи: {type(error).__name__}')
+                    else:
+                        report('Таблица обновлена')
+            if observe and prediction is not None:
+                observe('prediction', prediction)
+        finally:
+            for source in sources:
+                if source.ident is not None:
+                    source.join()
 
 
 if __name__ == '__main__':

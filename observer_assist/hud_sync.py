@@ -1,7 +1,8 @@
-"""Explicit, paired read-only synchronization for a trusted local IPv4 LAN.
+"""Explicit paired synchronization on a trusted local IPv4 LAN.
 
-Only snapshots supplied by the HUD manager are exposed. The transport has no
-remote command, filesystem, discovery, proxy or Internet connection support.
+Observers have read-only HUD snapshots. A separate, opt-in DSM token permits
+only validated tournament result submission. No remote commands, filesystem,
+discovery, proxy or Internet connection support.
 """
 
 from dataclasses import dataclass
@@ -137,6 +138,8 @@ class _LanServer(ThreadingHTTPServer):
     def __init__(self, *args, **kwargs):
         self._clients = set()
         self._clients_lock = Lock()
+        self.results_lock = Lock()
+        self.results = None
         super().__init__(*args, **kwargs)
 
     def server_bind(self):
@@ -203,7 +206,50 @@ class _SnapshotHandler(BaseHTTPRequestHandler):
         if payload:
             self.wfile.write(payload)
 
+    def _result_reply(self, write=False):
+        from .tournament_result_sync import MAX_RESULT_BYTES
+        token = self.headers.get(TOKEN_HEADER, '')
+        # Check authorization before reading request content. Recheck after reading.
+        def authorized():
+            results = self.server.results
+            return results if results is not None and secrets.compare_digest(
+                token.encode('utf-8'), results[1].encode('ascii')) else None
+        with self.server.results_lock:
+            if authorized() is None:
+                self._reply(403)
+                return
+        request = None
+        if write:
+            length = self.headers.get('Content-Length', '')
+            if (not length.isascii() or not length.isdecimal() or len(length) > 6 or
+                    not 0 < int(length) <= MAX_RESULT_BYTES or self.headers.get('Transfer-Encoding') or
+                    self.headers.get('Content-Type') != 'application/json'):
+                self._reply(400, b'{"error":"Invalid request body"}')
+                return
+            try:
+                request = json.loads(self.rfile.read(int(length)))
+            except (ValueError, OSError, RecursionError):
+                self._reply(400, b'{"error":"Invalid request body"}')
+                return
+        with self.server.results_lock:
+            results = authorized()
+            if results is None:
+                self._reply(403)
+                return
+            try:
+                result = results[0].submit(request) if write else results[0].context()
+                status, payload = 200, _encode(result)
+            except ValueError as exc:
+                status, payload = 409, _encode({'error': str(exc)[:250]})
+            except Exception:
+                status, payload = 500, _encode({'error': 'Main не смог сохранить результат. Повторите попытку.'})
+        self._reply(status, payload)
+
     def do_GET(self):
+        from .tournament_result_sync import CONTEXT_PATH
+        if self.path == CONTEXT_PATH:
+            self._result_reply()
+            return
         token = self.headers.get(TOKEN_HEADER, '')
         if not secrets.compare_digest(token.encode('utf-8'), self.server.token.encode('ascii')):
             self._reply(403)
@@ -221,7 +267,14 @@ class _SnapshotHandler(BaseHTTPRequestHandler):
     def _read_only(self):
         self._reply(405)
 
-    do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = _read_only
+    def do_POST(self):
+        from .tournament_result_sync import RESULT_PATH
+        if self.path == RESULT_PATH:
+            self._result_reply(write=True)
+        else:
+            self._read_only()
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = _read_only
 
 
 class HudSyncServer:
@@ -229,6 +282,7 @@ class HudSyncServer:
         self.address = lan_address(address)
         self.port = port
         self.token = secrets.token_urlsafe(24)
+        self.result_token = None
         self._store = store
         self._server = None
         self._thread = None
@@ -243,8 +297,22 @@ class HudSyncServer:
         self._thread = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True)
         self._thread.start()
 
+    def enable_results(self, service):
+        if self._server is None:
+            raise ValueError('Main должен быть запущен.')
+        with self._server.results_lock:
+            self.result_token = secrets.token_urlsafe(24)
+            self._server.results = (service, self.result_token)
+
+    def disable_results(self):
+        if self._server is not None:
+            with self._server.results_lock:
+                self._server.results = None
+                self.result_token = None
+
     def stop(self):
         if self._server is not None:
+            self.disable_results()
             self._server.shutdown()
             self._server.server_close()
             self._thread.join()

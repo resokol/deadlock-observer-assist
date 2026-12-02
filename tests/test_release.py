@@ -178,3 +178,196 @@ def test_official_channel_freshness_preserves_query_and_signature(keys, monkeypa
     assert release_update.available_update(channel, public, '0.4.16').version == '0.4.17'
     assert requests[0] != requests[1]
     assert all(parse_qs(urlsplit(url).query)['v'] == ['0.4.16'] for url in requests)
+
+
+def test_download_progress_counts_staged_bytes_and_verifies_before_return(tmp_path, monkeypatch):
+    payload = b'12345678' * 180000
+    release = release_update.Update('1.2.3', 'https://updates.example.com/app', len(payload), sha256(payload).hexdigest())
+    directory = tmp_path / 'stage'
+    directory.mkdir()
+    monkeypatch.setattr(release_update, 'mkdtemp', lambda **kwargs: str(directory))
+    updates = []
+    installer = release_update.download_update(release, opener=lambda url: BytesIO(payload),
+                                              progress=lambda *args: updates.append(args))
+    assert updates == [
+        ('download', 0, 1440000), ('download', 1048576, 1440000), ('download', 1440000, 1440000),
+        ('verify', 0, 1440000), ('verify', 1048576, 1440000), ('verify', 1440000, 1440000),
+    ]
+    assert installer.read_bytes() == payload
+
+
+def test_qt_update_progress_from_worker_preserves_responsiveness(monkeypatch):
+    from threading import Thread
+    from PySide6.QtWidgets import QApplication, QWidget
+    from PySide6.QtTest import QTest
+    from observer_assist.update_progress_qt import UpdateProgress
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    dialog = UpdateProgress(parent)
+    dialog.begin('check')
+    assert dialog.isVisible() and dialog.bar.maximum() == 0
+    worker = Thread(target=lambda: dialog.changed.emit('download', 1024, 4096))
+    worker.start()
+    worker.join()
+    QTest.qWait(20)
+    assert dialog.bar.value() == 25 and '25%' in dialog.detail.text()
+    assert '1024' in dialog.detail.text() and '4096' in dialog.detail.text()
+    dialog.begin('launch')
+    assert dialog.bar.maximum() == 0 and 'установщик' in dialog.label.text().lower()
+    dialog.hide()
+
+
+@pytest.mark.parametrize('product', ['dhm', 'dpm', 'dsm'])
+def test_native_update_flow_checks_downloads_verifies_and_launches_on_worker(product, tmp_path, monkeypatch, keys):
+    from threading import Event, get_ident
+    from time import monotonic
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+    from PySide6.QtTest import QTest
+    from observer_assist import companion_update_qt, release_ui
+
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    parent.show()
+    module = release_ui if product == 'dhm' else companion_update_qt
+    config = {'channel': 'https://updates.example.com/channel', 'updateKey': keys[1],
+              'version': '1.0.0', 'product': product}
+    if product == 'dhm':
+        controls = module.ReleaseControls(config, None, parent)
+        monkeypatch.setattr(module.steam, 'is_deadlock_running', lambda: False)
+    else:
+        monkeypatch.setattr(module, 'config_for', lambda _: config)
+        if product == 'dsm':
+            from stat_manager.stat_manager_ui import StatManagerWindow
+            parent.close()
+            parent = StatManagerWindow(tmp_path / 'stat-settings.json', start_workers=False)
+            parent.show()
+            controls = parent.updates
+        else:
+            controls = module.CompanionUpdates(product, parent.settings, parent)
+
+    check_started, download_started, launch_started, proceed = Event(), Event(), Event(), Event()
+    main_thread = get_ident()
+    launched = []
+    observed = []
+    release = release_update.Update('1.0.1', 'https://updates.example.com/setup', 4, sha256(b'test').hexdigest(), product)
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
+
+    def check(*args, **kwargs):
+        assert get_ident() != main_thread
+        check_started.set()
+        assert proceed.wait(5)
+        proceed.clear()
+        return release
+
+    class Source(BytesIO):
+        def read(self, size):
+            if self.tell() == 0:
+                download_started.set()
+                assert proceed.wait(5)
+                proceed.clear()
+            return super().read(size)
+
+    path = tmp_path / 'stage'
+    path.mkdir()
+    monkeypatch.setattr(release_update, 'mkdtemp', lambda **kwargs: str(path))
+    download = release_update.download_update
+    monkeypatch.setattr(module, 'available_update', check)
+    monkeypatch.setattr(module, 'download_update', lambda rel, progress: download(
+        rel, opener=lambda url: Source(b'test'), progress=progress))
+
+    def launch(installer):
+        assert get_ident() != main_thread
+        launched.append(installer.read_bytes())
+        launch_started.set()
+        assert proceed.wait(5)
+
+    monkeypatch.setattr(module, 'install_update', launch)
+    controls.progress.changed.connect(lambda stage, done, total: observed.append((stage, done, total)))
+
+    def until(check):
+        deadline = monotonic() + 3
+        while not check() and monotonic() < deadline:
+            QTest.qWait(15)
+        assert check()
+
+    try:
+        controls._check()
+        for event, stage in [(check_started, 'check'), (download_started, 'download'), (launch_started, 'launch')]:
+            until(event.is_set)
+            assert controls.progress.isVisible()
+            assert release_update.PROGRESS_STAGES[stage] in controls.progress.label.text()
+            proceed.set()
+        until(lambda: not parent.isVisible())
+        assert ('verify', 4, 4) in observed and launched == [b'test']
+    finally:
+        proceed.set()
+        parent.close()
+        parent.deleteLater()
+        app.processEvents()
+
+
+def test_failed_digest_closes_download_progress_and_keeps_manager_open(tmp_path, monkeypatch):
+    from time import monotonic
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+    from PySide6.QtTest import QTest
+    from observer_assist import companion_update_qt
+
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.show()
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    controls = companion_update_qt.CompanionUpdates('dpm', settings, parent)
+    release = release_update.Update('2.8.14', 'https://updates.example.com/pov', 4, '0' * 64, 'dpm')
+    path = tmp_path / 'stage'
+    path.mkdir()
+    warnings, launches = [], []
+    monkeypatch.setattr(release_update, 'mkdtemp', lambda **kwargs: str(path))
+    monkeypatch.setattr(companion_update_qt, 'download_update', lambda rel, progress: release_update.download_update(
+        rel, opener=lambda url: BytesIO(b'fake'), progress=progress))
+    monkeypatch.setattr(companion_update_qt, 'install_update', lambda installer: launches.append(installer))
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, 'warning', lambda parent, title, reason: warnings.append(reason))
+    try:
+        controls._offer(release)
+        deadline = monotonic() + 3
+        while not warnings and monotonic() < deadline:
+            QTest.qWait(15)
+        assert warnings and 'сумма' in warnings[0]
+        assert not launches and not path.exists()
+        assert controls.check.isEnabled() and parent.isVisible() and not controls.progress.isVisible()
+    finally:
+        parent.close()
+        parent.deleteLater()
+        app.processEvents()
+
+
+def test_language_switch_updates_active_verification_without_resetting_progress(tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QWidget
+    from observer_assist.i18n_qt import LanguageController
+    from observer_assist.update_progress_qt import UpdateProgress
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    settings = QSettings(str(tmp_path / 'preferences.ini'), QSettings.Format.IniFormat)
+    parent.language = LanguageController(parent, settings)
+    dialog = UpdateProgress(parent)
+    try:
+        dialog.begin('verify', 4096)
+        dialog.render('verify', 1024, 4096)
+        parent.language.set_language('en')
+        assert dialog.label.text() == 'Verifying size and checksum…'
+        assert dialog.windowTitle() == 'Updates'
+        assert dialog.bar.value() == 25
+        parent.language.set_language('ru')
+        assert dialog.label.text() == 'Проверяем размер и контрольную сумму…'
+    finally:
+        parent.close()
+        parent.deleteLater()
+        app.processEvents()

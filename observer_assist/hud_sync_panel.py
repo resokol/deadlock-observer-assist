@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkInterface, QNetworkProxy, QNetworkRequest, QNetworkReply
-from PySide6.QtWidgets import (QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSpinBox, QVBoxLayout)
 
 from .hud_sync import (DEFAULT_PORT, MAX_PAYLOAD_BYTES, POLL_INTERVAL, SNAPSHOT_PATH,
@@ -14,11 +14,12 @@ class HudSyncPanel(QGroupBox):
 
     role_changed = Signal(str)
 
-    def __init__(self, settings, snapshot, apply, parent=None):
+    def __init__(self, settings, snapshot, apply, parent=None, *, result_service=None):
         super().__init__('Синхронизация наблюдателей по LAN', parent)
         self._settings = settings
         self._snapshot = snapshot
         self._apply = apply
+        self._result_service = result_service
         self._role = 'standalone'
         self._store = self._server = None
         self._reply = None
@@ -67,6 +68,11 @@ class HudSyncPanel(QGroupBox):
         self.token.setMaxLength(128)
         self.token.setPlaceholderText('Код подключения с компьютера Main')
         form.addRow('Код подключения', self.token)
+        self.results_enabled = QCheckBox('Разрешить запись результатов из DSM')
+        form.addRow('Результаты турнира', self.results_enabled)
+        self.result_token = QLineEdit(readOnly=True)
+        self.result_token.setPlaceholderText('Отдельный код записи DSM')
+        form.addRow('Код DSM', self.result_token)
         layout.addLayout(form)
         self._form = form
 
@@ -85,6 +91,7 @@ class HudSyncPanel(QGroupBox):
         self.role_selector.currentIndexChanged.connect(self._refresh_controls)
         self.start_button.clicked.connect(self._start)
         self.stop_button.clicked.connect(self.stop)
+        self.results_enabled.toggled.connect(self._toggle_results)
         self._refresh_controls()
 
     @property
@@ -108,6 +115,9 @@ class HudSyncPanel(QGroupBox):
         self._row_visible(self.slave_address, selected == 'slave')
         self._row_visible(self.port, selected != 'standalone')
         self._row_visible(self.token, selected != 'standalone')
+        self._row_visible(self.results_enabled, selected == 'main' and self._result_service is not None)
+        self._row_visible(self.result_token, selected == 'main' and self._result_service is not None)
+        self.results_enabled.setEnabled(self.role == 'main')
         self._warning.setVisible(selected != 'standalone')
         self.token.setReadOnly(selected == 'main' or active)
         self.main_address.setEnabled(not active)
@@ -156,6 +166,17 @@ class HudSyncPanel(QGroupBox):
         self._timer.start()
         if selected == 'slave':
             self._poll()
+
+    def _toggle_results(self, enabled):
+        if self._server is None or self.role != 'main' or self._result_service is None:
+            self.result_token.clear()
+            return
+        if enabled:
+            self._server.enable_results(self._result_service)
+            self.result_token.setText(self._server.result_token)
+        else:
+            self._server.disable_results()
+            self.result_token.clear()
 
     def _tick(self):
         if self.role == 'main':
@@ -231,6 +252,8 @@ class HudSyncPanel(QGroupBox):
             reply, self._reply = self._reply, None
             reply.abort()
             reply.deleteLater()
+        self.results_enabled.setChecked(False)
+        self.result_token.clear()
         if self._server is not None:
             self._server.stop()
             self._server = self._store = None

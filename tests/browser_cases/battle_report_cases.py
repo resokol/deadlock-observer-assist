@@ -208,9 +208,14 @@ def test_boss_notices_switch_preserves_kill_events(hud):
     assert js(page, "!!document.querySelector('#event-feed [data-kind=kill]')")
 
 
-def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(hud):
+@pytest.mark.parametrize('variant', ['', 'center-vitals', 'default-hud'])
+def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(hud, variant):
     from copy import deepcopy
     view, page, _, server, sample = hud
+    if variant:
+        package = 'deadlock-default/' if variant == 'default-hud' else 'battle-report/?variant=' + variant
+        view.setUrl(QUrl(server.url + '/hud/packages/' + package))
+        wait_for(lambda: js(page, "location.href.endsWith(" + json.dumps(package) + ") && !!document.querySelector('.hud-live-extras')"))
     sample = deepcopy(sample)
     for team, wealth in zip(sample['teams'], ['150k', '100k']):
         team['netWorth'] = wealth
@@ -223,14 +228,91 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
     QTest.qWait(1100)
     server.telemetry = sample
     wait_for(lambda: js(page, "document.querySelectorAll('.hud-claim').length === 3 && document.querySelectorAll('.hud-tower').length === 12 && !document.querySelector('.hud-outlook').hidden"))
-    assert js(page, "document.querySelector('.hud-outlook').textContent.includes('Прогноз победы')")
-    assert js(page, "document.querySelector('.hud-investment').textContent.includes('оценка')")
+    assert js(page, "document.querySelector('.hud-outlook').textContent.match(/^[0-9]+%[0-9]+%$/) !== null")
+    assert js(page, "document.querySelector('.hud-outlook').title.includes('оценка')")
+    assert js(page, "document.querySelector('.hud-investment').textContent.trim() === ''")
+    assert js(page, "document.querySelector(':is(.player-name-line,.hud-name-tools) > .hud-investment') !== null")
+    assert js(page, "document.querySelector('.hud-investment').title.includes('оценка')")
+    assert js(page, "document.querySelector('.hud-investment .weapon').getAttribute('aria-valuenow')") == '60'
+    assert js(page, "document.querySelector('.hud-investment .vitality').getAttribute('aria-valuenow')") == '30'
     assert js(page, "document.querySelectorAll('.hud-claim.hud-side-2').length") == 2
     assert js(page, "document.querySelectorAll('.hud-tower.unknown').length") == 2
     for size in [(1280,720),(1920,1080),(3440,1440)]:
         view.resize(*size)
         QTest.qWait(100)
-        assert js(page, "document.querySelector('.hud-live-extras').getBoundingClientRect().bottom / innerHeight") < .23
+        geometry = json.loads(js(page, '''JSON.stringify((() => {
+            const boxes = {};
+            for (const [key, selector] of Object.entries({
+                root:'.hud-live-extras', seal:'.match-seal', outlook:'.hud-outlook', structures:'.hud-structures',
+                name:'#player-name', meters:'.hud-investment', identity:':is(.player-name-line,.hud-name-tools)',
+                guardian:'.hud-side-2 .hud-tower.guardians', walker:'.hud-side-2 .hud-tower.walkers',
+                guardianRight:'.hud-side-3 .hud-tower.guardians', walkerRight:'.hud-side-3 .hud-tower.walkers',
+            })) {
+                const rect = document.querySelector(selector).getBoundingClientRect();
+                boxes[key] = {left:rect.left, right:rect.right, top:rect.top, bottom:rect.bottom,
+                              width:rect.width, height:rect.height};
+            }
+            boxes.laneTops = [...document.querySelectorAll('.hud-structure-team.hud-side-2 .hud-structure-lane')]
+                .map(lane => lane.getBoundingClientRect().top);
+            return {boxes, height:innerHeight};
+        })())'''))
+        b = geometry['boxes']
+        assert b['root']['bottom'] / geometry['height'] < .23
+        assert b['seal']['bottom'] / geometry['height'] < .23
+        assert b['outlook']['width'] <= b['root']['width'] / 2 + 1
+        assert b['structures']['width'] <= b['root']['width'] * .6 + 1
+        assert b['meters']['left'] >= b['name']['right'] - 1
+        assert b['meters']['right'] <= b['identity']['right'] + 1
+        assert b['meters']['height'] <= b['identity']['height'] + 1
+        assert b['walker']['left'] < b['guardian']['left'] < b['guardianRight']['left'] < b['walkerRight']['left']
+        assert geometry['boxes']['structures']['height'] < 40
+        assert len(set(b['laneTops'])) == 3
+
+
+def test_compact_extras_preserve_unknown_states_and_selected_team_colors(hud):
+    from copy import deepcopy
+    _, page, packages, server, sample = hud
+    settings = packages.settings('battle-report')
+    packages.set_settings('battle-report', {**settings, 'leftColor': '#f54268', 'rightColor': '#55aaff'})
+    sample = deepcopy(sample)
+    sample['teams'][0]['structures'] = {'guardians': [True, False, None], 'walkers': [True, None, True], 'base': True}
+    sample['teams'][1]['structures'] = {'guardians': [None, False, None], 'walkers': [None, True, False]}
+    sample['selected']['estimatedInvestment'] = {'weapon': 2500}
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelectorAll('.hud-tower').length === 14"))
+    assert js(page, "document.querySelectorAll('.hud-tower.base.alive').length") == 1
+    assert js(page, "document.querySelectorAll('.hud-tower.base.unknown').length") == 1
+    assert js(page, "document.querySelector('.hud-tower.unknown').getAttribute('aria-label').includes('нет данных')")
+    assert js(page, "document.querySelector('.hud-tower.destroyed').getAttribute('aria-label').includes('разрушен')")
+    assert js(page, "getComputedStyle(document.querySelector('.hud-structure-team.hud-side-2')).color") == 'rgb(245, 66, 104)'
+    assert js(page, "getComputedStyle(document.querySelector('.hud-structure-team.hud-side-3')).color") == 'rgb(85, 170, 255)'
+    assert js(page, "document.querySelectorAll('.hud-investment [data-state=unknown]').length") == 3
+    assert js(page, "document.querySelectorAll('.hud-investment [aria-valuenow]').length") == 0
+    assert js(page, "document.querySelector('.hud-investment .weapon').title.includes('2 500')")
+    original = js(page, "document.querySelector('#player-details').getBoundingClientRect().height")
+    packages.set_settings('battle-report', {**settings, 'showInvestment': False})
+    wait_for(lambda: js(page, "document.querySelector('.hud-investment').hidden"))
+    assert js(page, "document.querySelector('#player-details').getBoundingClientRect().height") == original
+
+
+def test_compact_extras_localize_tooltips_from_document_language(hud):
+    from copy import deepcopy
+    _, page, _, server, sample = hud
+    sample = deepcopy(sample)
+    sample['teams'][0]['structures'] = {'guardians': [True, False, None], 'walkers': [True, True, True]}
+    sample['selected']['estimatedInvestment'] = {'weapon': 6000, 'vitality': 3000, 'spirit': 1000}
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelector('.hud-investment').title.includes('оценка')"))
+    # The language switch is reflected in the document's lang attribute;
+    # even unchanged figures must receive newly localized tooltips.
+    js(page, "document.documentElement.lang = 'en'; true")
+    sample = deepcopy(sample)
+    sample['gameClock'] = '12:01'
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelector('.hud-investment').title.includes('Estimated value')"))
+    assert js(page, "document.querySelector('.hud-investment .weapon').getAttribute('aria-valuetext').includes('6,000 souls')")
+    assert js(page, "document.querySelector('.hud-tower.destroyed').title.includes('destroyed')")
+    assert js(page, "document.querySelector('.hud-tower.unknown').title.includes('no data')")
 
 
 def test_center_vitals_variant_moves_original_meters_above_the_unchanged_ability_bar(hud):

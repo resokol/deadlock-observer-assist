@@ -15,7 +15,8 @@ from observer_assist.release_update import https_url
 ROOT = Path(__file__).resolve().parents[2]
 POV_285_SHA = 'ebf72b07777666a84eea252eabbda5d2b25aaacacf9a3bdb4c19e7e3fd9658da'
 SHARED = ('__init__.py', 'activation.py', 'activation_access.py', 'device_key.py',
-          'companion_update.py', 'release_update.py', 'release_security.py')
+          'companion_update.py', 'release_update.py', 'release_security.py',
+          'i18n.py', 'i18n_qt.py', 'update_progress_qt.py')
 
 
 def unpack_pov(source, destination):
@@ -103,7 +104,9 @@ def stage(product, destination, key, channel, license_key, activation, pov_archi
         copytree(ROOT / 'stat_manager', destination / 'stat_manager', ignore=lambda _, names: {
             name for name in names if name == '__pycache__'
         })
-        for name in ('match_stats.py', 'broadcast_tables.py', 'fight_recap.py', 'hero_stats.py', 'pov_match_data.py'):
+        for name in ('match_stats.py', 'broadcast_tables.py', 'fight_recap.py', 'hero_stats.py', 'pov_match_data.py',
+                     'activation_ui.py', 'companion_update_qt.py', 'hud_theme.py', 'windows_paste.py',
+                     'hud_sync.py', 'tournament_result_sync.py', 'tournaments.py'):
             copy2(ROOT / 'observer_assist' / name, package)
     for name in SHARED:
         copy2(ROOT / 'observer_assist' / name, package)

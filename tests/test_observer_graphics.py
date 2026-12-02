@@ -240,3 +240,29 @@ def test_purchase_shortcut_toggles_existing_hud_dock_without_switching_desktop_g
     finally:
         controller.stop()
         owner.close()
+
+
+def test_live_preview_urls_are_available_without_toggling_observer_graphics(tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    from observer_assist.live_stats_panel import LiveStatsPanel
+
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    start_server = Mock()
+    start_server.return_value.url = 'http://127.0.0.1:53557'
+    panel = LiveStatsPanel(settings, start_server)
+    try:
+        for route in PANELS:
+            assert route in panel.preview_buttons
+            panel._copy_live_preview(route)
+            assert QApplication.clipboard().text() == 'http://127.0.0.1:53557' + route
+        assert panel.graphics.route is None
+        assert panel.graphics.overlay is None
+        panel._export = Mock()
+        panel._export.graphic_url.return_value = 'http://192.168.0.2:53558/stats/?token=example'
+        panel._copy_live_preview('/stats/')
+        assert QApplication.clipboard().text() == panel._export.graphic_url.return_value
+    finally:
+        panel.stop()
+        panel.close()

@@ -57,3 +57,20 @@ def visible_fields(rows, query='', source='', column=None, descending=False):
 
         filtered.sort(key=sort_key, reverse=descending)
     return filtered
+
+
+PLAYER_PATH = re.compile(r'(?:^|/)(?:teams/\d+/)?players/\d+(?:/|$)')
+SOURCE_CAPTIONS = {**SOURCES, 'prediction': 'Оценка победы'}
+FIELD_CAPTIONS = {**FIELD_NAMES, 'soulsPerMinute': 'Души в минуту', 'status': 'Статус', 'method': 'Метод'}
+
+
+def field_records(payload):
+    """Yield stable source/category keys and separate player names for the Qt browser."""
+    for path, player, value in iter_fields(payload):
+        parts = path.split('/')
+        if parts[1] == 'version':
+            continue
+        source = parts[2] if parts[1] == 'sources' else 'table'
+        category = 'player' if player and PLAYER_PATH.search(path) else 'global'
+        key = parts[-1].replace('~1', '/').replace('~0', '~')
+        yield source, category, player if category == 'player' else '', key, value, path

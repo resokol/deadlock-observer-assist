@@ -1,0 +1,1486 @@
+"""UI-only Russian/English translations. Protocol keys and user values stay intact."""
+
+from functools import lru_cache
+import re
+from string import Formatter
+
+
+_ROWS = '''Настройки	Settings
+Матч	Match
+Игрок	Player
+Игроки	Players
+Герой	Hero
+Герои	Heroes
+Души	Souls
+Ник	Nickname
+Команда	Team
+Урон	Damage
+Объекты	Objectives
+Лечение	Healing
+Статистика	Statistics
+Статистика матча	Match statistics
+HUD и JSON	HUD and JSON
+Только JSON	JSON only
+Режим работы HUD Manager	HUD Manager mode
+Светлая тема	Light theme
+Тёмная тема	Dark theme
+Выбор темы	Theme
+Тема	Theme
+Программа	Application
+Запустить Deadlock	Launch Deadlock
+Запуск игры	Game launch
+Текущий матч	Current match
+Серия матчей	Match series
+Формат	Format
+Победы слева	Left wins
+Победы справа	Right wins
+Модули	Modules
+Источник данных	Data source
+Данные Panorama	Panorama data
+Данные SourceTV	SourceTV data
+Оставлять только миникарту при запуске	Keep only the minimap on launch
+Фильтр Panorama применяется после появления миникарты в режиме наблюдателя.	The Panorama filter applies when the minimap appears in spectator mode.
+Клавиши игроков на миникарте	Player hotkeys on the minimap
+Выкл.	Off
+Поверх портретов	Over portraits
+Вместо портретов	Replace portraits
+Показывать локальные метки наблюдателю	Show local markers to the observer
+Показывать метки в трансляции	Show markers in the broadcast
+Показывать фон миникарты	Show minimap background
+Применяется при следующем запуске Deadlock через менеджер.	Applies the next time Deadlock is launched through the manager.
+Миникарта	Minimap
+Верхняя панель	Top bar
+Здоровье	Health
+Способности	Abilities
+Предметы	Items
+Лента событий	Event feed
+Управление наблюдателя	Spectator controls
+Объявления	Announcements
+Чат	Chat
+Показать	Show
+Скрыть	Hide
+По умолчанию	Default
+Проверить обновления	Check for updates
+Адрес канала обновлений…	Update channel URL…
+Обновления	Updates
+Канал обновлений	Update channel
+HTTPS-адрес канала	HTTPS channel URL
+Установлена актуальная версия.	The application is up to date.
+Для обновления нужна установленная сборка с ключом выпуска.	Updates require an installed build with a release key.
+Закройте Deadlock и запустите скачанный установщик:	Close Deadlock and run the downloaded installer:
+Лицензия…	License…
+Лицензия	License
+Лицензия Deadlock HUD Manager	Deadlock HUD Manager license
+Отвязать лицензию от этого ПК…	Unlink license from this PC…
+Перенос лицензии	Transfer license
+Лицензия отвязана	License unlinked
+Активируйте исходный код из Telegram на другом ПК.	Activate the original Telegram code on the other PC.
+Отвязать приложение от этого ПК? Для переноса понадобится исходный код.	Unlink this application from this PC? You will need the original activation code to transfer it.
+HUD Manager закроется после отвязки. Для активации на другом ПК понадобится исходный код из Telegram. Дата окончания лицензии сохранится. Отвязать лицензию?	HUD Manager will close after unlinking. You will need the original Telegram code on the other PC. The license expiry will remain unchanged. Unlink the license?
+Активация Deadlock POV Manager	Activate Deadlock POV Manager
+Активация Deadlock Stat Manager	Activate Deadlock Stat Manager
+Код активации	Activation code
+Код dhma1_…	Code dhma1_…
+Вставить код	Paste code
+Код вставлен.	Code pasted.
+Активировать	Activate
+Продлить доступ через сервер	Renew access through the server
+Продлить доступ	Renew access
+Закрыть	Close
+Связываемся с сервером активации…	Contacting the activation server…
+Вставьте код от администратора @dhmtoken_bot. При активации код закрепится за этой установкой.	Paste the code from @dhmtoken_bot. Activation binds the code to this installation.
+Лицензионный токен	License token
+Вставьте токен dhm1…	Paste a dhm1… token
+Для этой сборки нужен офлайн-токен, который начинается с dhm1.	This build requires an offline token starting with dhm1.
+Код из Telegram требует сборку с серверной активацией. Здесь нужен офлайн-токен dhm1.	The Telegram code requires a server-activated build. This build needs an offline dhm1 token.
+Лицензии и обновления используют разные ключи.	Licensing and updates use different keys.
+Некорректная конфигурация выпуска.	Invalid release configuration.
+Некорректный ключ выпуска.	Invalid release key.
+Активный HUD	Active HUD
+&Активный HUD	&Active HUD
+Кастомные HUD	Custom HUDs
+Штатный HUD Deadlock	Native Deadlock HUD
+Вариант	Variant
+Вариант HUD	HUD variant
+Основной	Primary
+Автоматически	Automatic
+Оверлей на рабочем столе	Desktop overlay
+Экран оверлея	Overlay display
+&Экран оверлея	Overlay &display
+Выбранный экран отключён	The selected display is disconnected
+Непрозрачность HUD	HUD opacity
+&Непрозрачность HUD	HUD &opacity
+Показывает активный HUD поверх игры и на рабочем столе.	Shows the active HUD over the game and on the desktop.
+Импорт ZIP…	Import ZIP…
+Импорт HUD	Import HUD
+Пакеты HUD (*.zip)	HUD packages (*.zip)
+Экспорт шаблона…	Export template…
+Экспорт шаблона HUD	Export HUD template
+Редактировать HUD	Edit HUD
+Открыть визуальный редактор	Open visual editor
+Открыть исходники HTML, CSS и JavaScript	Open HTML, CSS and JavaScript source
+Создать HUD	Create HUD
+Цвет HUD	HUD color
+Стоимость сборки	Build cost
+Ссылка варианта	Variant URL
+Удалить…	Delete…
+Удалить HUD	Delete HUD
+Настройки…	Settings…
+Настройки HUD сохранены.	HUD settings saved.
+Встроенный HUD можно экспортировать как шаблон и импортировать копию.	Export the built-in HUD as a template, then import a copy.
+Эфирные ники…	Broadcast nicknames…
+Эфирные ники игроков	Player broadcast nicknames
+Ники игроков	Player nicknames
+Ник в игре	In-game nickname
+Ник в эфире	Broadcast nickname
+Добавить игрока	Add player
+Укажите ник для графики. Оставьте поле пустым, чтобы показывать игровой ник.	Enter a nickname for the graphic. Leave it empty to use the in-game nickname.
+Эфирные ники сохранены.	Broadcast nicknames saved.
+Сохранить	Save
+Отмена	Cancel
+ID матча или URL SourceTV	Match ID or SourceTV URL
+Введите ID текущего матча или адрес трансляции.	Enter the current match ID or broadcast URL.
+Введите числовой ID матча или HTTP(S) URL трансляции.	Enter a numeric match ID or an HTTP(S) broadcast URL.
+Подключить	Connect
+Переключить	Switch
+Отключить	Disconnect
+Переключаю источник SourceTV…	Switching SourceTV source…
+Для модуля SourceTV нужен Node.js 22 или новее.	SourceTV requires Node.js 22 or newer.
+Установите парсер по инструкции в README и повторите подключение.	Install the parser using the README instructions, then reconnect.
+Подключаюсь к SourceTV…	Connecting to SourceTV…
+Трансляция найдена, ждём данные игроков.	Broadcast found; waiting for player data.
+Данные игроков не обновляются.	Player data is not updating.
+SourceTV отключён.	SourceTV disconnected.
+Поток SourceTV завершён.	SourceTV stream ended.
+Чтение SourceTV прервано. Проверьте поток и повторите подключение.	SourceTV reading interrupted. Check the stream and reconnect.
+Не удалось запустить Node.js.	Could not start Node.js.
+Задержка по данным SourceTV	SourceTV reported delay
+Отставание от последнего тика SourceTV	Delay since the latest SourceTV tick
+Предпросмотр таблицы	Preview table
+Предпросмотр героев	Preview heroes
+Предпросмотр Fight Recap	Preview Fight Recap
+Предпросмотр	Preview
+Копировать URL таблицы	Copy table URL
+Копировать URL героев	Copy heroes URL
+Копировать URL Fight Recap	Copy Fight Recap URL
+Копировать URL OBS	Copy OBS URL
+URL по сети	LAN URL
+История игроков через Deadlock API	Player history via Deadlock API
+Отправляет Steam Account ID и ID героев для запроса истории на выбранном герое.	Sends Steam Account IDs and hero IDs to request history for the selected heroes.
+Доступ по локальной сети	Local network access
+Сетевой адрес статистики	Statistics network address
+Копировать URL JSON матча	Copy match JSON URL
+Копировать URL JSON героев	Copy heroes JSON URL
+Копировать URL для POV Manager	Copy POV Manager URL
+JSON для vMix / CharacterWorks	JSON for vMix / CharacterWorks
+Линии	Lanes
+Способности и предметы	Abilities and items
+Копировать XQuery для CharacterWorks	Copy CharacterWorks XQuery
+Локальный IPv4-адрес не найден.	No local IPv4 address found.
+Сетевой доступ недоступен. Проверьте выбранный интерфейс.	Network access is unavailable. Check the selected interface.
+URL таблицы скопирован. Добавьте его в OBS как источник «Браузер».	Table URL copied. Add it to OBS as a Browser source.
+Сетевой URL скопирован. На втором ПК добавьте его в OBS как источник «Браузер».	LAN URL copied. Add it to OBS on the other PC as a Browser source.
+URL JSON скопирован. В нём уже есть ключ доступа.	JSON URL copied. It already includes the access key.
+URL для POV Manager скопирован.	POV Manager URL copied.
+Сетевой URL для vMix и CharacterWorks скопирован.	LAN URL for vMix and CharacterWorks copied.
+Локальный URL для vMix и CharacterWorks скопирован.	Local URL for vMix and CharacterWorks copied.
+XQuery скопирован. Вставьте его в источник XML/JSON в CharacterWorks.	XQuery copied. Paste it into the CharacterWorks XML/JSON source.
+Ссылка скопирована. Добавьте её в OBS как источник «Браузер».	URL copied. Add it to OBS as a Browser source.
+Чтение данных установленного Deadlock доступно в Windows.	Reading data from an installed Deadlock is available on Windows.
+Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.	Waiting for Panorama. Open a match in spectator mode and select a player.
+Запуск передан Steam. Фильтр Panorama ждёт миникарту в режиме наблюдателя.	Launch requested through Steam. The Panorama filter is waiting for the spectator minimap.
+Команда обычного запуска отправлена в Steam.	Normal launch requested through Steam.
+Язык	Language
+Источник	Source
+Входящие данные	Incoming data
+LAN-выдача	LAN output
+Выгрузка	Export
+Экспорт	Export
+Экспорты	Exports
+История	History
+База игроков	Player database
+Подключение	Connection
+Профиль	Profile
+Профили	Profiles
+Новый профиль	New profile
+Добавить профиль	Add profile
+Удалить профиль	Delete profile
+Название профиля	Profile name
+Переименовать	Rename
+Выбрать…	Browse…
+Колонки…	Columns…
+Выбранные поля	Selected fields
+Доступные показатели	Available metrics
+Колонки таблицы	Table columns
+Добавить →	Add →
+← Убрать	← Remove
+Выше	Move up
+Ниже	Move down
+Применить	Apply
+Псевдоним	Alias
+Название колонки	Column name
+Поиск	Search
+Сбросить	Reset
+Все источники	All sources
+Все игроки	All players
+Все категории	All categories
+Категория	Category
+Показатель	Metric
+Значение	Value
+Путь JSON	JSON path
+Данные ещё не получены	No data received yet
+Без записи	No file output
+Файл для записи	Output file
+CSV-шаблон (необязательно)	CSV template (optional)
+В одну строку	Single row
+Одна строка на игрока	One row per player
+Все игроки в одной строке	All players in one row
+Раскладка	Layout
+Копировать CSV	Copy CSV
+Копировать JSON	Copy JSON
+Копировать URL	Copy URL
+Скопировано.	Copied.
+Остановить	Stop
+Остановка…	Stopping…
+Сбор остановлен.	Collection stopped.
+Ожидание данных	Waiting for data
+Матч не получен	No match received
+Открыть доступ	Enable access
+Закрыть доступ	Disable access
+Обновить список	Refresh list
+Сетевой интерфейс	Network interface
+Сетевой доступ отключён.	Network access disabled.
+Сохранить JSON…	Save JSON…
+Копировать общий JSON	Copy all JSON
+Копировать URL показателя	Copy metric URL
+Общий JSON	All data JSON
+Таблица для vMix	vMix table
+Все входящие данные — JSON	All incoming data — JSON
+Выбранные поля — таблица для vMix	Selected fields — vMix table
+Настраиваемый JSON	Custom JSON
+Настраиваемый CSV	Custom CSV
+Сезон	Season
+Все сезоны	All seasons
+Период	Period
+С	From
+По	To
+За неделю	Last week
+За весь сезон	Entire season
+За всё время	All time
+Обновить	Refresh
+Включать незавершённые матчи	Include incomplete matches
+Матчи	Matches
+Победы	Wins
+Винрейт	Win rate
+Средний KDA	Average KDA
+Средний урон	Average damage
+Максимальный урон	Maximum damage
+Среднее лечение	Average healing
+Максимальное лечение	Maximum healing
+Вероятность победы	Win probability
+Оценка по душам (не калибрована)	Souls-based estimate (uncalibrated)
+Недостаточно данных	Insufficient data
+Нет данных	No data
+Души в минуту	Souls per minute
+Души / мин	Souls / min
+Урон героям	Hero damage
+Урон объектам	Objective damage
+Отхил	Healing
+Самолечение	Self healing
+Убийства	Kills
+Смерти	Deaths
+Ассисты	Assists
+ID героя	Hero ID
+Время матча	Match time
+Макс. здоровье	Max health
+Стычки	Fights
+Позиции HUD	HUD positions
+Таблица	Table
+Позиция	Position
+Камера	Camera
+Источники камер	Camera sources
+Состав матча	Match roster
+Источник состава	Roster source
+Тип источника	Source type
+Устройство захвата	Capture device
+Камеры до матча	Pre-match cameras
+Обновить камеры	Refresh cameras
+Виртуальный вход	Virtual input
+Оригинал	Original
+Без вебки	No camera
+Повторяется ник	Duplicate nickname
+Проверяем подключение	Checking connection
+Проверьте ники VDO	Check VDO nicknames
+Нет ссылки просмотра	No viewing URL
+Применить камеры	Apply cameras
+Камеры VDO.Ninja	VDO.Ninja cameras
+Копировать ссылку	Copy URL
+Порт	Port
+Хост	Host
+Имя	Name
+Ссылка	URL
+Результат	Result
+Задержка	Delay
+Турнир	Tournament
+Импорт	Import
+Удалить	Delete
+Добавить	Add
+Камеры	Cameras
+Заглушка	Placeholder
+Проверить	Check
+Ники	Nicknames'''
+
+_HUD_ROWS = '''Локальные метки можно включать и выключать во время матча. Чтобы изменить видимость меток в трансляции, перезапустите Deadlock через менеджер. Чтобы отключить метки, которые рисует игра, выберите «Выкл.» перед перезапуском. В начале матча выберите каждого игрока один раз.	You can toggle local markers during a match. To change marker visibility in the broadcast, restart Deadlock through the manager. To disable the game's markers, select Off before restarting. Select each player once at the start of the match.
+Windows не подтвердил исключение меток из захвата. Локальные метки скрыты.	Windows could not confirm that the markers are excluded from capture. Local markers are hidden.
+Steam не найден. Установите или откройте Steam и повторите запуск.	Steam was not found. Install or open Steam and try launching again.
+Установка Deadlock не найдена в библиотеках Steam.	Deadlock was not found in the Steam libraries.
+Запуск Deadlock через менеджер доступен в Windows.	Launching Deadlock through the manager is available on Windows.
+Не удалось проверить, запущен ли Deadlock.	Could not check whether Deadlock is running.
+Deadlock уже запущен. Закройте игру перед новым запуском.	Deadlock is already running. Close the game before launching it again.
+Мастер-лицензия · бессрочно	Master license · no expiry
+Активация Deadlock HUD Manager	Activate Deadlock HUD Manager
+Скопируйте один код активации.	Copy a single activation code.
+Скопируйте код активации dhma1_… из сообщения бота.	Copy the dhma1_… activation code from the bot's message.
+Неизвестное приложение.	Unknown application.
+Ключ установки некорректен.	Invalid installation key.
+Установка не подтвердила владение ключом.	The installation did not prove ownership of the key.
+Лицензия относится к другой установке или повреждена.	The license belongs to another installation or is damaged.
+Проверьте дату и время Windows.	Check the Windows date and time.
+Срок доступа истёк. Подключитесь к серверу активации.	Access expired. Connect to the activation server.
+Для активации укажите адрес HTTPS без пути и параметров.	Enter an HTTPS address without a path or parameters for activation.
+Слишком большой ответ сервера активации.	The activation server response is too large.
+Сервер отклонил активацию.	The server rejected activation.
+Некорректный ответ сервера активации.	Invalid response from the activation server.
+Введите код активации dhma1_…	Enter the dhma1_… activation code.
+Некорректный ID лицензии.	Invalid license ID.
+Некорректный запрос на подтверждение установки.	Invalid installation verification request.
+Сервер вернул другую лицензию.	The server returned a different license.
+Сервер не подтвердил отвязку лицензии.	The server did not confirm license unlinking.
+Некорректный номер версии.	Invalid version number.
+Для обновлений нужен HTTPS URL.	Updates require an HTTPS URL.
+Некорректные данные установщика.	Invalid installer metadata.
+Неизвестное приложение в канале обновлений.	Unknown application in the update channel.
+Слишком большой ответ канала обновлений.	The update channel response is too large.
+Канал предназначен для другого приложения.	This channel is for another application.
+Размер загрузки отличается от подписанного размера.	The download size differs from the signed size.
+Контрольная сумма установщика не совпала.	The installer checksum does not match.
+Установка обновлений доступна в Windows.	Installing updates is available on Windows.
+Некорректная кодировка подписи.	Invalid signature encoding.
+Недопустимый размер подписанных данных.	Invalid signed data size.
+Неизвестный формат подписанных данных.	Unknown signed data format.
+Подпись не прошла проверку.	Signature verification failed.
+Некорректные подписанные данные.	Invalid signed data.
+Некорректные данные лицензии.	Invalid license data.
+Лицензия ещё не действует. Проверьте дату и время Windows.	The license is not yet valid. Check the Windows date and time.
+Срок лицензии истёк.	The license has expired.
+&Да	&Yes
+&Нет	&No
+Да	Yes
+Нет	No
+Экспорт HUD	Export HUD
+Пакет HUD (*.zip)	HUD package (*.zip)
+Заменить файл?	Replace file?
+Редактор HUD	HUD editor
+Не удалось загрузить связь с редактором.	Could not connect to the editor.
+Закрыть редактор?	Close the editor?
+Закрыть редактор без сохранения изменений?	Close the editor without saving changes?
+Сбросить неприменённые правки и закрыть редактор?	Discard unapplied edits and close the editor?
+У пакета нет доступных исходников.	The package has no available source files.
+Исходные файлы HUD	HUD source files
+Наведите курсор на элемент HUD и нажмите, чтобы открыть код.	Hover over a HUD element and click to open its source code.
+Стили CSS	CSS styles
+Текст в JavaScript	JavaScript text
+Изменения применяются автоматически.	Changes are applied automatically.
+Открыть предпросмотр в браузере	Open preview in browser
+Встроенный просмотр	Embedded preview
+Не удалось открыть файл.	Could not open the file.
+Этот файл сохранён в другой кодировке. Редактор поддерживает UTF-8.	This file uses another encoding. The editor supports UTF-8.
+Не удалось прочитать файл из пакета HUD.	Could not read the file from the HUD package.
+Поиск в исходнике	Search source
+Найти в файле	Find in file
+Результат поиска	Search result
+Предыдущее совпадение	Previous match
+Следующее совпадение	Next match
+Закрыть поиск	Close search
+Не найдено	No match found
+С конца	Wrapped to end
+С начала	Wrapped to start
+Совпадение в исходниках не найдено.	No match found in the source.
+Выберите элемент во встроенном просмотре.	Select an element in the embedded preview.
+Для выбранного ID нет однозначной записи. Поставьте курсор на строку, которая меняет текст.	The selected ID has no unique assignment. Place the cursor on the line that changes the text.
+Найдите ID элемента, поставьте курсор на строку записи текста в JavaScript или выберите элемент во встроенном просмотре.	Find the element ID, place the cursor on the JavaScript line that sets its text, or select the element in the embedded preview.
+Есть изменения. Применяем…	Applying changes…
+Изменения применены.	Changes applied.
+Проверьте путь Panorama.	Check the Panorama path.
+Добавьте не более 80 символов до и после значения Panorama.	Use up to 80 characters before and after the Panorama value.
+Макет превышает допустимый размер.	The layout exceeds the size limit.
+Неизвестная версия макета HUD.	Unknown HUD layout version.
+Укажите название HUD длиной от 1 до 80 символов.	Enter a HUD name between 1 and 80 characters.
+Добавьте не более 60 блоков.	Add up to 60 blocks.
+Некорректный блок в макете HUD.	Invalid block in the HUD layout.
+Неизвестный тип блока.	Unknown block type.
+Повторяющийся или некорректный блок.	Duplicate or invalid block.
+Проверьте цвет блока.	Check the block color.
+Проверьте текст и выравнивание блока.	Check the block text and alignment.
+Проверьте настройки изображения.	Check the image settings.
+Проверьте цвет рамки блока.	Check the block border color.
+Проверьте отображение длинных ников.	Check how long nicknames are displayed.
+Проверьте выбор предметов.	Check the selected items.
+Проверьте команду и расположение ников игроков.	Check the team and player nickname layout.
+HTML и CSS должны содержать не более 32 000 символов каждый.	HTML and CSS can each contain up to 32,000 characters.
+Размер одного изображения должен быть не более 4 МБ.	Each image must be 4 MB or smaller.
+Загрузите PNG, JPEG или WebP размером до 4096 × 4096.	Upload a PNG, JPEG or WebP image up to 4096 × 4096.
+Изображения в макете занимают больше 16 МБ.	The images in the layout exceed 16 MB.
+Не удалось прочитать макет HUD.	Could not read the HUD layout.
+В макете отсутствует изображение.	An image is missing from the layout.
+Не удалось прочитать изображение.	Could not read the image.
+Макет HUD отсутствует в библиотеке.	The HUD layout is missing from the library.
+В пакете отсутствует изображение из макета.	The package is missing a layout image.
+В panel.json укажите список fields, не более 16 полей.	Declare a fields list with up to 16 fields in panel.json.
+Поле настроек должно быть объектом JSON.	A settings field must be a JSON object.
+Положите hud.json и index.html в корень ZIP.	Place hud.json and index.html in the ZIP root.
+Укажите уникальный id из латинских строчных букв, цифр и дефисов.	Enter a unique id using lowercase Latin letters, digits and hyphens.
+В hud.json укажите "game": "deadlock".	Set "game": "deadlock" in hud.json.
+В variants укажите уникальные имена вариантов HUD.	Use unique HUD variant names in variants.
+ZIP превышает 100 МБ.	The ZIP archive exceeds 100 MB.
+Слишком большой набор файлов HUD.	The HUD files exceed the total size limit.
+Архив содержит повреждённый файл.	The archive contains a damaged file.
+Не удалось прочитать ZIP-пакет HUD.	Could not read the HUD ZIP package.
+Имя ZIP в библиотеке должно совпадать с id.	The ZIP filename in the library must match the id.
+Пакет HUD изменился. Откройте актуальный макет или сохраните копию.	The HUD package changed. Open the current layout or save a copy.
+Пакет HUD изменился. Откройте его заново.	The HUD package changed. Open it again.
+Редактировать можно только существующие файлы HTML, CSS и JavaScript.	Only existing HTML, CSS and JavaScript files can be edited.
+Один из исходных файлов превышает 48 МБ.	A source file exceeds 48 MB.
+Состав пакета HUD изменился. Откройте его заново.	The contents of the HUD package changed. Open it again.
+Копировать URL таблицы по сети	Copy LAN table URL
+Копировать URL героев по сети	Copy LAN heroes URL
+Копировать URL Fight Recap по сети	Copy LAN Fight Recap URL
+Задержка по данным SourceTV · —	SourceTV reported delay · —
+Отставание от последнего тика SourceTV · —	Delay since the latest SourceTV tick · —'''
+
+
+_POV_ROWS = '''Разрешение камер	Camera resolution
+Авто	Auto
+Ограничение для всех камер VDO.Ninja. Превью обновится в текущей комнате. Для уже открытых входов vMix повторите применение.	Limit for all VDO.Ninja cameras. The preview updates in the current room. Apply again to update open vMix inputs.
+Если ник в VDO отличается, откройте «Имена гостей…», выберите поток и укажите игровой ник.	If the VDO nickname differs, open Guest names…, select the stream and enter the in-game nickname.
+По Match ID · SourceTV	Match ID · SourceTV
+Подключиться	Connect
+Обновить составы	Refresh rosters
+IP компьютера с vMix	vMix computer IP address
+Применить к vMix	Apply to vMix
+Пометить выбранного игрока без вебки или вернуть автоматическое определение.	Mark the selected player as having no camera or restore automatic detection.
+Копировать URL для Companion	Copy Companion URL
+Настройки сети	Network settings
+Этот ПК · 127.0.0.1	This PC · 127.0.0.1
+Адрес для Companion	Companion address
+Порт API	API port
+URL JSON матча с ПК наблюдателя	Match JSON URL from the observer PC
+Ссылка сохранена. Нажмите «Подключиться».	URL saved. Click Connect.
+Введите числовой Match ID.	Enter a numeric match ID.
+Порядок портретов Panorama слева направо.	Panorama portraits ordered left to right.
+Порядок SourceTV рассчитан по командам и линиям. Внутри линии он может отличаться от HUD.	SourceTV order is based on teams and lanes. Within a lane, it may differ from the HUD.
+Ожидание позиций 12 игроков.	Waiting for 12 player positions.
+SourceTV ещё не передал 12 однозначных позиций по линиям. Для порядка портретов используйте Panorama.	SourceTV has yet to report 12 distinct lane positions. Use Panorama for portrait order.
+Ожидаем Match ID	Waiting for match ID
+Нажмите «Подключиться», чтобы загрузить состав по указанному адресу или Match ID.	Click Connect to load the roster from the entered address or match ID.
+Обновите список входов vMix в «Источники камер».	Refresh the vMix input list in Camera sources.
+Нажмите «Обновить список», чтобы загрузить входы vMix.	Click Refresh list to load the vMix inputs.
+Укажите оригинал и виртуальный вход для каждой позиции.	Choose an original and a virtual input for each position.
+Состав изменился. Нажмите «Применить к vMix».	The roster has changed. Click Apply to vMix.
+Чтобы применить текущий состав, нажмите «Применить к vMix».	Click Apply to vMix to apply the current roster.
+URL для HTTP GET скопирован.	HTTP GET URL copied.
+Дождитесь завершения текущей записи в vMix.	Wait for the current vMix write to finish.
+Подключите состав матча, чтобы назначить устройства захвата.	Connect to the match roster to assign capture devices.
+Подключите комнату через «Источники камер».	Connect to the room in Camera sources.
+Ждём свежий список гостей VDO.Ninja. При необходимости откройте «Показать вход VDO.Ninja».	Waiting for a fresh VDO.Ninja guest list. Open Show VDO.Ninja sign-in if needed.
+У гостей с видео проверьте ссылки просмотра и уникальность имён в VDO.Ninja.	Check that guests with video have viewing URLs and unique names in VDO.Ninja.
+Гости уже в комнате. VDO.Ninja ещё не подтвердил видео с их вебок.	Guests are in the room. VDO.Ninja has yet to confirm their camera video.
+Ждём гостей VDO.Ninja с включённым видео.	Waiting for VDO.Ninja guests with video enabled.
+В режиме выбора входов укажите 12 пар оригиналов и виртуальных копий vMix.	Select 12 pairs of original inputs and virtual copies in manual mode.
+Добавить новые камеры на свободные позиции.	Add new cameras to free positions.
+Заполнить первые позиции вебками из VDO.Ninja.	Fill the first positions with VDO.Ninja cameras.
+Проверяем входы vMix	Checking vMix inputs
+Без вебки · вручную	No camera · manual
+Вебка подключена	Camera connected
+Читаем турнирные ники…	Reading tournament nicknames…
+Состав изменился. Примените новый состав.	The roster has changed. Apply the new roster.
+Проверяем поля титров vMix…	Checking vMix title fields…
+Пресет vMix изменился. Обновите список входов.	The vMix preset has changed. Refresh the input list.
+Проверяем прерванную запись vMix…	Checking the interrupted vMix write…
+Проверьте журнал восстановления vMix.	Check the vMix recovery log.
+Применяем ники к выбранным входам…	Applying nicknames to the selected inputs…
+Проверяем оригиналы 1–12 и готовим виртуальные копии 13–24…	Checking originals 1–12 and preparing virtual copies 13–24…
+Пресет vMix изменился. Проверьте входы титров.	The vMix preset has changed. Check the title inputs.
+Проверяем прерванную запись перед повторным применением…	Checking the interrupted write before reapplying…
+Применяем ники и проверяем 24 входа vMix…	Applying nicknames and checking 24 vMix inputs…
+vMix подтвердил 24/24 входа.	vMix verified 24/24 inputs.
+vMix подтвердил 24/24 входа. Нет однозначных совпадений с камерами.	vMix verified 24/24 inputs. No unambiguous camera matches.
+vMix подтвердил 24/24 входа. Дождитесь списка гостей VDO.Ninja.	vMix verified 24/24 inputs. Wait for the VDO.Ninja guest list.
+vMix подтвердил 24/24 входа. Назначения изменились. Примените камеры повторно.	vMix verified 24/24 inputs. The assignments have changed. Apply cameras again.
+Назначаем камеры и заглушки выбранным входам…	Assigning cameras and placeholders to selected inputs…
+Записываем турнирные ники в титры…	Writing tournament nicknames to titles…
+Выберите для каждого игрока вход устройства захвата, уже добавленный в vMix.	For each player, choose a capture device input already added to vMix.
+Обновить список входов	Refresh input list
+Назначение устройств захвата	Capture device assignments
+Вход vMix	vMix input
+Сначала подключите состав матча.	Connect to the match roster first.
+Выберите входы для игроков.	Choose inputs for the players.
+Устройства захвата в пресете vMix не найдены.	The vMix preset contains no capture devices.
+Без камеры	No device
+Сохранённый вход отсутствует	Saved input is missing
+Проверяем назначения источников захвата в vMix…	Checking capture source assignments in vMix…
+В режиме захвата видео поступает в уже назначенные входы vMix.	In capture mode, video comes from the assigned vMix inputs.
+Состав матча уже загружен. Сначала нажмите «Применить к vMix».	The roster is loaded. Click Apply to vMix first.
+Ждём свежий список гостей VDO.Ninja.	Waiting for a fresh VDO.Ninja guest list.
+Нет новых камер для свободных позиций.	No new cameras for free positions.
+Пресет vMix изменился.	The vMix preset has changed.
+Позиции входов в vMix изменились.	Input positions in vMix have changed.
+Названия оригиналов в vMix изменились.	Original input titles in vMix have changed.
+Названия виртуальных входов в vMix изменились.	Virtual input titles in vMix have changed.
+Вход используется в эфире или Web Controller не подтвердил состояние выходов.	The input is on air or Web Controller could not verify the output state.
+Не удалось подтвердить, что вход ещё показывает заглушку.	Could not verify that the input still displays a placeholder.
+Добавляем новые камеры на свободные позиции…	Adding new cameras to free positions…
+Не удалось проверить входы vMix.	Could not verify the vMix inputs.
+Стандартные входы 1–24	Standard inputs 1–24
+Задать вручную	Set manually
+Входы vMix	vMix inputs
+Укажите адрес и нажмите «Обновить список».	Enter the address and click Refresh list.
+Проверьте локальный IPv4-адрес vMix.	Check the local vMix IPv4 address.
+Получаем входы из vMix…	Reading vMix inputs…
+Web Controller вернул некорректный список входов.	Web Controller returned an invalid input list.
+Выберите вход	Choose input
+Пары выбраны. vMix скрывает часть связей. Проверьте соответствие копий перед применением.	Pairs selected. vMix hides some relationships. Verify the copies before applying.
+Выбрано 12 пар. Связи подтверждены пресетом vMix.	12 pairs selected. The vMix preset verified the relationships.
+Прочитаны стандартные входы vMix.	Standard vMix inputs loaded.
+Дважды щёлкните по полю или начните печатать, чтобы найти ник.	Double-click the field or start typing to find a nickname.
+Укажите путь к TXT или CSV, ссылку Google Таблиц или HTTP(S)-ссылку на CSV.	Enter a TXT or CSV path, a Google Sheets URL or an HTTP(S) CSV URL.
+Ссылка Google Таблиц содержит некорректный ID листа.	The Google Sheets URL contains an invalid sheet ID.
+Файл TXT превышает 2 МБ.	The TXT file is larger than 2 MB.
+Не удалось прочитать список ников. Сохраните TXT в UTF-8.	Could not read the nickname list. Save the TXT file as UTF-8.
+Не удалось разобрать строку с никами. Проверьте разделители и кавычки.	Could not parse the nickname row. Check the delimiters and quotes.
+В TXT нет ников. Запишите их в столбик или в одну строку через запятую.	The TXT file contains no nicknames. Put one on each line or separate them with commas on one line.
+CSV превышает 2 МБ.	The CSV is larger than 2 MB.
+По ссылке пришла веб-страница. Проверьте права на выгрузку CSV.	The URL returned a web page. Check permission to export the CSV.
+Не удалось прочитать турнирную таблицу как CSV в UTF-8.	Could not read the tournament sheet as UTF-8 CSV.
+Турнирная таблица пуста.	The tournament sheet is empty.
+В строках 2–7 столбцов A–H нет игроков.	Rows 2–7 in columns A–H contain no players.
+Турнирные ники	Tournament nicknames
+Из матча	From match
+Из файла	From file
+В режиме «Из матча» до загрузки состава используются имена гостей VDO.Ninja.	From match uses VDO.Ninja guest names until the roster loads.
+Файл TXT, CSV или ссылка Google Таблиц	TXT, CSV or Google Sheets URL
+TXT: по одному нику на строку или в одну строку через запятую, точку с запятой либо табуляцию.	TXT can have one nickname per line or a single line separated by commas, semicolons or tabs.
+Выбрать файл…	Choose file…
+12 разных номеров входов титров, от HUD-слота 1 до HUD-слота 12.	Enter 12 distinct title input numbers in HUD slot order.
+Сопоставить игроков…	Map players…
+Источник ников	Nickname source
+Файл или ссылка	File or URL
+Входы титров по порядку HUD	Title inputs in HUD order
+Поле титра vMix	vMix title field
+В окне «Турнирные ники» укажите файл или ссылку на список ников.	Enter a file or a nickname list URL in Tournament nicknames.
+Списки ников (*.txt *.csv *.tsv)	Nickname lists (*.txt *.csv *.tsv)
+Укажите 12 номеров входов титров через запятую.	Enter 12 title input numbers separated by commas.
+Для каждого HUD-слота нужен отдельный вход титра.	Each HUD slot needs a separate title input.
+Укажите точное имя текстового поля vMix.	Enter the exact name of the vMix text field.
+Проверьте ссылку на таблицу.	Check the spreadsheet URL.
+Не удалось открыть файл с турнирными никами.	Could not open the tournament nickname file.
+Турнирная таблица не ответила.	The tournament sheet did not respond.
+Подключите состав матча или гостей с вебками из VDO.Ninja.	Connect to a match roster or VDO.Ninja guests with cameras.
+Состав или источник изменился. Откройте сопоставление ещё раз.	The roster or source has changed. Open the mapping again.
+Сопоставление турнирных ников	Tournament nickname mapping
+Авто по игровому нику	Auto by in-game nickname
+Сопоставления сохранены.	Mappings saved.
+Прозрачность	Transparency
+Чёрный фон	Black background
+Своя картинка	Custom image
+Заглушка без вебки	No-camera placeholder
+Картинка для входов без вебки	Image for inputs without a camera
+Изображения (*.png *.jpg *.jpeg *.webp *.bmp)	Images (*.png *.jpg *.jpeg *.webp *.bmp)
+Выберите доступное изображение до 40 Мп.	Choose an accessible image up to 40 MP.
+Не удалось открыть изображение.	Could not open the image.
+Выберите картинку для заглушки.	Choose a placeholder image.
+Проверьте IPv4-адрес vMix.	Check the vMix IPv4 address.
+В настройках сети выберите интерфейс, доступный компьютеру с vMix.	In Network settings, choose an interface that the vMix computer can reach.
+На ПК наблюдателя в HUD Manager нажмите «Копировать URL для Pop Manager» и вставьте полную ссылку.	On the observer PC, click Copy POV Manager URL in HUD Manager and paste the full URL here.
+Подключение к HUD Manager…	Connecting to HUD Manager…
+HUD Manager отклонил доступ (HTTP 403). Скопируйте URL заново и проверьте выбранный сетевой интерфейс на ПК наблюдателя.	HUD Manager denied access (HTTP 403). Copy the URL again and check the network interface on the observer PC.
+HUD Manager недоступен. Проверьте адрес и доступ по сети.	HUD Manager is unavailable. Check the address and network access.
+HUD Manager вернул ответ без JSON матча. Проверьте ссылку с ПК наблюдателя.	HUD Manager responded without match JSON. Check the URL from the observer PC.
+HUD Manager доступен. Свежих данных Panorama с ПК наблюдателя пока нет.	HUD Manager is reachable. Waiting for fresh Panorama data from the observer PC.
+HUD Manager доступен. Panorama ещё не передала обе команды.	HUD Manager is reachable. Waiting for Panorama to report both teams.
+HUD Manager доступен. Ожидание 12 портретов текущего матча из Panorama.	HUD Manager is reachable. Waiting for 12 current-match portraits from Panorama.
+HUD Manager отключён.	HUD Manager disconnected.
+SourceTV не передаёт состав.	SourceTV is not reporting a roster.
+Чтение SourceTV прервано.	SourceTV reading interrupted.
+Поток SourceTV закрыт.	SourceTV stream closed.
+Нужен игровой ник	In-game nickname required
+Камеры в порядке верхней полосы HUD	Cameras in HUD top bar order
+Поз. / клавиша	Pos. / hotkey
+Игрок в HUD	HUD player
+Название в vMix	vMix title
+Состояние	Status
+Видео выбранного игрока	Selected player's video
+Если вместо веб-камеры видна заглушка, выберите игрока и подтвердите отсутствие камеры.	If a placeholder is displayed, select the player and confirm they have no camera.
+По данным комнаты	Use room data
+Подтверждаю видео	Confirm video
+Подтверждаю отсутствие камеры	Confirm no camera
+Подготовка двенадцати входов vMix	Prepare 12 vMix inputs
+Место	Slot
+Гость комнаты	Room guest
+Гость выбран дважды	Guest selected twice
+Гость вышел	Guest left
+Ожидание порядка	Waiting for player order
+Ожидание комнаты	Waiting for the room
+Номер входа занят дважды	Input number assigned twice
+Сначала подключите комнату и дождитесь свежего списка гостей.	Connect to the room and wait for a fresh guest list.
+В комнате нет гостей с уникальным игровым именем. Проверьте Label.	No guests have unique in-game names. Check the labels.
+Исправьте повторяющихся гостей или номера входов.	Fix duplicate guests or input numbers.
+Видео 12 гостей не подтверждено. Подготовка прочитает GUID оригиналов. Страницы сохранятся.	Video for 12 guests is unconfirmed. Preparation reads original input GUIDs and keeps their pages.
+Нужен полный порядок 12 разных игроков. Проверьте данные матча и верхней полосы HUD.	An ordered list of 12 distinct players is required. Check the match and HUD top bar data.
+Дождитесь свежего списка гостей VDO.Ninja.	Wait for a fresh VDO.Ninja guest list.
+Нет совпадений. Сверьте Label гостей с никами игроков. Отправка заблокирована.	No matches. Compare guest labels with player nicknames before applying.
+Проверьте строки с ошибками. Для отправки нужны однозначные назначения всех 12 входов.	Check the rows with errors. All 12 inputs need unique assignments before applying.
+Видео гостей не подтверждено. Выберите игрока в таблице и укажите состояние его камеры.	Guest video is unconfirmed. Select a player in the table and set their camera status.
+Видео подтверждено	Video confirmed
+Видео не определено · пропуск	Video unknown · skipped
+Без видео · прозрачно	No video · transparent
+Нет камеры · прозрачно	No camera · transparent
+Гости комнаты VDO.Ninja	VDO.Ninja room guests
+Укажите игровой ник в имени гостя или в параметре &label= его ссылки. Для импорта нужны разные ники.	Use the in-game nickname as the guest name or in the URL's &label= parameter. Each guest needs a unique nickname.
+Приватная ссылка Director или Co-Director	Private Director or Co-Director URL
+Вставьте ссылку директора комнаты	Paste the room director URL
+После успешного запуска ссылка сохраняется в настройках на этом ПК.	The URL is saved on this PC after a successful launch.
+Открыть как режиссёр (включая гостей вне сцены)	Open as director (include off-stage guests)
+Дополнительные настройки	Advanced settings
+Интервал обновления списка гостей	Guest list refresh interval
+ с	 s
+Изменение применяется к открытой вкладке комнаты.	The change applies to the open room tab.
+Передавать гостей в Live и Replay	Send guests to Live and Replay
+Подключиться к комнате	Connect to room
+Открыть вкладку	Open tab
+Если вкладка закрылась, откройте её снова и оставьте открытой для импорта.	If the tab closes, reopen it and keep it open to import guests.
+Способ назначения входов vMix	vMix input assignment mode
+Вручную по гостям	Manually by guest
+По позициям HUD	By HUD position
+Гости комнаты и входы vMix	Room guests and vMix inputs
+Имя гостя	Guest name
+Пара камер	Camera pair
+Копировать ссылку камеры	Copy camera URL
+IPv4 компьютера с vMix	vMix computer IPv4 address
+Порт Web Controller	Web Controller port
+Выберите номера существующих входов Web Browser. За один раз можно применить до 12 камер.	Choose existing Web Browser input numbers. Apply up to 12 cameras at once.
+Применить в vMix	Apply in vMix
+Применить по позициям HUD в vMix	Apply HUD positions in vMix
+Подготовить 12 входов в vMix	Prepare 12 inputs in vMix
+Выберите 12 существующих входов Web Browser. Пустые места получат прозрачную страницу с именем «-».	Choose 12 existing Web Browser inputs. Empty positions get a transparent page named “-”.
+Номер задаётся при подготовке 12 входов.	The number is set when preparing the 12 inputs.
+Применить порядок в vMix	Apply order in vMix
+Имена гостей…	Guest names…
+Гость по исходному имени и Stream ID	Guest by original name and Stream ID
+Игровой ник для этого потока	In-game nickname for this stream
+Сохранить имя	Save name
+Вернуть имя VDO	Restore VDO name
+Гость и Stream ID	Guest and Stream ID
+Имя в этой комнате	Name in this room
+Имя обновлено.	Name updated.
+Укажите уникальный игровой ник для выбранного потока.	Enter a unique in-game nickname for the selected stream.
+Проверьте, что входы 1–12 являются оригинальными браузерами.	Check that inputs 1–12 are original browser inputs.
+В очереди	Queued
+Подготовьте 12 оригинальных входов vMix.	Prepare 12 original vMix inputs.
+Для игроков матча не хватает свободных оригиналов. Проверьте гостей на шаге подготовки.	There are too few free original inputs for the players. Check the guests in the preparation step.
+Ожидаем порядок 12 игроков матча.	Waiting for the order of 12 match players.
+Если главный Director уже открыт, разрешите Co-Director в Room Settings и используйте приглашение второго режиссёра.	If the main Director is open, enable Co-Director in Room Settings and use the co-director invitation.
+Режим сцены показывает подключённых к ней гостей. Главный Director может оставаться открытым. Приглашение Co-Director включает режим режиссёра автоматически.	Scene mode shows the guests connected to the scene. The main Director can stay open. A Co-Director invitation enables director mode automatically.
+Открываем комнату в браузере…	Opening the room in the browser…
+Ожидаем список гостей. Оставьте вкладку браузера открытой.	Waiting for the guest list. Keep the browser tab open.
+Не удалось подключиться. Проверьте ссылку директора и повторите попытку.	Could not connect. Check the director URL and try again.
+Список гостей обновлён.	Guest list updated.
+Список гостей не обновляется. Нажмите «Открыть вкладку» и проверьте комнату в браузере.	The guest list is no longer updating. Click Open tab to check the room in the browser.
+Повторяется Stream ID	Duplicate Stream ID
+Без имени	Unnamed
+Пропустить	Skip
+Не назначена	Unassigned
+Номер занят дважды	Number used twice
+Лимит 12 камер	12-camera limit
+Видео не определено · ручной вывод	Video unknown · manual output
+Пропущен	Skipped
+Укажите локальный IPv4 компьютера с vMix или 127.0.0.1.	Enter the local IPv4 address of the vMix computer or 127.0.0.1.
+Применяем назначения в vMix…	Applying assignments in vMix…
+Получен ответ vMix	vMix responded
+Ответ vMix получен.	Response received from vMix.
+Комната отключена.	Room disconnected.
+Интервал фоновой проверки комнаты на этом компьютере.	Background room check interval on this computer.
+Показать вход VDO.Ninja	Show VDO.Ninja sign-in
+Скрыть вход VDO.Ninja	Hide VDO.Ninja sign-in
+Открыть форму входа в текущую фоновую сессию.	Open sign-in for the current background session.
+Не удалось запустить встроенный браузер. Проверьте установку Qt WebEngine.	Could not start the embedded browser. Check the Qt WebEngine installation.
+Не удалось открыть локальную вкладку. Проверьте браузер по умолчанию.	Could not open the local tab. Check the default browser.
+Подключение к комнате в фоне…	Connecting to the room in the background…
+Связь с комнатой потеряна. Ожидаем переподключения VDO.Ninja.	Room connection lost. Waiting for VDO.Ninja to reconnect.
+В списке повторяется Stream ID. Назначения камер сохранены.	The list contains a duplicate Stream ID. Camera assignments are preserved.
+Ожидание гостей. При необходимости нажмите «Показать вход VDO.Ninja».	Waiting for guests. Click Show VDO.Ninja sign-in if needed.
+Ожидание гостей. Проверьте вход в комнату во вкладке браузера.	Waiting for guests. Check room sign-in in the browser tab.
+Фоновая сессия ожидает ответа VDO.Ninja. Последние назначения сохранены.	The background session is waiting for VDO.Ninja. The last assignments are preserved.
+Разрешить	Allow
+Отклонить	Deny
+Вход в комнату VDO.Ninja	VDO.Ninja room sign-in
+VDO.Ninja запрашивает подтверждение. Завершите вход ниже.	VDO.Ninja requires confirmation. Complete sign-in below.
+Пустой или некорректный Stream ID гостя.	Missing or invalid guest Stream ID.
+Вставьте HTTPS-ссылку режиссёра VDO.Ninja с параметром director и названием комнаты.	Paste the VDO.Ninja HTTPS director URL with the director parameter and room name.
+Для автоматических ссылок укажите пароль комнаты в ссылке директора параметром password.	For automatic URLs, set the room password in the director URL's password parameter.
+Для этой комнаты нужны отдельные права просмотра. Используйте готовые ссылки гостей в «Камеры до матча».	This room needs separate viewing permissions. Use the guests' viewing URLs in Pre-match cameras.
+Не удалось подтвердить безопасное обновление входа.	Could not verify that the input can safely be updated.
+Передать входы в VDO Ninja	Transfer inputs to VDO Ninja
+Нужны 12 назначенных пар камер в порядке игровых позиций.	12 assigned camera pairs in match position order are required.
+Укажите 24 различных GUID оригиналов и виртуальных копий.	Select 24 distinct original and virtual input GUIDs.
+Названия входов повторяются. Проверьте ники гостей VDO.	Input names repeat. Check the VDO guest nicknames.
+Проверьте ники подключённых гостей VDO.	Check the connected VDO guests' nicknames.
+Повторяются ники игроков. Проверьте состав.	Player nicknames repeat. Check the roster.
+Выбранный вход исчез из пресета vMix. Обновите список входов.	The selected input disappeared from the vMix preset. Refresh the input list.
+Входы 1–12 должны содержать ровно 12 назначенных оригиналов.	Inputs 1–12 must contain exactly 12 assigned originals.
+Входы 13–24 должны содержать ровно 12 назначенных виртуальных копий.	Inputs 13–24 must contain exactly 12 assigned virtual copies.
+Синхронизация прервана. Сохранён журнал для восстановления входов.	Sync interrupted. The input recovery log was saved.
+Проверьте локальный адрес и порт vMix.	Check the local vMix address and port.
+Проверьте список камер.	Check the camera list.
+Читаем входы vMix…	Reading the vMix preset…
+Журнал нечитаем. Используйте копию рабочего пресета vMix.	The recovery log cannot be read. Use a copy of the working vMix preset.
+Состав, назначение или управление изменились. Сверьте текущий план.	The roster, assignment or control changed. Check the current plan.
+Банк vMix изменился. Выберите камеру по обновлённому списку.	The vMix input bank changed. Select a camera from the refreshed list.
+Есть прерванная синхронизация. Сначала проверьте восстановление входов.	A sync was interrupted. Check input recovery first.
+Пресет vMix изменился. Проверьте пары.	The vMix preset changed. Check the pairs.
+Изменён порядок оригиналов. Повторите проверку пула камер.	The order of originals changed. Check the camera pool again.
+Web Controller вернул некорректный XML.	Web Controller returned invalid XML.
+Неверный список входов vMix.	The vMix input list is invalid.
+Ожидаем восстановления названия после обновления страницы камеры.	Waiting for the title to recover after reloading the camera page.
+Есть прерванная синхронизация. Проверьте журнал и восстановите входы.	A sync was interrupted. Check the log and recover the inputs.
+Операция отменена.	Operation canceled.
+Проверены выбранные оригиналы и виртуальные копии.	Selected originals and virtual copies verified.
+Проверены входы 1–12 и виртуальные копии 13–24.	Inputs 1–12 and virtual copies 13–24 verified.
+Номера посторонних входов изменились. Синхронизация остановлена.	Other input numbers changed. Sync stopped.
+Номера выбранных входов изменились во время записи. Повторите применение.	Selected input numbers changed during the write. Apply again.
+Обнаружено постороннее изменение входов. Синхронизация остановлена.	An unexpected change to inputs was detected. Sync stopped.
+Порядок входов изменился. Повторите применение.	The input order changed. Apply again.
+Перестановка входов не сходится. Сверьте порядок в vMix.	The input reorder did not match expectations. Verify the order in vMix.
+Текущее состояние отличается от журнала. Проверьте Program, пресет и изменения других операторов.	The current state differs from the log. Check Program, the preset and other operators' changes.
+vMix не подтвердил команду восстановления.	vMix did not confirm the recovery command.
+Доступные параметры восстановлены. Сверьте скрытые значения или заголовки с копией пресета vMix.	Available settings restored. Check hidden values or titles against a copy of the vMix preset.
+Предыдущие порядок, названия и изменённые доступные параметры восстановлены.	The previous order, names and changed settings were restored.
+vMix не подтвердил перемещение или название входа в XML.	vMix did not verify the input move or title in XML.
+GUID, порядок или заголовки изменились во время записи. Обновите план.	GUIDs, input order or titles changed during the write. Refresh the plan.
+Список входов изменился во время синхронизации.	The input list changed during sync.
+Повреждена запись о состоянии входов. Сверьте пресет перед восстановлением.	The input state record is damaged. Check the preset before recovery.
+Не удалось сохранить журнал изменений на диск.	Could not save the change log to disk.
+Номера входов пресета неоднозначны. Проверьте пресет в vMix.	The preset input numbers are ambiguous. Check the preset in vMix.
+На входах 1–12 нужны оригиналы Web Browser.	Inputs 1–12 require original Web Browser inputs.
+На входах 13–24 обнаружен посторонний вход. Проверьте банк виртуальных копий.	An unexpected input was found in slots 13–24. Check the virtual copy bank.
+Копия оригинала находится за пределами банка 13–24.	A virtual copy is outside inputs 13–24.
+Сохранённый оригинал или его копия находятся вне ожидаемого банка.	A saved original or copy is outside its expected input bank.
+Сохранённые GUID пар расходятся с каталогом vMix.	Saved input pairs have GUIDs that differ from the vMix input list.
+У копии другой оригинал или найдена повторная копия.	A virtual copy has a different source, or there is a duplicate copy.
+Связь копии с оригиналом расходится с фиксированным порядком 1–12 и 13–24.	A virtual copy's source differs from the expected order in inputs 1–12 and 13–24.
+Проверьте адрес vMix и порт Web Controller.	Check the vMix address and Web Controller port.
+Операция остановлена. Проверьте текущий адрес и управление входами.	Operation stopped. Check the current address and input control.
+Не удалось прочитать пресет vMix. После восстановления связи проверьте пул.	Could not read the vMix preset. Check the input pool after reconnecting.
+Пресет vMix сменился. Операция остановлена.	The vMix preset changed. Operation stopped.
+В пресете есть незавершённая запись vMix.	The preset has an unfinished vMix write.
+Во время настройки изменился Program. Проверьте выходы и повторите проверку пула.	Program changed during setup. Check the outputs and verify the pool again.
+Список входов изменился во время проверки. Повторите настройку.	The input list changed during verification. Repeat setup.
+Не удалось проверить пул в текущем пресете vMix.	Could not check the input pool in the current vMix preset.
+Проверены 12 оригиналов и 12 нативных копий. Сохраните пресет в vMix.	12 originals and 12 native copies verified. Save the preset in vMix.
+Проверьте сохранённое состояние настройки пула.	Check the saved input pool setup state.
+Состав исходного банка изменился. Проверьте оригиналы и копии в vMix.	The original input bank changed. Check originals and copies in vMix.
+vMix не подтвердил создание копии. Повторяем проверку каталога.	vMix did not confirm the new copy. Checking the input list again.
+Во время создания изменилось несколько входов. Сверьте каталог vMix.	Several inputs changed while the copy was being created. Check the vMix input list.
+Не удалось подтвердить новую виртуальную копию. Проверьте входы в vMix.	Could not verify the new virtual copy. Check the vMix inputs.
+Новая копия связана с другим GUID. Проверьте исходный вход.	The new copy is linked to another GUID. Check the source input.'''
+
+
+_STAT_ROWS = '''CSV профиля	Profile CSV
+JSON профиля	Profile JSON
+Все источники · JSON	All sources · JSON
+Стандартные поля игроков · JSON	Default player fields · JSON
+Выбранные поля · JSON	Selected fields · JSON
+Выбранные поля · CSV	Selected fields · CSV
+Полный JSON с вложенными данными всех источников.	Complete JSON with nested data from every source.
+Фиксированная таблица игроков для vMix.	Fixed player table for vMix.
+Таблица JSON с колонками, псевдонимами и раскладкой профиля.	JSON table with the profile’s columns, aliases and layout.
+Таблица CSV с колонками, псевдонимами и раскладкой профиля.	CSV table with the profile’s columns, aliases and layout.
+DSM не смог запустить выдачу JSON. Обновите список и выберите другой интерфейс.	DSM could not start JSON sharing. Refresh the list and select another interface.
+LAN-доступ открыт.	LAN access enabled.
+URL JSON из HUD Manager	JSON URL from HUD Manager
+Вкладка	Sheet tab
+Выберите интерфейс, доступный со второго ПК, и нажмите «Открыть доступ».	Select the interface reachable from the other PC and click Enable access.
+Выберите сетевой интерфейс и повторите.	Select a network interface and try again.
+Выбрать файл	Choose file
+Данные получены.	Data received.
+Для другого ПК выберите интерфейс локальной сети. Для этого ПК подойдёт Loopback.	For another PC, choose a LAN interface. Use loopback on this PC.
+Запись данных	File and spreadsheet output
+Заполните настройки выбранной выгрузки.	Complete the settings for the selected output.
+Локальная история	Local history
+На ПК наблюдателя включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.	On the observer PC, enable LAN access in HUD Manager and copy the match JSON URL.
+Наблюдаемые матчи с Match ID сохраняются автоматически.	Observed matches with a Match ID are saved automatically.
+Название сезона (необязательно)	Season name (optional)
+Название, ключ, путь JSON или игрок	Name, key, JSON path or player
+Не удалось прочитать сетевые интерфейсы.	Could not read the network interfaces.
+Не удалось сохранить настройки. Проверьте права на папку настроек DSM.	Could not save settings. Check permissions for the DSM settings folder.
+Общий JSON содержит все источники. vMix JSON использует стандартные колонки игроков.	Complete JSON includes every source. vMix JSON uses the default player columns.
+Ожидание сигнала · последние полученные данные	Waiting for the feed · showing the last received data
+Открываем сетевой доступ…	Enabling network access…
+Оценка победы	Win estimate
+Оценка победы недоступна	Win estimate unavailable
+Подключение напрямую к трансляции SourceTV. Задержка зависит от ретрансляции.	Connect directly to a SourceTV broadcast. Delay depends on the relay.
+Поиск трансляции SourceTV…	Looking for the SourceTV broadcast…
+Порт DSM 53559 занят. Закройте другую копию Stat Manager и снова откройте доступ.	DSM port 53559 is in use. Close the other Stat Manager instance and enable access again.
+Порядок и названия колонок общие для предпросмотра, CSV и ссылок профиля.	Preview, CSV and profile links all use the same column order and headings.
+Проверяем сетевые интерфейсы…	Checking network interfaces…
+Профиль выгрузки	Export profile
+Сбор прерван. Проверьте настройки источника и доступ к файлам выгрузки.	Collection stopped. Check the source settings and access to the export files.
+Сервисный аккаунт	Service account
+Сетевых IPv4-адресов нет. Loopback работает на этом ПК.	No network IPv4 addresses were found. Loopback works on this PC.
+Сохранить CSV…	Save CSV…
+Ссылка Google Sheets	Google Sheets URL
+Ссылки JSON и CSV используют выбранный профиль. Токен доступа включён в URL.	The JSON and CSV links use the selected profile. The URL includes an access token.
+Укажите источник и нажмите «Подключить».	Choose a source and click Connect.
+Файл сохранён.	File saved.
+Шаблон RIO · профиль применяется только к ссылкам профиля.	RIO template · the profile applies to the profile links only.
+Шаблон RIO заменяет раскладку профиля в предпросмотре и записываемом файле.	The RIO template overrides the profile layout in the preview and output file.
+Этот ПК (Loopback)	This PC (loopback)
+данные источника	upstream data
+окончательный результат	final result
+оценка по душам, без калибровки	souls-based estimate, uncalibrated
+таймер недоступен	clock unavailable
+ID аккаунта Steam или ник	Steam account ID or nickname
+Match ID · лечение	Match ID · healing
+Match ID · урон	Match ID · damage
+Аккаунт Steam	Steam account
+Ассисты в среднем	Average assists
+Включить незавершённые	Include incomplete matches
+ГГГГ-ММ-ДД	YYYY-MM-DD
+Дата матча	Match date
+Длительность, с	Duration, s
+Завершён	Final
+История сохранена.	History saved.
+Локальная история наблюдений. История героев из API доступна во входящих данных.	This is locally observed history. API hero history is in Incoming data.
+Любой ID героя	Any hero ID
+Любой сезон	Any season
+Макс. лечение	Max healing
+Макс. урон героям	Max hero damage
+Матчи по этим фильтрам не найдены. Для записи нужен Match ID.	No matches found for these filters. A Match ID is required for recording.
+Не удалось открыть локальную историю.	Could not open local history.
+Незавершён	Incomplete
+По дату	To date
+Победитель	Winner
+Процент побед	Win rate
+С даты	From date
+Сводка по игрокам	Player summary
+Смерти в среднем	Average deaths
+Сохранить историю	Save history
+Средние души в минуту	Average souls per minute
+Средний урон героям	Average hero damage
+Средний урон объектам	Average objective damage
+Убийства в среднем	Average kills
+Фильтры истории	History filters
+Panorama по LAN	Panorama over LAN
+SourceTV по Match ID	SourceTV by Match ID
+Некорректные данные активации Stat Manager.	The Stat Manager activation data is invalid.
+Выберите хотя бы одну колонку.	Select at least one column.
+Выбранные колонки	Selected columns
+Добавить путь JSON	Add JSON path
+Доступные колонки	Available columns
+Заголовок выбранной колонки в экспорте	Heading for this column in the export
+Колонки профиля	Profile columns
+Название, ключ или путь JSON	Name, key or JSON path
+Общие данные	Global fields
+Одна строка на матч	One row per match
+Основные	Basics
+Строка на игрока	One row per player
+Укажите путь вида /sources/источник/показатель.	Enter a pointer like /sources/source/metric.
+SourceTV · задержка	SourceTV · delay
+Задержка SourceTV, с	SourceTV delay, s
+Задержка сегмента, с	Segment delay, s
+Метод	Method
+Статус	Status
+Нужен CSV в формате RIODEADLOCK2 - MVP.	A RIODEADLOCK2 - MVP CSV template is required.
+Укажите ссылку Google Sheets.	Enter a Google Sheets URL.
+Вставьте URL JSON из HUD Manager.	Paste the JSON URL from HUD Manager.
+Нельзя выбрать локальный путь файла.	Could not select the local file path.
+Укажите числовой Match ID для SourceTV.	Enter a numeric Match ID for SourceTV.
+Для SourceTV нужны Node.js 22+ и установленный парсер.	SourceTV requires Node.js 22+ and the installed parser.
+Трансляция SourceTV завершена.	The SourceTV broadcast has ended.
+Введите название профиля экспорта.	Enter a name for the export profile.
+Неизвестный формат таблицы профиля.	Unknown export profile layout.
+Недопустимые или повторяющиеся ключи колонок.	Invalid or duplicate column keys.
+Названия колонок профиля должны быть уникальными.	Export column headings must be unique.
+Псевдонимы колонок должны быть непустыми строками.	Column aliases must be non-empty text.
+Выберите локальный IPv4-адрес.	Select a local IPv4 address.
+Для шаблона, архива и CSV укажите разные файлы.	Use separate paths for the template, archive and CSV.
+Для Google Sheets укажите вкладку и файл сервисного аккаунта.	Enter a sheet tab and a service account file for Google Sheets.
+DSM не вернул ожидаемый JSON. Закройте доступ и откройте его снова.	DSM did not return the expected JSON. Disable access and enable it again.
+Не удалось проверить JSON на этом интерфейсе. Выберите другой интерфейс и повторите.	Could not verify JSON on this interface. Choose another interface and try again.
+Включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.	Enable LAN access in HUD Manager and copy the match JSON URL.
+Скопируйте свежий URL JSON матча из HUD Manager. Проверьте ключ и локальную сеть.	Copy a fresh match JSON URL from HUD Manager. Check the token and local network.
+нет ответа	no response
+MVP матча	Match MVP
+MVP (предварительно)	Provisional MVP
+Введите даты в формате ГГГГ-ММ-ДД.	Enter dates in YYYY-MM-DD format.
+Начальная дата должна быть не позже конечной.	The start date must be on or before the end date.
+Даты выходят за поддерживаемый диапазон.	The dates are outside the supported range.
+Источник результата	Result source
+Оператор	Operator
+Трансляция	Broadcast
+Победа Amber	Amber won
+Победа Sapphire	Sapphire won
+Завершён, победитель неизвестен	Finished, winner unknown
+Результат матча…	Match result…
+Выберите результат	Choose an outcome
+Чтобы выбрать матч в таблице, откройте вкладку «Матчи» и включите незавершённые.	To select a match from the table, open the Matches tab and include incomplete matches.
+Не удалось сохранить результат матча.	Could not save the match result.
+История героев ещё не получена. Её передаёт HUD Manager.	Waiting for hero history from HUD Manager.
+История героев отключена. Включите «История игроков через Deadlock API» в HUD Manager.	Hero history is disabled. Enable “Player history via Deadlock API” in HUD Manager.
+История героев появится, когда HUD Manager определит аккаунты Steam и героев игроков.	Waiting for HUD Manager to identify the players’ Steam accounts and heroes.
+HUD Manager загружает историю героев из Deadlock API…	HUD Manager is fetching hero history from the Deadlock API…
+Deadlock API не вернул историю героев. HUD Manager повторит запрос.	Hero history is unavailable from the Deadlock API. HUD Manager will retry.
+История героев получена. Пустые поля означают, что API не предоставил эти показатели.	Hero history received. Blank fields mean the API did not supply those metrics.
+Матч с таким ID отсутствует в локальной истории.	No match with that ID is in local history.'''
+
+
+_TOURNAMENT_ROWS = '''Настройка турниров\tTournament setup
+Турнир\tTournament
+Турнир для новых матчей\tTournament for new matches
+Название турнира\tTournament name
+Название команды\tTeam name
+Новый турнир\tNew tournament
+Новая команда\tNew team
+Сохранить турнир\tSave tournament
+Сохранить команду\tSave team
+Состав\tRoster
+Steam Account ID или SteamID64, по одному на строку\tSteam Account ID or SteamID64, one per line
+Турнир для матчей…\tAssign matches to tournament…
+Match ID через пробел или запятую\tMatch IDs separated by spaces or commas
+Обычные матчи\tRegular matches
+По составам\tDetect from rosters
+Для матчей со сменой сторон оставьте обе команды на автоопределении или настройте игры по одной.\tFor matches with side swaps, use roster detection or assign sides one match at a time.
+Не удалось сохранить изменения в истории.\tCould not save changes to match history.
+Введите название турнира.\tEnter a tournament name.
+Турнир не найден.\tTournament not found.
+Турнир с таким названием уже существует.\tA tournament with this name already exists.
+Введите название команды.\tEnter a team name.
+Укажите корректные Steam Account ID или SteamID64.\tEnter valid Steam Account IDs or SteamID64 values.
+В этом турнире аккаунт Steam уже зарегистрирован в другой команде.\tA Steam account is already registered with another team in this tournament.
+Команда не найдена в этом турнире.\tTeam not found in this tournament.
+Команда с таким названием уже существует.\tA team with this name already exists.
+Укажите хотя бы один Match ID.\tEnter at least one Match ID.
+В локальной истории нет одного или нескольких матчей.\tOne or more matches are missing from local history.
+Выберите две разные команды этого турнира.\tSelect two different teams from this tournament.
+Укажите числовой Match ID для SourceTV.\tEnter a numeric SourceTV match ID.
+Все турниры и обычные матчи\tAll tournaments and regular matches
+Соперник\tOpponent
+Все команды\tAll teams
+Все соперники\tAll opponents
+Команды\tTeams
+Команда Amber\tAmber team
+Команда Sapphire\tSapphire team
+Поражения\tLosses
+URL турнира · JSON\tTournament URL · JSON
+URL турнира · CSV\tTournament URL · CSV
+Откройте LAN-доступ в разделе «Экспорт», чтобы скопировать ссылку.\tEnable LAN access in Export to copy the URL.'''
+
+_OBSERVER_ROWS = """. Esc — отмена.	. Esc cancels.
+. Передайте код Slave.	. Share the code with the secondary computer.
+. Скачать и установить её?	. Download and install it?
+; действует запасное сочетание	; fallback shortcut active
+ID матча	Match ID
+IPv4 компьютера Main	Primary computer IPv4
+Main вернул неверное подтверждение. Результат сохранён для повтора.	The primary computer returned an invalid acknowledgement. The result was kept for retry.
+Main должен быть запущен.	Start the primary computer first.
+Main ещё не готов передавать данные.	The primary computer is not ready to send data yet.
+Main не принял данные.	The primary computer rejected the data.
+Main не смог сохранить результат. Повторите попытку.	The primary computer could not save the result. Try again.
+Main недоступен. Повторите попытку с тем же результатом.	Primary computer unavailable. Retry with the same result.
+Main недоступен; повторное подключение…	Primary computer unavailable; reconnecting…
+Main отклонил код записи или не разрешил результаты DSM.	The primary computer rejected the write code or disabled DSM result submission.
+Main отклонил код подключения.	The primary computer rejected the connection code.
+Main работает:	Primary running:
+Main — ведущий	Main — primary
+Main: выберите турнир, команды и активный матч.	Primary: select a tournament, both teams and the active match.
+Main: не удалось обновить данные. Передаётся последний корректный снимок.	Primary: update failed. Sending the last valid snapshot.
+Slave подключён к Main · версия данных	Connected to primary · data version
+Slave — ведомый	Slave — secondary
+Slave: Main недоступен. Сохранены последние данные; переподключение…	Secondary: primary unavailable. Retrying with the last known data.
+Slave: Main отклонил код. Проверьте код подключения.	Secondary: code rejected. Check the connection code.
+Slave: отклонены некорректные или несовместимые данные Main.	Secondary: invalid or incompatible primary data rejected.
+Slave: подключение к Main…	Secondary: connecting to primary…
+Slave: слишком большой ответ Main.	Secondary: primary response too large.
+Steam Account ID должен быть числом.	Steam Account ID must be numeric.
+URL живого предпросмотра скопирован.	Live preview URL copied.
+» из библиотеки менеджера?	” from the manager library?
+Автономно	Standalone
+Активация	Activation
+Активный турнир	Active tournament
+В игре откройте консоль (F7) и выполните запрос, чтобы записать исходную скорость. Команда скорости действует и в текущем матче. Deadlock сохраняет значение. Для восстановления введите ту же команду с исходным числом. По умолчанию — 600.	Open the in-game console (F7) and run the query to note your original speed. The speed command also works during a match. Deadlock saves the value. To restore it, run the command again with the original number. The default is 600.
+Введите действительный код подключения Main.	Enter a valid primary connection code.
+Введите код подключения с компьютера Main.	Enter the connection code from the primary computer.
+Введите порт и код записи результата Main.	Enter the primary result port and write code.
+Версия	Version
+Восстановлены стандартные сочетания.	Default shortcuts restored.
+Выберите две разные команды и победителя.	Select two different teams and the winner.
+Выберите команду	Select a team
+Выберите команду турнира.	Select a tournament team.
+Выберите команды, победителя и дождитесь данных матча.	Select both teams and the winner, then wait for match data.
+Выберите локальный адрес…	Select a local address…
+Выберите победителя	Select the winner
+Выберите турнир.	Select a tournament.
+Глобальные горячие клавиши	Global hotkeys
+Глобальные горячие клавиши выключены.	Global hotkeys are off.
+Горячая клавиша занята; используйте кнопку.	Shortcut in use; use the button.
+Горячая клавиша сохранена.	Hotkey saved.
+Горячие клавиши недоступны.	Hotkeys unavailable.
+Графика для эфира	Broadcast graphics
+Графика наблюдателя	Observer graphics
+Графика недоступна.	Graphics unavailable.
+Данные матча	Match data
+Действует до	Valid until
+Добавить команду	Add team
+Достигнут лимит матчей турнира.	Tournament match limit reached.
+Доступна версия	Version available
+Закройте игру и проверьте файл Panorama перед заменой.	Close the game and check the Panorama file before replacing it.
+Заменить пакет «	Replace package “
+Записать результат	Record result
+Запуск Deadlock	Launch Deadlock
+Запуск отменён.	Launch canceled.
+Запускаем установщик…	Starting installer…
+Запустить	Start
+Запустить с текущим пакетом	Launch with current package
+Здоровье и выносливость над способностями	Health and stamina above abilities
+Игровой ник	In-game name
+Игровой пакет отличается от установленных пакетов HUD Manager.	The installed game package differs from the HUD Manager packages.
+Игрок уже есть в команде или достигнут лимит игроков.	Player already on the team or player limit reached.
+Изм.	Edit
+Инструкция по настройке на новом ПК	New PC setup guide
+Инструкция по первому запуску HUD Manager	HUD Manager first-launch guide
+Используйте букву, цифру или F1–F24. Esc — отмена.	Use a letter, digit or F1–F24. Esc cancels.
+Исходники HUD ·	HUD source ·
+Ищу трансляцию матча	Looking for the match broadcast
+Карточка выбранного игрока	Selected player card
+Код DSM	DSM code
+Код подключения	Connection code
+Код подключения с компьютера Main	Connection code from primary computer
+Команда запуска передана Steam.	Launch command sent to Steam.
+Команда с таким названием уже есть или достигнут лимит команд.	A team with this name exists or the team limit was reached.
+Команды и составы	Teams and rosters
+Конфигурация выпуска недоступна.	Release configuration unavailable.
+Копировать URL	Copy URL
+Локальный IPv4	Local IPv4
+Можно сохранить копию и применить выбранный режим HUD или запустить игру с текущим пакетом.	Back up the existing package and apply the selected HUD mode, or launch the game with the existing package.
+На втором ПК откройте скопированный URL ·	Open the copied URL on the second PC ·
+Нажмите и введите новое сочетание клавиш	Click and press a new keyboard shortcut
+Нажмите сочетание клавиш с Ctrl, Alt, Shift или Win. Esc — отмена.	Press a shortcut with Ctrl, Alt, Shift or Win. Esc cancels.
+Название нового турнира	New tournament name
+Назначено	Assigned
+Назначить горячую клавишу	Assign hotkey
+Назначить горячую клавишу:	Assign hotkey:
+Настройки ·	Settings ·
+Начать передачу	Start sharing
+Не удалось восстановить сочетания.	Could not restore shortcuts.
+Не удалось запустить синхронизацию. Проверьте адрес, порт и код Main.	Could not start sync. Check the primary address, port and code.
+Не удалось импортировать HUD.	Could not import HUD.
+Не удалось назначить клавишу.	Could not assign hotkey.
+Не удалось открыть локальные метки миникарты.	Could not show local minimap markers.
+Не удалось открыть оверлей.	Could not open overlay.
+Не удалось открыть предпросмотр. Скопируйте URL.	Could not open the preview. Copy its URL.
+Не удалось открыть редактор.	Could not open editor.
+Не удалось подготовить данные синхронизации.	Could not prepare synchronization data.
+Не удалось применить изменения.	Could not apply changes.
+Не удалось сохранить шаблон.	Could not save template.
+Не удалось удалить HUD.	Could not remove HUD.
+Неверное подтверждение записи результата.	Invalid result acknowledgement.
+Неверный формат данных синхронизации.	Invalid sync data format.
+Недопустимое значение данных синхронизации.	Invalid sync value.
+Недопустимые данные синхронизации.	Invalid sync data.
+Недопустимый ключ данных синхронизации.	Invalid sync key.
+Недопустимый объём данных синхронизации.	Invalid sync data size.
+Неизвестная графика.	Unknown graphic.
+Неизвестное действие.	Unknown action.
+Некорректная база турнира.	Invalid tournament database.
+Некорректная длительность матча.	Invalid match duration.
+Некорректная статистика игрока.	Invalid player stats.
+Некорректная статистика матча.	Invalid match stats.
+Некорректная сторона матча.	Invalid match side.
+Некорректное время матча.	Invalid match time.
+Некорректное название команды Main.	Invalid team name from primary.
+Некорректное название турнира Main.	Invalid tournament name from primary.
+Некорректные команды Main.	Invalid teams from primary.
+Некорректные составы или матчи турнира.	Invalid tournament rosters or matches.
+Некорректный ID игрока.	Invalid player ID.
+Некорректный ID команды.	Invalid team ID.
+Некорректный ID турнира, команды или записи.	Invalid tournament, team or record ID.
+Некорректный Steam Account ID.	Invalid Steam Account ID.
+Некорректный игрок матча.	Invalid match player.
+Некорректный ответ Main.	Invalid primary response.
+Некорректный показатель матча.	Invalid match metric.
+Некорректный результат матча.	Invalid match result.
+Некорректный состав команды.	Invalid team roster.
+Некорректный счёт серии Main.	Invalid series score from primary.
+Необязательно: Steam Account ID / SteamID64	Optional: Steam Account ID / SteamID64
+Неполный ответ Main.	Incomplete primary response.
+Несовместимая версия синхронизации.	Incompatible sync version.
+Нет активного турнира	No active tournament
+Нет активного турнира. История игроков не отображается.	No active tournament. Player history is hidden.
+Нет героя игрока	No hero selected
+Нет данных матча.	No match data.
+Нет данных текущего матча	No current match data
+Нет действительного ID матча.	No valid match ID.
+Нет подтверждённого ID текущего матча.	No confirmed current match ID.
+Нет полного состава двух сторон текущего матча.	The current match does not have two complete rosters.
+Нет состава обеих сторон матча.	Rosters for both sides are required.
+Нужен локальный IPv4-адрес, не общий адрес сети или Интернет.	Enter a local IPv4 address, not a network or Internet address.
+Обновить графику	Refresh graphics
+Обновить графику · Alt+R	Refresh graphics · Alt+R
+Обновления	Updates
+Один игрок присутствует в матче дважды.	A player appears twice in the match.
+Ожидаю турнир Main	Waiting for the primary tournament
+Ответ Main неполный.	Incomplete primary response.
+Отдельный код записи DSM	Separate DSM write code
+Откройте предпросмотр в браузере ·	Open preview in browser ·
+Открыть живой предпросмотр	Open live preview
+Открыть или скопировать URL с актуальными данными	Open or copy the live data URL
+Ошибка запуска:	Launch error:
+Пакет Panorama	Panorama package
+Подтвердить и сохранить результат	Confirm and save result
+Подтвердить, что матч #	Confirm that match #
+Подтверждённый результат DSM сохранён в турнире.	Confirmed DSM result saved in the tournament.
+Показать / скрыть покупки в HUD	Show / hide purchases in HUD
+Показывает статистику игроков из матчей выбранного турнира.	Shows player statistics from the selected tournament's matches.
+Полноэкранная статистика команд	Full-screen team statistics
+Получены данные игроков ·	Player data received ·
+Поля карточки игрока	Player card fields
+Помощь	Help
+Помощь по первому запуску HUD Manager	HUD Manager first-launch help
+Помощь — первый запуск HUD Manager	Help — HUD Manager first launch
+Порт LAN	LAN port
+Предыдущий пакет сохранён:	Previous package saved:
+Применять скорость при запуске Deadlock	Apply speed when launching Deadlock
+Проверьте значение	Check value
+Проверьте цвет	Check color
+Проверяем обновления…	Checking for updates…
+Проверяем размер и контрольную сумму…	Verifying size and checksum…
+Пропущены повреждённые HUD:	Damaged HUDs skipped:
+Разрешить запись результатов из DSM	Allow DSM to record match results
+Результат текущего матча	Current match result
+Результаты турнира	Tournament results
+Роль	Role
+С последнего обновления ·	Since last update ·
+Сапфировые	Sapphire
+Сбросить горячие клавиши	Reset hotkeys
+Свободная камера наблюдателя	Spectator free camera
+Сводка боя	Fight recap
+Сервер HUD недоступен.	HUD server unavailable.
+Сервер не подтвердил отвязку.	Server did not confirm unlinking.
+Сетевой доступ недоступен.	Network access unavailable.
+Синхронизация выключена.	Sync is off.
+Синхронизация выключена. Выберите роль и запустите вручную.	Sync is off. Select a role and start it manually.
+Синхронизация наблюдателей по LAN	Observer LAN synchronization
+Скачивание установщика	Downloading installer
+Скопировать запрос скорости	Copy speed query
+Скопировать команду скорости	Copy speed command
+Скорость меняет перемещение свободной камеры. Отдельная настройка сглаживания полёта для наблюдателя на публичном сервере не подтверждена.	This setting changes free-camera movement speed. A separate spectator flight-smoothing control on public servers has not been confirmed.
+Скорость полёта	Flight speed
+Слишком большой объём данных синхронизации.	Sync data too large.
+Слишком большой результат матча.	Match result too large.
+Слишком сложные данные синхронизации.	Sync data too complex.
+Сначала отправьте ранее подтверждённый результат.	Send the previously confirmed result first.
+Создать турнир	Create tournament
+Сохраните результат после окончания матча, пока данные ещё доступны. Запись учитывается только в выбранном турнире. Для каждого ID — одна запись.	Save the result after the match while its data is still available. It counts only toward the selected tournament. Each match ID can be recorded once.
+Сохранить копию и применить режим	Back up and apply mode
+Сохранён «	Saved “
+Сочетание занято. Выберите другое.	Shortcut in use. Choose another.
+Статистика героев	Hero statistics
+Статистика текущего турнира	Current tournament statistics
+Статистика турнира недоступна.	Tournament statistics unavailable.
+Сыгранные матчи	Played matches
+Таблица матча	Match scoreboard
+Таблица недоступна.	Table unavailable.
+Такой Steam Account ID уже зарегистрирован в турнире.	This Steam Account ID is already registered in the tournament.
+Только доверенная локальная сеть: данные и код передаются без шифрования.	Use a trusted LAN: data and connection codes are sent without encryption.
+Трансляция SourceTV	SourceTV broadcast
+Требуется явное подтверждение результата.	Explicit confirmation of the result is required.
+Турнир, команды или ID матча изменились на Main. Обновите контекст.	The tournament, teams or match ID changed on the primary computer. Refresh the context.
+Турниры	Tournaments
+Удалить «	Delete “
+Укажите локальный IPv4-адрес.	Enter a local IPv4 address.
+Укажите название или ник (1–120 символов).	Enter a name or nickname (1–120 characters).
+Укажите уникальный игровой ник и эфирный ник до	Enter a unique in-game and broadcast name of up to
+Установлен «	Installed “
+Читать данные из Deadlock (Panorama)	Read Deadlock data (Panorama)
+Шаблон сохранён ·	Template saved ·
+Это сочетание назначено другой графике.	This shortcut is assigned to another graphic.
+Этот код записи уже использован для другого результата.	This write code was already used for a different result.
+Этот матч уже записан в турнире.	This match is already recorded in the tournament.
+Янтарные	Amber
+завершён и его результат верен?	has finished and the result is correct?
+команд ·	teams ·
+матчей	matches
+не найден в команде	not found on the team
+с	s
+символов.	characters.
+сохранён в турнире.	saved in the tournament.
+у блока.	in the block."""
+
+_HUD_LAYOUT_ROWS = """Название левой команды	Left team name
+Название правой команды	Right team name
+Цвет левой команды	Left team color
+Цвет правой команды	Right team color
+Оформление	Appearance
+Команды и счёт — вся панель	Teams and score — entire panel
+Названия команд	Team names
+Души команд	Team souls
+Убийства команд	Team kills
+Заряды Rejuvenator команд	Team Rejuvenator charges
+Формат и счёт серии BO	Best-of format and series score
+Размер всех ников, %	All player name sizes, %
+Составы команд	Team rosters
+Составы — весь блок	Rosters — entire section
+Здоровье игроков	Player health
+K / D / A игроков	Player K / D / A
+Души игроков	Player souls
+Ультимейты игроков	Player ultimates
+Значки Rejuvenator игроков	Player Rejuvenator icons
+Выбранный игрок — все блоки	Observed player — all sections
+Выбранный игрок	Observed player
+Карточка героя	Hero card
+Портрет героя	Hero portrait
+Ник выбранного игрока	Observed player name
+Название героя	Hero name
+Уровень героя	Hero level
+Здоровье героя	Hero health
+Регенерация здоровья	Health regeneration
+Выносливость	Stamina
+Души героя	Hero souls
+Инвентарь	Inventory
+Активные предметы	Active items
+Щиты и состояния героя	Hero shields and status
+Цели карты — весь блок	Map objectives — entire section
+Цели карты и события	Map objectives and events
+Время до мид-босса	Time until Mid Boss
+Время и состояние рифта	Rift time and status
+Команда, забравшая босса / Rejuvenator	Team that claimed the boss / Rejuvenator
+Предупреждение о рифте	Rift warning
+Уведомления о боссе / Rejuvenator	Boss / Rejuvenator notifications
+Лента событий матча	Match event feed
+Уведомления о покупке	Purchase notifications
+История покупок	Purchase history
+Плашка 1	Banner 1
+Плашка 2	Banner 2
+Настраиваемые плашки	Custom banners
+Плашка 1 — подпись	Banner 1 — caption
+Плашка 2 — подпись	Banner 2 — caption
+Плашка 1 — путь Panorama	Banner 1 — Panorama path
+Плашка 2 — путь Panorama	Banner 2 — Panorama path
+Прогноз победы	Win probability
+Цели карты	Map objectives
+Состояние строений	Structure status
+Захват каждой сферы	Orb captures
+Стоимость предметов по категориям	Item value by category
+Показывать составы команд	Show team rosters
+Показывать выбранного героя	Show observed hero
+Показывать уведомления о покупке	Show purchase notifications
+Показывать порядок покупок	Show purchase order
+Показывать ленту событий	Show event feed"""
+
+CATALOG = dict(line.split('\t', 1) for block in (_ROWS, _HUD_ROWS, _POV_ROWS, _STAT_ROWS, _TOURNAMENT_ROWS, _OBSERVER_ROWS, _HUD_LAYOUT_ROWS)
+               for line in block.splitlines())
+TEMPLATES = {
+    'Новые матчи: {name}': 'New matches: {name}',
+    'Матч {match_id}': 'Match {match_id}',
+    'ID матча {match_id}': 'Match ID {match_id}',
+    'ID матча —': 'Match ID —',
+    'Ошибка запуска: {error}': 'Launch error: {error}',
+    'Ошибка запуска: Steam не найден. Установите или откройте Steam и повторите запуск.': 'Launch error: Steam was not found. Install or open Steam and try launching again.',
+    'Ошибка запуска: Установка Deadlock не найдена в библиотеках Steam.': 'Launch error: Deadlock was not found in the Steam libraries.',
+    'Ошибка запуска: Запуск Deadlock через менеджер доступен в Windows.': 'Launch error: Launching Deadlock through the manager is available on Windows.',
+    'Ошибка запуска: Не удалось проверить, запущен ли Deadlock.': 'Launch error: Could not check whether Deadlock is running.',
+    'Ошибка запуска: Deadlock уже запущен. Закройте игру перед новым запуском.': 'Launch error: Deadlock is already running. Close the game before launching it again.',
+    'Версия {version}': 'Version {version}',
+    'Доступна версия {version}. Скачать и установить её?': 'Version {version} is available. Download and install it?',
+    'Скачать и установить версию {version}?': 'Download and install version {version}?',
+    'Ищу трансляцию матча {match_id}…': 'Looking for match {match_id} broadcast…',
+    'С последнего обновления · {seconds} с': 'Since last update · {seconds} s',
+    'Получены данные игроков · {count}': 'Player data received · {count}',
+    'Матч {match_id} · Получены данные игроков · {count}': 'Match {match_id} · Player data received · {count}',
+    'Таблица недоступна. {error}': 'Table unavailable. {error}',
+    'История героев недоступна. {error}': 'Hero history unavailable. {error}',
+    'Сетевой доступ недоступен. {error}': 'Network access unavailable. {error}',
+    'Сервер HUD недоступен. {error}': 'HUD server unavailable. {error}',
+    'Не удалось получить обновление. {error}': 'Could not obtain update. {error}',
+    'Не удалось запустить установщик. {error}': 'Could not start installer. {error}',
+    'Не удалось импортировать HUD. {error}': 'Could not import HUD. {error}',
+    'Не удалось открыть редактор. {error}': 'Could not open editor. {error}',
+    'Не удалось открыть оверлей. {error}': 'Could not open overlay. {error}',
+    'Не удалось удалить HUD. {error}': 'Could not delete HUD. {error}',
+    'Не удалось сохранить шаблон. {error}': 'Could not save template. {error}',
+    'Не удалось открыть локальные метки миникарты. {error}': 'Could not open local minimap markers. {error}',
+    'Конфигурация выпуска недоступна. {error}': 'Release configuration unavailable. {error}',
+    'На втором ПК откройте скопированный URL · {address}': 'Open the copied URL on the other PC · {address}',
+    'Откройте предпросмотр в браузере · {url}': 'Open the preview in a browser · {url}',
+    'Настройки · {name}': 'Settings · {name}',
+    'Удалить «{name}» из библиотеки менеджера?': 'Delete “{name}” from the manager library?',
+    'Установлен «{name}»': 'Installed “{name}”',
+    'Сохранён «{name}»': 'Saved “{name}”',
+    'Шаблон сохранён · {path}': 'Template saved · {path}',
+    'Полей · {count}': 'Fields · {count}',
+    'MVP (предварительно) · {name}': 'Provisional MVP · {name}',
+    'MVP матча · {name}': 'Match MVP · {name}',
+    'Матч {match}': 'Match {match}',
+    'Не удалось записать файл: {error}': 'Could not write the file: {error}',
+    'Не удалось обновить историю: {error}': 'Could not update history: {error}',
+    'Показано {shown} из {total}': 'Showing {shown} of {total}',
+    'Профиль «{profile}» · {layout}': 'Profile “{profile}” · {layout}',
+    'Текущий матч без ID · {clock}': 'Current match has no ID · {clock}',
+    'Удалить профиль «{profile}»?': 'Delete the “{profile}” profile?',
+    'Матчей: {matches} · Игроков: {players}': 'Matches: {matches} · Players: {players}',
+    'DSM ответил HTTP {status}. Смените интерфейс и откройте доступ снова.': 'DSM returned HTTP {status}. Change the interface and enable access again.',
+    'Источник матча недоступен ({code}). {hint}': 'Match source unavailable ({code}). {hint}',
+    'Установлен «{name}» · {version}': 'Installed “{name}” · {version}',
+    'Пропущены повреждённые HUD: {details}': 'Skipped damaged HUD packages: {details}',
+    'Укажите уникальный игровой ник и эфирный ник до {count} символов.': 'Enter a unique in-game nickname and a broadcast nickname up to {count} characters.',
+    'Сервер не подтвердил отвязку. {details}': 'The server did not confirm unlinking. {details}',
+    'Действует до {date}': 'Valid until {date}',
+    'Активация {title}': 'Activate {title}',
+    'Лицензия до {date}': 'License valid until {date}',
+    'Укажите количество дней от 1 до {count}.': 'Enter a number of days from 1 to {count}.',
+    'Задержка по данным SourceTV · {seconds} с': 'SourceTV reported delay · {seconds} s',
+    'Отставание от последнего тика SourceTV · {seconds} с': 'Delay since the latest SourceTV tick · {seconds} s',
+    'Не удалось применить изменения. {error}': 'Could not apply changes. {error}',
+    'Заменить пакет «{name}»?': 'Replace package “{name}”?',
+    'Исходники HUD · {name}': 'HUD source · {name}',
+    'Проверьте значение {setting} у блока.': "Check the block's {setting} value.",
+    'Проверьте цвет {setting} у блока.': "Check the block's {setting} color.",
+    '{filename} превышает допустимый размер.': '{filename} exceeds the size limit.',
+    'Не удалось прочитать {filename}.': 'Could not read {filename}.',
+    '{filename} должен содержать объект JSON.': '{filename} must contain a JSON object.',
+    'Некорректное поле {key}.': 'Invalid field {key}.',
+    'Некорректное описание поля {key}.': 'Invalid description for field {key}.',
+    'Недопустимый файл в ZIP: {name}.': 'Invalid ZIP entry: {name}.',
+    'Позиции {first} и {second}: одинаковое название для vMix.': 'Positions {first} and {second} use the same vMix title.',
+    'Матч {match_id} · ожидаем позиции 12 игроков.': 'Match {match_id} · waiting for 12 player positions.',
+    'Матч {match_id} · 12 игроков. Порядок портретов Panorama слева направо.': 'Match {match_id} · 12 players. Panorama portraits ordered left to right.',
+    'Матч {match_id} · 12 игроков. Порядок SourceTV рассчитан по командам и линиям. Внутри линии он может отличаться от HUD.': 'Match {match_id} · 12 players. SourceTV order is based on teams and lanes. Within a lane, it may differ from the HUD.',
+    'Ожидаем Match ID · 12 игроков. Порядок портретов Panorama слева направо.': 'Waiting for match ID · 12 players. Panorama portraits ordered left to right.',
+    'Ожидаем Match ID · 12 игроков. Порядок SourceTV рассчитан по командам и линиям. Внутри линии он может отличаться от HUD.': 'Waiting for match ID · 12 players. SourceTV order is based on teams and lanes. Within a lane, it may differ from the HUD.',
+    'API Companion недоступен. Проверьте настройки сети. {error}': 'Companion API is unavailable. Check the network settings. {error}',
+    'Откройте «Ники игроков → Сопоставить игроков». Нет привязок: {names}': 'Open Player nicknames → Map players. Missing mappings: {names}',
+    'Новых камер: {count}. {details}': 'New cameras: {count}. {details}',
+    'Вебки до матча: {count}/{total}. {details}': 'Pre-match cameras: {count}/{total}. {details}',
+    'vMix подтвердил 24/24 входа. Камеры и заглушки: {count}/12. {details}': 'vMix verified 24/24 inputs. Cameras and placeholders: {count}/12. {details}',
+    'Не удалось получить список входов vMix ({error}).': 'Could not retrieve the vMix input list ({error}).',
+    'Позиция {position}. Выберите оригинал и его виртуальную копию.': 'Position {position}. Select the original and its virtual copy.',
+    'Один вход выбран для позиций {first} и {second}.': 'The same input is selected for positions {first} and {second}.',
+    'Оригинал для позиции {position}': 'Original input for position {position}',
+    'Виртуальный вход для позиции {position}': 'Virtual input for position {position}',
+    'Устройство захвата для позиции {position}': 'Capture device for position {position}',
+    'Вход vMix для позиции {position}': 'vMix input for position {position}',
+    'Вход vMix для гостя {name}': 'vMix input for guest {name}',
+    'Гость для входа {number}': 'Guest for input {number}',
+    'Видимых гостей · {count}': 'Visible guests · {count}',
+    'Без имени · {stream}': 'Unnamed · {stream}',
+    'Недоступна турнирная таблица (HTTP {status}).': 'Tournament spreadsheet unavailable (HTTP {status}).',
+    'Поля «{name}» нет во входах vMix {inputs}.': 'The “{name}” field is missing from vMix inputs {inputs}.',
+    'Титры {count}/{total}. {details}': 'Titles {count}/{total}. {details}',
+    'Ошибка записи титра во вход {input} ({error}).': 'Could not write the title in input {input} ({error}).',
+    'Ожидаемый текст не подтверждён во входе {input}.': 'The expected text was not confirmed for input {input}.',
+    'Позиция {position}: выбранный вход захвата исчез. Обновите назначение.': 'Position {position}: the selected capture input disappeared. Refresh its assignment.',
+    'Позиция {position}: для игрока без камеры выберите пару с оригиналом Web Browser.': 'Position {position}: for a player without a camera, select a pair with an original Web Browser input.',
+    'Позиция {position}: выберите «Задать вручную», если оригинал стоит под другим номером.': 'Position {position}: choose Set manually if the original has a different number.',
+    'Позиция {position}: укажите оригинал и его виртуальную копию в составе матча.': 'Position {position}: choose the original and its virtual copy in the roster.',
+    'Позиция {position}: проверьте виртуальную копию и повторяющиеся входы.': 'Position {position}: check the virtual copy and any duplicate inputs.',
+    'Позиция {position}: оригинал должен быть входом устройства захвата.': 'Position {position}: the original must be a capture device input.',
+    'Позиция {position}: оригинал должен быть входом Web Browser.': 'Position {position}: the original must be a Web Browser input.',
+    'Позиция {position}: вход Replay не является виртуальной копией.': 'Position {position}: the Replay input is not a virtual copy.',
+    'Позиция {position}: источник копии в XML не совпадает с оригиналом.': "Position {position}: the copy's source in XML differs from the original.",
+    'Позиция {position}: подтвердите в vMix, от какого оригинала создана копия.': 'Position {position}: verify the source of the copy in vMix.',
+    'Позиция {position}: порядок или названия камер изменились. Повторите синхронизацию.': 'Position {position}: the camera order or names have changed. Sync again.',
+    'Не удалось получить XML vMix ({error}).': 'Could not retrieve vMix XML ({error}).',
+    'Не удалось прочитать входы vMix ({error}).': 'Could not read vMix inputs ({error}).',
+    'Не удалось прочитать титры vMix ({error}).': 'Could not read vMix titles ({error}).',
+    'vMix не подтвердил {action} ({error}). Повторите синхронизацию.': 'vMix did not confirm {action} ({error}). Sync again.',
+    'Виртуальная копия № {number}: {details}': 'Virtual copy #{number}: {details}',
+    'Готово: {count}. Пропущено: {skipped}. Ошибок: {errors}.': 'Done: {count}. Skipped: {skipped}. Errors: {errors}.',
+    'Отправка отменена. Готово: {count}. Пропущено: {skipped}. Ошибок: {errors}.': 'Sending canceled. Done: {count}. Skipped: {skipped}. Errors: {errors}.',
+    'Входы заняты: {inputs}. Для передачи управления примените назначения вручную.': 'Inputs in use: {inputs}. Apply assignments manually to transfer control.',
+    'Этими входами управляет {name}. Остановить это управление и записать камеры из комнаты? Текущий выбор Program сохранится, изображение изменённых входов обновится.': 'These inputs are controlled by {name}. Release that control and apply the room cameras? The current Program selection is preserved and the changed inputs will update.',
+    'Panorama передала игроков: {count}. Ожидаем 12 различимых позиций портретов.': 'Panorama reported {count} players. Waiting for 12 distinct portrait positions.',
+    'Закройте Deadlock и запустите скачанный установщик:\n{path}': 'Close Deadlock and run the downloaded installer:\n{path}',
+    'HUD Manager недоступен. Проверьте адрес и доступ по сети. Повторяем подключение.': 'HUD Manager is unavailable. Check the address and network access. Retrying.',
+    'Чтение SourceTV прервано. Повтор через {seconds} с.': 'SourceTV reading interrupted. Retrying in {seconds} s.',
+    'Поток SourceTV закрыт. Повтор через {seconds} с.': 'SourceTV stream closed. Retrying in {seconds} s.',
+}
+TEMPLATES.update({
+    'Живой предпросмотр: {title}': 'Live preview: {title}',
+    'Назначить горячую клавишу: {name}': 'Assign hotkey: {name}',
+    'Матч #{id} сохранён в турнире.': 'Match #{id} saved in the tournament.',
+    '{name} · {teams} команд · {matches} матчей': '{name} · {teams} teams · {matches} matches',
+    'Подтвердить, что матч #{id} завершён и его результат верен?': 'Confirm that match #{id} has ended and its result is correct?',
+    'Slave подключён к Main · версия данных {revision}': 'Secondary connected to primary · data version {revision}',
+    'Main работает: {address}. Передайте код Slave.': 'Primary running: {address}. Share the code with the secondary computer.',
+})
+CATALOG.update(TEMPLATES)
+_REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}
+_SOURCE_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[0]), reverse=True)
+_TRANSLATED_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[1]), reverse=True)
+_EDGE_SPACE = re.compile(r'^(\s*)(.*?\S)(\s*)$', re.DOTALL)
+
+
+@lru_cache(maxsize=2048)
+def _pattern(template):
+    parts, names = [], []
+    for literal, name, spec, conversion in Formatter().parse(template):
+        parts.append(re.escape(literal))
+        if name is not None:
+            parts.append('(.*?)')
+            names.append(name)
+    return re.compile('^' + ''.join(parts) + '$', re.DOTALL), names
+
+
+@lru_cache(maxsize=4096)
+def source_text(text):
+    """Recover a UI source for a reversible switch; never used on user inputs."""
+    if text in CATALOG or not text:
+        return text
+    if text in _REVERSE_CATALOG:
+        return _REVERSE_CATALOG[text]
+    padded = _EDGE_SPACE.fullmatch(text)
+    if padded and (padded[1] or padded[3]) and padded[2] in _REVERSE_CATALOG:
+        return padded[1] + _REVERSE_CATALOG[padded[2]] + padded[3]
+    for source, translated in _TRANSLATED_TEMPLATES:
+        pattern, names = _pattern(translated)
+        match = pattern.fullmatch(text)
+        if match:
+            return source.format(**dict(zip(names, match.groups())))
+    return text
+
+
+def tr(text, language='ru', **values):
+    """Translate an exact UI phrase/template, keeping interpolation opaque."""
+    if not isinstance(text, str):
+        return text
+    if language != 'en':
+        return text.format(**values) if values else text
+    translated = CATALOG.get(text)
+    if translated is not None:
+        return translated.format(**values) if values else translated
+    if values:
+        return text.format(**values)
+    return _rendered_translation(text)
+
+
+@lru_cache(maxsize=4096)
+def _rendered_translation(text):
+    padded = _EDGE_SPACE.fullmatch(text)
+    if padded and (padded[1] or padded[3]) and padded[2] in CATALOG:
+        return padded[1] + CATALOG[padded[2]] + padded[3]
+    for source, translated in _SOURCE_TEMPLATES:
+        pattern, names = _pattern(source)
+        match = pattern.fullmatch(text)
+        if match:
+            return translated.format(**dict(zip(names, match.groups())))
+    return text

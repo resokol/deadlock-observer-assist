@@ -1,0 +1,593 @@
+"""Durable locally observed match results, without nickname-based identity joins."""
+
+from datetime import date, datetime, time, timedelta, timezone as utc_timezone
+from math import isfinite
+from pathlib import Path
+from threading import RLock
+from zoneinfo import ZoneInfo
+import sqlite3
+import json
+
+from observer_assist.hud_sync import lan_address
+from observer_assist.tournament_result_sync import build_request
+
+from .stat_manager import number
+
+
+METRICS = ('kills', 'deaths', 'assists', 'souls', 'hero_damage', 'objective_damage',
+           'healing', 'souls_per_minute')
+PLAYER_FIELDS = {'hero_damage': 'heroDamage', 'objective_damage': 'objectiveDamage',
+                 'souls_per_minute': 'soulsPerMinute'}
+
+
+def _numeric(value):
+    if value is None or isinstance(value, bool):
+        return None
+    result = number(value)
+    return result if result is not None and isfinite(result) and result >= 0 else None
+
+
+def _timestamp(value):
+    if value is None:
+        return datetime.now(utc_timezone.utc).timestamp()
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if isinstance(value, datetime):
+        return value.timestamp()
+    if type(value) in (int, float) and isfinite(value):
+        return float(value)
+    raise ValueError('Invalid observation timestamp.')
+
+
+def _account(player):
+    value = player.get('accountId', player.get('_accountId'))
+    if value is None:
+        steam = player.get('steamId', player.get('steamId64'))
+        if isinstance(steam, (int, str)) and str(steam).isdecimal():
+            value = int(steam) - 76561197960265728
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).isdecimal():
+        return None
+    value = int(value)
+    return str(value) if 0 < value <= 0xffffffff else None
+
+
+def _duration(snapshot):
+    value = _numeric(snapshot.get('durationSeconds'))
+    if value is not None:
+        return value
+    clock = str(snapshot.get('gameClock', ''))
+    minutes, sep, seconds = clock.partition(':')
+    if sep and minutes.isdecimal() and seconds.isdecimal() and int(seconds) < 60:
+        return int(minutes) * 60 + int(seconds)
+    return None
+
+
+class HistoryStore:
+    def __init__(self, path, *, timezone=None):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.timezone = ZoneInfo(timezone) if isinstance(timezone, str) else timezone
+        self._lock = RLock()
+        self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
+        self._db.row_factory = sqlite3.Row
+        if self._db.execute('PRAGMA user_version').fetchone()[0] > 3:
+            self._db.close()
+            raise ValueError('This history database requires a newer application version.')
+        self._db.execute('PRAGMA foreign_keys=ON')
+        self._db.execute('PRAGMA journal_mode=WAL')
+        with self._db:
+            self._db.executescript('''
+                CREATE TABLE IF NOT EXISTS matches (
+                    match_id TEXT PRIMARY KEY, first_observed REAL NOT NULL,
+                    last_observed REAL NOT NULL, started_at REAL, season TEXT NOT NULL DEFAULT '',
+                    final INTEGER NOT NULL DEFAULT 0, winning_side INTEGER, duration_seconds REAL,
+                    sampled_at REAL, result_source TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS players (
+                    identity TEXT PRIMARY KEY, account_id TEXT, name TEXT NOT NULL,
+                    last_seen REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS nicknames (
+                    identity TEXT NOT NULL REFERENCES players(identity), name TEXT NOT NULL,
+                    PRIMARY KEY (identity, name)
+                );
+                CREATE TABLE IF NOT EXISTS player_results (
+                    match_id TEXT NOT NULL REFERENCES matches(match_id), side INTEGER NOT NULL,
+                    slot INTEGER NOT NULL, identity TEXT NOT NULL REFERENCES players(identity),
+                    name TEXT NOT NULL, hero_id TEXT,
+                    kills REAL, deaths REAL, assists REAL, souls REAL, hero_damage REAL,
+                    objective_damage REAL, healing REAL, souls_per_minute REAL,
+                    PRIMARY KEY (match_id, identity)
+                );
+                CREATE INDEX IF NOT EXISTS match_period ON matches(first_observed, season, final);
+                CREATE INDEX IF NOT EXISTS result_identity ON player_results(identity, hero_id);
+                CREATE TABLE IF NOT EXISTS tournaments (
+                    id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
+                );
+                CREATE TABLE IF NOT EXISTS tournament_teams (
+                    id INTEGER PRIMARY KEY, tournament_id INTEGER NOT NULL REFERENCES tournaments(id),
+                    name TEXT NOT NULL COLLATE NOCASE, UNIQUE(tournament_id, name), UNIQUE(tournament_id, id)
+                );
+                CREATE TABLE IF NOT EXISTS tournament_rosters (
+                    tournament_id INTEGER NOT NULL, team_id INTEGER NOT NULL, account_id TEXT NOT NULL,
+                    PRIMARY KEY(tournament_id, account_id),
+                    FOREIGN KEY(tournament_id, team_id) REFERENCES tournament_teams(tournament_id, id)
+                );
+                CREATE TABLE IF NOT EXISTS tournament_matches (
+                    match_id TEXT PRIMARY KEY REFERENCES matches(match_id),
+                    tournament_id INTEGER NOT NULL REFERENCES tournaments(id),
+                    amber_team_id INTEGER, sapphire_team_id INTEGER, manual INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY(tournament_id, amber_team_id) REFERENCES tournament_teams(tournament_id, id),
+                    FOREIGN KEY(tournament_id, sapphire_team_id) REFERENCES tournament_teams(tournament_id, id),
+                    CHECK(amber_team_id IS NULL OR sapphire_team_id IS NULL OR amber_team_id <> sapphire_team_id)
+                );
+                CREATE INDEX IF NOT EXISTS tournament_pair ON tournament_matches(tournament_id, amber_team_id,
+                    sapphire_team_id);
+                CREATE TABLE IF NOT EXISTS tournament_result_outbox (
+                    match_id TEXT PRIMARY KEY REFERENCES matches(match_id), request_id TEXT NOT NULL UNIQUE,
+                    address TEXT NOT NULL, port INTEGER NOT NULL, request TEXT NOT NULL, receipt TEXT
+                );
+            ''')
+            columns = {row[1] for row in self._db.execute('PRAGMA table_info(matches)')}
+            if 'result_source' not in columns:
+                self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
+                self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
+            self._db.execute('PRAGMA user_version=3')
+
+    def record_match(self, snapshot, *, season='', observed_at=None, tournament_id=0):
+        if not isinstance(snapshot, dict) or not snapshot.get('matchId'):
+            return 0
+        match_id = str(snapshot['matchId'])
+        teams = snapshot.get('teams')
+        if not isinstance(teams, list):
+            teams = []
+        records = []
+        for team in teams:
+            if not isinstance(team, dict) or team.get('side') not in (2, 3):
+                continue
+            for slot, player in enumerate((team.get('players') or [])[:6]):
+                if isinstance(player, dict) and player.get('name'):
+                    records.append((team['side'], slot, player))
+        stamp = _timestamp(observed_at)
+        started = snapshot.get('startedAt', snapshot.get('startTime'))
+        try:
+            started = _timestamp(started) if started is not None else None
+        except (ValueError, OverflowError, OSError):
+            started = None
+        final = snapshot.get('final') is True
+        winner = snapshot.get('winningSide')
+        winner = winner if final and winner in (2, 3) else None
+        duration = _duration(snapshot)
+        sampled = _numeric(snapshot.get('sampledAt'))
+        with self._lock, self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            existing = self._db.execute('SELECT final, sampled_at, last_observed FROM matches WHERE match_id=?',
+                                        (match_id,)).fetchone()
+            if not records and not (existing and final):
+                return 0
+            if existing and existing['final'] and not final:
+                return 0
+            if existing and (stamp < existing['last_observed'] or
+                             sampled is not None and existing['sampled_at'] is not None
+                             and sampled < existing['sampled_at']):
+                if final and winner is not None and not records and not existing['final']:
+                    self._db.execute("UPDATE matches SET final=1, winning_side=?, result_source='source' WHERE match_id=?",
+                                     (winner, match_id))
+                return 0
+            self._db.execute('''
+                INSERT INTO matches (match_id, first_observed, last_observed, started_at, season,
+                                     final, winning_side, duration_seconds, sampled_at, result_source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(match_id) DO UPDATE SET
+                    last_observed=MAX(matches.last_observed, excluded.last_observed),
+                    started_at=COALESCE(excluded.started_at, matches.started_at),
+                    season=CASE WHEN excluded.season='' THEN matches.season ELSE excluded.season END,
+                    final=MAX(matches.final, excluded.final),
+                    winning_side=CASE WHEN matches.result_source='operator' AND matches.final=1
+                        THEN matches.winning_side ELSE COALESCE(excluded.winning_side, matches.winning_side) END,
+                    duration_seconds=COALESCE(excluded.duration_seconds, matches.duration_seconds),
+                    sampled_at=COALESCE(excluded.sampled_at, matches.sampled_at),
+                    result_source=CASE WHEN matches.result_source='operator' AND matches.final=1 THEN 'operator'
+                        WHEN excluded.winning_side IS NOT NULL THEN 'source'
+                        WHEN excluded.final=1 AND matches.result_source='' THEN 'source'
+                        ELSE matches.result_source END
+            ''', (match_id, stamp, stamp, started, season, final, winner, duration, sampled,
+                  'source' if final else ''))
+            if not existing and tournament_id:
+                self._db.execute('''INSERT INTO tournament_matches (match_id, tournament_id)
+                    SELECT ?, id FROM tournaments WHERE id=?''', (match_id, tournament_id))
+            for side, slot, player in records:
+                account = _account(player)
+                identity = f'account:{account}' if account else f'unknown:{match_id}:{side}:{slot}'
+                name = str(player['name'])
+                # An omitted ID must not erase an identity already confirmed for
+                # this match/slot. Both name and hero corroborate the association.
+                prior = self._db.execute('''SELECT r.*, p.account_id FROM player_results r
+                    JOIN players p USING(identity) WHERE match_id=? AND side=? AND slot=?''',
+                    (match_id, side, slot)).fetchall()
+                compatible = [row for row in prior if row['name'] == name and
+                              (player.get('heroId') is None or row['hero_id'] is None or
+                               str(player['heroId']) == row['hero_id'])]
+                same_name = self._db.execute('''SELECT COUNT(DISTINCT identity) FROM player_results
+                    WHERE match_id=? AND name=?''', (match_id, name)).fetchone()[0]
+                if account is None and player.get('heroId') is None and same_name > 1:
+                    compatible = []
+                if account is None and len(compatible) == 1 and compatible[0]['account_id']:
+                    account = compatible[0]['account_id']
+                    identity = compatible[0]['identity']
+                resolved = next((row for row in compatible if row['identity'].startswith('unknown:')), None)
+                self._db.execute('''INSERT INTO players VALUES (?, ?, ?, ?)
+                    ON CONFLICT(identity) DO UPDATE SET
+                    name=CASE WHEN excluded.last_seen >= players.last_seen THEN excluded.name ELSE players.name END,
+                    last_seen=MAX(players.last_seen, excluded.last_seen)
+                ''', (identity, account, name, stamp))
+                self._db.execute('INSERT OR IGNORE INTO nicknames VALUES (?, ?)', (identity, name))
+                values = {key: _numeric(player.get(PLAYER_FIELDS.get(key, key))) for key in METRICS}
+                if values['healing'] is None:
+                    values['healing'] = _numeric(player.get('heroHealing'))
+                if values['souls'] is None:
+                    values['souls'] = _numeric(player.get('netWorth'))
+                if duration and values['souls'] is not None:
+                    values['souls_per_minute'] = 60 * values['souls'] / duration
+                if account and resolved:
+                    for key in METRICS:
+                        if values[key] is None:
+                            values[key] = resolved[key]
+                    self._db.execute('DELETE FROM player_results WHERE match_id=? AND identity=?',
+                                     (match_id, resolved['identity']))
+                hero_id = str(player['heroId']) if player.get('heroId') is not None else None
+                if hero_id is None and account and resolved:
+                    hero_id = resolved['hero_id']
+                columns = ', '.join(METRICS)
+                updates = ', '.join(f'{key}=COALESCE(excluded.{key}, player_results.{key})' for key in METRICS)
+                self._db.execute(f'''INSERT INTO player_results
+                    (match_id, side, slot, identity, name, hero_id, {columns})
+                    VALUES ({', '.join('?' for _ in range(6 + len(METRICS)))})
+                    ON CONFLICT(match_id, identity) DO UPDATE SET {updates},
+                    side=excluded.side, slot=excluded.slot, name=excluded.name,
+                    hero_id=COALESCE(excluded.hero_id, player_results.hero_id)
+                ''', (match_id, side, slot, identity, name,
+                      hero_id,
+                      *values.values()))
+            self._detect_match_teams(match_id)
+        return len(records)
+
+    def tournaments(self):
+        with self._lock:
+            return [dict(row) for row in self._db.execute('SELECT * FROM tournaments ORDER BY name, id')]
+
+    def tournament_teams(self, tournament_id):
+        with self._lock:
+            return self._tournament_teams(tournament_id)
+
+    def _tournament_teams(self, tournament_id):
+        teams = {row['id']: {**dict(row), 'accounts': []} for row in self._db.execute(
+            'SELECT * FROM tournament_teams WHERE tournament_id=? ORDER BY name, id', (tournament_id,))}
+        for row in self._db.execute('''SELECT team_id, account_id FROM tournament_rosters
+                                    WHERE tournament_id=? ORDER BY account_id''', (tournament_id,)):
+            teams[row['team_id']]['accounts'].append(row['account_id'])
+        return list(teams.values())
+
+    def save_tournament(self, name, tournament_id=None):
+        name = name.strip()
+        if not name:
+            raise ValueError('Enter a tournament name.')
+        with self._lock, self._db:
+            try:
+                if tournament_id is None:
+                    return self._db.execute('INSERT INTO tournaments (name) VALUES (?)', (name,)).lastrowid
+                if not self._db.execute('UPDATE tournaments SET name=? WHERE id=?', (name, tournament_id)).rowcount:
+                    raise ValueError('Tournament not found.')
+            except sqlite3.IntegrityError as error:
+                raise ValueError('A tournament with this name already exists.') from error
+            return tournament_id
+
+    def save_team(self, tournament_id, name, accounts, team_id=None):
+        name = name.strip()
+        if not name:
+            raise ValueError('Enter a team name.')
+        normalized = set()
+        for entry in accounts:
+            raw = str(entry).strip()
+            account = _account({'steamId64' if len(raw) == 17 else 'accountId': raw})
+            if not account:
+                raise ValueError('Enter valid Steam Account IDs or SteamID64 values.')
+            normalized.add(account)
+        with self._lock, self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            if not self._db.execute('SELECT 1 FROM tournaments WHERE id=?', (tournament_id,)).fetchone():
+                raise ValueError('Tournament not found.')
+            if any(team['id'] != team_id and normalized.intersection(team['accounts'])
+                   for team in self._tournament_teams(tournament_id)):
+                raise ValueError('A Steam account is already registered with another team in this tournament.')
+            try:
+                if team_id is None:
+                    team_id = self._db.execute('INSERT INTO tournament_teams (tournament_id, name) VALUES (?, ?)',
+                                               (tournament_id, name)).lastrowid
+                elif not self._db.execute('UPDATE tournament_teams SET name=? WHERE id=? AND tournament_id=?',
+                                          (name, team_id, tournament_id)).rowcount:
+                    raise ValueError('Team not found in this tournament.')
+                self._db.execute('DELETE FROM tournament_rosters WHERE team_id=?', (team_id,))
+                self._db.executemany('INSERT INTO tournament_rosters VALUES (?, ?, ?)',
+                                     ((tournament_id, team_id, account) for account in sorted(normalized)))
+            except sqlite3.IntegrityError as error:
+                raise ValueError('A team with this name already exists.') from error
+            for row in self._db.execute('''SELECT match_id FROM tournament_matches WHERE tournament_id=?
+                    AND manual=0 AND amber_team_id IS NULL''', (tournament_id,)).fetchall():
+                self._detect_match_teams(row['match_id'])
+            return team_id
+
+    def _detect_match_teams(self, match_id):
+        match = self._db.execute('''SELECT tournament_id FROM tournament_matches WHERE match_id=?
+            AND manual=0''', (match_id,)).fetchone()
+        if not match:
+            return
+        sides = {2: set(), 3: set()}
+        for row in self._db.execute('''SELECT DISTINCT r.side, roster.team_id FROM player_results r
+            JOIN players p USING(identity) JOIN tournament_rosters roster USING(account_id)
+            WHERE r.match_id=? AND roster.tournament_id=?''', (match_id, match['tournament_id'])):
+            sides[row['side']].add(row['team_id'])
+        if len(sides[2]) == len(sides[3]) == 1 and sides[2] != sides[3]:
+            teams = next(iter(sides[2])), next(iter(sides[3]))
+        else:
+            teams = None, None
+        self._db.execute('UPDATE tournament_matches SET amber_team_id=?, sapphire_team_id=? WHERE match_id=?',
+                         (*teams, match_id))
+
+    def assign_matches(self, match_ids, tournament_id, *, amber_team_id=None, sapphire_team_id=None):
+        """Apply one correction atomically. Missing side labels can be detected from rosters."""
+        match_ids = tuple(dict.fromkeys(str(match_id) for match_id in match_ids))
+        if not match_ids:
+            raise ValueError('Enter at least one Match ID.')
+        with self._lock, self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            if any(not self._db.execute('SELECT 1 FROM matches WHERE match_id=?', (key,)).fetchone()
+                   for key in match_ids):
+                raise ValueError('One or more matches are missing from local history.')
+            if not tournament_id:
+                self._db.executemany('DELETE FROM tournament_matches WHERE match_id=?', ((key,) for key in match_ids))
+                return
+            teams = {team['id'] for team in self._tournament_teams(tournament_id)}
+            if not self._db.execute('SELECT 1 FROM tournaments WHERE id=?', (tournament_id,)).fetchone():
+                raise ValueError('Tournament not found.')
+            manual = amber_team_id is not None or sapphire_team_id is not None
+            if manual and (amber_team_id not in teams or sapphire_team_id not in teams
+                           or amber_team_id == sapphire_team_id):
+                raise ValueError('Select two different teams from this tournament.')
+            self._db.executemany('''INSERT INTO tournament_matches VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(match_id) DO UPDATE SET tournament_id=excluded.tournament_id,
+                    amber_team_id=excluded.amber_team_id, sapphire_team_id=excluded.sapphire_team_id,
+                    manual=excluded.manual''',
+                ((key, tournament_id, amber_team_id, sapphire_team_id, manual) for key in match_ids))
+            for key in match_ids:
+                self._detect_match_teams(key)
+
+    def _filter(self, *, start=None, end=None, season=None, account_id=None, hero_id=None,
+                include_incomplete=False, tournament_id=None, team_id=None, opponent_id=None, own_team_only=False):
+        clauses, values = [], []
+        if tournament_id == 0:
+            clauses.append('tm.tournament_id IS NULL')
+        elif tournament_id is not None:
+            clauses.append('tm.tournament_id=?')
+            values.append(tournament_id)
+        if team_id and opponent_id:
+            clauses.append('((tm.amber_team_id=? AND tm.sapphire_team_id=?) OR '
+                           '(tm.sapphire_team_id=? AND tm.amber_team_id=?))')
+            values.extend((team_id, opponent_id, team_id, opponent_id))
+        elif team_id:
+            if own_team_only:
+                clauses.append('(CASE r.side WHEN 2 THEN tm.amber_team_id ELSE tm.sapphire_team_id END)=?')
+                values.append(team_id)
+            else:
+                clauses.append('(tm.amber_team_id=? OR tm.sapphire_team_id=?)')
+                values.extend((team_id, team_id))
+        start_date = date.fromisoformat(start) if isinstance(start, str) else start
+        end_date = date.fromisoformat(end) if isinstance(end, str) else end
+        if start_date and end_date and start_date > end_date:
+            raise ValueError('Start date must not be after end date.')
+        for value, comparison, increment in ((start_date, '>=', 0), (end_date, '<', 1)):
+            if value:
+                point = datetime.combine(value + timedelta(days=increment), time.min)
+                if self.timezone is not None:
+                    point = point.replace(tzinfo=self.timezone)
+                clauses.append(f'COALESCE(m.started_at, m.first_observed) {comparison} ?')
+                values.append(point.timestamp())
+        if not include_incomplete:
+            clauses.append('m.final=1')
+        if season is not None:
+            clauses.append('m.season=?')
+            values.append(str(season))
+        if account_id is not None:
+            clauses.append('p.account_id=?')
+            values.append(str(account_id))
+        if hero_id is not None:
+            clauses.append('r.hero_id=?')
+            values.append(str(hero_id))
+        return ' AND '.join(clauses) or '1', values
+
+    def _results(self, **filters):
+        where, values = self._filter(**filters)
+        return self._db.execute(f'''SELECT r.*, p.account_id, p.name AS current_name,
+                m.final, m.winning_side, m.season, m.duration_seconds, m.result_source,
+                tm.tournament_id, t.name AS tournament, tm.amber_team_id, tm.sapphire_team_id, tm.manual AS teams_manual,
+                a.name AS amber_team, s.name AS sapphire_team,
+                CASE r.side WHEN 2 THEN a.name WHEN 3 THEN s.name END AS team_name,
+                CASE m.winning_side WHEN 2 THEN a.name WHEN 3 THEN s.name END AS winner_team,
+                COALESCE(m.started_at, m.first_observed) AS played_at
+            FROM player_results r JOIN matches m USING(match_id) JOIN players p USING(identity)
+            LEFT JOIN tournament_matches tm USING(match_id) LEFT JOIN tournaments t ON t.id=tm.tournament_id
+            LEFT JOIN tournament_teams a ON a.id=tm.amber_team_id
+            LEFT JOIN tournament_teams s ON s.id=tm.sapphire_team_id
+            WHERE {where} ORDER BY played_at, r.match_id, r.side, r.slot''', values).fetchall()
+
+    def matches(self, **filters):
+        """Return one dictionary per match, with the filtered player results."""
+        with self._lock:
+            matches = {}
+            for raw in self._results(**filters):
+                row = dict(raw)
+                match = matches.setdefault(row['match_id'], {
+                    key: row[key] for key in ('match_id', 'season', 'final', 'winning_side', 'result_source',
+                                              'duration_seconds', 'played_at', 'tournament_id', 'tournament',
+                                              'amber_team_id', 'sapphire_team_id', 'teams_manual', 'amber_team', 'sapphire_team',
+                                              'winner_team')})
+                match.setdefault('players', []).append({key: row[key] for key in (
+                    'identity', 'account_id', 'name', 'hero_id', 'side', 'slot', 'team_name', *METRICS)})
+            return list(matches.values())
+
+    def summary(self, **filters):
+        """Group by account (or match-scoped unknown identity), excluding null metrics."""
+        with self._lock:
+            groups = {}
+            for row in self._results(**filters, own_team_only=True):
+                groups.setdefault(row['identity'], []).append(row)
+            output = []
+            for identity, rows in groups.items():
+                known_results = [row for row in rows if row['winning_side'] in (2, 3)]
+                wins = sum(row['side'] == row['winning_side'] for row in known_results)
+                item = {'identity': identity, 'account_id': rows[-1]['account_id'],
+                        'name': rows[-1]['current_name'], 'matches': len(rows), 'wins': wins,
+                        'team_names': sorted({row['team_name'] for row in rows if row['team_name']}),
+                        'result_samples': len(known_results),
+                        'win_rate': 100 * wins / len(known_results) if known_results else None,
+                        'nicknames': [r[0] for r in self._db.execute(
+                            'SELECT name FROM nicknames WHERE identity=? ORDER BY name', (identity,))]}
+                for metric in METRICS:
+                    samples = [row for row in rows if row[metric] is not None]
+                    item[f'{metric}_samples'] = len(samples)
+                    item[f'avg_{metric}'] = sum(row[metric] for row in samples) / len(samples) if samples else None
+                    maximum = max(samples, key=lambda row: row[metric]) if samples else None
+                    item[f'max_{metric}'] = maximum[metric] if maximum else None
+                    item[f'max_{metric}_match_id'] = maximum['match_id'] if maximum else None
+                complete_kda = [row for row in rows if all(row[key] is not None
+                                                          for key in ('kills', 'deaths', 'assists'))]
+                item['kda_samples'] = len(complete_kda)
+                item['kda'] = (sum(row['kills'] + row['assists'] for row in complete_kda) /
+                               max(1, sum(row['deaths'] for row in complete_kda))) if complete_kda else None
+                output.append(item)
+            return sorted(output, key=lambda row: (row['name'].casefold(), row['identity']))
+
+    def team_summary(self, **filters):
+        # Team totals use full rosters even when the separate player view is filtered.
+        filters = {key: value for key, value in filters.items() if key not in ('account_id', 'hero_id')}
+        return self._team_rows(self.matches(**filters), **filters)
+
+    def history_views(self, **filters):
+        with self._lock:
+            matches = self.matches(**filters)
+            leaderboard = self.summary(**filters)
+            teams = (self.team_summary(**filters) if filters.get('account_id') or filters.get('hero_id')
+                     else self._team_rows(matches, **filters))
+            return leaderboard, matches, teams
+
+    @staticmethod
+    def _team_rows(matches, *, team_id=None, opponent_id=None, **_):
+        groups = {}
+        for match in matches:
+            for side, prefix in ((2, 'amber'), (3, 'sapphire')):
+                current_id = match[f'{prefix}_team_id']
+                if not current_id or (team_id and not opponent_id and team_id != current_id):
+                    continue
+                players = [player for player in match['players'] if player['side'] == side]
+                groups.setdefault(current_id, (match[f'{prefix}_team'], []))[1].append((match, side, players))
+        output = []
+        for team_id, (name, games) in groups.items():
+            results = [(match, side) for match, side, _ in games if match['winning_side'] in (2, 3)]
+            wins = sum(match['winning_side'] == side for match, side in results)
+            row = {'team_id': team_id, 'name': name, 'tournament': games[0][0]['tournament'],
+                   'matches': len(games), 'wins': wins,
+                   'losses': len(results) - wins, 'result_samples': len(results),
+                   'win_rate': 100 * wins / len(results) if results else None}
+            for metric in METRICS:
+                # Exclude partial side totals so a temporarily missing stat cannot count as zero.
+                totals = [sum(player[metric] for player in players) for _, _, players in games
+                          if players and all(player[metric] is not None for player in players)]
+                row[f'avg_{metric}'] = sum(totals) / len(totals) if totals else None
+            output.append(row)
+        return sorted(output, key=lambda row: (row['name'].casefold(), row['team_id']))
+
+    def _result_snapshot(self, match_id):
+        match = self._db.execute('SELECT duration_seconds FROM matches WHERE match_id=?', (match_id,)).fetchone()
+        if match is None:
+            return None
+        duration = match['duration_seconds']
+        clock = None
+        if duration is not None and 0 < duration <= 86400:
+            minutes, seconds = divmod(int(duration), 60)
+            clock = f'{minutes}:{seconds:02d}'
+        teams = {2: [], 3: []}
+        records = self._db.execute('''SELECT r.*, p.account_id FROM player_results r
+            JOIN players p USING(identity) WHERE match_id=? ORDER BY side, slot''', (match_id,))
+        for row in records:
+            player = {'name': row['name']}
+            if row['account_id']:
+                player['_accountId'] = int(row['account_id'])
+            if row['hero_id']:
+                hero = row['hero_id']
+                player['heroId' if hero.isdecimal() else 'hero'] = int(hero) if hero.isdecimal() else hero
+            for key in ('kills', 'deaths', 'assists', 'souls', 'hero_damage'):
+                if row[key] is not None:
+                    player[PLAYER_FIELDS.get(key, key)] = row[key]
+            teams[row['side']].append(player)
+        return {'matchId': match_id, 'gameClock': clock,
+                'teams': [{'side': side, 'players': players} for side, players in teams.items()]}
+
+    def pending_tournament_results(self):
+        with self._lock:
+            rows = self._db.execute('SELECT address,port,request FROM tournament_result_outbox WHERE receipt IS NULL ORDER BY rowid')
+            return [{'address': row['address'], 'port': row['port'], 'request': json.loads(row['request'])} for row in rows]
+
+    def tournament_result_receipt(self, match_id):
+        with self._lock:
+            row = self._db.execute('SELECT receipt FROM tournament_result_outbox WHERE match_id=?', (str(match_id),)).fetchone()
+            return json.loads(row['receipt']) if row and row['receipt'] else None
+
+    def mark_tournament_result_synced(self, receipt):
+        with self._lock, self._db:
+            row = self._db.execute('SELECT request FROM tournament_result_outbox WHERE request_id=?', (receipt.get('requestId'),)).fetchone()
+            if row is None:
+                raise ValueError('Неизвестное подтверждение Main.')
+            request = json.loads(row['request'])
+            expected = {k: request[k] for k in ('requestId', 'tournamentId', 'left', 'right', 'matchId', 'winner')}
+            if receipt != expected:
+                raise ValueError('Некорректное подтверждение Main.')
+            self._db.execute('UPDATE tournament_result_outbox SET receipt=? WHERE request_id=?',
+                             (json.dumps(receipt, ensure_ascii=False), receipt['requestId']))
+
+    def set_result(self, match_id, *, winning_side=None, final=True, sync_context=None, sync_address=None, sync_port=None):
+        """Explicit operator confirmation/correction for sources without a final signal."""
+        if winning_side is not None and (type(winning_side) is not int or winning_side not in (2, 3)):
+            raise ValueError('Choose Amber or Sapphire as the winner.')
+        if type(final) is not bool:
+            raise ValueError('The final flag must be boolean.')
+        match_id = str(match_id)
+        with self._lock, self._db:
+            existing = self._db.execute('SELECT request,address,port FROM tournament_result_outbox WHERE match_id=?', (match_id,)).fetchone()
+            if existing:
+                request = json.loads(existing['request'])
+                if not final or winning_side != request['winner']:
+                    raise ValueError('Результат уже подтверждён для HUD. Нельзя изменить его только в DSM.')
+                if sync_context is not None and (request['tournamentId'], request['left'], request['right'], request['matchId']) != (
+                        sync_context['tournamentId'], sync_context['teams'][0]['id'], sync_context['teams'][1]['id'], sync_context['matchId']):
+                    raise ValueError('Результат уже относится к другому контексту Main.')
+            elif sync_context is not None:
+                if not final or winning_side not in (2, 3):
+                    raise ValueError('Для синхронизации выберите подтверждённого победителя.')
+                if sync_context.get('matchId') != match_id:
+                    raise ValueError('ID матча в DSM не совпадает с активным матчем Main.')
+                snapshot = self._result_snapshot(match_id)
+                if snapshot is None:
+                    return False
+                address, port = lan_address(sync_address), int(sync_port)
+                if not 1024 <= port <= 65535:
+                    raise ValueError('Некорректный порт Main.')
+                request = build_request(sync_context, winning_side, snapshot)
+                self._db.execute('INSERT INTO tournament_result_outbox(match_id,request_id,address,port,request) VALUES (?,?,?,?,?)',
+                                 (match_id, request['requestId'], address, port, json.dumps(request, ensure_ascii=False)))
+            cursor = self._db.execute("""UPDATE matches SET final=?, winning_side=?, result_source='operator'
+                WHERE match_id=?""", (final, winning_side if final else None, match_id))
+            return cursor.rowcount > 0
+
+    def close(self):
+        with self._lock:
+            self._db.close()

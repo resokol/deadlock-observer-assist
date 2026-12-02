@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QToolButton, QVBoxLayout,
 )
 
+from .i18n_qt import LanguageController
+from .update_progress_qt import UpdateProgress
 from . import steam
 from .activation import ActivationRejected, RENEW_AFTER_SECONDS, TOKEN_PATTERN, activation_origin
 from .release_security import check_license, decode
@@ -80,6 +82,8 @@ class LicenseDialog(QDialog):
         buttons.accepted.connect(self._activate)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        if parent is None:
+            self.language = LanguageController(self, settings, show_selector=False)
 
     def _activate(self):
         token = self.token.text().strip()
@@ -125,6 +129,7 @@ class ReleaseControls(QToolButton):
         self._detach_results = SimpleQueue()
         self._jobs = SimpleQueue()
         self._busy = False
+        self.progress = UpdateProgress(window)
         self.setText('Программа')
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
@@ -265,7 +270,7 @@ class ReleaseControls(QToolButton):
         def worker():
             try:
                 jobs.put((complete, operation(), None, quiet))
-            except (OSError, HTTPException, ValueError) as exc:
+            except (OSError, HTTPException, ValueError, subprocess.SubprocessError) as exc:
                 jobs.put((complete, None, exc, quiet))
 
         Thread(target=worker, daemon=True).start()
@@ -276,11 +281,12 @@ class ReleaseControls(QToolButton):
             return
         callback, result, error, quiet = self._jobs.get()
         self._poll.stop()
+        self.progress.hide()
         self._busy = False
         self.check_action.setEnabled(True)
         if error:
             if not quiet:
-                QMessageBox.warning(self.window, 'Обновления', f'Не удалось получить обновление. {error}')
+                QMessageBox.warning(self.window, 'Обновления', str(error))
         else:
             callback(result)
 
@@ -292,6 +298,8 @@ class ReleaseControls(QToolButton):
             if not quiet:
                 self._edit_channel()
             return
+        if not quiet:
+            self.progress.begin('check')
         self._start(lambda: available_update(channel, self.config['updateKey'], self.config['version']),
                     lambda release: self._offer(release, quiet), quiet=quiet)
 
@@ -303,15 +311,23 @@ class ReleaseControls(QToolButton):
         if QMessageBox.question(self.window, 'Обновления',
                                 f'Доступна версия {release.version}. Скачать и установить её?') != QMessageBox.StandardButton.Yes:
             return
-        self._start(lambda: download_update(release), self._install)
+        self.progress.begin('download', release.size)
+        self._start(lambda: download_update(release, progress=self.progress.changed.emit), self._install)
 
     def _install(self, installer):
-        try:
+        self.progress.begin('launch')
+
+        def launch():
             if steam.is_deadlock_running():
+                return False
+            install_update(installer)
+            return True
+
+        def launched(started):
+            if started:
+                self.window.close()
+            else:
                 QMessageBox.information(self.window, 'Обновления',
                                         'Закройте Deadlock и запустите скачанный установщик:\n' + str(installer))
-                return
-            install_update(installer)
-            self.window.close()
-        except (OSError, subprocess.SubprocessError) as exc:
-            QMessageBox.warning(self.window, 'Обновления', f'Не удалось запустить установщик. {exc}')
+
+        self._start(launch, launched)
