@@ -3,10 +3,11 @@
 import json
 import sys
 
-from PySide6.QtCore import QEvent, QObject, QRect, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QTimer, Qt, QUrl, QUrlQuery, Signal
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout
 
 from .capture import physical_to_logical
 from .win32 import WindowsApi
@@ -67,6 +68,34 @@ class HudPage(QWebEnginePage):
                 (self.origin.scheme(), self.origin.host(), self.origin.port()))
 
 
+class TelemetryInspector(QDialog):
+    """Normal interactive window. Never use the input-transparent game overlay."""
+    def __init__(self, server_url, route, owner):
+        super().__init__(owner)
+        self.setWindowTitle('Живая телеметрия')
+        self.setModal(False)
+        self.resize(1120, 730)
+        self.setMinimumSize(450, 320)
+        self._url = ''
+        layout = QVBoxLayout(self)
+        self.view = QWebEngineView(self)
+        page = HudPage(server_url, self.view)
+        page.setBackgroundColor(QColor('#151b20'))
+        self.view.setPage(page)
+        layout.addWidget(self.view, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText('Закрыть')
+        buttons.rejected.connect(self.close)
+        layout.addWidget(buttons)
+        self.load_url(server_url, route)
+
+    def load_url(self, server_url, route):
+        url = server_url + route
+        if url != self._url:
+            self._url = url
+            self.view.setUrl(QUrl(url))
+
+
 class DesktopHud(QObject):
     closed = Signal()
 
@@ -74,6 +103,7 @@ class DesktopHud(QObject):
         super().__init__(owner)
         self.owner = owner
         self.url = server_url + route
+        self._active_hud_route = QUrl(route).path() == '/hud/'
         self.preview_when_idle = preview_when_idle
         self.exclude_capture = exclude_capture
         self.api = api
@@ -167,5 +197,12 @@ class DesktopHud(QObject):
             self.view.setGeometry(geometry)
             self._geometry = geometry
         if preview != self._preview:
-            self.view.setUrl(QUrl(self.url + ('?preview=1' if preview else '')))
+            url = QUrl(self.url)
+            query = QUrlQuery(url)
+            if self._active_hud_route:
+                query.addQueryItem('desktop', '1')
+            if preview:
+                query.addQueryItem('preview', '1')
+            url.setQuery(query)
+            self.view.setUrl(url)
             self._preview = preview

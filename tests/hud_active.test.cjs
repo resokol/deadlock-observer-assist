@@ -92,3 +92,13 @@ test('desktop and OBS follow the saved variant while pinned links retain their r
         assert.equal(pinned.frame.src, '/hud/packages/battle-report/?v=one' + expected);
     }
 });
+
+test('telemetry opens independently and never replaces the click-through game HUD', async () => {
+    const active = {id: 'battle-report', revision: 'one', opacity: 100, variant: 'telemetry'};
+    const desktop = await viewer('?desktop=1', active);
+    assert.equal(desktop.frame.src, '/hud/packages/battle-report/?v=one');
+    const inspector = await viewer('?package=battle-report&variant=telemetry', active);
+    assert.equal(inspector.frame.src, '/hud/packages/battle-report/?v=one&variant=telemetry');
+    const clone = await viewer('?desktop=1', {...active, id: 'battle-report-stock-2'});
+    assert.equal(clone.frame.src, '/hud/packages/battle-report-stock-2/?v=one');
+});

@@ -474,6 +474,7 @@ HTML_COPY = {
     'Справа': 'Right',
     'Средний урон в турнире': 'Average tournament damage',
     'Статистика героев': 'Hero statistics',
+    'Статистика турнира': 'Tournament statistics',
     'Статистика матча': 'Match statistics',
     'Счёт второй команды': 'Second team score',
     'Счёт первой команды': 'First team score',

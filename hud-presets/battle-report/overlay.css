@@ -119,6 +119,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     grid-column: 5;
     clip-path: polygon(0 0, 100% 0, 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
 }
+.team-logo { --logo-size: clamp(12px, 1.8vw, 34px); }
 .team-emblem {
     flex: 0 0 clamp(8px, .74vw, 14px);
     aspect-ratio: 1;
@@ -130,7 +131,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    font: 850 clamp(12px, 1.02vw, 20px)/1 var(--face);
+    font: 850 calc(clamp(12px, 1.02vw, 20px) * var(--team-name-scale, 1))/1 var(--face);
     letter-spacing: .025em;
 }
 .match-seal {
@@ -568,7 +569,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font: 850 clamp(15px, 1.28vw, 24px)/1 var(--face);
+    font: 850 calc(clamp(15px, 1.28vw, 24px) * var(--selected-name-scale, 1))/1 var(--face);
 }
 .player-name-line { min-width: 0; }
 #player-level { flex: none; color: var(--muted); font: 750 clamp(9px, .8vw, 14px)/1 var(--face); }
@@ -948,7 +949,7 @@ html[data-critical] #health-fill { background: var(--warning); }
 }
 @media (max-width: 620px) {
     .team, .team.right { gap: 3px; padding-inline: 3px; min-height: 24px; }
-    .team b { font-size: clamp(7px, 1.7vw, 10px); }
+    .team b { font-size: calc(clamp(7px, 1.7vw, 10px) * var(--team-name-scale, 1)); }
     .match-score { font-size: clamp(7px, 1.65vw, 10px); }
     .roster { gap: 2px; }
     .roster li, .roster .observed { min-height: 0; grid-template-rows: auto var(--roster-health-height) auto auto auto; }

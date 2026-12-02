@@ -1,6 +1,8 @@
 import { BossClock } from '/hud-match-clock.js';
+import { createClaimWindow, selectedRosterMember } from '/hud/packages/deadlock-default/signals.js';
 
 const clock = new BossClock();
+const claimWindow = createClaimWindow();
 const node = id => document.getElementById(id);
 const english = () => /^en(?:-|$)/i.test(document.documentElement.lang);
 const numbers = {
@@ -9,19 +11,19 @@ const numbers = {
 };
 const words = {
     ru: {
-        extras: 'Прогноз и состояние объектов', outlook: 'Приблизительная оценка победы, не обученная модель',
+        extras: 'Прогноз и состояние объектов', prediction: 'Прогноз победы ≈', outlook: 'Приблизительная оценка победы, не обученная модель',
         basis: 'Учитывает', economy: 'экономика', time: 'время', aliveHeroes: 'живые герои', structures: 'строения',
         amber: 'Янтарные', sapphire: 'Сапфировые', guardian: 'Страж', walker: 'Ходок', base: 'База',
         lane: 'линия', alive: 'стоит', destroyed: 'разрушен', unknown: 'нет данных',
-        investment: 'Стоимость текущих предметов · оценка', weapon: 'Оружие', vitality: 'Живучесть', spirit: 'Спирит',
+        investment: 'Стоимость текущих предметов · оценка', atLeast: 'не менее', weapon: 'Оружие', vitality: 'Живучесть', spirit: 'Спирит',
         souls: 'душ', claims: 'Реювенатор · сферы по порядку захвата', orb: 'сфера', boss: 'Мид-босс',
     },
     en: {
-        extras: 'Win estimate and objectives', outlook: 'Approximate win estimate, not a trained model',
+        extras: 'Win estimate and objectives', prediction: 'Win prediction ≈', outlook: 'Approximate win estimate, not a trained model',
         basis: 'Inputs', economy: 'economy', time: 'time', aliveHeroes: 'living heroes', structures: 'structures',
         amber: 'Amber', sapphire: 'Sapphire', guardian: 'Guardian', walker: 'Walker', base: 'Base',
         lane: 'lane', alive: 'standing', destroyed: 'destroyed', unknown: 'no data',
-        investment: 'Estimated value of currently owned items', weapon: 'Weapon', vitality: 'Vitality', spirit: 'Spirit',
+        investment: 'Estimated value of currently owned items', atLeast: 'at least', weapon: 'Weapon', vitality: 'Vitality', spirit: 'Spirit',
         souls: 'souls', claims: 'Rejuvenator · orbs in claim order', orb: 'orb', boss: 'Mid Boss',
     },
 };
@@ -48,6 +50,7 @@ function attach() {
     outlook = element('div', 'hud-outlook');
     structures = element('div', 'hud-structures');
     claims = element('div', 'hud-claims');
+    claims.hidden = true;
     ownTimer = element('div', 'hud-boss-clock');
     ownTimer.hidden = true;
     root.append(structures, outlook, claims, ownTimer);
@@ -56,16 +59,10 @@ function attach() {
     else seal.append(root);
     investment = element('aside', 'hud-investment');
     investment.hidden = true;
-    const name = node('player-name');
-    if (name?.closest('.player-name-line')) {
-        name.after(investment);
-    } else if (name) {
-        // The default HUD has no dedicated name-line wrapper; create one
-        // without changing its independent hero/subtitle row.
-        const line = element('div', 'hud-name-tools');
-        name.before(line);
-        line.append(name, investment);
-    }
+    // A fixed far-right header slot leaves the level and a long nickname
+    // in the identity cluster. The meters never consume another grid row.
+    const header = document.querySelector('.player-line');
+    if (header) header.append(investment);
     // Do not flash the unstyled markup over the game while the dynamic
     // stylesheet is being loaded, including in the visible live HUD.
     css.addEventListener('load', () => {
@@ -94,8 +91,14 @@ function paintOutlook(value, settings) {
     if (outlook.dataset.key === key) return;
     outlook.dataset.key = key;
     const row = element('div', 'hud-outlook-row');
-    row.append(element('b', 'hud-side-2', value.left + '%'), element('b', 'hud-side-3', value.right + '%'));
-    outlook.replaceChildren(row);
+    const bar = element('span', 'hud-outlook-bar');
+    const left = element('i', 'hud-outlook-left');
+    const right = element('i', 'hud-outlook-right');
+    left.style.flexBasis = value.left + '%';
+    right.style.flexBasis = value.right + '%';
+    bar.append(left, right);
+    row.append(element('b', 'hud-side-2', value.left + '%'), bar, element('b', 'hud-side-3', value.right + '%'));
+    outlook.replaceChildren(element('small', 'hud-outlook-label', labels.prediction), row);
     const basis = {economy: labels.economy, time: labels.time, alive: labels.aliveHeroes, structures: labels.structures};
     const title = labels.outlook + '. ' + names[0] + ': ' + value.left + '%, ' + names[1] + ': ' + value.right + '%. ' +
         labels.basis + ': ' + (value.basis ?? []).map(k => basis[k] ?? k).join(', ');
@@ -126,6 +129,7 @@ function paintStructures(teams, settings) {
     const map = element('div', 'hud-structure-map');
     map.setAttribute('role', 'group');
     map.setAttribute('aria-label', labels.structures);
+    map.style.setProperty('--hud-lanes', lanes);
     // Base state is not inferred from the lane towers. Include it only
     // when at least one team actually reports a confirmed base state.
     const showBase = data.some(team => typeof team?.base === 'boolean');
@@ -135,8 +139,8 @@ function paintStructures(teams, settings) {
         const columns = element('div', 'hud-structure-lanes');
         for (let lane = 0; lane < lanes; lane++) {
             const column = element('div', 'hud-structure-lane');
-            // Walkers are closer to home; guardians face the centre. Reverse
-            // this order on the opposing side for the mirrored schematic.
+            // Walkers are closer to home; guardians face the centre. Each
+            // team's lanes mirror vertically around the centre divider.
             for (const [group, label] of [['walkers', labels.walker], ['guardians', labels.guardian]]) {
                 const values = team?.[group];
                 const value = Array.isArray(values) && values.length === lanes ? values[lane] : null;
@@ -151,35 +155,41 @@ function paintStructures(teams, settings) {
     structures.replaceChildren(map);
 }
 function paintClaims(telemetry, settings) {
-    const rows = (telemetry?.midBoss?.claims ?? []).filter(c => c && (c.side === 2 || c.side === 3));
+    const rows = claimWindow(telemetry);
     claims.hidden = !rows.length || (settings?.showRejuvenators === false || settings?.showRejuvenatorClaims === false);
     if (claims.hidden) return;
-    const key = JSON.stringify([rows, language()]);
+    const names = rows.map(claim => {
+        const player = selectedRosterMember({player: claim.player, side: claim.side}, telemetry?.teams)?.player;
+        return player?.displayName || claim.player || '—';
+    });
+    const key = JSON.stringify([rows, names, language()]);
     if (key === lastClaims) return;
     lastClaims = key;
     const labels = wordsFor();
-    const title = element('small', '', labels.claims);
+    claims.setAttribute('role', 'group');
+    claims.setAttribute('aria-label', labels.claims);
+    claims.title = labels.claims;
     const list = element('div', 'hud-claim-list');
     for (const [i, claim] of rows.entries()) {
-        const matched = telemetry.teams?.find(t => t.side === claim.side)?.players?.find(p => p.name === claim.player);
-        const label = matched?.displayName || claim.player || '—';
+        const label = names[i];
         const chip = element('span', 'hud-claim hud-side-' + claim.side);
         chip.append(element('i', '', String(i+1)), element('b', '', label));
         chip.title = label + ' · ' + labels.orb + ' ' + (i+1);
         list.append(chip);
     }
-    claims.replaceChildren(title, list);
+    claims.replaceChildren(list);
 }
 function paintInvestment(telemetry, settings) {
     if (!investment) return;
     const selected = telemetry?.selected;
-    const matches = telemetry?.teams?.flatMap(t => t.players ?? []).filter(p => p.name === selected?.player) ?? [];
-    const metrics = selected?.estimatedInvestment ?? (matches.length === 1 ? matches[0].estimatedInvestment : null);
+    const player = selectedRosterMember(selected, telemetry?.teams)?.player;
+    const metrics = selected?.estimatedInvestment ?? player?.estimatedInvestment;
+    const lower = !metrics && (selected?.estimatedInvestmentLowerBound ?? player?.estimatedInvestmentLowerBound);
     investment.hidden = !selected?.player || settings?.showInvestment === false;
     if (investment.hidden) return;
     const categories = ['weapon','vitality','spirit'];
     const values = categories.map(k => Number.isFinite(metrics?.[k]) && metrics[k] >= 0 ? metrics[k] : null);
-    const key = JSON.stringify([values, language()]);
+    const key = JSON.stringify([values, lower, language()]);
     if (lastInvestment === key) return;
     lastInvestment = key;
     const labels = wordsFor();
@@ -197,7 +207,10 @@ function paintInvestment(telemetry, settings) {
         fill.style.height = (percent ?? 0) + '%';
         track.append(fill);
         cell.append(track);
-        const label = labels[type] + ': ' + (value === null ? labels.unknown : num.format(value) + ' ' + labels.souls);
+        const minimum = lower?.[type];
+        const label = labels[type] + ': ' + (value === null
+            ? (Number.isFinite(minimum) && minimum >= 0 ? labels.atLeast + ' ' + num.format(minimum) + ' ' + labels.souls : labels.unknown)
+            : num.format(value) + ' ' + labels.souls);
         cell.title = label;
         cell.setAttribute('aria-label', label);
         cell.dataset.state = percent === null ? 'unknown' : 'known';
@@ -231,6 +244,7 @@ function updateTimer() {
         ownTimer.hidden = !text;
         if (text) ownTimer.textContent = wordsFor().boss + ' · ' + text;
     }
+    paintClaims(latest.telemetry, latest.settings);
     root.hidden = [outlook, structures, claims, ownTimer].every(e => e.hidden);
 }
 export function renderMatchExtras(state) {
@@ -244,7 +258,6 @@ export function renderMatchExtras(state) {
     for (const side of [2,3]) root.style.setProperty('--hud-side-' + side, teamColor(side, state?.settings));
     paintOutlook(telemetry?.winEstimate, state?.settings);
     paintStructures(telemetry?.teams, state?.settings);
-    paintClaims(telemetry, state?.settings);
     paintInvestment(telemetry, state?.settings);
     updateTimer();
 }

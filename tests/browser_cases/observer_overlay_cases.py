@@ -245,3 +245,98 @@ def test_broadcast_graphics_follow_live_hud_palette(hud, route):
     packages.set_settings('battle-report', settings)
     wait_for(lambda: js(page, "getComputedStyle(document.documentElement).getPropertyValue('--amber').trim() === '#258944'"))
     assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--sapphire').trim()") == '#6542cb'
+
+
+def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(hud, tmp_path):
+    view, page, _, server, sample = hud
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import QByteArray, QBuffer, QIODevice
+    from PySide6.QtGui import QColor, QImage
+    from base64 import b64encode
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+    item_ids = list(range(101, 113))
+    ability_ids = list(range(201, 205))
+    (tmp_path / 'catalog.json').write_text(json.dumps({
+        'image': 'icons-1234567890abcdef.webp', 'columns': 4, 'rows': 4,
+        'abilityIcons': {str(item): [0, 1] for item in item_ids + ability_ids},
+        'abilityNames': {}, 'heroIcons': {}, 'heroNames': {},
+        'items': item_ids, 'itemTiers': {str(item): 3 for item in item_ids},
+    }))
+    sample = deepcopy(sample)
+    for team in sample['teams']:
+        for player in team['players']:
+            player['loadout'] = [
+                *({'id': item, 'slot': index + 4} for index, item in enumerate(item_ids)),
+                *({'id': ability, 'slot': index, 'level': 3} for index, ability in enumerate(ability_ids)),
+            ]
+            player.update(kills=12, deaths=10, assists=21, level=32, souls=24_000,
+                          estimatedInvestment={'weapon': 12000, 'vitality': 12000, 'spirit': 12000})
+    sample['selected'] = None
+    server.telemetry = sample
+    image = QImage(8, 8, QImage.Format.Format_RGBA8888)
+    image.fill(QColor('#12abfe'))
+    out = QByteArray()
+    buffer = QBuffer(out)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, 'PNG')
+    buffer.close()
+    logo = 'data:image/png;base64,' + b64encode(bytes(out)).decode('ascii')
+    with TournamentStore(tmp_path / 'overview-tournament.sqlite3') as store:
+        tournament = store.create('Overview test')
+        left = store.add_team(tournament, 'Left team')
+        right = store.add_team(tournament, 'Right team')
+        store.set_team_logo(tournament, left, logo)
+        history = TournamentHistory(store.get(tournament), left, right)
+        store.set_team_logo(tournament, left, None)
+        without_logo = TournamentHistory(store.get(tournament), left, right)
+    server.set_tournament_history(history)
+    view.setUrl(QUrl(server.url + '/overview/'))
+    wait_for(lambda: js(page, '''
+        location.pathname === '/overview/' &&
+        document.querySelectorAll('.item-slot').length === 144 &&
+        document.querySelectorAll('.ability-slot').length === 48
+    '''))
+    wait_for(lambda: js(page, "Boolean(document.querySelector('.team[data-side=\"2\"] .team-logo')?.naturalWidth)"))
+    assert not js(page, "Boolean(document.querySelector('.team[data-side=\"3\"] .team-logo'))")
+    for width, height in ((1280, 720), (1920, 1080), (3440, 1440), (1024, 768)):
+        view.resize(width, height)
+        QTest.qWait(80)
+        layout = json.loads(js(page, '''JSON.stringify((() => {
+            const board = document.querySelector('#board');
+            const panel = board.getBoundingClientRect();
+            const visibleInside = (element, rect) => {
+                const child = element.getBoundingClientRect();
+                return child.width > 0 && child.height > 0 &&
+                    child.left >= rect.left - 1 && child.right <= rect.right + 1 &&
+                    child.top >= rect.top - 1 && child.bottom <= rect.bottom + 1;
+            };
+            const cards = [...document.querySelectorAll('.player-card')];
+            return {
+                width: panel.width / innerWidth, height: panel.height / innerHeight,
+                centerX: (panel.left + panel.right) / (2 * innerWidth),
+                centerY: (panel.top + panel.bottom) / (2 * innerHeight),
+                cards: cards.length,
+                logoFits: visibleInside(document.querySelector('.team-logo'), document.querySelector('.team-head').getBoundingClientRect()),
+                cardsFit: cards.every(card => visibleInside(card, panel)),
+                allLoadoutsFit: cards.every(card => {
+                    const content = card.getBoundingClientRect();
+                    return [...card.querySelectorAll('.item-slot,.ability-slot,.progression')].every(
+                        element => visibleInside(element, content));
+                }),
+                noVerticalOverflow: cards.every(card => card.scrollHeight <= card.clientHeight + 1),
+                backdrop: (() => {
+                    const scrim = document.querySelector('#backdrop');
+                    return scrim && !scrim.hidden && getComputedStyle(scrim).backgroundColor !== 'rgb(0, 0, 0)';
+                })(),
+            };
+        })())'''))
+        assert .84 <= layout['width'] <= .86 and .84 <= layout['height'] <= .86, layout
+        assert abs(layout['centerX'] - .5) < .002 and abs(layout['centerY'] - .5) < .002, layout
+        assert layout['logoFits'], layout
+        assert layout['cards'] == 12 and layout['cardsFit'] and layout['allLoadoutsFit'] and layout['noVerticalOverflow'], layout
+        assert layout['backdrop']
+    server.set_tournament_history(without_logo)
+    wait_for(lambda: js(page, "!document.querySelector('.team-logo')"))
+    server.telemetry = None
+    wait_for(lambda: js(page, "document.querySelector('#board').hidden"))
+    assert js(page, "document.querySelector('#backdrop').hidden")

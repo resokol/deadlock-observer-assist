@@ -128,3 +128,31 @@ def test_each_player_keeps_equipped_abilities_and_only_complete_investment_estim
     assert selected['loadout'] == state['selected']['loadout'] == rows[4]['loadout']
     assert selected['estimatedInvestment'] == state['selected']['estimatedInvestment'] == {
         'weapon': 800, 'vitality': 0, 'spirit': 1600}
+
+
+def test_normalized_name_and_side_match_selected_investment_and_unknown_upgrade_subtotals():
+    teams = [{'side': side, 'players': [{'name': 'Twin' if i == 0 else f'{side}-{i}'} for i in range(4)]}
+             for side in (2,3)]
+    teams[0]['players'][1]['name'] = 'Éva'
+    rows = [{'team': t['side'], 'name': p['name'], 'kills': 0, 'deaths': 0, 'assists': 0}
+            for t in teams for p in t['players']]
+    rows[1]['name'] = 'E\u0301va'
+    rows[0].update(accountId=100, ownedItems=[100,999])
+    rows[4].update(accountId=200, ownedItems=[200])
+    snapshot = {'gameClock':'00:30','sampledAt':30000,'teams':teams,'selected':{'player':'Twin','side':2}}
+    economy = {'100':{'category':'weapon','cost':800},'200':{'category':'spirit','cost':1600}}
+    output = fill_kda(snapshot, [{'gameSeconds':29,'players':rows}], item_economy=economy)
+    assert output['selected']['_accountId'] == 100
+    assert output['selected']['estimatedInvestmentLowerBound'] == {'weapon':800}
+    assert 'estimatedInvestment' not in output['selected']
+    assert output['teams'][1]['players'][0]['estimatedInvestment'] == {'weapon':0,'vitality':0,'spirit':1600}
+
+
+def test_selected_private_id_is_not_exposed_in_public_telemetry():
+    from observer_assist.hero_stats import public_telemetry
+    raw = {'selected':{'player':'Twin', 'side':3, 'heroId':27, '_accountId':999},'teams':[
+        {'side':3,'players':[{'name':'Twin','heroId':27,'_accountId':999}]}]}
+    public = public_telemetry(raw)
+    assert public['selected'] == {'player':'Twin','side':3,'heroId':27}
+    assert public['teams'][0]['players'][0] == {'name':'Twin','heroId':27}
+    assert raw['selected']['_accountId'] == 999

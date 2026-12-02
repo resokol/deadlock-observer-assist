@@ -1,0 +1,318 @@
+"""Durable, local match backup using the Stat Manager history schema.
+
+The backup never feeds the live overlay. A disappearing telemetry stream is
+not a result; only an actual final frame or an operator-confirmed tournament
+result can mark a match final.
+"""
+
+from contextlib import closing
+from copy import deepcopy
+import json
+from pathlib import Path
+import re
+import sqlite3
+from threading import Condition, Thread
+from time import monotonic, time
+
+from stat_manager.history import HistoryStore
+from stat_manager.stat_manager import MatchState
+
+
+def _match_id(value):
+    if isinstance(value, bool) or not re.fullmatch(r'[0-9]{1,20}', str(value)) or not int(value):
+        return None
+    return str(int(value))
+
+
+def _seconds(text):
+    match = re.fullmatch(r'(\d{1,4}):([0-5]\d)', text) if isinstance(text, str) else None
+    return 60 * int(match[1]) + int(match[2]) if match else None
+
+
+def _teams(value):
+    if not isinstance(value, list):
+        return []
+    result = {}
+    for team in value:
+        if not isinstance(team, dict) or team.get('side') not in (2, 3) or not isinstance(team.get('players'), list):
+            continue
+        players = [p if isinstance(p, dict) and isinstance(p.get('name'), str) and p['name'] else None
+                   for p in team['players'][:6]]
+        if any(players) and team['side'] not in result:
+            result[team['side']] = {**team, 'players': players}
+    return list(result.values())
+
+
+def _frame(value, match_id):
+    if not isinstance(value, dict):
+        return None
+    ident = _match_id(match_id if match_id is not None else value.get('matchId'))
+    given = value.get('matchId')
+    if ident is None or (given is not None and _match_id(given) != ident):
+        return None
+    if not _teams(value.get('teams')) and value.get('final') is not True:
+        return None
+    snapshot = deepcopy(value)
+    teams = _teams(snapshot.get('teams'))
+    final = value.get('final') is True
+    snapshot.update(matchId=ident, teams=teams, final=final,
+                    winningSide=value.get('winningSide') if final and type(value.get('winningSide')) is int
+                    and value['winningSide'] in (2, 3) else None)
+    return snapshot
+
+
+def _merge(previous, current):
+    """Merge a real observation, retaining known roster slots and metrics.
+
+    Use the same slot matching as DSM. A later frame with an older match clock
+    may be a replay and must not overwrite the final/newer observation.
+    """
+    if previous is None:
+        return current if current['teams'] else None
+    if previous.get('final') and not previous.get('teams') and current.get('teams'):
+        return {**current, 'final': True, 'winningSide': previous.get('winningSide')}
+    if previous.get('final') and not current.get('final'):
+        return previous
+    old_clock, clock = _seconds(previous.get('gameClock')), _seconds(current.get('gameClock'))
+    old_stamp, stamp = previous.get('sampledAt'), current.get('sampledAt')
+    stale = (clock is not None and old_clock is not None and clock < old_clock or
+             type(stamp) is int and type(old_stamp) is int and stamp < old_stamp)
+    if stale or not current['teams']:
+        # A late explicit result may contain no roster or a delayed clock.
+        if current.get('final') and not previous.get('final'):
+            return {**previous, 'final': True, 'winningSide': current.get('winningSide')}
+        if (current.get('final') and previous.get('final') and
+                previous.get('winningSide') is None and current.get('winningSide') in (2, 3)):
+            return {**previous, 'winningSide': current['winningSide']}
+        return previous
+    state = MatchState()
+    state.update(previous)
+    if not state.update(current):
+        return previous
+    result = {**previous, **{key: value for key, value in current.items()
+                            if key != 'teams' and value is not None}}
+    metadata = {}
+    for team in [*previous.get('teams', []), *current['teams']]:
+        side = team['side']
+        metadata[side] = {**metadata.get(side, {}), **{k: v for k, v in team.items()
+                                                     if k != 'players' and v is not None}}
+    teams = {}
+    for side, slot, player in state.player_slots():
+        teams.setdefault(side, [None] * 6)[slot] = player
+    result['teams'] = [{**metadata.get(side, {'side': side}), 'players': players}
+                       for side, players in sorted(teams.items())]
+    # Preserve the original observed order, including holes in partial rosters,
+    # while avoiding needless trailing null slots.
+    for team in result['teams']:
+        while team['players'] and team['players'][-1] is None:
+            team['players'].pop()
+    result['final'] = state.final
+    result['winningSide'] = (previous['winningSide'] if previous.get('final') and previous.get('winningSide') in (2, 3)
+                             else state.winner)
+    return result
+
+
+class MatchBackup:
+    """Coalesced disk writer with an explicit shutdown flush.
+
+    The normalized tables are the actual DSM HistoryStore tables. An extra
+    table preserves the latest meaningful merged raw telemetry by match ID.
+    """
+
+    def __init__(self, path, *, interval=1.0):
+        self.path = Path(path)
+        self._store = HistoryStore(self.path)
+        try:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute('''CREATE TABLE IF NOT EXISTS hud_snapshots (
+                    match_id TEXT PRIMARY KEY REFERENCES matches(match_id),
+                    observed_at REAL NOT NULL, payload TEXT NOT NULL)''')
+        except BaseException:
+            self._store.close()
+            raise
+        self._interval = max(0., float(interval))
+        self._condition = Condition()
+        self._pending = {}
+        self._confirmations = {}
+        self._known_results = {}
+        self._writing = self._force = self._closing = self._closed = False
+        self._error = None
+        self._worker = Thread(target=self._run, name='HUD-match-backup', daemon=True)
+        self._worker.start()
+
+    @property
+    def error(self):
+        with self._condition:
+            return self._error
+
+    def observe(self, value, match_id=None):
+        candidate = _frame(value, match_id)
+        if candidate is None:
+            return False
+        ident = candidate['matchId']
+        stamp = time()
+        with self._condition:
+            if self._closing:
+                return False
+            if ident in self._pending:
+                prior, _ = self._pending[ident]
+                merged = _merge(prior, candidate)
+                if merged is prior:
+                    return False
+                candidate = merged
+            if candidate is None:
+                return False
+            self._pending[ident] = candidate, stamp
+            self._condition.notify()
+        return True
+
+    def confirm_results(self, results):
+        """Record only explicitly confirmed existing match results.
+
+        Tournament edits and repeated peer snapshots are idempotent. Keep a
+        known result for a pending observation that has not reached disk yet.
+        """
+        if not isinstance(results, dict):
+            return
+        valid = {ident: winner for key, winner in results.items()
+                 if (ident := _match_id(key)) is not None and type(winner) is int and winner in (2, 3)}
+        with self._condition:
+            if self._closing:
+                return
+            for ident, winner in valid.items():
+                prior = self._known_results.get(ident)
+                if prior is None:
+                    self._known_results[ident] = winner
+                    self._confirmations[ident] = winner
+                elif prior != winner:
+                    self._error = 'Conflicting confirmed tournament result for match ' + ident
+            self._condition.notify()
+
+    def _read_snapshot(self, ident):
+        with closing(sqlite3.connect(self.path, timeout=2)) as db:
+            row = db.execute('SELECT payload FROM hud_snapshots WHERE match_id=?', (ident,)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    @staticmethod
+    def _write_raw(db, ident, observed_at, merged):
+        payload = json.dumps(merged, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+        db.execute('''INSERT INTO hud_snapshots (match_id, observed_at, payload) VALUES (?, ?, ?)
+                      ON CONFLICT(match_id) DO UPDATE SET observed_at=excluded.observed_at,
+                      payload=excluded.payload''', (ident, observed_at, payload))
+
+    def _persist(self, ident, candidate, observed_at):
+        old = self._read_snapshot(ident)
+        merged = _merge(old, candidate)
+        if merged is None or merged == old:
+            return
+        # An optional callback runs inside HistoryStore's own transaction:
+        # the raw backup and its comparison rows commit (or roll back) together.
+        self._store.record_match(merged, observed_at=observed_at,
+                                 _on_record=lambda db: self._write_raw(db, ident, observed_at, merged))
+
+    def _confirm(self, ident, winner):
+        with closing(sqlite3.connect(self.path, timeout=2)) as db:
+            row = db.execute('SELECT final, winning_side, result_source FROM matches WHERE match_id=?',
+                             (ident,)).fetchone()
+            raw = db.execute('SELECT observed_at, payload FROM hud_snapshots WHERE match_id=?',
+                             (ident,)).fetchone()
+        if row is None:
+            return
+        if row[0] and row[2] == 'operator' and row[1] != winner:
+            raise ValueError('Conflicting confirmed tournament result for match ' + ident)
+        merged = {**json.loads(raw[1]), 'final': True, 'winningSide': winner} if raw else None
+        if (not row[0] or row[1] != winner or row[2] != 'operator' or
+                raw and merged != json.loads(raw[1])):
+            self._store.set_result(ident, final=True, winning_side=winner,
+                                   _on_record=lambda db: self._write_raw(db, ident, raw[0], merged)
+                                   if raw else None)
+
+    def _run(self):
+        deadline = 0.
+        while True:
+            with self._condition:
+                while True:
+                    available = bool(self._pending or self._confirmations)
+                    if self._closing and not available:
+                        return
+                    delay = deadline - monotonic()
+                    if available and (self._closing or self._force or delay <= 0):
+                        break
+                    self._condition.wait(delay if available and delay > 0 else None)
+                pending, confirmed = self._pending, self._confirmations
+                self._pending, self._confirmations = {}, {}
+                self._force, self._writing = False, True
+                for ident in pending:
+                    if ident in self._known_results:
+                        confirmed[ident] = self._known_results[ident]
+            try:
+                for ident, (candidate, observed_at) in pending.items():
+                    try:
+                        self._persist(ident, candidate, observed_at)
+                    except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+                        with self._condition:
+                            self._error = str(error)
+                for ident, winner in confirmed.items():
+                    try:
+                        self._confirm(ident, winner)
+                    except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+                        with self._condition:
+                            self._error = str(error)
+            finally:
+                with self._condition:
+                    self._writing = False
+                    deadline = monotonic() + self._interval
+                    self._condition.notify_all()
+
+    def flush(self):
+        with self._condition:
+            if self._closed:
+                return
+            while self._pending or self._confirmations or self._writing:
+                self._force = True
+                self._condition.notify_all()
+                self._condition.wait()
+
+    def matches(self):
+        """Latest observation first, without exposing this archive to LAN clients."""
+        with closing(sqlite3.connect(self.path, timeout=2)) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute('''SELECT m.*, h.observed_at, COUNT(r.identity) AS players
+                FROM matches m LEFT JOIN hud_snapshots h USING(match_id)
+                LEFT JOIN player_results r USING(match_id) GROUP BY m.match_id
+                ORDER BY m.last_observed DESC, m.match_id DESC''').fetchall()
+            return [dict(row) for row in rows]
+
+    def match(self, match_id):
+        ident = _match_id(match_id)
+        if ident is None:
+            return None
+        with closing(sqlite3.connect(self.path, timeout=2)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute('SELECT * FROM matches WHERE match_id=?', (ident,)).fetchone()
+            if row is None:
+                return None
+            players = db.execute('''SELECT r.*, p.account_id FROM player_results r
+                JOIN players p USING(identity) WHERE match_id=? ORDER BY r.side, r.slot''', (ident,)).fetchall()
+            raw = db.execute('SELECT payload FROM hud_snapshots WHERE match_id=?', (ident,)).fetchone()
+            return {'match': dict(row), 'players': [dict(player) for player in players],
+                    'snapshot': json.loads(raw[0]) if raw else None}
+
+    def close(self):
+        with self._condition:
+            if self._closed:
+                return
+            self._closing = True
+            self._condition.notify_all()
+        self._worker.join()
+        with self._condition:
+            if not self._closed:
+                self._store.close()
+                self._closed = True
+                self._condition.notify_all()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()

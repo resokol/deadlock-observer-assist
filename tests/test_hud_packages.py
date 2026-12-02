@@ -216,11 +216,7 @@ def test_purchase_history_is_opt_in_for_builtin_hud(tmp_path):
 def test_stored_stock_battle_report_defaults_history_to_off_but_retains_explicit_setting(tmp_path):
     from pathlib import Path
     preset = Path(__file__).resolve().parents[1] / 'hud-presets' / 'battle-report'
-    current = (preset / 'panel.json').read_text(encoding='utf-8')
-    # Reconstruct exact pre-0.4.17 stock metadata, not a custom panel.
-    current = current.partition(',\n    {"key": "showWinEstimate"')[0] + '\n  ]\n}\n'
-    field = '"key": "showPurchaseHistory",\n      "label": "История покупок",\n      "type": "toggle",\n      "default": '
-    legacy = current.replace(field + 'false', field + 'true').encode('utf-8')
+    legacy = (Path(__file__).parent / 'fixtures' / 'battle-report-1.8-panel.json').read_bytes()
     source = tmp_path / 'legacy.zip'
     with ZipFile(source, 'w') as archive:
         archive.writestr('hud.json', (preset / 'hud.json').read_bytes())
@@ -240,7 +236,7 @@ def test_stock_layout_upgrade_is_non_destructive_and_preserves_custom_sources(tm
     preset = Path(hp.WEB_ROOT).parents[1] / 'hud-presets' / 'battle-report'
     # Independent fixture for the exact-match migration rule.
     legacy = {name: (preset / name).read_bytes().replace(b'\r\n', b'\n') for name in hp.STOCK_BATTLE_REPORT}
-    legacy['hud.json'] = legacy['hud.json'].replace(b'1.10.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
+    legacy['hud.json'] = legacy['hud.json'].replace(b'1.11.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
     legacy['battle-report.js'] = b'// stock legacy script'
     legacy['overlay.css'] = b'/* stock legacy styles */'
     monkeypatch.setattr(hp, 'STOCK_BATTLE_REPORT', {name: sha256(data).hexdigest() for name, data in legacy.items()})
@@ -290,6 +286,6 @@ def test_stock_19_refreshes_only_exact_unmodified_layout(tmp_path, monkeypatch):
     packages = HudPackages(tmp_path / 'installed')
     package = packages.install(package_file)
     assert package.stock_center_vitals
-    assert package.version == '1.10.0'
+    assert package.version == json.loads((preset / 'hud.json').read_bytes())['version']
     assert packages.asset(package.id, 'overlay.css') == (preset / 'overlay.css').read_bytes()
     assert package.path.read_bytes() == package_file.read_bytes()

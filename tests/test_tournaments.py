@@ -74,6 +74,29 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual(result['teams'][0]['players'][0]['history']['matches'], 1)
         self.assertEqual(statistics.player_card(current)['player']['history']['winRate'], 1)
 
+    def test_history_follows_players_across_hero_changes(self):
+        from observer_assist.hero_stats import HeroStatistics
+
+        self.store.record(self.tid, self.left, self.right, 2, frame())
+        second = frame('102', 4000)
+        second['teams'][0]['players'][0].update(heroId=55, hero='Violet')
+        second['teams'][1]['players'][0].update(heroId=66, hero='Infernus')
+        self.store.record(self.tid, self.left, self.right, 3, second)
+
+        current = {**frame('103'), 'status': 'live', 'selected': {'player': 'Ben'}}
+        current['teams'][0]['players'][0].update(heroId=99, hero='Lash')
+        current['teams'][1]['players'][0].update(heroId=88, hero='Pocket')
+        statistics = HeroStatistics(lambda *a, **k: self.fail('Unexpected public history'))
+        statistics.enable_history(True)
+        statistics.set_tournament_history(TournamentHistory(self.store.get(self.tid), self.left, self.right))
+        teams = statistics.state(current)['teams']
+        for team in teams:
+            history = team['players'][0]['history']
+            self.assertEqual(history['matches'], 2)
+            self.assertEqual(history['winRate'], .5)
+        self.assertEqual(teams[0]['players'][0]['history']['avgHeroDamage'], 3000)
+        self.assertEqual(statistics.player_card(current)['player']['history']['matches'], 2)
+
     def test_missing_tournament_returns_no_history(self):
         self.assertEqual(TournamentHistory(None).history(frame()), {})
 

@@ -140,13 +140,17 @@ def test_long_event_nicknames_preserve_their_beginning_inside_the_feed(hud):
 
 def test_all_roster_names_share_the_configurable_font_scale(hud):
     _, page, packages, server, sample = hud
-    before = js(page, "parseFloat(getComputedStyle(document.querySelector('.roster .name')).fontSize)")
+    # The adaptive fit uses the selected percent as an upper limit. Short
+    # names still follow the exact scale; long names can shrink/wrap.
+    server.set_player_aliases({sample['selected']['player']: 'Neo'})
+    wait_for(lambda: js(page, "document.querySelector('.roster .observed .name')?.textContent === 'Neo'"))
+    before = json.loads(js(page, "JSON.stringify([...document.querySelectorAll('.roster .name')].map(n => parseFloat(getComputedStyle(n).fontSize)))"))
     settings = packages.settings('battle-report')
     packages.set_settings('battle-report', {**settings, 'rosterNameScale': 60})
     server.telemetry = {**sample, 'gameClock': '12:01'}
-    wait_for(lambda: js(page, "parseFloat(getComputedStyle(document.querySelector('.roster .name')).fontSize)") < before)
+    wait_for(lambda: js(page, "getComputedStyle(document.documentElement).getPropertyValue('--roster-name-scale').trim() === '0.6'"))
     sizes = json.loads(js(page, "JSON.stringify([...document.querySelectorAll('.roster .name')].map(n => parseFloat(getComputedStyle(n).fontSize)))"))
-    assert len(sizes) == 12 and all(abs(size - before * .6) < .1 for size in sizes)
+    assert len(sizes) == 12 and all(abs(size - original * .6) < .1 for size, original in zip(sizes, before))
 
 
 def test_bo_rift_and_midboss_can_be_hidden_independently(hud):
@@ -220,18 +224,21 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
     for team, wealth in zip(sample['teams'], ['150k', '100k']):
         team['netWorth'] = wealth
         team['structures'] = {'guardians': [True, False, None], 'walkers': [True, True, False]}
+    now = int(time() * 1000)
+    sample['sampledAt'] = now
     sample['midBoss'] = {'id': 'boss:1', 'claims': [
-        {'id': 'claim:1', 'side': 2, 'player': 'A', 'at': 12345},
-        {'id': 'claim:2', 'side': 3, 'player': 'B', 'at': 12346},
-        {'id': 'claim:3', 'side': 2, 'player': 'C', 'at': 12347}]}
+        {'id': 'claim:1', 'side': 2, 'player': 'A', 'at': now-20},
+        {'id': 'claim:2', 'side': 3, 'player': 'B', 'at': now-10},
+        {'id': 'claim:3', 'side': 2, 'player': 'C', 'at': now}]}
     sample['selected']['estimatedInvestment'] = {'weapon': 6000, 'vitality': 3000, 'spirit': 1000}
     QTest.qWait(1100)
     server.telemetry = sample
     wait_for(lambda: js(page, "document.querySelectorAll('.hud-claim').length === 3 && document.querySelectorAll('.hud-tower').length === 12 && !document.querySelector('.hud-outlook').hidden"))
-    assert js(page, "document.querySelector('.hud-outlook').textContent.match(/^[0-9]+%[0-9]+%$/) !== null")
+    assert js(page, "document.querySelector('.hud-outlook-row').textContent.match(/^[0-9]+%[0-9]+%$/) !== null")
+    assert js(page, "document.querySelector('.hud-outlook-label').textContent.includes('Прогноз победы')")
     assert js(page, "document.querySelector('.hud-outlook').title.includes('оценка')")
     assert js(page, "document.querySelector('.hud-investment').textContent.trim() === ''")
-    assert js(page, "document.querySelector(':is(.player-name-line,.hud-name-tools) > .hud-investment') !== null")
+    assert js(page, "document.querySelector('.player-line > .hud-investment') !== null")
     assert js(page, "document.querySelector('.hud-investment').title.includes('оценка')")
     assert js(page, "document.querySelector('.hud-investment .weapon').getAttribute('aria-valuenow')") == '60'
     assert js(page, "document.querySelector('.hud-investment .vitality').getAttribute('aria-valuenow')") == '30'
@@ -244,7 +251,7 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
             const boxes = {};
             for (const [key, selector] of Object.entries({
                 root:'.hud-live-extras', seal:'.match-seal', outlook:'.hud-outlook', structures:'.hud-structures',
-                name:'#player-name', meters:'.hud-investment', identity:':is(.player-name-line,.hud-name-tools)',
+                name:'#player-name', meters:'.hud-investment', identity:'.player-line',
                 guardian:'.hud-side-2 .hud-tower.guardians', walker:'.hud-side-2 .hud-tower.walkers',
                 guardianRight:'.hud-side-3 .hud-tower.guardians', walkerRight:'.hud-side-3 .hud-tower.walkers',
             })) {
@@ -253,19 +260,19 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
                               width:rect.width, height:rect.height};
             }
             boxes.laneTops = [...document.querySelectorAll('.hud-structure-team.hud-side-2 .hud-structure-lane')]
-                .map(lane => lane.getBoundingClientRect().top);
+                .map(lane => lane.getBoundingClientRect().left);
             return {boxes, height:innerHeight};
         })())'''))
         b = geometry['boxes']
         assert b['root']['bottom'] / geometry['height'] < .23
         assert b['seal']['bottom'] / geometry['height'] < .23
-        assert b['outlook']['width'] <= b['root']['width'] / 2 + 1
+        assert abs(b['outlook']['width'] - b['root']['width'] * .85) <= 2
         assert b['structures']['width'] <= b['root']['width'] * .6 + 1
         assert b['meters']['left'] >= b['name']['right'] - 1
-        assert b['meters']['right'] <= b['identity']['right'] + 1
-        assert b['meters']['height'] <= b['identity']['height'] + 1
-        assert b['walker']['left'] < b['guardian']['left'] < b['guardianRight']['left'] < b['walkerRight']['left']
-        assert geometry['boxes']['structures']['height'] < 40
+        assert 0 <= b['identity']['right'] - b['meters']['right'] <= 14
+        assert 17 <= b['meters']['height'] <= b['identity']['height'] + 1
+        assert b['walker']['top'] < b['guardian']['top'] < b['guardianRight']['top'] < b['walkerRight']['top']
+        assert abs(b['structures']['height'] - b['structures']['width']) < 1
         assert len(set(b['laneTops'])) == 3
 
 
@@ -361,3 +368,209 @@ def test_center_vitals_variant_moves_original_meters_above_the_unchanged_ability
     server.telemetry = {**sample, 'gameClock': '12:02'}
     wait_for(lambda: js(page, "document.querySelector('#health').getBoundingClientRect().height === 0"))
     assert js(page, "document.querySelector('#stamina').getBoundingClientRect().height > 0")
+
+
+@pytest.mark.parametrize('package_id,variant', [
+    ('battle-report', ''), ('battle-report', 'center-vitals'), ('deadlock-default', ''),
+])
+def test_independent_name_scales_and_bounded_team_logos(hud, package_id, variant, monkeypatch):
+    view, page, packages, server, sample = hud
+    if package_id != 'battle-report' or variant:
+        path = f'/hud/packages/{package_id}/' + (f'?variant={variant}' if variant else '')
+        view.setUrl(QUrl(server.url + path))
+        wait_for(lambda: js(page, f"location.pathname === '/hud/packages/{package_id}/' && new URLSearchParams(location.search).get('variant') === {json.dumps(variant or None)} && document.querySelector('#player-name')?.textContent?.startsWith('Начало')"))
+    # A PNG encoded by the same Qt image stack that the manager's import dialog uses.
+    from base64 import b64encode
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QImage
+    image = QImage(12, 12, QImage.Format.Format_ARGB32)
+    image.fill(0xFF00FF00)
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, 'PNG')
+    buffer.close()
+    logo = 'data:image/png;base64,' + b64encode(bytes(data)).decode('ascii')
+    settings = packages.settings(package_id)
+    assert all(settings.get(key) == 100 for key in ('rosterNameScale', 'selectedNameScale', 'teamNameScale'))
+    # Inject only the server's trusted logo fields without storing them as user-editable text settings.
+    read_settings = packages.settings
+    logos = {'leftLogo': logo, 'rightLogo': 'https://example.invalid/logo.png'}
+    monkeypatch.setattr(packages, 'settings', lambda package: {**read_settings(package), **logos})
+    alias = 'Neo'
+    server.set_player_aliases({sample['selected']['player']: alias})
+    selected = "#player-name"
+    team = "#left-name"
+    roster = ".roster .name"
+    sizes_script = f"JSON.stringify([{', '.join(f'parseFloat(getComputedStyle(document.querySelector({json.dumps(selector)})).fontSize)' for selector in (selected, team, roster))}])"
+    wait_for(lambda: js(page, f"document.querySelector('#player-name').textContent === {json.dumps(alias)}"))
+    assert js(page, f"document.querySelector('.roster .observed .name')?.textContent === {json.dumps(alias)}") is True
+    wait_for(lambda: js(page, "document.querySelector('.team.left img.team-logo')?.naturalWidth === 12"))
+    assert js(page, "!!document.querySelector('.team.right img.team-logo:not([hidden])')") is False
+    assert js(page, "document.querySelector('.team.left .team-emblem')?.hidden ?? true") is True
+    for size in ((1280, 720), (1920, 1080), (3440, 1440)):
+        view.resize(*size)
+        QTest.qWait(100)
+        packages.set_settings(package_id, {**settings, 'leftName': 'AAA', 'rightName': 'BBB'})
+        wait_for(lambda: js(page, "getComputedStyle(document.documentElement).getPropertyValue('--selected-name-scale').trim() === '1'"))
+        before = json.loads(js(page, sizes_script))
+        packages.set_settings(package_id, {**settings, 'selectedNameScale': 150, 'teamNameScale': 125,
+                                            'rosterNameScale': 60, 'leftName': 'AAA', 'rightName': 'BBB'})
+        wait_for(lambda: js(page, "getComputedStyle(document.documentElement).getPropertyValue('--selected-name-scale').trim() === '1.5'"))
+        after = json.loads(js(page, sizes_script))
+        # The selected nickname obeys its independent maximum but may be
+        # constrained by the fixed header height above hero/health labels.
+        assert 1.2 < after[0] / before[0] <= 1.53, (before, after)
+        assert all(abs(new / old - ratio) < .03 for old, new, ratio in zip(before[1:], after[1:], (1.25, .6))), (before, after)
+        packages.set_settings(package_id, {**settings, 'selectedNameScale': 150, 'teamNameScale': 150,
+                                            'rosterNameScale': 150, 'leftName': 'ЛЕВАЯ КОМАНДА С ОЧЕНЬ ДЛИННЫМ НАЗВАНИЕМ',
+                                            'rightName': 'ПРАВАЯ КОМАНДА С ОЧЕНЬ ДЛИННЫМ НАЗВАНИЕМ'})
+        wait_for(lambda: js(page, "getComputedStyle(document.documentElement).getPropertyValue('--roster-name-scale').trim() === '1.5'"))
+        bounds = json.loads(js(page, """JSON.stringify([...document.querySelectorAll('.team b, .team-logo:not([hidden]), .roster .name, #player-name')].map(n => {
+            const r = n.getBoundingClientRect();
+            const p = n.closest('.team, .roster li, .player-identity').getBoundingClientRect();
+            return {left:r.left, right:r.right, top:r.top, bottom:r.bottom, pLeft:p.left, pRight:p.right, pTop:p.top, pBottom:p.bottom};
+        }))"""))
+        assert all(n['left'] >= n['pLeft'] - 1 and n['right'] <= n['pRight'] + 1 and
+                   n['top'] >= n['pTop'] - 1 and n['bottom'] <= n['pBottom'] + 1 for n in bounds), bounds
+    logos.clear()
+    packages.set_settings(package_id, settings)
+    wait_for(lambda: js(page, "document.querySelector('.team.left img.team-logo')?.hidden"))
+    assert js(page, "document.querySelector('.team.left img.team-logo')?.hasAttribute('src')") is False
+
+
+def test_live_telemetry_inspector_preserves_expansion_and_scroll_across_updates(hud):
+    from copy import deepcopy
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from observer_assist.hud_desktop import TelemetryInspector
+
+    _, _, _, server, sample = hud
+    sample = deepcopy(sample)
+    sample['selected']['debugFields'] = {f'field{i}': i for i in range(150)}
+    team = sample['teams'][0]
+    for index, player in enumerate(team['players']):
+        player['displayName'] = f'Player {index}'
+    server.telemetry = sample
+    inspector = TelemetryInspector(server.url, '/hud/packages/battle-report/?variant=telemetry', None)
+    inspector.resize(900, 560)
+    inspector.show()
+    try:
+        assert not inspector.windowFlags() & Qt.WindowType.WindowTransparentForInput
+        assert not inspector.view.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        page = inspector.view.page()
+        wait_for(lambda: js(page, "document.querySelector('#report-player [data-path=\\\"selected.debugFields.field149\\\"]') !== null"))
+        # Send a real wheel event to Chromium's focus proxy, rather than
+        # manipulating the page only via JavaScript.
+        inspector.view.setFocus()
+        target = inspector.view.focusProxy() or inspector.view
+        point = QPoint(180, 160)
+        wheel = QWheelEvent(QPointF(point), QPointF(target.mapToGlobal(point)), QPoint(), QPoint(0, -240),
+                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(target, wheel)
+        wait_for(lambda: js(page, "document.getElementById('report').scrollTop > 0"))
+        geometry = js(page, """(() => {
+            const report = document.getElementById('report');
+            const first = document.querySelector('#report-left details');
+            first.open = true;
+            report.scrollTop = 350;
+            return JSON.stringify([report.scrollTop, report.scrollHeight, report.clientHeight]);
+        })()""")
+        geometry = json.loads(geometry)
+        assert geometry[0] > 0 and geometry[1] > geometry[2]
+        wait_for(lambda: js(page, "!!document.querySelector('#report-left details[open] dl')"))
+        updated = deepcopy(sample)
+        updated['gameClock'] = '12:34'
+        server.set_player_aliases({updated['teams'][0]['players'][0]['name']: 'Renamed'})
+        updated['teams'][0]['players'].reverse()
+        server.telemetry = updated
+        wait_for(lambda: js(page, "document.querySelector('#report-match [data-path=gameClock] dd')?.textContent === '12:34'"))
+        assert js(page, "document.querySelector('#report-left details[open] summary')?.textContent.startsWith('Renamed')")
+        assert abs(js(page, "document.getElementById('report').scrollTop") - geometry[0]) <= 2
+        server.telemetry = None
+        wait_for(lambda: js(page, "!document.getElementById('report-empty').hidden"))
+        server.telemetry = updated
+        wait_for(lambda: js(page, "document.getElementById('report-empty').hidden"))
+        assert js(page, "document.querySelector('#report-left details[open] summary')?.textContent.startsWith('Renamed')")
+        assert abs(js(page, "document.getElementById('report').scrollTop") - geometry[0]) <= 2
+        assert js(page, "document.querySelector('#report-player [data-path=\\\"selected.debugFields.field149\\\"]') !== null")
+    finally:
+        inspector.close()
+        inspector.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_claims_expire_from_their_confirmed_time_and_preserve_the_full_nickname(hud):
+    from copy import deepcopy
+    _, page, _, server, sample = hud
+    sample = deepcopy(sample)
+    nickname = 'Long tournament nickname ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    now = int(time() * 1000)
+    sample['sampledAt'] = now
+    sample['midBoss'] = {'id':'boss:claim', 'claims':[
+        {'id':'claim:recent','side':2,'player':nickname,'at':now - 7400}]}
+    server.telemetry = sample
+    wait_for(lambda: js(page, "!document.querySelector('.hud-claims').hidden && document.querySelector('.hud-claim b')?.textContent"))
+    assert js(page, "document.querySelector('.hud-claim b').textContent") == nickname
+    assert js(page, "getComputedStyle(document.querySelector('.hud-claim b')).textOverflow") != 'ellipsis'
+    # Neither repeated frames nor a frozen replay clock renew the claim.
+    wait_for(lambda: js(page, "document.querySelector('.hud-claims').hidden"))
+    server.telemetry = {**sample, 'sampledAt': int(time() * 1000)}
+    QTest.qWait(200)
+    assert js(page, "document.querySelector('.hud-claims').hidden")
+
+
+@pytest.mark.parametrize('variant', ['', 'center-vitals'])
+def test_fresh_confirmed_purchase_notice_is_above_player_panel_not_history(hud, variant):
+    from copy import deepcopy
+    view, page, packages, server, sample = hud
+    if variant:
+        view.setUrl(QUrl(server.url + '/hud/packages/battle-report/?variant=' + variant))
+        wait_for(lambda: js(page, "location.search.includes('center-vitals') && !!document.querySelector('#player-name')?.textContent"))
+    sample = deepcopy(sample)
+    settings = packages.settings('battle-report')
+    packages.set_settings('battle-report', {**settings,'showPurchaseHistory':False,'showItemPurchases':True})
+    sample['selected']['purchaseHistory'] = [{'id':'old','name':'Extra Health','gameSeconds':698}]
+    server.telemetry = sample
+    QTest.qWait(150)
+    purchase = {'id':'recent','name':'Extra Spirit','gameSeconds':715}
+    sample['selected']['purchaseHistory'].append(purchase)
+    sample['gameClock'] = '12:01'
+    server.telemetry = deepcopy(sample)
+    wait_for(lambda: js(page, "!document.querySelector('#purchase').hidden"))
+    assert js(page, "document.querySelector('#purchase-name').textContent") == 'Extra Spirit'
+    assert js(page, "document.querySelector('#purchase-history').hidden")
+    assert js(page, "document.querySelector('#purchase').getBoundingClientRect().bottom < document.querySelector('#player-name').getBoundingClientRect().top")
+    assert abs(js(page, "document.querySelector('#purchase').getBoundingClientRect().left-document.querySelector('#player-details').getBoundingClientRect().left")) <= 2
+    # Switching away hides the old notification, and switching back cannot replay it.
+    switched = deepcopy(sample)
+    switched['selected']['player'] = next(p['name'] for t in switched['teams'] for p in t['players'] if p['name'] != sample['selected']['player'])
+    switched['selected']['purchaseHistory'] = []
+    server.telemetry = switched
+    wait_for(lambda: js(page, "document.querySelector('#purchase').hidden"))
+    server.telemetry = sample
+    QTest.qWait(200)
+    assert js(page, "document.querySelector('#purchase').hidden")
+
+
+def test_adaptive_names_keep_realistic_long_nicknames_visible_at_720p(hud):
+    view, page, packages, server, sample = hud
+    view.resize(1280, 720)
+    long_name = 'ЛунныйРыцарьЗеро'
+    team_name = 'Турнирная команда Аврора'
+    server.set_player_aliases({sample['selected']['player']: long_name})
+    settings = packages.settings('battle-report')
+    packages.set_settings('battle-report', {**settings, 'rosterNameScale': 150, 'selectedNameScale': 150,
+                                            'teamNameScale': 150, 'leftName': team_name})
+    wait_for(lambda: js(page, f"document.querySelector('.roster .observed .name')?.textContent === {json.dumps(long_name)} && document.querySelector('#left-name')?.textContent === {json.dumps(team_name)}"))
+    QTest.qWait(100)
+    sizes = json.loads(js(page, """JSON.stringify(['.roster .observed .name', '#player-name', '#left-name'].map(selector => {
+        const n = document.querySelector(selector);
+        return {text:n.textContent, title:n.title, font:parseFloat(getComputedStyle(n).fontSize),
+                width:n.clientWidth, contentWidth:n.scrollWidth, height:n.clientHeight, contentHeight:n.scrollHeight};
+    }))"""))
+    assert sizes[0]['title'] == sizes[1]['title'] == long_name
+    assert sizes[2]['title'] == team_name
+    assert all(n['font'] >= 8 and n['contentWidth'] <= n['width'] + 1 and
+               n['contentHeight'] <= n['height'] + 1 for n in sizes), sizes

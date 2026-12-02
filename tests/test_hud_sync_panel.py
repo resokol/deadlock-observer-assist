@@ -206,6 +206,24 @@ def test_confirmed_dsm_result_refreshes_authority_then_peer_without_writing_peer
         assert wait_for(app, lambda: len(a_panel.history.data['matches']) == 1)
         assert wait_for(app, lambda: len(b_panel.history.data['matches']) == 1)
         assert b_panel.history.data['matches'][0]['winner'] == 3
+        # Edits keep IDs and the old acknowledged result intact on both hosts.
+        from PySide6.QtGui import QImage, QColor
+        from observer_assist.tournament_panel import read_team_logo
+        image = QImage(100, 50, QImage.Format.Format_RGB32)
+        image.fill(QColor('#14b8a6'))
+        path = tmp_path / 'logo.png'
+        assert image.save(str(path))
+        logo = read_team_logo(path)
+        player_id = authority.get(tid)['teams'][0]['players'][0]['id']
+        authority.rename_team(tid, left, 'New Alpha')
+        authority.set_player_nickname(tid, left, player_id, 'On-air Ada')
+        authority.set_team_logo(tid, left, logo)
+        a_panel._refresh_local()
+        assert wait_for(app, lambda: b_panel.history.team_name(2) == 'New Alpha'
+                        and b_panel.history.team_logo(2) == logo)
+        assert b_panel.history.player_display_name(2, frame['teams'][0]['players'][0]) == 'On-air Ada'
+        assert b_panel.history.data['matches'][0]['winner'] == 3
+        assert client.submit(request) == authority.confirmed_receipt(request)
         assert follower.list() == []
     finally:
         slave.stop()

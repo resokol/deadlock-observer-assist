@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ru" data-custom-entry>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Боевая сводка</title>
+<link rel="preload" href="critical-heroes.webp" as="image">
+<link rel="preload" href="gloat-heroes.webp" as="image">
+<link rel="preload" href="streak-fire.webp" as="image">
+<link rel="stylesheet" href="broadcast.css">
+<link rel="stylesheet" href="overlay.css">
+<script defer src="/hud-client.js"></script>
+<script type="module" src="battle-report.js"></script>
+</head>
+<body>
+<main id="hud" hidden>
+    <section class="scoreboard" id="scoreboard" aria-label="Команды">
+        <header class="matchbar">
+            <div class="team left"><i class="team-emblem" aria-hidden="true"></i><b id="left-name"></b><i class="team-rejuvenator" id="left-rejuvenator" hidden></i></div>
+            <div class="match-seal">
+                <time class="match-clock" id="clock" aria-label="Время матча">—</time>
+                <div class="match-score">
+                    <span class="economy left" id="left-worth" aria-label="Нетворс янтарной команды"></span>
+                    <div class="match-kills" aria-label="Убийства команд">
+                        <strong class="left" id="left-kills"></strong><strong class="right" id="right-kills"></strong>
+                    </div>
+                    <span class="economy right" id="right-worth" aria-label="Нетворс сапфировой команды"></span>
+                </div>
+                <div class="series" id="series" hidden></div>
+                <div class="objectives" id="objectives" aria-label="Цели карты" hidden>
+                    <div class="objective" id="boss-timer" hidden><span>Мид-босс</span><strong id="boss-time"></strong></div>
+                    <div class="objective" id="rift-status" hidden><span id="rift-label"></span><strong id="rift-detail"></strong></div>
+                    <div class="objective" id="boss-result" hidden><span id="boss-label"></span><strong id="boss-team"></strong></div>
+                </div>
+            </div>
+            <div class="team right"><i class="team-emblem" aria-hidden="true"></i><b id="right-name"></b><i class="team-rejuvenator" id="right-rejuvenator" hidden></i></div>
+        </header>
+        <div class="rosters" id="rosters">
+            <ul class="roster left" id="left-roster" aria-label="Левая команда"></ul>
+            <ul class="roster right" id="right-roster" aria-label="Правая команда"></ul>
+        </div>
+        <div class="match-notices">
+            <dl class="field-plates" id="field-plates" aria-label="Настраиваемые поля" hidden></dl>
+            <aside id="rift-warning" class="rift-warning" role="status" hidden></aside>
+            <ul class="event-feed" id="event-feed" data-portraits aria-label="События матча" hidden></ul>
+        </div>
+    </section>
+    <section class="player-hud" id="player" aria-label="Выбранный игрок" hidden>
+        <div class="left-dock">
+            <div class="player" id="player-details">
+                <aside class="purchase" id="purchase" role="status" hidden>
+                    <div id="purchase-art"></div><div class="purchase-art-caption"><small>Куплен предмет<span id="purchase-buyer" hidden></span></small><strong id="purchase-name"></strong></div>
+                </aside>
+                <div class="player-line">
+                    <div class="player-portrait" id="player-portrait" hidden></div>
+                    <div class="player-identity">
+                        <div class="player-name-line"><strong id="player-name"></strong><span id="player-level" hidden></span></div>
+                        <div class="player-subline">
+                            <span id="hero-name"></span>
+                            <span class="stealth player-stealth" id="player-stealth" role="img" aria-label="Невидимость" title="Невидимость" hidden></span>
+                            <dl id="protection" class="protection" hidden></dl>
+                        </div>
+                    </div>
+                </div>
+                <div id="health" hidden>
+                    <div class="health-line"><span id="health-value"></span><span id="regen"></span></div>
+                    <div class="health-bar" role="meter" id="health-bar" aria-label="Здоровье" aria-valuemin="0"><div id="health-fill"></div></div>
+                </div>
+                <div id="stamina" hidden>
+                    <div class="stamina-bar" id="stamina-bar" role="meter" aria-label="Выносливость" aria-valuemin="0"></div>
+                    <span id="stamina-value" hidden></span>
+                </div>
+                <dl class="soul-counters">
+                    <div><dt>Души всего</dt><dd id="total-souls-value">—</dd></div>
+                    <div>
+                        <dt>Незащищённые души</dt>
+                        <dd><span id="insecure" hidden><span id="insecure-value"></span></span><span class="unknown-souls">—</span></dd>
+                    </div>
+                </dl>
+                <section class="inventory" id="items" aria-label="Инвентарь" hidden>
+                    <ul class="slots" id="item-slots"></ul>
+                </section>
+            </div>
+            <div class="purchase-stack">
+                <dl class="shield-status" id="shield-status" aria-label="Щиты" hidden></dl>
+                <section class="purchase-dock" id="purchase-history" aria-labelledby="purchase-heading" hidden>
+                    <h2 id="purchase-heading">Покупки<span id="purchase-hero" hidden></span></h2>
+                    <ol id="purchase-history-list"></ol>
+                </section>
+            </div>
+        </div>
+        <div class="action-bar" aria-label="Способности и активные предметы">
+            <div class="utility-dock"></div>
+            <section class="ability-dock" aria-label="Способности">
+                <div id="abilities" hidden><ul class="slots" id="ability-slots"></ul></div>
+            </section>
+            <section class="active-item-dock" aria-label="Активные предметы">
+                <div id="active-items" hidden><ul class="slots" id="active-item-slots"></ul></div>
+            </section>
+        </div>
+    </section>
+    <div class="preview" id="preview" hidden>Тестовые данные</div>
+</main>
+<canvas class="custom-minimap" id="custom-minimap" role="img" aria-label="Миникарта матча" hidden></canvas>
+<main class="report" id="report" aria-labelledby="report-title" hidden>
+    <header class="report-head">
+        <h1 id="report-title">Данные Panorama</h1>
+        <span class="report-mode" id="report-mode" hidden>Тестовые данные</span>
+        <label class="report-filter">Поиск по полям
+            <input id="report-filter" type="search" autocomplete="off" placeholder="Например, здоровье или selected.hp">
+        </label>
+    </header>
+    <div class="report-panes">
+        <section class="report-pane"><h2>Матч</h2><div id="report-match"></div></section>
+        <section class="report-pane"><h2>Выбранный игрок</h2><div id="report-player"></div></section>
+        <section class="report-pane left"><h2 id="report-left-title">Янтарные</h2><div id="report-left"></div></section>
+        <section class="report-pane right"><h2 id="report-right-title">Сапфировые</h2><div id="report-right"></div></section>
+    </div>
+    <p class="report-empty" id="report-empty" hidden>Ждём данные матча в режиме наблюдателя.</p>
+    <p class="report-empty" id="report-no-results" hidden>Поля не найдены.</p>
+</main>
+</body>
+</html>

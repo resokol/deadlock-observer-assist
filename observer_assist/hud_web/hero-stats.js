@@ -88,7 +88,7 @@ function teamTable(team, title) {
         const row = body.insertRow();
         const identity = element('div', 'identity-cell');
         const label = element('span');
-        label.append(element('strong', '', player.name), element('small', '', player.hero ?? ''));
+        label.append(element('strong', '', player.displayName || player.name), element('small', '', player.hero ?? ''));
         identity.append(portrait(player), label);
         row.insertCell().append(identity);
         row.insertCell().textContent = player.rank ?? '—';

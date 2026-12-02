@@ -5,6 +5,7 @@ const params = new URLSearchParams(location.search);
 const preview = params.get('preview') === '1';
 const packageId = params.get('package');
 const variant = params.get('variant');
+const desktop = params.get('desktop') === '1';
 const endpoint = '/api/v1/huds/active' + (packageId ? '?package=' + encodeURIComponent(packageId) : '');
 let activeUrl;
 
@@ -27,7 +28,11 @@ async function update() {
         const opacity = Number.isFinite(active.opacity) ? active.opacity / 100 : 1;
         const query = new URLSearchParams(active.studio ? { package: active.id } : { v: active.revision });
         if (preview) query.set('preview', '1');
-        const selectedVariant = variant ?? active.variant;
+        let selectedVariant = variant ?? active.variant;
+        // The game overlay stays click-through. The telemetry inspector is a
+        // separate interactive window, never a screen-covering game overlay.
+        if (desktop && selectedVariant === 'telemetry' && /^battle-report(?:-stock(?:-[0-9]+)?)?$/.test(active.id))
+            selectedVariant = '';
         if (selectedVariant) query.set('variant', selectedVariant);
         const path = active.studio ? '/hud-editor/overlay.html' : '/hud/packages/' + encodeURIComponent(active.id) + '/';
         const url = path + '?' + query;

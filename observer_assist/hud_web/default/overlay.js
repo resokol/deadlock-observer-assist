@@ -1,8 +1,9 @@
 'use strict';
 
-import { inventory } from '/hud-inventory.js';
+import { inventory, createInventoryTracker, itemId } from '/hud-inventory.js';
 import { setRejuvenatorBadge } from '/hud-mid-boss.js';
 import { renderMatchExtras } from '/hud-match-extras.js';
+import { createPurchaseNotice, selectedRosterMember } from '/hud/packages/deadlock-default/signals.js';
 import { ACTIVE_KEYS, createAmmoReading, englishItemName, eventParticipant, heroPortraitState, meter, purchaseOrder, recentEvents, recentPlayerPurchases,
     recentPurchases, seriesScore, splitInventory } from './signals.js';
 
@@ -13,15 +14,19 @@ const key = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const localizedKey = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
 let atlas;
 let gameAtlas;
+let artRevision = 0;
+let artLoading = false;
 let battleAssets;
 let latest;
 let displayedSelection;
 let purchaseTimer;
+let purchaseMatch, purchaseClock;
 let eventSignature;
 let historySignature;
 let fixedPlayerLayout = false;
-const purchases = new Set();
+const observePurchase = createPurchaseNotice();
 const bagSlotsSeen = new Map();
+const trackInventory = createInventoryTracker();
 const previewStart = performance.now();
 const tables = new Map();
 const quantity = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
@@ -50,7 +55,7 @@ function icon(key, caption, nativeTile, catalog, imageUrl) {
         art.style.backgroundPosition = (100 * tile[0] / Math.max(1, sheet.columns - 1)) + '% ' +
                                        (100 * tile[1] / Math.max(1, sheet.rows - 1)) + '%';
     } else {
-        art.textContent = (caption || '—').slice(0, 2).toUpperCase();
+        art.textContent = /^#\d+$/.test(caption || '') ? caption.slice(-4) : (caption || '—').slice(0, 2).toUpperCase();
     }
     return art;
 }
@@ -163,7 +168,7 @@ function playerRow(player, selected, catalog, observedHealth) {
         row.append(status);
     }
     for (const [kind, text] of [
-        ['name', player.name || player.hero || '—'],
+        ['name', player.displayName || player.name || player.hero || '—'],
         ['record', [player.kills, player.deaths, player.assists].map(format).join('/')],
     ]) {
         row.append(element('span', kind, text));
@@ -185,11 +190,160 @@ function estimateSouls(players) {
     return '≈ ' + new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(total / 1000) + ' тыс.';
 }
 
-function renderTeam(side, team, name, color, selected, catalog) {
+function renderNameScales(settings) {
+    // Clamp once for all first-party HUDs. Legacy packages retain 100% defaults.
+    for (const [field, variable] of [['rosterNameScale', 'roster'], ['selectedNameScale', 'selected'], ['teamNameScale', 'team']]) {
+        const value = settings[field];
+        const percent = Number.isFinite(value) ? Math.max(50, Math.min(150, value)) : 100;
+        document.documentElement.style.setProperty('--' + variable + '-name-scale', String(percent / 100));
+    }
+}
+
+// Fit labels into their actual slots rather than sacrificing whole nicknames
+// to a fixed single-line width. The chosen text scale remains the upper limit.
+const nicknameMeasure = document.createElement('canvas').getContext('2d');
+let nicknameFits = new WeakMap();
+const nameSizeCache = new Map();
+
+function applyNameFit(name, result) {
+    name.classList.toggle('wrap-name', result.wrap);
+    if (result.size !== null) name.style.fontSize = result.size + 'px';
+    else name.style.removeProperty('font-size');
+}
+function rememberNameFit(name, signature, result) {
+    // Roster elements may be recreated by each telemetry frame. Reuse
+    // measurements for the same name, width and requested text scale.
+    if (nameSizeCache.size >= 256) nameSizeCache.delete(nameSizeCache.keys().next().value);
+    nameSizeCache.set(signature, result);
+    applyNameFit(name, result);
+}
+
+function nameSpace(name, kind) {
+    const parent = name.parentElement;
+    const layout = getComputedStyle(parent);
+    let width = parent.clientWidth - parseFloat(layout.paddingLeft || 0) - parseFloat(layout.paddingRight || 0);
+    if (layout.display.includes('flex')) {
+        const siblings = [...parent.children].filter(child => child !== name && child.getClientRects().length);
+        width -= siblings.reduce((total, child) => total + child.getBoundingClientRect().width, 0);
+        width -= (parseFloat(layout.columnGap) || 0) * siblings.length;
+    }
+    const font = getComputedStyle(name);
+    width -= parseFloat(font.paddingLeft || 0) + parseFloat(font.paddingRight || 0);
+    let height = Infinity;
+    if (kind === 'selected' && fixedPlayerLayout) {
+        const header = name.closest('.player-line');
+        const subline = header.querySelector('.player-subline');
+        const style = getComputedStyle(header);
+        height = header.clientHeight - parseFloat(style.paddingTop || 0) - parseFloat(style.paddingBottom || 0)
+            - (subline?.getBoundingClientRect().height ?? 0);
+    }
+    return [Math.floor(width) - 1, height];
+}
+
+function fitPlayerName(name, kind) {
+    if (!nicknameMeasure || !name.textContent || !name.getClientRects().length) return;
+    const [width, height] = nameSpace(name, kind);
+    if (width <= 0 || height <= 0) return;
+    const requested = getComputedStyle(document.documentElement).getPropertyValue('--' + kind + '-name-scale');
+    const signature = JSON.stringify([kind, name.textContent, width, height, innerWidth, requested]);
+    if (nicknameFits.get(name) === signature) return;
+    nicknameFits.set(name, signature);
+    if (nameSizeCache.has(signature)) {
+        applyNameFit(name, nameSizeCache.get(signature));
+        return;
+    }
+    name.classList.remove('wrap-name');
+    name.style.removeProperty('font-size');
+
+    const style = getComputedStyle(name);
+    const base = parseFloat(style.fontSize);
+    if (!(base > 0)) return;
+    const line = (parseFloat(style.lineHeight) || base * 1.08) / base;
+    const minimum = Math.min(base, kind === 'selected' ? 10 : 8);
+    const text = style.textTransform === 'uppercase' ? name.textContent.toLocaleUpperCase() : name.textContent;
+    const spacing = parseFloat(style.letterSpacing) || 0;
+    // Canvas measurement uses the same weight/font as the painted label.
+    function lineCount(size) {
+        const linesAllowed = Math.min(2, Math.floor((height + .01) / (size * line)));
+        if (linesAllowed < 1) return Infinity;
+        nicknameMeasure.font = style.fontStyle + ' ' + style.fontWeight + ' ' + size + 'px ' + style.fontFamily;
+        const measure = value => nicknameMeasure.measureText(value).width + spacing * Math.max(0, [...value].length - 1);
+        if (measure(text) <= width) return 1;
+        if (linesAllowed === 1) return Infinity;
+        let count = 1, current = '';
+        for (const char of text) {
+            if (measure(current + char) > width) {
+                if (++count > linesAllowed || measure(char) > width) return Infinity;
+                current = '';
+            }
+            current += char;
+        }
+        return count;
+    }
+    if (lineCount(base) === 1) {
+        rememberNameFit(name, signature, {size: null, wrap: false});
+        return;
+    }
+    let chosen = base;
+    let count = lineCount(base);
+    if (!Number.isFinite(count)) {
+        // Search for the largest readable fitting size, limiting DOM reads
+        // and work even when a player has an unusually long Unicode name.
+        let low = minimum, high = base;
+        count = lineCount(minimum);
+        if (!Number.isFinite(count)) {
+            chosen = minimum;
+            count = height >= minimum * line * 2 ? 2 : 1;
+        } else {
+            for (let attempt = 0; attempt < 9; attempt++) {
+                const middle = (low + high) / 2;
+                if (Number.isFinite(lineCount(middle))) low = middle;
+                else high = middle;
+            }
+            chosen = low;
+            count = lineCount(chosen);
+        }
+    }
+    // For exceptionally long labels the readable floor and the bounded
+    // layout take precedence; the title always carries the entire name.
+    rememberNameFit(name, signature, {size: chosen < base ? chosen : null, wrap: count === 2});
+}
+
+function fitBroadcastNames() {
+    for (const name of document.querySelectorAll('.roster .name')) fitPlayerName(name, 'roster');
+    for (const name of document.querySelectorAll('.team b')) fitPlayerName(name, 'team');
+    const selected = node('player-name');
+    if (selected) fitPlayerName(selected, 'selected');
+}
+
+function renderTeamLogo(teamName, source) {
+    // Team logos are normalized inline PNGs from the tournament database.
+    // Reject any other scheme/format so a custom settings payload cannot issue network requests.
+    const logo = typeof source === 'string' && source.length <= 66000 &&
+        /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(source) ? source : '';
+    const teamBox = teamName.parentElement;
+    const emblem = teamBox.querySelector('.team-emblem');
+    let image = teamBox.querySelector('img.team-logo');
+    if (!image && !logo) return;
+    if (!image) {
+        image = element('img', 'team-logo');
+        image.alt = '';
+        image.setAttribute('aria-hidden', 'true');
+        teamName.before(image);
+    }
+    image.hidden = !logo;
+    if (emblem) emblem.hidden = Boolean(logo);
+    if (logo) {
+        if (image.getAttribute('src') !== logo) image.src = logo;
+    } else image.removeAttribute('src');
+}
+
+function renderTeam(side, team, name, color, selected, catalog, logo) {
     document.documentElement.style.setProperty('--' + side, color);
     const teamName = node(side + '-name');
     teamName.textContent = name;
     teamName.title = name;
+    renderTeamLogo(teamName, logo);
     const charges = node(side + '-rejuvenator');
     charges.hidden = !Number.isInteger(team?.rejuvenatorCharges) || team.rejuvenatorCharges <= 0;
     if (!charges.hidden) {
@@ -236,7 +390,11 @@ function iconKey(slot, kind, hero, slotNumber) {
 }
 
 function itemCaption(item, catalog) {
-    return fixedPlayerLayout ? englishItemName(item, battleAssets, catalog) : item.name || 'Unknown item';
+    const name = fixedPlayerLayout ? englishItemName(item, battleAssets, catalog) : item.name;
+    if (name && name !== 'Unknown item') return name;
+    if (item.name && !/^unknown(?: item)?$/i.test(item.name)) return item.name;
+    const label = catalog?.itemNames?.[item.id ?? item.itemId];
+    return label || (item.id ?? item.itemId ? '#' + (item.id ?? item.itemId) : 'Item');
 }
 
 function renderSlots(list, slots, kind, elapsed, player, catalog, bindings = []) {
@@ -258,14 +416,14 @@ function renderSlots(list, slots, kind, elapsed, player, catalog, bindings = [])
         }
         const bindingIndex = /^[1-4]$/.test(slot.key || '') ? Number(slot.key) - 1 : null;
         const slotIndex = slot.index ?? (slots.length === 4 ? index : bindingIndex);
-        const id = slot.id ?? (kind === 'ability' && slotIndex != null
+        const id = (kind === 'item' ? itemId(slot, catalog, battleAssets?.itemAliases) : slot.id) ?? (kind === 'ability' && slotIndex != null
             ? catalog?.heroSlots[nativeHero(player, catalog)]?.[slotIndex + 1] : undefined)
             ?? catalog?.abilityNames[localizedKey(slot.name)];
         const tile = catalog?.abilityIcons[id];
         const caption = kind === 'item' ? itemCaption({ ...slot, id }, catalog) : slot.name;
-        const image = tile ? undefined : iconKey({ ...slot, name: caption }, kind, player?.hero, slotIndex);
+        const image = tile ? undefined : iconKey(slot, kind, player?.hero, slotIndex) ?? iconKey({ ...slot, name: caption }, kind, player?.hero, slotIndex);
         const tier = kind === 'item' ? catalog?.itemTiers?.[id] : undefined;
-        const identity = JSON.stringify([id, image, caption, slot.key, tier, catalog?.fingerprint]);
+        const identity = JSON.stringify([id, image, caption, slot.key, tier, artRevision]);
         let cell = old[index];
         if (!cell || cell.dataset.identity !== identity) {
             cell = document.createElement('li');
@@ -346,7 +504,12 @@ function renderLoadout(selected, preview, player, catalog) {
         if (signatures.length) abilities = signatures;
     }
     renderSlots(node('ability-slots'), abilities, 'ability', elapsed, player, catalog);
-    const items = inventory(selected.itemSlots, preview ? null : selected.loadout, catalog);
+    const options = {context: displayedSelection, seconds: purchaseClock,
+        aliases: battleAssets?.itemAliases, itemNames: battleAssets?.itemNames,
+        ownedIds: selected.ownedItemIds ?? player?.ownedItemIds,
+        sourceSeconds: selected.inventoryGameSeconds ?? player?.inventoryGameSeconds};
+    const items = preview ? inventory(selected.itemSlots, null, catalog, options) :
+        trackInventory(selected.itemSlots, selected.loadout ?? player?.loadout, catalog, options);
     const { active, passive } = splitInventory(items);
     const activeSlots = fixedPlayerLayout || active.some(Boolean) ? active : [];
     renderSlots(node('active-item-slots'), activeSlots,
@@ -417,15 +580,8 @@ function purchaseIcon(item, caption, catalog) {
 }
 
 function renderPurchase(item, enabled, catalog, hero) {
-    if (!enabled) hidePurchase();
-    if (!item || !['number', 'string'].includes(typeof item.id) || !String(item.id) ||
-            (!(typeof item.name === 'string' && item.name.trim()) && !Number.isSafeInteger(item.itemId)) ||
-            purchases.has(item.id)) return;
-    purchases.add(item.id);
-    if (purchases.size > 64) purchases.delete(purchases.values().next().value);
-    if (!enabled) return;
-    const elapsed = Number.isFinite(item.at) ? Math.max(0, Date.now() - item.at) : 0;
-    if (elapsed >= 4000) return;
+    if (!enabled) { hidePurchase(); return; }
+    if (!item) return;
     hidePurchase();
     const caption = itemCaption(item, catalog);
     node('purchase-art').replaceChildren(purchaseIcon(item, caption, catalog));
@@ -436,7 +592,7 @@ function renderPurchase(item, enabled, catalog, hero) {
         buyer.textContent = hero ?? '';
     }
     node('purchase').hidden = false;
-    purchaseTimer = setTimeout(hidePurchase, 4000 - elapsed);
+    purchaseTimer = setTimeout(hidePurchase, 4000);
 }
 
 function renderPurchaseHistory(items, catalog, visible = Boolean(items.length), hero) {
@@ -548,19 +704,18 @@ function renderRiftWarning(rift) {
 }
 
 function observedHero(selected, teams) {
-    const matches = teams.flatMap(team => team.players ?? []).filter(player => player.name === selected.player);
-    return matches.length === 1 ? matches[0] : selected;
+    return selectedRosterMember(selected, teams)?.player ?? selected;
 }
 
-function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, settings) {
+function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, settings, purchaseNotice) {
     const player = observedHero(selected, teams);
-    const identity = JSON.stringify([selection, selected.player, preview]);
+    const identity = JSON.stringify([purchaseMatch, selection, selected.side ?? player.side, selected.heroId ?? player.heroId, selected.player, preview]);
     const changed = displayedSelection !== identity;
     if (changed) hidePurchase();
     displayedSelection = identity;
     const name = node('player-name');
-    name.textContent = selected.player;
-    name.title = selected.displayName || selected.player;
+    name.textContent = selected.displayName || player.displayName || selected.player;
+    name.title = name.textContent;
     node('hero-name').textContent = player.hero ?? '';
     node('player-stealth').hidden = selected.invisible !== true && player.invisible !== true;
     const frame = node('player-portrait');
@@ -578,17 +733,25 @@ function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, s
     renderHealth(selected, changed);
     paintVitals(selected, identity, sampledAt);
     renderLoadout(selected, preview, player, catalog);
-    renderPurchase(selected.itemPurchase, settings.showItemPurchases !== false, catalog, player.hero);
+    renderPurchase(purchaseNotice, settings.showItemPurchases !== false, catalog, player.hero);
     const history = fixedPlayerLayout ? recentPlayerPurchases(selected, player) : recentPurchases(selected.purchaseHistory);
     const showHistory = settings.showPurchaseHistory === true;
     renderPurchaseHistory(showHistory ? history : [], catalog, showHistory && history.length > 0, player.hero);
 }
 
 function render({ telemetry, settings = {}, preview }) {
+    renderNameScales(settings);
+    const parts = /^(\d{1,4}):([0-5]\d)$/.exec(telemetry?.gameClock ?? '');
+    const seconds = parts ? Number(parts[1])*60 + Number(parts[2]) : null;
+    if (telemetry?.matchId !== purchaseMatch || (seconds !== null && Number.isFinite(purchaseClock) && seconds < purchaseClock)) hidePurchase();
+    purchaseMatch = telemetry?.matchId;
+    purchaseClock = seconds;
+    const purchaseNotice = observePurchase(telemetry);
     node('hud').hidden = !telemetry;
     if (!telemetry) {
         displayedSelection = undefined;
         bagSlotsSeen.clear();
+        trackInventory([], null, undefined, {});
         ammoReading();
         hidePurchase();
         return;
@@ -613,31 +776,42 @@ function render({ telemetry, settings = {}, preview }) {
             seriesBanner.textContent = 'BO' + series.bestOf + (series.wins ? ' · ' + series.wins.join('–') : '');
             seriesBanner.title = 'Формат серии: BO' + series.bestOf;
         }
-        renderTeam('left', left, settings.leftName ?? '', settings.leftColor ?? '#f5b868', selected, catalog);
-        renderTeam('right', right, settings.rightName ?? '', settings.rightColor ?? '#81c6ed', selected, catalog);
+        renderTeam('left', left, settings.leftName ?? '', settings.leftColor ?? '#f5b868', selected, catalog, settings.leftLogo);
+        renderTeam('right', right, settings.rightName ?? '', settings.rightColor ?? '#81c6ed', selected, catalog, settings.rightLogo);
     }
     const showPlayer = variant !== 'scoreboard' && (variant === 'player' || settings.showPlayer !== false);
     node('player').hidden = !showPlayer || !selected?.player;
-    if (showPlayer && selected?.player) renderPlayer(selected, teams, preview, catalog, telemetry.selection, telemetry.sampledAt, settings);
+    if (showPlayer && selected?.player) renderPlayer(selected, teams, preview, catalog, telemetry.selection, telemetry.sampledAt, settings, purchaseNotice);
     else {
         displayedSelection = undefined;
+        trackInventory([], null, undefined, {});
         ammoReading();
-        renderPurchase(selected?.itemPurchase, false, catalog);
+        renderPurchase(null, false, catalog);
     }
 }
 
 async function loadGameArt(paint) {
+    if (artLoading) return;
+    artLoading = true;
     try {
-        const response = await fetch('/game-icons/catalog.json');
+        const response = await fetch('/game-icons/catalog.json', {cache: 'no-cache'});
         if (!response.ok) return;
         const catalog = await response.json();
-        if (!/^icons-[0-9a-f]{16}\.webp$/.test(catalog.image) ||
-                catalog.image === gameAtlas?.image && catalog.shieldAtlas?.image === gameAtlas?.shieldAtlas?.image &&
-                JSON.stringify(catalog.itemTiers) === JSON.stringify(gameAtlas?.itemTiers)) return;
-        gameAtlas = { ...catalog, itemIds: new Set(catalog.items) };
+        if (!/^icons-[0-9a-f]{16}\.webp$/.test(catalog.image)) return;
+        const cacheVersion = JSON.stringify(catalog);
+        if (gameAtlas?.cacheVersion === cacheVersion) return;
+        // Do not advertise atlas cells until the new image can actually be decoded.
+        const image = new Image();
+        image.src = '/game-icons/' + catalog.image;
+        await image.decode();
+        gameAtlas = { ...catalog, cacheVersion, itemIds: new Set(catalog.items) };
+        artRevision += 1;
+        if (latest && !latest.preview) {
+            for (const id of ['ability-slots', 'active-item-slots', 'item-slots']) node(id).replaceChildren();
+        }
         tables.clear();
         if (latest && !latest.preview) paint(latest);
-    } catch {}
+    } catch {} finally { artLoading = false; }
 }
 export function startBroadcast({ transform = state => state, afterRender = () => {}, fixedLayout = false } = {}) {
     fixedPlayerLayout = fixedLayout;
@@ -645,7 +819,20 @@ export function startBroadcast({ transform = state => state, afterRender = () =>
         render(state);
         afterRender(state, gameAtlas);
         renderMatchExtras(state);
+        fitBroadcastNames();
     };
+    window.addEventListener('resize', fitBroadcastNames);
+    if (document.fonts) document.fonts.ready.then(() => {
+        nicknameFits = new WeakMap();
+        nameSizeCache.clear();
+        fitBroadcastNames();
+    });
+    // The compact item-value widget changes the space beside the selected
+    // player after its dynamic stylesheet arrives.
+    const headerIdentity = document.querySelector('.player-identity');
+    if (headerIdentity && typeof ResizeObserver === 'function') {
+        new ResizeObserver(fitBroadcastNames).observe(headerIdentity);
+    }
     const refreshGameArt = () => loadGameArt(paint);
     refreshGameArt();
     setInterval(refreshGameArt, 10000);

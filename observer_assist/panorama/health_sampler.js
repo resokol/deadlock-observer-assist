@@ -166,11 +166,69 @@ const nativeHudOptions = null;
         $.Msg(marker + encode(value));
     }
 
+    function validPanel(panel) {
+        return !!panel && panel.IsValid();
+    }
+
     function isSpectating(minimap) {
-        for (let panel = minimap; panel; panel = panel.GetParent()) {
-            if (panel.BHasClass('TeamSpectator')) return true;
+        for (let panel = minimap; validPanel(panel); panel = panel.GetParent?.()) {
+            if (panel.BHasClass?.('TeamSpectator')) return true;
         }
         return false;
+    }
+
+    function visibleMap(panel, requireRoot = false) {
+        if (!validPanel(panel)) return false;
+        for (; panel; panel = panel.GetParent?.()) {
+            if (!validPanel(panel) || panel.visible === false) return false;
+            if (panel === root) return true;
+        }
+        return !requireRoot;
+    }
+
+    let replacementMap = null;
+    let nextMapSearch = 0;
+
+    function activeMinimap(now) {
+        const first = root.FindChildTraverse('minimap_persp');
+        if (visibleMap(first)) {
+            replacementMap = null;
+            return first;
+        }
+        // The old match tree may remain alive but hidden or invalid during reconnect.
+        // Search only in this HUD and bound the work during transitions.
+        if (visibleMap(replacementMap, true)) return replacementMap;
+        if (!first || now < nextMapSearch) return null;
+        nextMapSearch = now + 200;
+        replacementMap = null;
+        const pending = [root];
+        for (let count = 0; pending.length && count < 4096; count += 1) {
+            const panel = pending.pop();
+            if (!validPanel(panel) || panel.visible === false) continue;
+            if (panel.id === 'minimap_persp') {
+                replacementMap = panel;
+                return panel;
+            }
+            for (let i = panel.GetChildCount() - 1; i >= 0; i -= 1) pending.push(panel.GetChild(i));
+        }
+        return null;
+    }
+
+    function minimapMarkerTeam(marker) {
+        const team1 = marker.BHasClass('team1'), team2 = marker.BHasClass('team2');
+        if (team1 || team2) return team1 === team2 ? null : (team1 ? 'left' : 'right');
+        // Stock Panorama also uses friend/enemy instead of absolute team classes
+        // when the observer changes POV. Only translate if the native HUD
+        // exposes an unambiguous localPlayerTeam1/2 perspective.
+        const friend = marker.BHasClass('friend'), enemy = marker.BHasClass('enemy');
+        if (friend === enemy) return null;
+        let local1 = false, local2 = false;
+        for (let panel = marker; validPanel(panel); panel = panel.GetParent()) {
+            local1 = local1 || panel.BHasClass('localPlayerTeam1');
+            local2 = local2 || panel.BHasClass('localPlayerTeam2');
+        }
+        if (local1 === local2) return null;
+        return friend === local1 ? 'left' : 'right';
     }
 
     const minimapStyles = new Map();
@@ -187,9 +245,9 @@ const nativeHudOptions = null;
             hiddenMinimapFrame = frame;
             if (frame) {
                 originalMinimapFrameOpacity = frame.style.opacity || '';
-                frame.style.opacity = '0.0';
             }
         }
+        if (frame) frame.style.opacity = '0.0';
         if (terrainBackdrop?.IsValid() && terrainBackdrop.GetParent() !== terrain) {
             terrainBackdrop.DeleteAsync(0);
             terrainBackdrop = null;
@@ -212,9 +270,9 @@ const nativeHudOptions = null;
         if (now < nextMinimapUpdate) return;
         nextMinimapUpdate = now + 200;
         const colors = nativeHudOptions?.minimapTeamColors;
-        const container = minimap?.FindChildTraverse?.('minimap_container');
-        const location = minimap?.FindChildTraverse?.('minimap_location');
-        const spectating = (colors || container || location) && minimap?.IsValid() && isSpectating(minimap);
+        const container = validPanel(minimap) ? minimap.FindChildTraverse?.('minimap_container') : null;
+        const location = validPanel(minimap) ? minimap.FindChildTraverse?.('minimap_location') : null;
+        const spectating = (colors || container || location) && isSpectating(minimap);
         // The transparent-background option already hides the frame with the other HUD panels.
         const backdropEnabled = spectating && nativeHudOptions?.minimapBackground !== false;
         const frame = backdropEnabled ? container?.FindChildTraverse('minimap_frame') : null;
@@ -226,10 +284,10 @@ const nativeHudOptions = null;
             hiddenMinimapLocation = visibleLocation;
             if (visibleLocation) {
                 originalMinimapLocationOpacity = visibleLocation.style.opacity || '';
-                visibleLocation.style.opacity = '0.0';
                 $.Msg('[DOA-MINIMAP] street label hidden');
             }
         }
+        if (visibleLocation) visibleLocation.style.opacity = '0.0';
         if (!colors) return;
         const active = new Set();
         const hadMarkers = minimapStyles.size > 0;
@@ -237,28 +295,36 @@ const nativeHudOptions = null;
             if (!panel?.IsValid()) return;
             if (!minimapStyles.has(panel)) minimapStyles.set(panel, {property, original: panel.style[property] || ''});
             active.add(panel);
-            if (panel.style[property] !== color) panel.style[property] = color;
+            // The native panel can be reused with its rendering style reset while
+            // the inline style getter still returns the previous override.
+            panel.style[property] = color;
         }
         if (spectating) {
             for (const marker of minimap.FindChildrenWithClassTraverse('map_button')) {
                 if (!marker.IsValid()) continue;
-                const left = marker.BHasClass('team1'), right = marker.BHasClass('team2');
-                if (left === right) continue;
-                const color = left ? colors.left : colors.right;
+                const team = minimapMarkerTeam(marker);
+                if (!team) continue;
+                const color = colors[team];
                 if (marker.BHasClass('player')) tint(marker.FindChildTraverse('BackgroundImage'), 'backgroundColor', color);
                 // Guardian/Walker icons carry actual team ownership. The stock zipline
                 // canvas has no separately addressable team paths.
                 if (wantsMinimapOnly && marker.BHasClass('boss') &&
                     (marker.BHasClass('boss_icon_t1') || marker.BHasClass('boss_icon_t2'))) {
+                    // Friendly structures use native individual lane colors in POV.
+                    if (marker.BHasClass('friend') && ['yellowLane', 'greenLane', 'blueLane', 'purpleLane'].some(lane => marker.BHasClass(lane))) continue;
                     for (const image of marker.FindChildrenWithClassTraverse('boss_image')) tint(image, 'washColor', color);
                 }
             }
         }
         for (const [panel, {property, original}] of minimapStyles) {
             if (active.has(panel)) continue;
-            if (panel.IsValid()) {
-                if (!original && typeof panel.ClearPropertyFromCode === 'function') panel.ClearPropertyFromCode(property === 'washColor' ? 'wash-color' : 'background-color');
-                else panel.style[property] = original;
+            try {
+                if (panel.IsValid()) {
+                    if (!original && typeof panel.ClearPropertyFromCode === 'function') panel.ClearPropertyFromCode(property === 'washColor' ? 'wash-color' : 'background-color');
+                    else panel.style[property] = original;
+                }
+            } catch (error) {
+                // A panel may be destroyed between validity check and style restore.
             }
             minimapStyles.delete(panel);
         }
@@ -546,15 +612,19 @@ const nativeHudOptions = null;
         return pips?.length === 3 ? pips.filter(pip => pip.BHasClass('upgraded')).length : undefined;
     }
 
-    function abilitySlots(panel, limit, signature = false) {
+    function abilitySlots(panel, limit, signature = false, itemSlots = false) {
         if (!panel) return [];
         const result = [];
         const slots = panel.FindChildrenWithClassTraverse('ability_container');
         for (const slot of slots) {
             if (result.length >= limit) break;
-            if (!slot.IsValid() || slot.visible === false || slot.BHasClass?.('NoAbility')) continue;
-            const name = labelText(firstLabel(slot, 'ability_name'));
+            if (!slot.IsValid() || slot.visible === false) continue;
             const keyboard = labelText(slot.FindChildTraverse('KeyboardLetter'));
+            if (slot.BHasClass?.('NoAbility')) {
+                if (itemSlots && keyboard) result.push({key: keyboard, empty: true});
+                continue;
+            }
+            const name = labelText(firstLabel(slot, 'ability_name'));
             // Panorama keeps the last timer text when the native CSS hides it.
             const showingCooldown = slot.BHasClass?.('cooling_down') &&
                 !['active', 'toggled_on', 'channeling'].some(state => slot.BHasClass(state));
@@ -786,12 +856,12 @@ const nativeHudOptions = null;
             const target = root.FindChildTraverse('spectate_target');
             const playerLabel = firstLabel(target, 'playerName');
             const player = labelText(playerLabel) || '';
-            const minimap = root.FindChildTraverse('minimap_persp');
+            const now = Date.now();
+            const minimap = activeMinimap(now);
             const health = root.FindChildTraverse('health_and_abilities_container');
             const hp = readNumber(firstLabel(health, 'currentHealthLabel'));
             const maxHp = readNumber(firstLabel(health, 'totalHealthLabel'));
             const top = root.FindChildTraverse('TopBar');
-            const now = Date.now();
             updateSpectatorMinimap(minimap, now);
             updateRift(minimap, top, now);
             updateMidBoss(minimap, top, now);
@@ -823,7 +893,7 @@ const nativeHudOptions = null;
                     bulletShield: visibleLabels(health.FindChildTraverse('BulletShieldNumbers'), 2),
                     techShield: visibleLabels(health.FindChildTraverse('TechShieldNumbers'), 2),
                     abilitySlots: abilitySlots(abilities, 8, true),
-                    itemSlots: abilitySlots(items, 8),
+                    itemSlots: abilitySlots(items, 8, false, true),
                     ...selectedResources(minimap),
                     ...selectedDetails,
                 };

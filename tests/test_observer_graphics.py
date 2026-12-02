@@ -207,7 +207,7 @@ def test_live_stats_quick_bind_persists_the_pressed_combination(tmp_path):
     panel = LiveStatsPanel(settings, Mock())
     try:
         button = next(control for control in panel.findChildren(QToolButton)
-                      if control.accessibleName() == 'Назначить горячую клавишу: Полноэкранная статистика команд')
+                      if control.accessibleName() == 'Назначить горячую клавишу: Обзор команд')
         QTimer.singleShot(0, lambda: QTest.keyClick(app.activeModalWidget(), Qt.Key.Key_7, Qt.KeyboardModifier.ControlModifier))
         button.click()
         assert settings.value('observerGraphicsBindings/overview') == 'Ctrl+7'

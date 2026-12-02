@@ -49,8 +49,17 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     overflow: hidden;
     overflow-wrap: anywhere;
 }
-.team b { font-size: clamp(10px, 1.15vw, 19px); line-height: 1.05; font-weight: 760; letter-spacing: .04em; text-transform: uppercase; }
+.team b { font-size: calc(clamp(10px, 1.15vw, 19px) * var(--team-name-scale, 1)); line-height: 1.05; font-weight: 760; letter-spacing: .04em; text-transform: uppercase; }
 .team.right b { text-align: end; }
+.team b { display: block; flex: 0 1 auto; white-space: nowrap; text-overflow: ellipsis; }
+.team-logo {
+    --logo-size: clamp(16px, 1.9vw, 34px);
+    flex: 0 0 var(--logo-size);
+    width: var(--logo-size);
+    height: var(--logo-size);
+    object-fit: contain;
+}
+
 .team > span { margin-inline-start: auto; color: var(--muted); white-space: nowrap; font-size: clamp(9px, 1.02vw, 16px); }
 .team.right > span { margin-inline: 0 auto; }
 .team strong {
@@ -117,7 +126,7 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     font-size: clamp(8px, .88vw, 13px);
 }
 .roster .observed { border-width: 2px; border-color: var(--accent); padding: 2px 3px; }
-.roster .name { grid-row: 3; align-self: center; max-width: 100%; font-weight: 720; line-height: 1.05; }
+.roster .name { grid-row: 3; align-self: center; max-width: 100%; font-weight: 720; line-height: 1.05; font-size: calc(1em * var(--roster-name-scale, 1)); display: block; white-space: nowrap; text-overflow: ellipsis; }
 .roster .record { grid-row: 4; color: var(--muted); font-size: .91em; white-space: nowrap; }
 .art {
     display: grid;
@@ -262,8 +271,9 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     background: #301e13;
     border: 1px solid #b49a70;
 }
-.player-identity { min-width: 0; }
-.player-line strong { font-size: clamp(16px, 1.5vw, 22px); font-weight: 800; line-height: 1.08; }
+.player-identity { min-width: 0; flex: 1 1 0; }
+.player-line strong { font-size: calc(clamp(16px, 1.5vw, 22px) * var(--selected-name-scale, 1)); font-weight: 800; line-height: 1.08; }
+#player-name { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .player-identity > div { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .player-identity > div > span:first-child {
     color: var(--muted);
@@ -432,3 +442,16 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 .slots li:has(.item-tier[data-tier="5"]) { --tier-color: #ffd27c; --tier-bg: #725020; }
 :is(#items, #active-items) .slots li:has(.item-tier) { border-color: var(--tier-color); }
 .slots .item-tier[data-tier] { color: var(--tier-color); background: var(--tier-bg); }
+
+/* Only the labels that cannot fit on one line use a bounded two-line box.
+   Word-breaking keeps a nickname visible without splitting markup or data. */
+.roster .name.wrap-name, .team b.wrap-name, #player-name.wrap-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+    overflow: hidden;
+}
+.team b.wrap-name, #player-name.wrap-name { flex: 1 1 auto !important; }

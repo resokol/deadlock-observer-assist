@@ -51,3 +51,38 @@ def with_display_names(telemetry, aliases):
             for team in telemetry['teams']
         ]
     return view
+
+
+def with_tournament_display_names(telemetry, aliases, history=None, identity_reference=None):
+    """Decorate labels, never rewrite the actual match identity or publish account IDs."""
+    view = with_display_names(telemetry, aliases)
+    if view is None or history is None:
+        return view
+    reference = {team.get('side'): team.get('players', ()) for team in
+                 (identity_reference or {}).get('teams', ())}
+    roster = []
+    for team in view.get('teams', ()) or ():
+        side = team.get('side')
+        for index, player in enumerate(team.get('players', ()) or ()):
+            player = dict(player)
+            team['players'][index] = player
+            observed = player
+            if not player.get('_accountId'):
+                candidates = [raw for raw in reference.get(side, ())
+                              if raw.get('name') == player.get('name') and
+                              (not player.get('heroId') or raw.get('heroId') == player.get('heroId'))]
+                if len(candidates) == 1:
+                    observed = candidates[0]
+            display = history.player_display_name(side, observed)
+            if display:
+                player['displayName'] = display
+            roster.append((side, player))
+    selected = view.get('selected')
+    if isinstance(selected, dict):
+        candidates = [(side, player) for side, player in roster
+                      if player.get('name') == selected.get('player') and
+                      (not selected.get('heroId') or selected.get('heroId') == player.get('heroId')) and
+                      (selected.get('side') not in (2, 3) or selected['side'] == side)]
+        if len(candidates) == 1:
+            selected['displayName'] = candidates[0][1].get('displayName', selected.get('player'))
+    return view

@@ -14,8 +14,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .broadcast_tables import BROADCAST_ROUTES, broadcast_rows
 from .fight_recap import FIGHT_RECAP_ROUTE, FightRecap, example_recap
-from .hud_nicknames import clean_aliases, with_display_names
-from .hud_packages import WEB_ROOT
+from .hud_nicknames import clean_aliases, with_display_names, with_tournament_display_names
+from .hud_packages import WEB_ROOT, is_battle_report_id
 from .hud_web_language import STOCK_PACKAGES, localize
 from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry
@@ -115,7 +115,8 @@ def video_origin(url):
 
 
 class PanoramaTelemetryServer:
-    def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None):
+    def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None, *, match_backup=None):
+        self._match_backup = match_backup
         self.language = 'ru'
         self.explicit_team_names = set()
         self._updates = Condition()
@@ -226,6 +227,7 @@ class PanoramaTelemetryServer:
         if match_id is None and broadcast_url:
             match_id = broadcast_url.rsplit('/', 1)[-1].partition('_')[0]
         with self._updates:
+            changed_match_data = value != self._hero_source or match_id != self._fight_match
             now = monotonic()
             previous_prediction = self._prediction
             if match_id != self._fight_match or not graphic:
@@ -250,6 +252,8 @@ class PanoramaTelemetryServer:
                 self._broadcast_url = broadcast_url
                 self._revision += 1
                 self._updates.notify_all()
+        if changed_match_data and self._match_backup is not None:
+            self._match_backup.observe(value, match_id)
 
     def set_pov_source(self, url, media_format):
         if not isinstance(url, str) or media_format not in VIDEO_FORMATS or (url and not video_origin(url)):
@@ -290,9 +294,13 @@ class PanoramaTelemetryServer:
                 self._updates.notify_all()
 
     def _graphics_telemetry(self, preview):
-        telemetry = with_display_names(self._preview if preview else self._hud_telemetry, self._player_aliases)
+        telemetry = (with_display_names(self._preview, self._player_aliases) if preview else
+                     with_tournament_display_names(self._hud_telemetry, self._player_aliases,
+                                                   self._tournament_history, self._hero_source))
         if telemetry is None:
             return None
+        if not preview and self._fight_match:
+            telemetry = {**telemetry, 'matchId': str(self._fight_match)}
         forecast = win_estimate(telemetry) if preview else self._prediction
         return {**telemetry, 'winEstimate': forecast} if forecast is not None else telemetry
 
@@ -317,6 +325,9 @@ class PanoramaTelemetryServer:
             self._hero_statistics.set_tournament_history(history)
             self._revision += 1
             self._updates.notify_all()
+        if self._match_backup is not None:
+            data = getattr(history, 'data', None) or {}
+            self._match_backup.confirm_results({match['id']: match['winner'] for match in data.get('matches', [])})
 
     def tournament_match(self):
         with self._updates:
@@ -328,6 +339,9 @@ class PanoramaTelemetryServer:
                                                      for p in (team.get('players') or [])]} for team in stats['teams']]}
 
     def _named_stats(self, source):
+        if self._player_aliases or self._tournament_history is not None:
+            source = with_tournament_display_names(source, self._player_aliases,
+                                                   self._tournament_history, self._hero_source)
         stats = self._rates(match_stats(source, self._broadcast_url))
         if self._prediction is not None:
             stats['winEstimate'] = self._prediction
@@ -344,7 +358,7 @@ class PanoramaTelemetryServer:
             return {}
         active = self.packages.active() or {}
         settings = self._display_settings(active.get('id')) or {}
-        colors, names = {}, {}
+        colors, names, logos = {}, {}, {}
         for side, key, default_color, default_name in ((2, 'left', '#efad45', 'Янтарные'),
                                                         (3, 'right', '#94b8ff', 'Сапфировые')):
             color = settings.get(key + 'Color')
@@ -352,7 +366,11 @@ class PanoramaTelemetryServer:
             name = self._tournament_history.team_name(side) if not preview and self._tournament_history else None
             fallback = ('Amber' if side == 2 else 'Sapphire') if self.language == 'en' else default_name
             names[str(side)] = name or settings.get(key + 'Name') or fallback
-        return {'teamColors': colors, 'teamNames': names,
+            if not preview and self._tournament_history is not None:
+                logo = self._tournament_history.team_logo(side)
+                if logo:
+                    logos[str(side)] = logo
+        return {'teamColors': colors, 'teamNames': names, **({'teamLogos': logos} if logos else {}),
                 'hudPackage': active.get('id'), 'hudVariant': active.get('variant', '')}
 
     def _purchase_setting(self, package_id, settings):
@@ -397,7 +415,10 @@ class PanoramaTelemetryServer:
 
     def fight_recap(self, preview=False):
         with self._updates:
-            result = self._recap_preview if preview else self._fight_recap.state(self._player_aliases)
+            aliases = self._player_aliases
+            if not preview and self._tournament_history is not None:
+                aliases = {**aliases, **self._tournament_history.display_aliases(self._hero_source)}
+            result = self._recap_preview if preview else self._fight_recap.state(aliases)
             return {**result, **self._overlay_context(preview)}
 
     def all_stats(self):
@@ -430,7 +451,7 @@ class PanoramaTelemetryServer:
 
     def _display_settings(self, package_id):
         settings = self.packages.settings(package_id) if self.packages else None
-        if settings and self.language == 'en' and package_id in STOCK_PACKAGES:
+        if settings and self.language == 'en' and (package_id in STOCK_PACKAGES or is_battle_report_id(package_id)):
             for key, russian, english in [('leftName', 'Янтарные', 'Amber'), ('rightName', 'Сапфировые', 'Sapphire')]:
                 if settings.get(key) == russian and (package_id, key) not in self.explicit_team_names:
                     settings = {**settings, key: english}
@@ -445,9 +466,10 @@ class PanoramaTelemetryServer:
         if self._series is not None:
             settings = {**settings, 'series': self._series}
         if not preview and self._tournament_history is not None:
-            for side, field in ((2, 'leftName'), (3, 'rightName')):
+            for side, prefix in ((2, 'left'), (3, 'right')):
                 if name := self._tournament_history.team_name(side):
-                    settings = {**settings, field: name}
+                    settings = {**settings, prefix + 'Name': name}
+                settings = {**settings, prefix + 'Logo': self._tournament_history.team_logo(side)}
         state = {
             'preview': preview, 'telemetry': self._graphics_telemetry(preview),
             'settings': settings, 'opacity': self.packages.opacity, **self._pov_state(),
@@ -516,7 +538,9 @@ class PanoramaTelemetryServer:
         if self.packages is None:
             return None
         if path == '/hud-minimap.png':
-            settings = self.packages.settings('battle-report')
+            active = self.packages.active() or {}
+            package_id = active.get('id') if is_battle_report_id(active.get('id')) else 'battle-report'
+            settings = self.packages.settings(package_id)
             if settings is None:
                 return None
             colors = (settings.get('leftColor', '#efad45'), settings.get('rightColor', '#94b8ff'))
@@ -568,7 +592,7 @@ class PanoramaTelemetryServer:
                     kind = kind or 'application/octet-stream'
                     if kind.startswith('text/') or kind == 'application/json':
                         kind += '; charset=utf-8'
-                    if package_id in STOCK_PACKAGES and (kind.startswith('text/') or 'javascript' in kind):
+                    if (package_id in STOCK_PACKAGES or is_battle_report_id(package_id)) and (kind.startswith('text/') or 'javascript' in kind):
                         data = localize(data, kind, self.language)
                     return data, kind
         return None
@@ -583,3 +607,5 @@ class PanoramaTelemetryServer:
             self._updates.notify_all()
         self._server.shutdown()
         self._server.server_close()
+        if self._match_backup is not None:
+            self._match_backup.close()

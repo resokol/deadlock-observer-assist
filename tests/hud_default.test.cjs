@@ -148,3 +148,63 @@ test('keeps separate purchase history for the selected player across camera swit
     assert.deepEqual(recentPlayerPurchases(null, {name: 'B', purchaseHistory: two}), []);
     assert.deepEqual(recentPlayerPurchases({player: 'A', purchaseHistory: [...one, ...two]}), [...two, ...one]);
 });
+
+test('claim window uses a real ten-second deadline, preserves order and clears on rewind', async () => {
+    const { createClaimWindow } = await signals();
+    const rows = [
+        {id:'claim-a',side:2,player:'Ada',at:1000},
+        {id:'claim-b',side:3,player:'Ben',at:3000},
+        {id:'claim-c',side:2,player:'Cy',at:null},
+    ];
+    const claims = createClaimWindow();
+    const frame = {matchId:'1',gameClock:'12:00',sampledAt:4000,midBoss:{id:'boss',claims:rows}};
+    assert.deepEqual(claims(frame,4000).map(c=>c.id), ['claim-a','claim-b','claim-c']);
+    assert.equal(claims(frame,12999).length,3);
+    assert.deepEqual(claims(frame,13000),[]);
+    assert.deepEqual(claims({...frame,sampledAt:14500},14500),[]);
+    assert.deepEqual(claims({...frame,gameClock:'11:00',sampledAt:5000},5000),[]);
+    assert.deepEqual(claims({...frame,gameClock:'11:01',sampledAt:5500},5500),[]);
+    const fresh={id:'claim-d',side:2,player:'Dana',at:6000};
+    assert.deepEqual(claims({...frame,gameClock:'11:02',sampledAt:6100,midBoss:{id:'boss',claims:[fresh]}},6100),[fresh]);
+    assert.deepEqual(claims({matchId:'2',midBoss:{id:'boss-new',claims:[rows[2]]}},6200),[]);
+});
+
+test('selected identity prefers confirmed accounts and refuses ambiguous names', async () => {
+    const { selectedRosterMember } = await signals();
+    const a={name:'Twin',_accountId:10,heroId:15},b={name:'Twin',_accountId:20,heroId:17};
+    const teams=[{side:2,players:[a,{name:'  Éva  '} ]},{side:3,players:[b]}];
+    assert.equal(selectedRosterMember({player:'Twin'},teams), null);
+    assert.equal(selectedRosterMember({player:'Twin',_accountId:20},teams).player,b);
+    assert.equal(selectedRosterMember({player:'Twin',side:2},teams).player,a);
+    assert.equal(selectedRosterMember({player:'Twin',heroId:17},teams).player,b);
+    assert.equal(selectedRosterMember({player:'E\u0301va'},teams).side,2);
+    assert.equal(selectedRosterMember({player:'Twin',_accountId:30},teams),null);
+});
+
+test('purchase notices appear on confirmed late arrival and never replay on camera switches or rewind', async () => {
+    const { createPurchaseNotice } = await signals();
+    const observe = createPurchaseNotice();
+    const old={id:'old',itemId:100,gameSeconds:12},newItem={id:'new',itemId:200,gameSeconds:23.5};
+    const b={id:'b',itemId:300,gameSeconds:29};
+    const frame={matchId:'1',gameClock:'00:28',sampledAt:28000,selected:{player:'A',purchaseHistory:[old]},teams:[{side:2,players:[{name:'A'},{name:'B',purchaseHistory:[b]}]}]};
+    assert.equal(observe(frame,28000),null);
+    const changed={...frame,gameClock:'00:29',sampledAt:29000,selected:{player:'A',purchaseHistory:[old,newItem]}};
+    assert.equal(observe(changed,29000).id,'new');
+    assert.equal(observe(changed,29100),null);
+    assert.equal(observe({...changed,selected:{player:'B',purchaseHistory:[b]}},29200),null);
+    assert.equal(observe(changed,29300),null);
+    assert.equal(observe({...changed,gameClock:'00:24',sampledAt:30000},30000),null);
+    const next={id:'later',itemId:400,gameSeconds:25.5};
+    assert.equal(observe({...changed,gameClock:'00:26',selected:{player:'A',purchaseHistory:[old,newItem,next]}},31000).id,'later');
+    assert.equal(observe({...changed,matchId:'2',selected:{player:'A',purchaseHistory:[old,newItem]}},32000),null);
+});
+
+test('the same actual spectator selection does not change identity when SourceTV enriches it', async () => {
+    const { createPurchaseNotice } = await signals();
+    const observe = createPurchaseNotice();
+    const base = {matchId:'1',selection:5,gameClock:'00:21',selected:{player:'A'},teams:[{side:2,players:[{name:'A'}]}]};
+    assert.equal(observe(base),null);
+    const recent = {id:'confirmed',itemId:12,gameSeconds:19};
+    assert.equal(observe({...base,gameClock:'00:22',selected:{...base.selected,side:2,heroId:45,purchaseHistory:[recent]},
+        teams:[{side:2,players:[{name:'A',heroId:45,_accountId:11}]}]}).id,'confirmed');
+});

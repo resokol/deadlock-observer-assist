@@ -134,7 +134,7 @@ class HistoryStore:
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
             self._db.execute('PRAGMA user_version=3')
 
-    def record_match(self, snapshot, *, season='', observed_at=None, tournament_id=0):
+    def record_match(self, snapshot, *, season='', observed_at=None, tournament_id=0, _on_record=None):
         if not isinstance(snapshot, dict) or not snapshot.get('matchId'):
             return 0
         match_id = str(snapshot['matchId'])
@@ -250,6 +250,8 @@ class HistoryStore:
                       hero_id,
                       *values.values()))
             self._detect_match_teams(match_id)
+            if _on_record is not None:
+                _on_record(self._db)
         return len(records)
 
     def tournaments(self):
@@ -554,7 +556,8 @@ class HistoryStore:
             self._db.execute('UPDATE tournament_result_outbox SET receipt=? WHERE request_id=?',
                              (json.dumps(receipt, ensure_ascii=False), receipt['requestId']))
 
-    def set_result(self, match_id, *, winning_side=None, final=True, sync_context=None, sync_address=None, sync_port=None):
+    def set_result(self, match_id, *, winning_side=None, final=True, sync_context=None, sync_address=None, sync_port=None,
+                   _on_record=None):
         """Explicit operator confirmation/correction for sources without a final signal."""
         if winning_side is not None and (type(winning_side) is not int or winning_side not in (2, 3)):
             raise ValueError('Choose Amber or Sapphire as the winner.')
@@ -586,6 +589,8 @@ class HistoryStore:
                                  (match_id, request['requestId'], address, port, json.dumps(request, ensure_ascii=False)))
             cursor = self._db.execute("""UPDATE matches SET final=?, winning_side=?, result_source='operator'
                 WHERE match_id=?""", (final, winning_side if final else None, match_id))
+            if cursor.rowcount and _on_record is not None:
+                _on_record(self._db)
             return cursor.rowcount > 0
 
     def close(self):

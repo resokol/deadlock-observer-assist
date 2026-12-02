@@ -13,9 +13,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .hud_desktop import screen_by_id, screen_id
+from .hud_desktop import TelemetryInspector, screen_by_id, screen_id
 from .hud_nicknames import MAX_ALIASES, MAX_DISPLAY_NAME, MAX_PLAYER_NAME, clean_aliases, roster_names
-from .hud_packages import DEFAULT_ID
+from .hud_packages import DEFAULT_ID, is_battle_report_id
 from .i18n_qt import USER_TEXT_ROLE, ui_text
 
 
@@ -29,6 +29,7 @@ class HudLibrary(QGroupBox):
         self.settings = settings
         self.start_server = start_server
         self.explicit_team_names = set()
+        self._telemetry_inspector = None
         try:
             self.player_aliases = clean_aliases(json.loads(settings.value('hudPlayerAliases', '{}', type=str)))
         except ValueError:
@@ -93,6 +94,14 @@ class HudLibrary(QGroupBox):
         self.export.clicked.connect(self._export_template)
         variant_row.addWidget(self.export)
         layout.addLayout(variant_row)
+        self.live_telemetry = QPushButton('Открыть живую телеметрию')
+        self.live_telemetry.setToolTip('Интерактивное окно с актуальными данными. Оверлей игры остаётся прозрачным для мыши.')
+        self.live_telemetry.clicked.connect(self._show_telemetry_inspector)
+        layout.addWidget(self.live_telemetry)
+        self.stock_battle = QPushButton('Новая стандартная копия HUD')
+        self.stock_battle.setToolTip('Добавляет актуальную Боевую сводку со всеми вариантами, не изменяя существующий HUD.')
+        self.stock_battle.clicked.connect(self._install_standard_battle_report)
+        layout.addWidget(self.stock_battle)
 
         self.desktop_overlay = QCheckBox('Оверлей на рабочем столе')
         self.desktop_overlay.setToolTip('Показывает активный HUD поверх игры и на рабочем столе.')
@@ -222,7 +231,7 @@ class HudLibrary(QGroupBox):
             self.variants.addItem('Основной', '')
             labels = {'minimap': 'Миникарта', 'center-vitals': 'Здоровье и выносливость над способностями'}
             for variant in package.variants:
-                title = labels.get(variant, variant) if package.id == 'battle-report' else variant
+                title = labels.get(variant, variant) if is_battle_report_id(package.id) else variant
                 self.variants.addItem(title, variant)
                 if title == variant:
                     self.variants.setItemData(self.variants.count()-1, True, USER_TEXT_ROLE)
@@ -230,13 +239,73 @@ class HudLibrary(QGroupBox):
             self.variants.setCurrentIndex(max(0, self.variants.findData(active.get('variant', ''))))
         for widget in (self.variant_text, self.variants, self.variant_url):
             widget.setVisible(bool(package.variants))
+        self._refresh_variant_tools()
+        self.stock_battle.setVisible(is_battle_report_id(package.id))
         self.show_message(f'{package.author} · {package.version}', user_data=True)
+
 
     def _change_variant(self):
         package_id = self.selector.currentData()
         variant = self.variants.currentData() or ''
         self.packages.set_variant(package_id, variant)
         self.settings.setValue(f'hudVariants/{package_id}', variant)
+        self._refresh_variant_tools()
+        if variant == 'telemetry' and is_battle_report_id(package_id):
+            # A user deliberately chose the report. Open a normal browser
+            # window, instead of consuming mouse events over the game screen.
+            self._show_telemetry_inspector()
+
+    def _refresh_variant_tools(self):
+        package_id = self.selector.currentData()
+        self.live_telemetry.setVisible(is_battle_report_id(package_id) and
+                                       self.variants.currentData() == 'telemetry')
+
+    def _show_telemetry_inspector(self):
+        package_id = self.selector.currentData()
+        package = self.packages.get(package_id)
+        if not package or 'telemetry' not in package.variants:
+            return
+        try:
+            server = self.start_server()
+        except (OSError, ValueError) as exc:
+            self.show_message(f'Сервер HUD недоступен. {exc}')
+            return
+        route = '/hud/packages/' + package_id + '/?variant=telemetry'
+        if self._telemetry_inspector is None:
+            self._telemetry_inspector = TelemetryInspector(server.url, route, self)
+        else:
+            self._telemetry_inspector.load_url(server.url, route)
+        self._telemetry_inspector.show()
+        self._telemetry_inspector.raise_()
+        self._telemetry_inspector.activateWindow()
+
+    def close_telemetry_inspector(self):
+        if self._telemetry_inspector is not None:
+            self._telemetry_inspector.close()
+            self._telemetry_inspector.deleteLater()
+            self._telemetry_inspector = None
+
+    def _install_standard_battle_report(self):
+        old_id = self.selector.currentData()
+        old_settings = self.packages.settings(old_id) or {}
+        try:
+            package = self.packages.install_stock_battle_report()
+        except (OSError, ValueError) as exc:
+            self.show_message(f'Не удалось импортировать HUD. {exc}')
+            return
+        values = {field.key: field.normalize(old_settings.get(field.key)) for field in package.fields}
+        self.packages.set_settings(package.id, values)
+        for field in package.fields:
+            key = field.key
+            value = values[key]
+            if self.settings.contains(f'customHud/{old_id}/{key}') or value != field.default:
+                self.settings.setValue(f'customHud/{package.id}/{key}', value)
+                if key in ('leftName', 'rightName'):
+                    self.explicit_team_names.add((package.id, key))
+        self.settings.setValue(f'hudVariants/{package.id}', 'center-vitals')
+        self.packages.set_variant(package.id, 'center-vitals')
+        self._refresh(package.id)
+        self.show_message('Стандартная копия добавлена. Исходный HUD не изменён.')
 
     def _load_settings(self, package):
         for key in ('leftName', 'rightName'):
@@ -358,7 +427,11 @@ class HudLibrary(QGroupBox):
         self._copy(self._package_route())
 
     def _preview(self):
-        self.preview_package(self.selector.currentData())
+        if (is_battle_report_id(self.selector.currentData()) and
+                self.variants.currentData() == 'telemetry'):
+            self._show_telemetry_inspector()
+        else:
+            self.preview_package(self.selector.currentData())
 
     def preview_package(self, package_id):
         url = self._open_url(self._package_route(preview=True, package_id=package_id))

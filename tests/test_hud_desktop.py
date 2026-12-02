@@ -43,7 +43,7 @@ def test_overlay_follows_game_at_monitor_dpi_and_keeps_preview_when_game_closes(
         view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_TranslucentBackground)
         view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         view.setUrl.assert_called_once()
-        assert view.setUrl.call_args.args[0].query() == 'preview=1'
+        assert view.setUrl.call_args.args[0].query() == 'desktop=1&preview=1'
         api.exclude_overlay.assert_called_once_with(30)
 
         assert view.setGeometry.call_args.args[0] == primary_screen.availableGeometry()
@@ -55,7 +55,7 @@ def test_overlay_follows_game_at_monitor_dpi_and_keeps_preview_when_game_closes(
         api.windows.return_value = [WindowSnapshot(10, 42, Rect(2070, 60, 1800, 900), 144, True, False, 'Deadlock')]
         overlay.refresh()
         assert view.setGeometry.call_args.args[0] == QRect(2020, 40, 1200, 600)
-        assert view.setUrl.call_args.args[0].query() == ''
+        assert view.setUrl.call_args.args[0].query() == 'desktop=1'
         overlay.refresh()
         assert view.setUrl.call_count == 2
 
@@ -68,7 +68,7 @@ def test_overlay_follows_game_at_monitor_dpi_and_keeps_preview_when_game_closes(
         api.windows.return_value = []
         overlay.refresh()
         assert view.setGeometry.call_args.args[0] == screen.availableGeometry()
-        assert view.setUrl.call_args.args[0].query() == 'preview=1'
+        assert view.setUrl.call_args.args[0].query() == 'desktop=1&preview=1'
 
         other_screen = SimpleNamespace(availableGeometry=lambda: QRect(-1920, 0, 1920, 1040))
         screens[:] = [primary_screen, other_screen]
@@ -116,7 +116,7 @@ def test_explicit_monitor_overrides_the_game_and_is_restored_after_reconnect(mon
     try:
         overlay.start()
         assert view.setGeometry.call_args.args[0] == QRect(1920, 0, 1920, 1040)
-        assert view.setUrl.call_args.args[0].query() == ''
+        assert view.setUrl.call_args.args[0].query() == 'desktop=1'
 
         screens.remove(chosen)
         overlay.refresh()

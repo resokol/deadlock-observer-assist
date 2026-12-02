@@ -129,6 +129,71 @@ test('colors spectator minimap hero backgrounds for both teams and restores the 
     assert.equal(right.style.backgroundColor, '');
 });
 
+test('reapplies spectator colors after game style reset, map replacement and perspective changes', () => {
+    const oldImage = new Panel('BackgroundImage', [], [], {style: {backgroundColor: '#112233'}});
+    let painted = '#112233', cached = painted;
+    Object.defineProperty(oldImage.style, 'backgroundColor', {
+        get: () => cached, set: value => { cached = value; painted = value; },
+    });
+    const oldMap = panel('minimap_persp', [], [
+        panel('', ['map_button', 'player', 'team1'], [oldImage]),
+    ]);
+    const root = panel('Hud', ['TeamSpectator', 'localPlayerTeam1'], [oldMap]);
+    let now = 1000, sample;
+    const colors = {left: '#abcdef', right: '#fedcba'};
+    const configured = script.replace('const nativeHudOptions = null;', 'const nativeHudOptions = ' +
+        JSON.stringify({minimapTeamColors: colors}) + ';');
+    vm.runInNewContext(configured, {Date: {now: () => now}, $: {
+        GetContextPanel: () => root, Schedule: (_, callback) => { sample = callback; }, Msg: () => {},
+    }});
+    function tick() { now += 250; sample(); }
+    tick();
+    assert.equal(painted, colors.left);
+    painted = '#112233'; // Rendered native color reset without invalidating inline JS style cache.
+    tick();
+    assert.equal(painted, colors.left, 'same panel gets recolored after native reset');
+
+    const friendly = new Panel('BackgroundImage', [], [], {style: {backgroundColor: '#ffffff'}});
+    const enemy = new Panel('BackgroundImage', [], [], {style: {backgroundColor: '#ff0000'}});
+    const newMap = panel('minimap_persp', [], [
+        panel('', ['map_button', 'player', 'friend'], [friendly]),
+        panel('', ['map_button', 'player', 'enemy'], [enemy]),
+    ]);
+    oldMap.visible = false;
+    root.children.push(newMap);
+    newMap.parent = root;
+    tick();
+    assert.equal(painted, '#112233', 'hidden previous match restores original color');
+    assert.equal(friendly.style.backgroundColor, colors.left);
+    assert.equal(enemy.style.backgroundColor, colors.right);
+
+    root.classes.delete('localPlayerTeam1');
+    root.classes.add('localPlayerTeam2');
+    tick();
+    assert.equal(friendly.style.backgroundColor, colors.right);
+    assert.equal(enemy.style.backgroundColor, colors.left);
+
+    root.classes.add('localPlayerTeam1');
+    tick();
+    assert.equal(friendly.style.backgroundColor, '#ffffff', 'ambiguous POV is not guessed');
+    assert.equal(enemy.style.backgroundColor, '#ff0000');
+    root.classes.delete('localPlayerTeam1');
+    tick();
+    assert.equal(friendly.style.backgroundColor, colors.right);
+    root.classes.delete('TeamSpectator');
+    tick();
+    assert.equal(friendly.style.backgroundColor, '#ffffff');
+    assert.equal(enemy.style.backgroundColor, '#ff0000');
+
+    // Re-enter with the previous map retained as an invalid reference.
+    oldMap.IsValid = () => false;
+    oldMap.FindChildTraverse = () => { throw Error('deleted map'); };
+    root.classes.add('TeamSpectator');
+    tick();
+    assert.equal(friendly.style.backgroundColor, colors.right);
+    assert.equal(enemy.style.backgroundColor, colors.left);
+});
+
 test('exports native player resources and roster status without substituting unavailable data', () => {
     const name = label('', 'playerName', 'Amber');
     const healthFill = new Panel('HealthBar_Fill', [], [], {actuallayoutheight: 32});

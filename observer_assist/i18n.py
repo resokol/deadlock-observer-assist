@@ -99,6 +99,14 @@ HUD Manager закроется после отвязки. Для активац�
 Активный HUD	Active HUD
 &Активный HUD	&Active HUD
 Кастомные HUD	Custom HUDs
+Живая телеметрия	Live telemetry
+Открыть живую телеметрию	Open live telemetry
+Интерактивное окно с актуальными данными. Оверлей игры остаётся прозрачным для мыши.	Interactive window with current data. The game overlay remains click-through.
+Новая стандартная копия HUD	New standard HUD copy
+Добавляет актуальную Боевую сводку со всеми вариантами, не изменяя существующий HUD.	Adds the latest Battle Report with all variants without changing your existing HUD.
+Стандартная копия добавлена. Исходный HUD не изменён.	Standard copy added. Your original HUD is unchanged.
+Боевая сводка (стандартная копия)	Battle Report (standard copy)
+Актуальный стандартный HUD недоступен.	The current standard HUD is unavailable.
 Штатный HUD Deadlock	Native Deadlock HUD
 Вариант	Variant
 Вариант HUD	HUD variant
@@ -1152,6 +1160,7 @@ URL живого предпросмотра скопирован.	Live preview U
 Показать / скрыть покупки в HUD	Show / hide purchases in HUD
 Показывает статистику игроков из матчей выбранного турнира.	Shows player statistics from the selected tournament's matches.
 Полноэкранная статистика команд	Full-screen team statistics
+Обзор команд	Team overview
 Получены данные игроков ·	Player data received ·
 Поля карточки игрока	Player card fields
 Помощь	Help
@@ -1195,6 +1204,10 @@ URL живого предпросмотра скопирован.	Live preview U
 Сохранён «	Saved “
 Сочетание занято. Выберите другое.	Shortcut in use. Choose another.
 Статистика героев	Hero statistics
+Статистика турнира	Tournament statistics
+Победы в турнире	Tournament wins
+Матчей в турнире	Tournament matches
+Средний урон в турнире	Average tournament damage
 Статистика текущего турнира	Current tournament statistics
 Статистика турнира недоступна.	Tournament statistics unavailable.
 Сыгранные матчи	Played matches
@@ -1238,6 +1251,10 @@ _HUD_LAYOUT_ROWS = """Название левой команды	Left team name
 Заряды Rejuvenator команд	Team Rejuvenator charges
 Формат и счёт серии BO	Best-of format and series score
 Размер всех ников, %	All player name sizes, %
+Размеры текста	Text sizes
+Размер ников в составах, %	Roster nickname size, %
+Размер ника выбранного игрока, %	Selected player nickname size, %
+Размер названий команд, %	Team name size, %
 Составы команд	Team rosters
 Составы — весь блок	Rosters — entire section
 Здоровье игроков	Player health
@@ -1423,6 +1440,53 @@ TEMPLATES.update({
     'Slave подключён к Main · версия данных {revision}': 'Secondary connected to primary · data version {revision}',
     'Main работает: {address}. Передайте код Slave.': 'Primary running: {address}. Share the code with the secondary computer.',
 })
+TEMPLATES['Новые игроки из матча: {count}.'] = 'New players imported from the match: {count}.'
+TEMPLATES['ID матча {match_id} · {clock}'] = 'Match ID {match_id} · {clock}'
+CATALOG.update({
+    'Добавить игроков из текущего матча': 'Add players from the current match',
+    'Создаёт недостающие команды и добавляет текущие составы по сторонам. Выбранные команды сохраняются, если их составы совпадают.': 'Creates missing teams and imports the current rosters by side. Selected teams are kept if their rosters match.',
+    'Переименовать команду': 'Rename team',
+    'Новое название команды': 'New team name',
+    'Логотип выбранной команды': 'Selected team logo',
+    'Загрузить / заменить логотип': 'Upload / replace logo',
+    'Убрать логотип': 'Remove logo',
+    'Изменить эфирный ник игрока': 'Edit player broadcast nickname',
+    'Игровой ник и Steam ID остаются без изменений. Пустой эфирный ник возвращает исходное имя.': 'The game name and Steam ID stay unchanged. An empty broadcast nickname restores the original name.',
+    'Эфирный ник (пусто — исходный игровой ник)': 'Broadcast nickname (empty restores the game name)',
+    'Логотип команды': 'Team logo',
+    'Изображения (*.png *.jpg *.jpeg *.webp *.bmp)': 'Images (*.png *.jpg *.jpeg *.webp *.bmp)',
+    'Файл логотипа больше 8 МБ.': 'Logo file is larger than 8 MB.',
+    'Выберите изображение PNG, JPEG, WEBP или BMP.': 'Select a PNG, JPEG, WEBP or BMP image.',
+    'Размер изображения логотипа должен быть не больше 4096 × 4096.': 'The logo image must not exceed 4096 × 4096.',
+    'Не удалось открыть логотип команды.': 'Could not open the team logo.',
+    'Не удалось подготовить компактный логотип команды.': 'Could not prepare a compact team logo.',
+    'Некорректный логотип команды.': 'Invalid team logo.',
+    'Достигнут общий лимит логотипов турнира.': 'Tournament logo storage limit reached.',
+    'Противоречивые Steam ID игрока.': 'Conflicting Steam IDs for a player.',
+    'Неоднозначный ник игрока. Укажите Steam ID.': 'Ambiguous player nickname. Specify a Steam ID.',
+    'Неоднозначный ник игрока. Укажите команды и Steam ID.': 'Ambiguous player nickname. Specify teams and Steam IDs.',
+    'Игроки текущей стороны зарегистрированы в разных командах.': 'Players on the current side are registered with different teams.',
+    'Выберите игрока команды.': 'Select a player in the team.',
+    'Эфирный ник не должен быть длиннее 80 символов.': 'The broadcast nickname must not exceed 80 characters.',
+    'Некорректные игровые ники игрока.': 'Invalid game nicknames for the player.',
+    'Достигнут лимит игровых ников игрока.': 'Player game nickname limit reached.',
+    'Выберите две разные команды.': 'Select two different teams.',
+})
+CATALOG.update({
+    'Резервная история матчей…': 'Match backup history…',
+    'Резервная история матчей': 'Match backup history',
+    'Резервная копия хранится локально без автоудаления. История не подменяет текущий матч.': 'The local backup is retained without automatic deletion. The archive does not replace the live match.',
+    'Последние данные': 'Last recorded data',
+    'Матч завершён, победитель неизвестен': 'Finished, winner unknown',
+    'Не подтверждён': 'Unconfirmed',
+    'Обновить историю': 'Refresh history',
+    'Сохранить матч в JSON…': 'Export match as JSON…',
+    'Открыть папку базы': 'Open database folder',
+    'Матч не найден.': 'Match not found.',
+    'Резервная копия матча сохранена.': 'Match backup exported.',
+    'Не удалось открыть папку.': 'Could not open the folder.',
+})
+TEMPLATES['Не удалось сохранить резервную историю: {error}'] = 'Could not save the match backup: {error}'
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}
 _SOURCE_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[0]), reverse=True)

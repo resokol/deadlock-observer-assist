@@ -2,6 +2,7 @@
 
 const node = id => document.getElementById(id);
 const board = node('board');
+const backdrop = node('backdrop');
 const params = new URLSearchParams(location.search);
 const token = params.get('token');
 const preview = token === null && params.get('preview') === '1';
@@ -209,10 +210,21 @@ function playerCard(player, observed) {
     return card;
 }
 
-function teamSection(team, side, selected) {
+function teamSection(team, side, selected, logo) {
     const section = element('section', 'team');
     section.dataset.side = side;
     const header = element('header', 'team-head');
+    // Only small inline PNGs are accepted. Team logos are decoded and
+    // normalized by the tournament database; never load external URLs.
+    if (typeof logo === 'string' && logo.length <= 21870 &&
+            /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(logo)) {
+        const image = element('img', 'team-logo');
+        image.alt = '';
+        image.setAttribute('aria-hidden', 'true');
+        image.addEventListener('error', () => image.remove(), {once: true});
+        image.src = logo;
+        header.append(image);
+    }
     header.append(element('h2', '', window.DeadlockPalette.name(side, team?.name || (side === 2 ? 'Янтарные' : 'Сапфировые'))),
                   element('span', 'worth', 'Души · ' + shown(team?.netWorth)),
                   element('span', 'score', shown(team?.kills)));
@@ -228,17 +240,17 @@ function render(snapshot) {
     latest = snapshot;
     const { status, selected } = snapshot;
     const teams = snapshot.teams ?? [];
-    board.hidden = status !== 'live';
+    backdrop.hidden = board.hidden = status !== 'live';
     if (board.hidden) return;
     node('clock').textContent = shown(snapshot.gameClock);
     node('preview').hidden = !preview;
     const matches = teams.flatMap(team => (team.players ?? []).filter(player => player.name === selected?.player));
     const observed = matches.length === 1 ? selected : null;
-    const signature = JSON.stringify([teams, snapshot.teamNames, observed?.player, observed?.itemSlots, observed?.abilitySlots,
+    const signature = JSON.stringify([teams, snapshot.teamNames, snapshot.teamLogos, observed?.player, observed?.itemSlots, observed?.abilitySlots,
         observed?.loadout, observed?.estimatedInvestment]);
     if (signature === lastTeams) return;
     lastTeams = signature;
-    node('teams').replaceChildren(...[2, 3].map(side => teamSection(teams.find(team => team.side === side), side, observed)));
+    node('teams').replaceChildren(...[2, 3].map(side => teamSection(teams.find(team => team.side === side), side, observed, snapshot.teamLogos?.[side])));
 }
 
 function refreshAtlas(url, update) {
@@ -273,4 +285,4 @@ setInterval(refreshNative, 10000);
 const query = token !== null ? '?' + new URLSearchParams({token}) : (preview ? '?preview=1' : '');
 const stream = new EventSource('/api/v1/stats/events' + query);
 stream.onmessage = ({data}) => render(JSON.parse(data));
-stream.onerror = () => { board.hidden = true; };
+stream.onerror = () => { backdrop.hidden = board.hidden = true; };

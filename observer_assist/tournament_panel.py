@@ -1,13 +1,57 @@
 """Tournament operator workspace; peer snapshots never write to the local store."""
 import sqlite3
+from base64 import b64decode, b64encode
+from pathlib import Path
 
-from PySide6.QtCore import Signal, QSignalBlocker, QTimer, Qt
-from PySide6.QtWidgets import (QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Signal, QSignalBlocker, QSize, QTimer, Qt
+from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
-from .tournaments import TournamentHistory, validate_tournament
-from .i18n_qt import USER_TEXT_ROLE
+from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, TournamentHistory,
+                          can_import_match, validate_team_logo, validate_tournament)
+from .i18n_qt import USER_TEXT_ROLE, ui_text
 from .tournament_result_sync import TournamentResultService
+
+
+def read_team_logo(path):
+    """Decode a local raster logo and emit a tiny metadata-free PNG for storage."""
+    filename = Path(path)
+    if filename.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError('Файл логотипа больше 8 МБ.')
+    reader = QImageReader(str(filename))
+    reader.setDecideFormatFromContent(True)
+    if not reader.canRead() or bytes(reader.format()).lower() not in {b'png', b'jpeg', b'jpg', b'webp', b'bmp'}:
+        raise ValueError('Выберите изображение PNG, JPEG, WEBP или BMP.')
+    size = reader.size()
+    if not 1 <= size.width() <= 4096 or not 1 <= size.height() <= 4096:
+        raise ValueError('Размер изображения логотипа должен быть не больше 4096 × 4096.')
+    reader.setAutoTransform(True)
+    image = reader.read()
+    if image.isNull():
+        raise ValueError('Не удалось открыть логотип команды.')
+    for edge in (MAX_LOGO_DIMENSION, 96, 64, 48, 32):
+        scaled = image
+        if max(image.width(), image.height()) > edge:
+            scaled = image.scaled(QSize(edge, edge), Qt.AspectRatioMode.KeepAspectRatio,
+                                  Qt.TransformationMode.SmoothTransformation)
+        normalized = QImage(scaled.size(), QImage.Format.Format_RGBA8888)
+        normalized.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(normalized)
+        try:
+            painter.drawImage(0, 0, scaled)
+        finally:
+            painter.end()
+        payload = QByteArray()
+        buffer = QBuffer(payload)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        saved = normalized.save(buffer, 'PNG')
+        buffer.close()
+        if saved and len(payload) <= MAX_LOGO_BYTES:
+            return validate_team_logo(LOGO_PREFIX + b64encode(bytes(payload)).decode('ascii'))
+    raise ValueError('Не удалось подготовить компактный логотип команды.')
+
 
 
 class TournamentPanel(QWidget):
@@ -31,6 +75,11 @@ class TournamentPanel(QWidget):
         self.create = QPushButton('Создать турнир')
         self.create.clicked.connect(self._create)
         form.addRow(self.name, self.create)
+        self.import_players = QPushButton('Добавить игроков из текущего матча')
+        self.import_players.setToolTip('Создаёт недостающие команды и добавляет текущие составы по сторонам. '
+                                       'Выбранные команды сохраняются, если их составы совпадают.')
+        self.import_players.clicked.connect(self._import_match)
+        form.addRow(self.import_players)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         form.addRow(self.summary)
@@ -44,10 +93,31 @@ class TournamentPanel(QWidget):
         form.addRow(self.team_name, self.add_team)
         self.team = QComboBox()
         form.addRow('Команда', self.team)
+        self.rename_team = QPushButton('Переименовать команду')
+        self.rename_team.clicked.connect(self._rename_team)
+        form.addRow(self.rename_team)
+        self.logo_preview = QLabel()
+        self.logo_preview.setFixedSize(48, 48)
+        self.logo_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.logo_preview.setToolTip('Логотип выбранной команды')
+        logo_actions = QHBoxLayout()
+        logo_actions.addWidget(self.logo_preview)
+        self.upload_logo = QPushButton('Загрузить / заменить логотип')
+        self.upload_logo.clicked.connect(self._upload_logo)
+        logo_actions.addWidget(self.upload_logo)
+        self.clear_logo = QPushButton('Убрать логотип')
+        self.clear_logo.clicked.connect(self._clear_logo)
+        logo_actions.addWidget(self.clear_logo)
+        form.addRow(logo_actions)
         self.players = QListWidget()
         self.players.setMinimumHeight(90)
         self.players.setMaximumHeight(180)
         form.addRow(self.players)
+        self.edit_nickname = QPushButton('Изменить эфирный ник игрока')
+        self.edit_nickname.setToolTip('Игровой ник и Steam ID остаются без изменений. '
+                                      'Пустой эфирный ник возвращает исходное имя.')
+        self.edit_nickname.clicked.connect(self._edit_nickname)
+        form.addRow(self.edit_nickname)
         self.player_name = QLineEdit(placeholderText='Игровой ник')
         self.player_account = QLineEdit(placeholderText='Необязательно: Steam Account ID / SteamID64')
         self.add_player = QPushButton('Добавить игрока')
@@ -87,9 +157,11 @@ class TournamentPanel(QWidget):
         layout.addWidget(self.status)
         self._editors = (self.tournament, self.name, self.create, self.team_name, self.add_team,
                          self.player_name, self.player_account, self.add_player, self.amber, self.sapphire,
-                         self.winner, self.record)
+                         self.winner, self.record, self.import_players, self.rename_team,
+                         self.upload_logo, self.clear_logo, self.edit_nickname)
         self.tournament.currentIndexChanged.connect(self._select)
         self.team.currentIndexChanged.connect(self._show_players)
+        self.players.currentItemChanged.connect(self._refresh_controls)
         self.amber.currentIndexChanged.connect(self._select_sides)
         self.sapphire.currentIndexChanged.connect(self._select_sides)
         self._timer = QTimer(self, interval=500)
@@ -101,7 +173,7 @@ class TournamentPanel(QWidget):
     def _fill(combo, rows, selected, placeholder):
         with QSignalBlocker(combo):
             combo.clear()
-            combo.addItem(placeholder, None)
+            combo.addItem(ui_text(combo, placeholder), None)
             for ident, name in rows:
                 combo.addItem(name, ident)
                 combo.setItemData(combo.count() - 1, True, USER_TEXT_ROLE)
@@ -116,7 +188,7 @@ class TournamentPanel(QWidget):
 
     def _display(self, data, amber=None, sapphire=None):
         rows = [(t['id'], t['name']) for t in data['teams']] if data else []
-        self._fill(self.team, rows, self.team.currentData(), 'Выберите команду')
+        self._fill(self.team, rows, self.team.currentData() or amber, 'Выберите команду')
         self._fill(self.amber, rows, amber, 'Выберите команду')
         self._fill(self.sapphire, rows, sapphire, 'Выберите команду')
         self.history = TournamentHistory(data, self.amber.currentData(), self.sapphire.currentData())
@@ -127,8 +199,11 @@ class TournamentPanel(QWidget):
         for m in data['matches'] if data else []:
             winner = names[m['left' if m['winner'] == 2 else 'right']]
             self.matches.addItem(f"#{m['id']} · {names[m['left']]} — {names[m['right']]} · {winner}")
-        self.summary.setText(f"{data['name']} · {len(rows)} команд · {len(data['matches'])} матчей" if data else
-                             'Нет активного турнира. История игроков не отображается.')
+        summary = (ui_text(self, '{name} · {teams} команд · {matches} матчей',
+                           name=data['name'], teams=len(rows), matches=len(data['matches'])) if data else
+                   ui_text(self, 'Нет активного турнира. История игроков не отображается.'))
+        if self.summary.text() != summary:
+            self.summary.setText(summary)
         self._refresh_match()
         self.changed.emit()
 
@@ -161,15 +236,101 @@ class TournamentPanel(QWidget):
     def _remote_result(self):
         if not self._slave:
             self._refresh_local()
-            self.status.setText('Подтверждённый результат DSM сохранён в турнире.')
+            self.status.setText(ui_text(self, 'Подтверждённый результат DSM сохранён в турнире.'))
+
+    def _selected_team(self):
+        return next((t for t in self.history.data['teams'] if t['id'] == self.team.currentData()), None) if self.history.data else None
+
+    def _selected_player(self):
+        item = self.players.currentItem()
+        team = self._selected_team()
+        ident = item.data(Qt.ItemDataRole.UserRole) if item else None
+        return next((p for p in team['players'] if p['id'] == ident), None) if team and ident else None
+
+    def _refresh_controls(self, *_):
+        team = self._selected_team()
+        available = not self._slave and team is not None
+        self.rename_team.setEnabled(available)
+        self.upload_logo.setEnabled(available)
+        self.clear_logo.setEnabled(bool(available and team.get('logo')))
+        self.edit_nickname.setEnabled(bool(available and self._selected_player()))
 
     def _show_players(self):
+        selected = self.players.currentItem()
+        ident = selected.data(Qt.ItemDataRole.UserRole) if selected else None
         self.players.clear()
-        data = self.history.data
-        for team in data['teams'] if data else []:
-            if team['id'] == self.team.currentData():
-                for p in team['players']:
-                    self.players.addItem(p['name'] + (f" · {p['accountId']}" if p['accountId'] else ''))
+        team = self._selected_team()
+        if team:
+            for p in team['players']:
+                display = p.get('displayName')
+                label = f"{display} ({p['name']})" if display else p['name']
+                item = QListWidgetItem(label + (f" · {p['accountId']}" if p['accountId'] else ''))
+                item.setData(Qt.ItemDataRole.UserRole, p['id'])
+                self.players.addItem(item)
+                if p['id'] == ident:
+                    self.players.setCurrentItem(item)
+        self.logo_preview.clear()
+        logo = team.get('logo') if team else None
+        if logo:
+            try:
+                validate_team_logo(logo)
+                pixmap = QPixmap()
+                if pixmap.loadFromData(b64decode(logo[len(LOGO_PREFIX):]), 'PNG'):
+                    self.logo_preview.setPixmap(pixmap.scaled(self.logo_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                                              Qt.TransformationMode.SmoothTransformation))
+            except ValueError:
+                pass
+        self._refresh_controls()
+
+    def _import_match(self):
+        if self._slave:
+            return
+        snapshot = self.current_match()
+        count = 0
+        def operation():
+            nonlocal count
+            left, right, count = self.store.import_match(self.tournament.currentData(), snapshot,
+                                                         left=self.amber.currentData(), right=self.sapphire.currentData())
+            self.settings.setValue('tournament/amber', left)
+            self.settings.setValue('tournament/sapphire', right)
+            self.winner.setCurrentIndex(0)
+        if self._action(operation):
+            self.status.setText(ui_text(self, 'Новые игроки из матча: {count}.', count=count))
+
+    def _rename_team(self):
+        team = self._selected_team()
+        if self._slave or team is None:
+            return
+        name, accepted = QInputDialog.getText(self, ui_text(self, 'Переименовать команду'),
+                                               ui_text(self, 'Новое название команды'), text=team['name'])
+        if accepted:
+            self._action(lambda: self.store.rename_team(self.tournament.currentData(), team['id'], name))
+
+    def _edit_nickname(self):
+        team, player = self._selected_team(), self._selected_player()
+        if self._slave or team is None or player is None:
+            return
+        nickname, accepted = QInputDialog.getText(self, ui_text(self, 'Изменить эфирный ник игрока'),
+                                                   ui_text(self, 'Эфирный ник (пусто — исходный игровой ник)'),
+                                                   text=player.get('displayName', player['name']))
+        if accepted:
+            self._action(lambda: self.store.set_player_nickname(self.tournament.currentData(), team['id'], player['id'],
+                                                                 nickname))
+
+    def _upload_logo(self):
+        team = self._selected_team()
+        if self._slave or team is None:
+            return
+        filename, _ = QFileDialog.getOpenFileName(self, ui_text(self, 'Логотип команды'), '',
+                                                  ui_text(self, 'Изображения (*.png *.jpg *.jpeg *.webp *.bmp)'))
+        if filename:
+            self._action(lambda: self.store.set_team_logo(self.tournament.currentData(), team['id'], read_team_logo(filename)))
+
+    def _clear_logo(self):
+        team = self._selected_team()
+        if self._slave or team is None:
+            return
+        self._action(lambda: self.store.set_team_logo(self.tournament.currentData(), team['id'], None))
 
     def _action(self, operation):
         if self._slave:
@@ -177,7 +338,7 @@ class TournamentPanel(QWidget):
         try:
             operation()
         except (OSError, ValueError, sqlite3.Error) as exc:
-            self.status.setText(str(exc))
+            self.status.setText(ui_text(self, str(exc)))
             return False
         self.status.clear()
         self._refresh_local()
@@ -205,22 +366,26 @@ class TournamentPanel(QWidget):
         snap = self.current_match() or {}
         ident = snap.get('matchId')
         self.result_service.set_context(None if self._slave else self.history.data, self.history.left, self.history.right, ident)
-        self.current.setText(f"ID матча {ident} · {snap.get('gameClock') or '—'}" if ident else 'Нет данных текущего матча')
+        text = (ui_text(self, 'ID матча {match_id} · {clock}', match_id=ident, clock=snap.get('gameClock') or '—')
+                if ident else ui_text(self, 'Нет данных текущего матча'))
+        if self.current.text() != text:
+            self.current.setText(text)
         self.record.setEnabled(bool(not self._slave and self.history.data and ident and snap.get('teams')))
+        self.import_players.setEnabled(bool(not self._slave and self.history.data and can_import_match(snap)))
 
     def _record(self):
         snap = self.current_match() or {}
         ident, winner = snap.get('matchId'), self.winner.currentData()
         left, right = self.amber.currentData(), self.sapphire.currentData()
         if not ident or not winner or not left or not right or left == right:
-            self.status.setText('Выберите команды, победителя и дождитесь данных матча.')
+            self.status.setText(ui_text(self, 'Выберите команды, победителя и дождитесь данных матча.'))
             return
-        if QMessageBox.question(self, 'Записать результат',
-                                f'Подтвердить, что матч #{ident} завершён и его результат верен?') != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, ui_text(self, 'Записать результат'),
+                                ui_text(self, 'Подтвердить, что матч #{id} завершён и его результат верен?', id=ident)) != QMessageBox.StandardButton.Yes:
             return
         if self._action(lambda: self.store.record(self.tournament.currentData(), left, right, winner, snap)):
             self.winner.setCurrentIndex(0)
-            self.status.setText(f'Матч #{ident} сохранён в турнире.')
+            self.status.setText(ui_text(self, 'Матч #{id} сохранён в турнире.', id=ident))
 
     def shared_state(self):
         return {'tournament': self.history.data, 'amber': self.history.left, 'sapphire': self.history.right}

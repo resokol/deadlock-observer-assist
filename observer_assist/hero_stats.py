@@ -17,8 +17,8 @@ HERO_STATS_ROUTE = '/api/v1/hero-stats'
 PLAYER_CARD_ROUTE = '/api/v1/player-card'
 PLAYER_CARD_FIELDS = {
     'name': 'Ник игрока', 'hero': 'Герой', 'rank': 'Ранг',
-    'kda': 'K / D / A в матче', 'winRate': 'Процент побед на герое',
-    'matches': 'Матчей в выборке', 'avgHeroDamage': 'Средний урон на герое',
+    'kda': 'K / D / A в матче', 'winRate': 'Победы в турнире',
+    'matches': 'Матчей в турнире', 'avgHeroDamage': 'Средний урон в турнире',
 }
 API = 'https://api.deadlock-api.com/v1'
 LANES = {1: 'Жёлтая', 4: 'Синяя', 6: 'Зелёная'}
@@ -29,6 +29,8 @@ RANKS = ('', 'Initiate', 'Seeker', 'Acolyte', 'Sentinel', 'Mystic', 'Ritualist',
 def public_telemetry(snapshot):
     if snapshot and '_fightSource' in snapshot:
         snapshot = {key: value for key, value in snapshot.items() if key != '_fightSource'}
+    if snapshot and isinstance(snapshot.get('selected'), dict) and '_accountId' in snapshot['selected']:
+        snapshot = {**snapshot, 'selected': {key:value for key,value in snapshot['selected'].items() if key != '_accountId'}}
     if not snapshot or not any('_accountId' in player for team in snapshot.get('teams', ())
                                for player in team.get('players', ())):
         return snapshot
@@ -285,7 +287,8 @@ def _graphic(stats, history, status, matchups, lanes):
         'historyStatus': status,
         'teams': [
             {'side': team['side'], **({'name': team['name']} if team.get('name') else {}), 'players': [
-                {'name': player['name'], 'hero': player.get('hero'), 'heroId': player.get('heroId'),
+                {'name': player['name'], **({'displayName': player['displayName']} if player.get('displayName') else {}),
+                 'hero': player.get('hero'), 'heroId': player.get('heroId'),
                  'lane': player.get('lane'), 'rank': _rank(player.get('rank')),
                  'heroDamage': player.get('heroDamage'), 'history': history.get(history_key(player))}
                 for player in team.get('players', ())

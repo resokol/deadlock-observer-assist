@@ -551,7 +551,7 @@ def test_saved_statistics_initialize_the_hud_server_with_the_series(app, setting
 
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
-        factory.assert_called_once_with(packages=window.hud_packages)
+        factory.assert_called_once_with(packages=window.hud_packages, match_backup=window._match_backup)
         server.set_series.assert_called_once_with(3, 1, 0)
         server.set_hero_history_enabled.assert_called_once_with(True)
     finally:
@@ -695,3 +695,18 @@ def test_battle_report_center_vitals_is_a_persistent_per_package_layout(app, set
         assert not reopened.hud_packages.active().get('variant')
     finally:
         reopened.close()
+
+
+def test_manager_launch_uses_configured_palette_of_builtin_hud(app, settings, monkeypatch, tmp_path):
+    start = Mock()
+    monkeypatch.setattr(steam, 'launch_deadlock', start)
+    window = HudManager(settings, hud_directory=tmp_path / 'huds')
+    try:
+        active = window.hud_packages.active()['id']
+        values = window.hud_packages.settings(active)
+        window.hud_packages.set_settings(active, {**values, 'leftColor': '#10d9e0', 'rightColor': '#d9d235'})
+        window.launch_button.click()
+        assert start.call_args.kwargs['native_hud']['minimapTeamColors'] == {
+            'left': '#10d9e0', 'right': '#d9d235'}
+    finally:
+        window.close()

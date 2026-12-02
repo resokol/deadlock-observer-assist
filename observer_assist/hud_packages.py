@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import sys
+from runpy import run_path
 from tempfile import NamedTemporaryFile
 from threading import RLock
 from uuid import uuid4
@@ -25,7 +27,7 @@ MAX_EXPANDED = 240 * 1024 * 1024
 MAX_ASSET = 48 * 1024 * 1024
 MAX_METADATA = 64 * 1024
 SOURCE_EXTENSIONS = {'.html', '.htm', '.css', '.js', '.mjs'}
-# Upgrade exact official 1.8 and 1.9 layouts without overwriting installed archives.
+# Upgrade exact official 1.8, 1.9 and 1.10 layouts without overwriting installed archives.
 STOCK_BATTLE_REPORT = {
     'hud.json': 'b860d9f81263dcfbdd82728159a3643c8bb335dd2b5cc1853842a84928d5fdc5',
     'battle-report.js': '3b9c3f7fb4cfaab7a8b4e511832d38e756114b626f23a4e66db3d5709c9bf113',
@@ -38,9 +40,100 @@ STOCK_BATTLE_REPORT_19 = {
     'overlay.css': 'b6c433bf74343789c1d7c87c842c65bb5daa000b439f059a302653de1b96e17b',
     'index.html': '33156bb4bd06aa68718952885903f0c2a4f81c28c3d07197f5a9a1b0896a873e',
 }
+STOCK_BATTLE_REPORT_110 = {
+    'hud.json': '246d2834b458ef8921f25e1d2032ac68def197100045712fb816a069e6487395',
+    'battle-report.js': 'bf8c443007433fde125d0d6aa7551fba7d20da8eae3c41a2c6ded3c4e45cf42d',
+    'overlay.css': 'b85ec648ccfd90ac742ddb46ec7404a127aacac57264d384efbb4464b9454007',
+    'index.html': '33156bb4bd06aa68718952885903f0c2a4f81c28c3d07197f5a9a1b0896a873e',
+}
 STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'battle-report.js': 'battle-report-stock.js',
-                        'overlay.css': 'battle-report-stock.css'}
+                        'overlay.css': 'battle-report-stock.css',
+                        'index.html': 'battle-report-stock-index.html'}
+STOCK_SHARED = {
+    'overlay.js': (('706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca',
+                     'bbd596b608cab1330243fa7386ea6d2a43d368ec5710988ffd27734c1014e77c',
+                     '202b38cbe2fac731e3e2563c5f67203f77533f81f84311e280be808866855bff',
+                     'a76b5d66e415d5f371f889895736e9aa3d1579cc03ef39ae790662e93d544d7f'), 'overlay.js'),
+    'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
+                       '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
+                       'a8b8b7201b5dd921a5933e6054bbb10e589d60773ff90ea91c40ef04713c753f'), 'overlay.css'),
+}
+STOCK_PANEL_DIGESTS = {
+    '3ea713a69b97d3e26397d96886df997a8ac9d1e887c841c72e2e3a4d200d9a46',
+    '782c1562444eeacd4adbcd94aaabef0d5a2f88164e0202baf183086010c58867',
+    '6d784333854ffa6eba5f57816f30f37d20ea6b347a9dd23ddf7d06187c7093ab',
+}
+BATTLE_COPY_SLUG = re.compile(r'battle-report-stock(?:-[0-9]{1,8})?')
+BATTLE_COPY_NAME = 'Боевая сводка (стандартная копия)'
+
+
+def is_battle_report_id(package_id):
+    return isinstance(package_id, str) and (package_id == 'battle-report' or
+                                           BATTLE_COPY_SLUG.fullmatch(package_id) is not None)
+
+
+def _source_digest(payload):
+    # Checkouts, older copies and Windows text editors may differ only in
+    # UTF-8 BOM or newline encoding. Normalize those, never source edits.
+    return sha256(payload.removeprefix(b'\xef\xbb\xbf').replace(b'\r\n', b'\n')).hexdigest()
+
+
+def _stock_primary(data, read, files):
+    if not is_battle_report_id(data.get('id')):
+        return False
+    if data['id'] == 'battle-report':
+        manifest = read('hud.json')
+    elif data.get('name') == BATTLE_COPY_NAME:
+        manifest = (json.dumps({**data, 'id': 'battle-report', 'name': 'Боевая сводка'},
+                               ensure_ascii=False, indent=2) + '\n').encode()
+    else:
+        return False
+    # The new Battle Report layout depends on the shared renderer and
+    # stylesheet. An edited shared file is not an intact official layout.
+    if any(name in files and _source_digest(read(name)) not in hashes
+           for name, (hashes, _) in STOCK_SHARED.items()):
+        return False
+    for stock in (STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110,
+                  {**STOCK_BATTLE_REPORT_19, 'overlay.css': STOCK_BATTLE_REPORT_110['overlay.css']},
+                  {**STOCK_BATTLE_REPORT_19, 'overlay.css': '16f3b3a07f6eba5d373d707ed3f8ce61f5780727e2492fa187e4c601a6ea74e0'}):
+        if stock.keys() <= files and all(
+                _source_digest(manifest if name == 'hud.json' else read(name)) == digest
+                for name, digest in stock.items()):
+            return True
+    return False
+
+
+def _current_manifest(package_id):
+    content = (WEB_ROOT / STOCK_BATTLE_REFRESH['hud.json']).read_bytes()
+    if package_id == 'battle-report':
+        return content
+    data = json.loads(content)
+    data.update(id=package_id, name=BATTLE_COPY_NAME)
+    return (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode()
+
+
+def _battle_panel(panel, compatible):
+    if panel is None:
+        return None
+    current = (WEB_ROOT / 'battle-report-stock-panel.json').read_bytes()
+    if _source_digest(panel) in STOCK_PANEL_DIGESTS:
+        return current
+    if not compatible:
+        return panel
+    # A compatible layout may still have custom field labels/defaults.
+    # Add the controls needed by the current renderer without replacing
+    # the operator's own field definitions or exceeding the schema limit.
+    data = _parse_json(panel, 'panel.json')
+    fields = tuple(_read_fields(panel))
+    existing = {field.key for field in fields}
+    options = json.loads(current)['fields']
+    extra = [field for field in options if field['key'] not in existing]
+    if not extra or len(fields) + len(extra) > 64:
+        return panel
+    return (json.dumps({**data, 'fields': [*data['fields'], *extra]},
+                       ensure_ascii=False, indent=2) + '\n').encode()
+
 
 
 @dataclass(frozen=True)
@@ -151,33 +244,18 @@ def _describe(path, read, files, built_in=False):
         raise ValueError('Укажите уникальный id из латинских строчных букв, цифр и дефисов.')
     if data.get('game') != 'deadlock':
         raise ValueError('В hud.json укажите "game": "deadlock".')
-    stock_center_vitals = (package_id == 'battle-report' and
-        any(stock.keys() <= files and
-            all(sha256(read(name).replace(b'\r\n', b'\n')).hexdigest() == digest
-                for name, digest in stock.items())
-            for stock in (STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19)))
+    stock_center_vitals = _stock_primary(data, read, files)
     if stock_center_vitals:
-        data = _parse_json((WEB_ROOT / STOCK_BATTLE_REFRESH['hud.json']).read_bytes(), 'hud.json')
+        data = _parse_json(_current_manifest(package_id), 'hud.json')
     variants = data.get('variants', [])
     if (not isinstance(variants, list) or len(variants) > 12 or
             any(not isinstance(item, str) or not SLUG.fullmatch(item) for item in variants) or
             len(set(variants)) != len(variants)):
         raise ValueError('В variants укажите уникальные имена вариантов HUD.')
     panel = read('panel.json') if 'panel.json' in files else None
+    if is_battle_report_id(package_id):
+        panel = _battle_panel(panel, stock_center_vitals)
     fields = tuple(_read_fields(panel)) if panel is not None else ()
-    # Stock 1.8.0 Battle Report archives installed before Alt+5 used an
-    # always-on history. Update only that exact stock default; custom
-    # metadata and the operator's explicitly saved settings remain intact.
-    if package_id == 'battle-report' and panel is not None:
-        digest = sha256(panel.replace(b'\r\n', b'\n')).hexdigest()
-        if digest == '3ea713a69b97d3e26397d96886df997a8ac9d1e887c841c72e2e3a4d200d9a46':
-            fields = tuple(replace(field, default=False) if field.key == 'showPurchaseHistory' else field
-                           for field in fields)
-        if digest in ('3ea713a69b97d3e26397d96886df997a8ac9d1e887c841c72e2e3a4d200d9a46',
-                      '782c1562444eeacd4adbcd94aaabef0d5a2f88164e0202baf183086010c58867'):
-            extra = {'showWinEstimate', 'showStructures', 'showRejuvenatorClaims', 'showInvestment'}
-            fields += tuple(field for field in _read_fields((WEB_ROOT / 'default' / 'panel.json').read_bytes())
-                            if field.key in extra)
     return HudPackage(package_id, _text(data, 'name'), _text(data, 'author'), _text(data, 'version'),
                       tuple(variants), fields, frozenset(files), path, built_in, stock_center_vitals)
 
@@ -271,6 +349,50 @@ class HudPackages:
         finally:
             temporary.unlink(missing_ok=True)
 
+    def install_stock_battle_report(self, source=None):
+        """Create a new editable official HUD; never overwrite an operator's archive."""
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=self.directory, suffix='.tmp', delete=False) as staged:
+            temporary = Path(staged.name)
+        with NamedTemporaryFile(dir=self.directory, suffix='.tmp', delete=False) as staged:
+            pristine = Path(staged.name)
+        try:
+            if source is None:
+                if getattr(sys, 'frozen', False):
+                    source = Path(sys.executable).parent / 'StockHUDs' / 'battle-report.zip'
+                else:
+                    pack_script = WEB_ROOT.parents[1] / 'hud-presets' / 'pack.py'
+                    run_path(str(pack_script))['pack']('battle-report', pristine)
+                    source = pristine
+            source = Path(source)
+            original = _read_zip(source, verify=True)
+            if original.id != 'battle-report' or 'center-vitals' not in original.variants:
+                raise ValueError('Актуальный стандартный HUD недоступен.')
+            with self._lock:
+                sequence = 1
+                while True:
+                    package_id = 'battle-report-stock' + (f'-{sequence}' if sequence > 1 else '')
+                    target = self.directory / (package_id + '.zip')
+                    if package_id not in self._packages and not target.exists():
+                        break
+                    sequence += 1
+                with ZipFile(source) as archive, ZipFile(temporary, 'w', compression=ZIP_DEFLATED) as copy_zip:
+                    for name in archive.namelist():
+                        payload = archive.read(name)
+                        if name == 'hud.json':
+                            data = _parse_json(payload, name)
+                            data.update(id=package_id, name=BATTLE_COPY_NAME)
+                            payload = (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode()
+                        copy_zip.writestr(name, payload)
+                # Exclusive creation is guaranteed by the library lock and the
+                # file-existence check; a newly imported copy always has its
+                # own unique id, even if a previous copy was customized.
+                package = self.install(temporary)
+            return package
+        finally:
+            temporary.unlink(missing_ok=True)
+            pristine.unlink(missing_ok=True)
+
     def update_sources(self, package_id, changes, *, expected_revision):
         with self._lock:
             package = self._packages.get(package_id)
@@ -290,7 +412,10 @@ class HudPackages:
                     for entry in source.infolist():
                         content = changes.get(entry.filename)
                         if content is None and package.stock_center_vitals and entry.filename in STOCK_BATTLE_REFRESH:
-                            content = (WEB_ROOT / STOCK_BATTLE_REFRESH[entry.filename]).read_bytes()
+                            content = (_current_manifest(package.id) if entry.filename == 'hud.json' else
+                                       (WEB_ROOT / STOCK_BATTLE_REFRESH[entry.filename]).read_bytes())
+                        if content is None and is_battle_report_id(package.id) and entry.filename == 'panel.json':
+                            content = _battle_panel(source.read(entry), package.stock_center_vitals)
                         if content is not None:
                             target.writestr(copy(entry), content)
                         else:
@@ -393,24 +518,19 @@ class HudPackages:
             if package.built_in:
                 return (package.path / name).read_bytes()
             if package.stock_center_vitals and name in STOCK_BATTLE_REFRESH:
-                return (WEB_ROOT / STOCK_BATTLE_REFRESH[name]).read_bytes()
+                return (_current_manifest(package_id) if name == 'hud.json' else
+                        (WEB_ROOT / STOCK_BATTLE_REFRESH[name]).read_bytes())
             try:
                 with ZipFile(package.path) as archive:
                     payload = archive.read(name)
                     # Existing official Battle Report 1.8.0 archives are shipped
                     # with the same shared renderer. Refresh only unedited stock
                     # files so local customizations and settings stay intact.
-                    if package_id == 'battle-report':
-                        shared = {
-                            'overlay.js': (('706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca',
-                                            'bbd596b608cab1330243fa7386ea6d2a43d368ec5710988ffd27734c1014e77c',
-                                            '202b38cbe2fac731e3e2563c5f67203f77533f81f84311e280be808866855bff',
-                                            'a76b5d66e415d5f371f889895736e9aa3d1579cc03ef39ae790662e93d544d7f'), 'overlay.js'),
-                            'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
-                                               '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
-                                               'a8b8b7201b5dd921a5933e6054bbb10e589d60773ff90ea91c40ef04713c753f'), 'overlay.css'),
-                        }.get(name)
-                        if shared and sha256(payload.replace(b'\r\n', b'\n')).hexdigest() in shared[0]:
+                    if is_battle_report_id(package_id):
+                        if name == 'panel.json':
+                            return _battle_panel(payload, package.stock_center_vitals)
+                        shared = STOCK_SHARED.get(name)
+                        if shared and _source_digest(payload) in shared[0]:
                             return (WEB_ROOT / 'default' / shared[1]).read_bytes()
                     return payload
             except (BadZipFile, CompressionError, EOFError, KeyError, RuntimeError):

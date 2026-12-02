@@ -68,7 +68,9 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     const first = tick().selected;
     assert.equal(first.player, 'A');
     assert.equal(first.abilitySlots[0].cooldown, null, 'the native label retains 30 after the cooldown ends');
-    assert.equal(first.itemSlots.length, 0, 'NoAbility slots can retain a binding and a hidden timer');
+    assert.equal(first.itemSlots.length, 1);
+    assert.equal(first.itemSlots[0].empty, true, 'NoAbility slots explicitly clear stale item identity');
+    assert.equal(first.itemSlots[0].cooldown, undefined);
     player = 'B';
     const changing = tick();
     assert.equal(changing?.switching, true);

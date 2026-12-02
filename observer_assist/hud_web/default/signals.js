@@ -158,3 +158,114 @@ export function purchaseOrder(slots, history = [], aliases, seen = new Set()) {
     });
     return [...owned.map(({item}) => item), ...Array(slots.length - owned.length).fill(null)];
 }
+
+// Match identity comes from the actual roster, never a display nickname or
+// an arbitrary first occurrence of an ambiguous name.
+function accountKey(row) {
+    const raw = row?._accountId ?? row?.accountId;
+    return /^[0-9]+$/.test(String(raw ?? '')) && Number(raw) > 0 && Number(raw) <= 0xffffffff ? Number(raw) : null;
+}
+const normalizedName = value => String(value ?? '').normalize('NFC').trim();
+export function selectedRosterMember(selected, teams = []) {
+    if (!selected?.player) return null;
+    let candidates = teams.flatMap(team => (team.players ?? []).map(player => ({side:team.side,player})));
+    const account = accountKey(selected);
+    if ([2,3].includes(selected.side ?? selected.team)) candidates = candidates.filter(row => row.side === (selected.side ?? selected.team));
+    if (account !== null) candidates = candidates.filter(row => accountKey(row.player) === account);
+    else {
+        candidates = candidates.filter(row => normalizedName(row.player.name) === normalizedName(selected.player));
+        if (Number.isSafeInteger(selected.heroId) && selected.heroId > 0) {
+            // Prefer a matching confirmed hero; a lone same-side player with
+            // a missing hero field is still a valid match during feed gaps.
+            const byHero = candidates.filter(row => row.player.heroId === selected.heroId);
+            if (byHero.length || candidates.length !== 1 || Number.isSafeInteger(candidates[0].player.heroId))
+                candidates = byHero;
+        }
+    }
+    return candidates.length === 1 ? candidates[0] : null;
+}
+
+const clockSeconds = text => {
+    const match = /^(\d{1,4}):([0-5]\d)$/.exec(text ?? '');
+    return match ? Number(match[1])*60+Number(match[2]) : null;
+};
+const validEventId = value => ['number','string'].includes(typeof value) && String(value).length > 0 && String(value).length <= 128;
+
+// The game provider's wall timestamp determines age. Cache a local deadline
+// for each real claim so unchanged data, reconnects or replay pauses cannot
+// keep the notice open indefinitely (including on a clock-skewed LAN PC).
+export function createClaimWindow() {
+    let match, boss, clock;
+    const deadlines = new Map();
+    return (telemetry, now = Date.now()) => {
+        const rows = (telemetry?.midBoss?.claims ?? []).filter(row => row && validEventId(row.id) && [2,3].includes(row.side));
+        const seconds = clockSeconds(telemetry?.gameClock);
+        const nextMatch = telemetry?.matchId;
+        const nextBoss = telemetry?.midBoss?.id;
+        const rewind = nextMatch === match && seconds !== null && clock !== null && clock !== undefined && seconds < clock;
+        if (nextMatch !== match || nextBoss !== boss) deadlines.clear();
+        match = nextMatch;
+        boss = nextBoss;
+        clock = seconds;
+        if (rewind) {
+            deadlines.clear();
+            for (const row of rows) deadlines.set(row.id,-Infinity);
+            return [];
+        }
+        const sampledAt = telemetry?.sampledAt;
+        const reference = Number.isFinite(sampledAt) && sampledAt > 0
+            ? (Math.abs(sampledAt - now) <= 30000 ? Math.max(now,sampledAt) : sampledAt)
+            : now;
+        for (const row of rows) {
+            if (!deadlines.has(row.id)) {
+                const age = reference - row.at;
+                deadlines.set(row.id, Number.isFinite(row.at) && row.at > 0 && age >= -500 && age < 10000
+                    ? now + 10000 - Math.max(0,age) : -Infinity);
+            }
+        }
+        return rows.some(row => now < deadlines.get(row.id)) ? rows : [];
+    };
+}
+
+// A newly confirmed purchase may arrive several seconds behind the native
+// spectator feed. Show it for four seconds from detection, while rejecting
+// old histories, camera-switch replays, and repeated frames.
+export function createPurchaseNotice() {
+    let match, clock, identity, started = false;
+    const seen = new Set();
+    const valid = row => row && validEventId(row.id) &&
+        (typeof row.name === 'string' && row.name.trim() || Number.isSafeInteger(row.itemId) && row.itemId > 0);
+    return (telemetry, now = Date.now()) => {
+        if (!telemetry) { identity = undefined; return null; }
+        const selected = telemetry.selected;
+        const observed = selectedRosterMember(selected, telemetry.teams);
+        const nextIdentity = selected?.player ? JSON.stringify(Number.isSafeInteger(telemetry.selection)
+            ? ['camera', telemetry.selection, normalizedName(selected.player)]
+            : [accountKey(selected) ?? accountKey(observed?.player), observed?.side ?? selected.side, normalizedName(selected.player)]) : undefined;
+        const nextMatch = telemetry.matchId;
+        const seconds = clockSeconds(telemetry.gameClock);
+        const newMatch = started && nextMatch !== match;
+        const rewind = started && !newMatch && seconds !== null && clock !== null && seconds < clock;
+        if (newMatch) seen.clear();
+        const switched = started && nextIdentity !== identity;
+        const seed = !started || newMatch || switched || rewind;
+        started = true;
+        match = nextMatch; clock = seconds; identity = nextIdentity;
+        const allRows = (telemetry.teams ?? []).flatMap(t => (t.players ?? []).flatMap(p => p.purchaseHistory ?? []));
+        const rows = [...(observed?.player.purchaseHistory ?? []), ...(selected?.purchaseHistory ?? []),
+            selected?.itemPurchase].filter(valid);
+        const fresh = rows.filter(row => !seen.has(String(row.id))).filter(row => {
+            if (seconds !== null && Number.isFinite(row.gameSeconds))
+                return row.gameSeconds >= 0 && seconds >= row.gameSeconds && seconds - row.gameSeconds <= 7;
+            const reference = Number.isFinite(telemetry.sampledAt) && telemetry.sampledAt > 0 ? telemetry.sampledAt : now;
+            return Number.isFinite(row.at) && reference - row.at >= 0 && reference - row.at < 4000;
+        }).sort((a,b) => (a.gameSeconds ?? a.at ?? 0) - (b.gameSeconds ?? b.at ?? 0));
+        for (const row of [...allRows.filter(valid), ...rows]) seen.add(String(row.id));
+        // Explicit current-purchase packets are allowed on initial attach
+        // only if genuinely recent; histories cannot fire on attach/switch.
+        const explicit = selected?.itemPurchase;
+        const initial = seed && !newMatch && !switched && !rewind && valid(explicit) &&
+            fresh.some(row => String(row.id) === String(explicit.id));
+        return nextIdentity && (!seed || initial) ? fresh.at(-1) ?? null : null;
+    };
+}

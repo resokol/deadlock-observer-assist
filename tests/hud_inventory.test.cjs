@@ -58,3 +58,32 @@ test('keeps the live binding and cooldown when SourceTV lists the item in its pr
     assert.equal(slots[0], null);
     assert.equal(slots[2].cooldown, 9);
 });
+
+test('preserves confirmed identity across alternating partial snapshots, never across selection or confirmed clearing', async () => {
+    const { createInventoryTracker } = await modulePromise;
+    const track = createInventoryTracker();
+    const catalog = { itemIds: new Set(['100','101']), abilityNames: {'known item': '100'}, abilityImages: {'new_item': '101'} };
+    const read = (sample, options={}) => track(sample, null, catalog, {context: 'match:playerA', seconds: 100, ...options});
+    assert.equal(String(read([{key:'Z', name:'Known Item'}])[0].id), '100');
+    for (const cooldown of [39,38,37]) {
+        assert.equal(String(read([{key:'Z', name:'Unknown item', cooldown}])[0].id), '100');
+        assert.equal(read([{key:'Z', cooldown}])[0].cooldown, cooldown);
+    }
+    assert.equal(String(read([{key:'Z', image:'s2r://panorama/images/items/new_item_png.vtex'}])[0].id), '101');
+    assert.equal(read([{key:'Z', empty:true}])[0], null);
+    assert.equal(read([{key:'Z', cooldown:12}])[0], null);
+    read([{key:'Z', name:'Known Item'}]);
+    assert.equal(read([{key:'Z', cooldown:12}], {context:'match:playerB'})[0], null);
+    read([{key:'Z', id:100}]);
+    assert.equal(read([{key:'Z', cooldown:12}], {seconds:105, ownedIds:[], sourceSeconds:105})[0], null);
+});
+
+test('display a stable item ID even during catalog extraction, reconcile confirmed active sale and replacement', async () => {
+    const { inventory } = await modulePromise;
+    assert.equal(String(inventory([{key:'Z', cooldown:39}], [{slot:4,id:100}], null,
+        {ownedIds:[100]})[0].id), '100');
+    assert.equal(inventory([{key:'Z', empty:true}], [{slot:4,id:100}],
+        {itemIds:new Set(['100'])})[0], null);
+    const replacement = inventory([{key:'Z', id:101}], [{slot:4,id:100}], null, {ownedIds:[100]});
+    assert.equal(String(replacement[0].id), '101');
+});

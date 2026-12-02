@@ -1,6 +1,7 @@
 """Desktop entry point for Deadlock and its optional observer module."""
 
 import sys
+from sqlite3 import Error as SqliteError
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import mkdtemp
@@ -17,6 +18,8 @@ from .__main__ import create_panel
 from .hud_desktop import DesktopHud
 from .hud_help import SetupHelpDialog
 from .hud_kda import BroadcastKda
+from .hud_match_backup import MatchBackup
+from .hud_match_history_ui import MatchHistoryDialog
 from .hud_library import HudLibrary
 from .hud_sync_panel import HudSyncPanel
 from .tournaments import TournamentStore
@@ -47,6 +50,7 @@ class HudManager(QWidget):
         self._restore_after_capture = False
         self._health_log = None
         self._telemetry = None
+        self._match_backup = None
         self._broadcast_kda = BroadcastKda(self)
         self._desktop_hud = None
         self._local_minimap = None
@@ -106,6 +110,14 @@ class HudManager(QWidget):
         self.current_match_id = QLabel('ID матча —')
         self.current_match_id.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         match_layout.addWidget(self.current_match_id)
+        history_button = QPushButton('Резервная история матчей…')
+        history_button.clicked.connect(self._open_match_history)
+        match_layout.addWidget(history_button)
+        self.match_backup_status = QLabel()
+        self.match_backup_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.match_backup_status.setWordWrap(True)
+        self.match_backup_status.hide()
+        match_layout.addWidget(self.match_backup_status)
 
         series = QGroupBox('Серия матчей')
         series_layout = QVBoxLayout(series)
@@ -155,6 +167,10 @@ class HudManager(QWidget):
             database_path = Path(settings.fileName()).with_suffix('.tournaments.sqlite3')
         else:
             database_path = Path(data_home) / 'DeadlockHUDManager' / 'tournaments.sqlite3'
+        self._match_backup_path = database_path.with_name('history.sqlite3')
+        self._backup_timer = QTimer(self, interval=1000)
+        self._backup_timer.timeout.connect(self._refresh_backup_status)
+        self._backup_timer.start()
         self.tournament_store = TournamentStore(database_path)
         self.tournaments = TournamentPanel(self.tournament_store, self.settings,
                                            lambda: self._telemetry.tournament_match() if self._telemetry else None)
@@ -377,9 +393,39 @@ class HudManager(QWidget):
         self._statistics.addWidget(self.live_stats, 3, Qt.AlignmentFlag.AlignTop)
         return statistics
 
+    def _ensure_match_backup(self):
+        if self._match_backup is None:
+            self._match_backup = MatchBackup(self._match_backup_path)
+        return self._match_backup
+
+    def _backup_failed(self, error):
+        text = ui_text(self, 'Не удалось сохранить резервную историю: {error}', error=str(error))
+        if text != self.match_backup_status.text():
+            self.match_backup_status.setText(text)
+        self.match_backup_status.show()
+
+    def _refresh_backup_status(self):
+        if self._match_backup is not None and self._match_backup.error:
+            self._backup_failed(self._match_backup.error)
+
+    def _open_match_history(self):
+        try:
+            backup = self._ensure_match_backup()
+        except (OSError, SqliteError, ValueError) as error:
+            self._backup_failed(error)
+            return
+        dialog = MatchHistoryDialog(backup, self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def _start_overlay_server(self):
         if self._telemetry is None:
-            self._telemetry = PanoramaTelemetryServer(packages=self.hud_packages)
+            try:
+                backup = self._ensure_match_backup()
+            except (OSError, SqliteError, ValueError) as error:
+                self._backup_failed(error)
+                backup = None
+            self._telemetry = PanoramaTelemetryServer(packages=self.hud_packages, match_backup=backup)
             self._telemetry.explicit_team_names = self.hud_library.explicit_team_names
             self._telemetry.set_language(self.settings.value('language', 'ru', type=str))
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
@@ -605,9 +651,17 @@ class HudManager(QWidget):
                          if control.currentIndex()},
         }
         active = self.hud_packages.active()
-        if active and active['id'] == 'battle-report':
-            colors = self.hud_packages.settings(active['id']) or {}
-            if colors.get('leftColor') and colors.get('rightColor'):
+        if active:
+            package_id = active['id']
+            package = self.hud_packages.get(package_id)
+            colors = self.hud_packages.settings(package_id) or {}
+            # A custom HUD or explicitly customized built-in palette governs
+            # the native minimap on every managed game launch. Untouched
+            # built-in defaults preserve the game's original HUD behavior.
+            configured = package is not None and (not package.built_in or any(
+                colors.get(field.key) != field.default or self.settings.contains(f'customHud/{package_id}/{field.key}')
+                for field in package.fields if field.key in ('leftColor', 'rightColor')))
+            if configured and colors.get('leftColor') and colors.get('rightColor'):
                 native['minimapTeamColors'] = {'left': colors['leftColor'], 'right': colors['rightColor']}
         try:
             native_options = normalize_native_hud_options(native)
@@ -786,6 +840,7 @@ class HudManager(QWidget):
         self.observer_enabled.setChecked(False)
         self.source_tv.stop()
         self._close_desktop_hud()
+        self.hud_library.close_telemetry_inspector()
         if self._local_minimap is not None:
             self._local_minimap.close()
         self.live_stats.stop()
@@ -793,10 +848,14 @@ class HudManager(QWidget):
         self.tournaments.stop()
         self.tournament_store.close()
         self._health_timer.stop()
+        self._backup_timer.stop()
         self._broadcast_kda.close()
         if self._telemetry:
             self._telemetry.close()
             self._telemetry = None
+        if self._match_backup is not None:
+            self._match_backup.close()
+            self._match_backup = None
         self.source_tv.process.waitForFinished(1500)
         self.settings.sync()
         super().closeEvent(event)

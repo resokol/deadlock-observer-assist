@@ -3,6 +3,7 @@
 from collections import deque
 import json
 import math
+import unicodedata
 from pathlib import Path
 from time import monotonic
 
@@ -47,22 +48,34 @@ def _item_catalog():
                 names[key] = name[:1].upper() + name[1:]
     except (OSError, KeyError, TypeError, ValueError):
         pass
+    for key in economy:
+        if isinstance(key, str) and key.isascii() and key.isdecimal() and 0 < int(key) <= 0xffffffff:
+            names.setdefault(int(key), None)
     return names, economy
+
+
+def _name(value):
+    return unicodedata.normalize('NFC', value.strip()) if isinstance(value, str) else ''
 
 
 def _estimated_investment(items, economy):
     if not isinstance(items, list) or not economy:
         return None
     totals = {'weapon': 0, 'vitality': 0, 'spirit': 0}
+    lower = {}
+    complete = True
     for item in items:
         definition = economy.get(str(item)) if type(item) is int else None
         if not isinstance(definition, dict):
-            return None
+            complete = False
+            continue
         category, cost = definition.get('category'), definition.get('cost')
         if category not in totals or type(cost) is not int or cost < 0:
-            return None
+            complete = False
+            continue
         totals[category] += cost
-    return totals
+        lower[category] = totals[category]
+    return {'estimatedInvestment': totals} if complete else {'estimatedInvestmentLowerBound': lower}
 
 
 def _timed_events(events, clock, limit=100):
@@ -121,12 +134,12 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None):
         return snapshot
     identities = {}
     for player in source['players']:
-        name = (player.get('name') or '').strip()
+        name = _name(player.get('name'))
         key = player.get('team'), name
         if not name or key in identities or any(type(player.get(field)) is not int for field in STATS):
             return snapshot
         identities[key] = player
-    native = [(team['side'], player['name'].strip()) for team in snapshot['teams'] for player in team['players']]
+    native = [(team['side'], _name(player.get('name'))) for team in snapshot['teams'] for player in team['players']]
     if len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities):
         return snapshot
 
@@ -139,7 +152,7 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None):
     for team in snapshot['teams']:
         players = []
         for player in team['players']:
-            replay = identities[team['side'], player['name'].strip()]
+            replay = identities[team['side'], _name(player.get('name'))]
             stats = {field: max(player.get(field) or 0, replay[field]) for field in STATS}
             changed |= any(player.get(field) != stats[field] for field in STATS)
             merged = {**player, **stats}
@@ -156,16 +169,20 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None):
             extra = {}
             if isinstance(loadout, list):
                 extra['loadout'] = loadout
+            owned = replay.get('ownedItems')
+            if isinstance(owned, list) and all(type(item) is int and 0 < item <= 0xffffffff for item in owned):
+                extra['ownedItemIds'] = owned
+                extra['inventoryGameSeconds'] = source['gameSeconds']
             investment = _estimated_investment(replay.get('ownedItems'), item_economy)
-            if investment is not None:
-                extra['estimatedInvestment'] = investment
+            if investment:
+                extra.update(investment)
             if extra:
-                loadouts[team['side'], player['name'].strip()] = extra
+                loadouts[team['side'], _name(player.get('name'))] = extra
                 profile.update(extra)
             purchases = _purchases(replay, current, item_names)
             if purchases:
                 profile['purchaseHistory'] = purchases
-                by_player[team['side'], player['name'].strip()] = purchases
+                by_player[team['side'], _name(player.get('name'))] = purchases
             merged.update(profile)
             enriched |= bool(profile)
             players.append(merged)
@@ -182,12 +199,21 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None):
         kills = _relay_kills(source, current, snapshot)
         if kills:
             result = {**result, 'events': [*native_events, *kills][-12:]}
-    selected = snapshot.get('selected', {})
-    selected_name = (selected.get('player') or '').strip()
-    matching = [(key, player) for key, player in identities.items() if key[1] == selected_name]
+    selected = snapshot.get('selected') or {}
+    selected_name = _name(selected.get('player'))
+    selected_side = selected.get('side', selected.get('team'))
+    account = selected.get('_accountId', selected.get('accountId'))
+    matching = [(key, player) for key, player in identities.items()
+                if (player.get('accountId') == account if type(account) is int and account > 0 else key[1] == selected_name)
+                and (selected_side not in (2, 3) or key[0] == selected_side)
+                and (type(selected.get('heroId')) is not int or selected['heroId'] <= 0 or player.get('heroId') == selected['heroId'])]
     if len(matching) == 1:
         key, replay = matching[0]
-        extra = dict(loadouts.get(key, {}))
+        extra = {**loadouts.get(key, {}), 'side': key[0]}
+        if type(replay.get('heroId')) is int and replay['heroId'] > 0:
+            extra['heroId'] = replay['heroId']
+        if type(replay.get('accountId')) is int and 0 < replay['accountId'] <= 0xffffffff:
+            extra['_accountId'] = replay['accountId']
         if type(replay.get('killStreak')) is int and replay['killStreak'] >= 0:
             extra['killStreak'] = replay['killStreak']
         purchases = by_player.get(key)
@@ -195,7 +221,7 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None):
             extra['purchaseHistory'] = purchases
             newest = purchases[-1]
             age = current - newest['gameSeconds']
-            if age < 4 and type(snapshot.get('sampledAt')) is int and snapshot['sampledAt'] > 0:
+            if age <= 7 and type(snapshot.get('sampledAt')) is int and snapshot['sampledAt'] > 0:
                 extra['itemPurchase'] = {**newest, 'at': snapshot['sampledAt'] - round(1000 * age)}
         if extra:
             result = {**result, 'selected': {**selected, **extra}}

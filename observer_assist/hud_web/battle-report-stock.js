@@ -363,12 +363,22 @@ function setReportTable(host, data, prefix, filter) {
 }
 
 function paintReport(state) {
+    const report = node('report');
+    const panes = report.querySelector('.report-panes');
+    const scrollTop = panes.hidden ? Number(report.dataset.savedScrollTop || 0) : report.scrollTop;
     const { telemetry, settings, preview } = state;
     const filter = node('report-filter').value.trim().toLocaleLowerCase('ru');
     node('report-mode').hidden = !preview;
     node('report-empty').hidden = Boolean(telemetry);
-    node('report').querySelector('.report-panes').hidden = !telemetry;
-    const { selected, teams, ...match } = telemetry ?? {};
+    panes.hidden = !telemetry;
+    if (!telemetry) {
+        // A source restart may briefly clear the live frame. Keep the DOM and
+        // its expansion state so reconnecting does not reset the inspector.
+        report.dataset.savedScrollTop = String(scrollTop);
+        node('report-no-results').hidden = true;
+        return;
+    }
+    const { selected, teams, ...match } = telemetry;
     setReportTable(node('report-match'), telemetry ? match : null, '', filter);
     setReportTable(node('report-player'), selected, 'selected', filter);
     for (const [side, key] of sides) {
@@ -384,17 +394,41 @@ function paintReport(state) {
         if (!host.firstElementChild) host.append(element('div'));
         setReportTable(host.firstElementChild, team ? details : null, prefix, filter);
         const original = Array.from(host.querySelectorAll(':scope > details'));
+        const existing = new Map(original.map(panel => [panel.dataset.player, panel]));
+        const occurrences = new Map();
         const rows = players.map((player, slot) => {
+            // Identity, not display alias or slot, owns the open state. A
+            // roster reorder or new broadcast nickname must not collapse it.
+            const identity = player._accountId ?? player.accountId ??
+                player.name ?? player.hero ?? slot;
+            const key = JSON.stringify([identity, (occurrences.get(identity) ?? 0)]);
+            occurrences.set(identity, (occurrences.get(identity) ?? 0) + 1);
             const name = player.displayName || player.name || player.hero || String(slot + 1);
-            let panel = original[slot];
-            if (!panel || panel.dataset.player !== name) {
+            const title = [name, player.hero].filter(Boolean).join(' · ');
+            let panel = existing.get(key);
+            if (!panel) {
                 panel = element('details');
-                panel.dataset.player = name;
-                panel.append(element('summary', [name, player.hero].filter(Boolean).join(' · ')), element('div'));
+                panel.dataset.player = key;
+                panel.append(element('summary', title), element('div'));
+            } else if (panel.firstElementChild.textContent !== title) {
+                panel.firstElementChild.textContent = title;
             }
-            if (panel.open || filter) setReportTable(panel.lastElementChild, player, prefix + '.players.' + slot, filter);
-            panel.hidden = Boolean(filter && panel.lastElementChild.hidden);
-            if (filter && !panel.hidden) panel.open = true;
+            // Searching can expand additional players but must not replace
+            // the user's own expanded-section preferences when cleared.
+            if (filter) {
+                if (!Object.hasOwn(panel.dataset, 'beforeFilter'))
+                    panel.dataset.beforeFilter = panel.open ? '1' : '0';
+                setReportTable(panel.lastElementChild, player, prefix + '.players.' + slot, filter);
+                panel.hidden = panel.lastElementChild.hidden;
+                if (!panel.hidden) panel.open = true;
+            } else {
+                if (Object.hasOwn(panel.dataset, 'beforeFilter')) {
+                    panel.open = panel.dataset.beforeFilter === '1';
+                    delete panel.dataset.beforeFilter;
+                }
+                panel.hidden = false;
+                if (panel.open) setReportTable(panel.lastElementChild, player, prefix + '.players.' + slot, filter);
+            }
             return panel;
         });
         if (original.length !== rows.length || rows.some((row, i) => row !== original[i])) {
@@ -403,6 +437,9 @@ function paintReport(state) {
     }
     node('report-no-results').hidden = !filter || !telemetry ||
         Array.from(node('report').querySelectorAll('dl > div')).some(row => !row.closest('[hidden]'));
+    // Chromium's layout anchoring on replaced rows can change the scroll
+    // position even though the view is still showing the same live match.
+    report.scrollTop = scrollTop;
 }
 
 if (variant === 'minimap') {
@@ -411,6 +448,8 @@ if (variant === 'minimap') {
     let latest;
     let job;
     node('report').hidden = false;
+    node('report').tabIndex = 0;
+    node('report').style.overflowAnchor = 'none';
     const paint = () => {
         clearTimeout(job);
         job = undefined;

@@ -36,6 +36,7 @@ Source: "{#AssetDir}\Panorama\*.vpk"; DestDir: "{app}\Panorama\{#Version}"; Flag
 Source: "{#AssetDir}\GameIcons\catalog.json"; DestDir: "{localappdata}\DeadlockHUDManager\GameIcons"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#AssetDir}\GameIcons\icons-*.webp"; DestDir: "{localappdata}\DeadlockHUDManager\GameIcons"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#AssetDir}\HUDs\*.zip"; DestDir: "{localappdata}\DeadlockHUDManager\HUDs"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#AssetDir}\HUDs\battle-report.zip"; DestDir: "{app}\StockHUDs"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Deadlock HUD Manager"; Filename: "{app}\DeadlockHUDManager.exe"

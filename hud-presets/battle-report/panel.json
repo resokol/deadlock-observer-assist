@@ -29,6 +29,33 @@
       "group": "Оформление"
     },
     {
+      "key": "rosterNameScale",
+      "label": "Размер ников в составах, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
+      "key": "selectedNameScale",
+      "label": "Размер ника выбранного игрока, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
+      "key": "teamNameScale",
+      "label": "Размер названий команд, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
       "key": "showMatchBar",
       "label": "Команды и счёт — вся панель",
       "type": "toggle",
@@ -76,15 +103,6 @@
       "type": "toggle",
       "default": true,
       "group": "Верхняя панель"
-    },
-    {
-      "key": "rosterNameScale",
-      "label": "Размер всех ников, %",
-      "type": "number",
-      "default": 100,
-      "min": 50,
-      "max": 150,
-      "group": "Составы команд"
     },
     {
       "key": "showRoster",

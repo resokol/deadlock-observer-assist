@@ -106,3 +106,11 @@ def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off',
         if installed is not None:
             panorama_mount.restore(installed)
         raise
+
+    # Refresh the content-addressed local art catalog after a successful game
+    # launch, including when Steam updated Deadlock since HUD Manager started.
+    try:
+        from .game_icons import refresh
+        refresh(find_deadlock_citadel())
+    except (OSError, RuntimeError):
+        pass

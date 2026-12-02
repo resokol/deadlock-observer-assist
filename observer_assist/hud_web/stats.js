@@ -74,7 +74,7 @@ function render(snapshot) {
         table.body.replaceChildren(...players.map(player => {
             const row = document.createElement('tr');
             row.classList.toggle('observed', player.name === selected);
-            for (const [, field] of schema) text(row.insertCell(), player[field]);
+            for (const [, field] of schema) text(row.insertCell(), field === 'name' ? player.displayName || player.name : player[field]);
             return row;
         }));
     }

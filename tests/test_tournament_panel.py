@@ -35,3 +35,95 @@ def test_winner_names_follow_selected_teams_with_stable_side_ids(tmp_path):
         panel.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         store.close()
+
+
+def test_import_edit_rosters_logo_and_slave_readonly(tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage, QColor
+    from PySide6.QtWidgets import QInputDialog, QFileDialog
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path / 'db.sqlite')
+    tid = store.create('Cup')
+    snapshot = {'matchId': '123', 'teams': [
+        {'side': 2, 'players': [{'name': 'Ada', '_accountId': 101}]},
+        {'side': 3, 'players': [{'name': 'Ben', '_accountId': 102}]},
+    ]}
+    settings = QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active', tid)
+    panel = TournamentPanel(store, settings, lambda: snapshot)
+    try:
+        assert panel.import_players.isEnabled()
+        panel.import_players.click()
+        left, right = panel.amber.currentData(), panel.sapphire.currentData()
+        assert left != right and left and right
+        panel.team.setCurrentIndex(panel.team.findData(left))
+        panel.players.setCurrentRow(0)
+        assert 'Ada' in panel.players.item(0).text()
+        monkeypatch.setattr(QInputDialog, 'getText', lambda *a, **kw: ('Alpha', True))
+        panel.rename_team.click()
+        assert panel.amber.currentText() == 'Alpha'
+        panel.players.setCurrentRow(0)
+        monkeypatch.setattr(QInputDialog, 'getText', lambda *a, **kw: ('ON AIR', True))
+        panel.edit_nickname.click()
+        assert 'ON AIR' in panel.players.item(0).text()
+        png = tmp_path / 'logo.png'
+        img = QImage(320, 200, QImage.Format.Format_RGB32)
+        img.fill(QColor('#225599'))
+        assert img.save(str(png))
+        monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a, **kw: (str(png), ''))
+        panel.upload_logo.click()
+        assert panel.history.team_logo(2)
+        assert not panel.logo_preview.pixmap().isNull()
+        before = store.get(tid)
+        panel.set_slave(True)
+        panel.apply_shared({'tournament': before, 'amber': left, 'sapphire': right})
+        assert not panel.import_players.isEnabled()
+        assert not panel.rename_team.isEnabled()
+        assert not panel.edit_nickname.isEnabled()
+        assert not panel.upload_logo.isEnabled()
+        assert not panel.clear_logo.isEnabled()
+        panel._import_match()
+        panel._rename_team()
+        panel._upload_logo()
+        assert store.get(tid) == before
+        assert panel.history.team_logo(2)
+    finally:
+        panel.stop()
+        panel.close()
+        panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()
+
+
+def test_match_id_timer_stays_in_selected_language_without_rewriting_label(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from observer_assist.i18n_qt import LanguageController
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path / 'db.sqlite')
+    tid = store.create('Cup')
+    settings = QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active', tid)
+    root = QWidget()
+    snapshot = {'matchId': '123', 'gameClock': '13:00', 'teams': []}
+    panel = TournamentPanel(store, settings, lambda: snapshot, parent=root)
+    root.language = LanguageController(root, settings)
+    try:
+        root.language.set_language('en')
+        writes = []
+        original = panel.current.setText
+        monkeypatch.setattr(panel.current, 'setText', lambda text: (writes.append(text), original(text))[1])
+        for _ in range(5):
+            panel._refresh_match()
+            assert panel.current.text() == 'Match ID 123 · 13:00'
+        assert not writes
+        snapshot['gameClock'] = '13:01'
+        panel._refresh_match()
+        assert writes == ['Match ID 123 · 13:01']
+        root.language.set_language('ru')
+        panel._refresh_match()
+        assert panel.current.text() == 'ID матча 123 · 13:01'
+    finally:
+        panel.stop()
+        root.close()
+        root.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()

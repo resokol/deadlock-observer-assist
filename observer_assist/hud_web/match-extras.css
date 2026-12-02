@@ -4,51 +4,61 @@
     grid-template-columns: 1fr;
     justify-items: center;
     gap: 2px;
-    font: 700 clamp(8px, .58vw, 12px)/1.1 'Segoe UI', sans-serif;
-    color: #f1e9d8;
+    font: 700 clamp(8px, .58vw, 12px)/1.15 Bahnschrift, 'Segoe UI', Arial, sans-serif;
+    color: #f9f1e2;
 }
 .hud-live-extras [hidden], .hud-live-extras[hidden], .hud-investment[hidden] { display: none !important; }
 .hud-side-2 { color: var(--hud-side-2, #efad45); }
 .hud-side-3 { color: var(--hud-side-3, #94b8ff); }
 
-/* Forecast: a small portrait-like framed badge with no second text row. */
+/* Labeled comparative probability bar, 15% narrower than the score panel. */
 .hud-outlook {
-    width: min(50%, 9em);
+    width: 85%;
     box-sizing: border-box;
     padding: .12em .32em;
-    background: #171d22ed;
-    border: 1px solid #c5b99a99;
+    background: #171a20f5;
+    border: 1px solid #384651;
+    border-radius: 4px;
+}
+.hud-outlook-label { display: block; text-align: center; font-size: .9em; color: #b8c5cd; }
+.hud-outlook-row { display: flex; align-items: center; justify-content: space-between; gap: .35em; white-space: nowrap; }
+.hud-outlook-row b { font-weight: 800; font-variant-numeric: tabular-nums; }
+.hud-outlook-bar { display: flex; height: .45em; min-width: 0; flex: 1; background: #12181d; }
+.hud-outlook-bar i { display: block; flex: 0 0; }
+.hud-outlook-left { background: var(--hud-side-2); }
+.hud-outlook-right { background: var(--hud-side-3); }
+
+/* Two mirrored halves of a compact circular objective badge. The
+   three lane columns run vertically, home toward the upper/lower edge. */
+.hud-structures {
+    box-sizing: border-box;
+    width: 3.8em;
+    height: 3.8em;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #171a20f5;
+    border: 1px solid #384651;
     box-shadow: inset 0 0 0 1px #0c1014;
 }
-.hud-outlook-row { display: flex; align-items: center; justify-content: space-between; gap: .2em; white-space: nowrap; }
-.hud-outlook-row b { font-weight: 800; font-variant-numeric: tabular-nums; }
-.hud-outlook-row b + b { border-inline-start: 1px solid #d1cbb145; padding-inline-start: .24em; }
-
-/* Schematic: home → walker → guardian | guardian → walker → home,
-   with the lanes stacked vertically instead of a wide labeled strip. */
-.hud-structures {
-    width: max-content;
-    box-sizing: border-box;
-    padding: .12em .42em;
-}
-.hud-structure-map { display: flex; align-items: center; gap: .74em; }
-.hud-structure-team { display: flex; align-items: center; gap: .30em; }
-.hud-structure-team.hud-side-3 { flex-direction: row-reverse; }
-.hud-structure-lanes { display: grid; gap: .14em; }
-.hud-structure-lane { display: flex; align-items: center; gap: .28em; min-height: .66em; }
-.hud-side-3 .hud-structure-lane { flex-direction: row-reverse; }
+.hud-structure-map { display: flex; flex-direction: column; align-items: center; gap: .35em; }
+.hud-structure-team { display: flex; flex-direction: column; align-items: center; gap: .10em; }
+.hud-structure-team.hud-side-3 { flex-direction: column-reverse; }
+.hud-structure-lanes { display: grid; grid-template-columns: repeat(var(--hud-lanes, 3), max-content); gap: .24em; }
+.hud-structure-lane { display: flex; flex-direction: column; align-items: center; gap: .10em; }
+.hud-side-3 .hud-structure-lane { flex-direction: column-reverse; }
 .hud-tower {
     display: block;
     position: relative;
     box-sizing: border-box;
-    width: .56em;
-    height: .56em;
+    width: .45em;
+    height: .45em;
     border: 1px solid currentColor;
     background: currentColor;
 }
-.hud-tower.guardians { width: .46em; height: .46em; transform: rotate(45deg); }
+.hud-tower.guardians { width: .35em; height: .35em; transform: rotate(45deg); }
 .hud-tower.walkers { border-radius: .11em; }
-.hud-tower.base { width: .8em; height: .8em; border-radius: 50%; }
+.hud-tower.base { width: .75em; height: .22em; border-radius: 2px; }
 .hud-tower.destroyed { background: transparent; opacity: .43; }
 .hud-tower.destroyed::after {
     content: '';
@@ -69,16 +79,28 @@
     border: 1px solid #d1cbb127;
     padding: .18em .36em;
 }
-.hud-claims small { display: block; font-size: .86em; opacity: .75; text-align: center; white-space: nowrap; }
-.hud-claim-list { display: flex; flex-wrap: wrap; justify-content: center; gap: .22em; }
-.hud-claim { display: inline-flex; max-width: 100%; align-items: center; gap: .15em; }
-.hud-claim b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 6em; }
-.hud-claim i { border: 1px solid currentColor; width: 1.3em; height: 1.3em; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: .85em; }
+.hud-claims { width: max-content; max-width: min(70vw, 40em); padding: 0; background: transparent; border: 0; }
+.hud-claim-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+.hud-claim {
+    --claim-background: var(--hud-side-2);
+    display: inline-flex; align-items: center; max-width: 100%; gap: 3px;
+    background: #222732; color: var(--claim-background);
+    border: 1px solid #384651; border-top: 2px solid var(--claim-background);
+    border-radius: 3px; padding: 1px 4px 1px 2px; min-width: 0;
+}
+.hud-claim.hud-side-3 { --claim-background: var(--hud-side-3); }
+.hud-claim b { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.hud-claim i {
+    background: #171a20f5; border: 1px solid #384651; border-radius: 3px; color: var(--claim-background); font: 800 .9em/1 Bahnschrift, 'Segoe UI', sans-serif;
+    width: 1.4em; height: 1.4em; display: grid; place-items: center; flex: 0 0 auto;
+}
 .hud-boss-clock { text-align: center; }
 
-/* Three slim meters beside the nickname, not an extra inventory row. */
-.hud-name-tools { display: flex; align-items: center; gap: 4px; min-width: 0; }
-:is(.player-name-line, .hud-name-tools) > #player-name { min-width: 0; flex: 0 1 auto; }
+/* Larger meters occupy only the right end of the selected player header. */
+.player-line:has(> .hud-investment) > .player-identity { flex: 1 1 0; min-width: 0; }
+.player-line:has(> .hud-investment) #player-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-line:has(> .hud-investment) .player-name-line > #player-name { flex: 0 1 auto; }
+.player-line > .hud-investment { margin-inline-start: auto; }
 .hud-investment {
     display: inline-flex;
     flex: 0 0 auto;
@@ -88,17 +110,19 @@
     padding: 0;
     border: 0;
 }
-.hud-investment-row { display: flex; align-items: center; gap: 2px; }
+.hud-investment-row { display: flex; align-items: center; gap: clamp(3px, .22vw, 5px); }
 .hud-investment-cell { display: block; min-width: 0; }
 .hud-investment-track {
     position: relative;
-    width: clamp(3px, .26vw, 5px);
-    height: clamp(12px, 1.05vw, 21px);
+    width: clamp(5px, .43vw, 8px);
+    height: clamp(17px, 1.7vw, 33px);
+    max-height: 100%;
     background: #747c8237;
     border: 1px solid #8a827771;
     box-sizing: border-box;
 }
 .hud-investment-track i { position: absolute; bottom: 0; inset-inline: 0; background: currentColor; }
+.hud-investment-cell[data-state='known'] .hud-investment-track { border-color: currentColor; }
 .hud-investment-cell[data-state="unknown"] .hud-investment-track {
     background: transparent;
     border-style: dotted;
@@ -108,3 +132,22 @@
 .hud-investment-cell.weapon { color: #f5b460; }
 .hud-investment-cell.vitality { color: #9bdd79; }
 .hud-investment-cell.spirit { color: #ca9afb; }
+
+/* Newly confirmed purchase notice is independent from Alt+5 history. */
+.purchase {
+    z-index: 3;
+    box-sizing: border-box;
+    inset: auto auto calc(100% + 5px) 0;
+    width: max-content;
+    max-width: 100%;
+    min-width: 0;
+    background: #171a20f5;
+    border: 1px solid #384651;
+    border-top: 2px solid var(--player-accent, #94b8ff);
+    border-radius: 4px;
+    padding: 4px 7px;
+    gap: 5px;
+}
+.purchase #purchase-art { flex: 0 0 clamp(25px, 1.9vw, 36px); }
+.purchase strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(11px, .85vw, 16px); }
+.purchase > div:last-child { min-width: 0; }

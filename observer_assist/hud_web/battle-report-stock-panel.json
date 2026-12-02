@@ -1,0 +1,364 @@
+{
+  "fields": [
+    {
+      "key": "leftName",
+      "label": "Название левой команды",
+      "type": "text",
+      "default": "Янтарные",
+      "group": "Оформление"
+    },
+    {
+      "key": "rightName",
+      "label": "Название правой команды",
+      "type": "text",
+      "default": "Сапфировые",
+      "group": "Оформление"
+    },
+    {
+      "key": "leftColor",
+      "label": "Цвет левой команды",
+      "type": "color",
+      "default": "#efad45",
+      "group": "Оформление"
+    },
+    {
+      "key": "rightColor",
+      "label": "Цвет правой команды",
+      "type": "color",
+      "default": "#94b8ff",
+      "group": "Оформление"
+    },
+    {
+      "key": "rosterNameScale",
+      "label": "Размер ников в составах, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
+      "key": "selectedNameScale",
+      "label": "Размер ника выбранного игрока, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
+      "key": "teamNameScale",
+      "label": "Размер названий команд, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
+      "key": "showMatchBar",
+      "label": "Команды и счёт — вся панель",
+      "type": "toggle",
+      "default": true,
+      "group": "Верхняя панель"
+    },
+    {
+      "key": "showTeamNames",
+      "label": "Названия команд",
+      "type": "toggle",
+      "default": true,
+      "group": "Верхняя панель"
+    },
+    {
+      "key": "showClock",
+      "label": "Время матча",
+      "type": "toggle",
+      "default": true,
+      "group": "Верхняя панель"
+    },
+    {
+      "key": "showTeamSouls",
+      "label": "Души команд",
+      "type": "toggle",
+      "default": true,
+      "group": "Верхняя панель"
+    },
+    {
+      "key": "showTeamKills",
+      "label": "Убийства команд",
+      "type": "toggle",
+      "default": true,
+      "group": "Верхняя панель"
+    },
+    {
+      "key": "showTeamRejuvenators",
+      "label": "Заряды Rejuvenator команд",
+      "type": "toggle",
+      "default": true,
+      "group": "Верхняя панель"
+    },
+    {
+      "key": "showSeries",
+      "label": "Формат и счёт серии BO",
+      "type": "toggle",
+      "default": true,
+      "group": "Верхняя панель"
+    },
+    {
+      "key": "showRoster",
+      "label": "Составы — весь блок",
+      "type": "toggle",
+      "default": true,
+      "group": "Составы команд"
+    },
+    {
+      "key": "showRosterNames",
+      "label": "Ники игроков",
+      "type": "toggle",
+      "default": true,
+      "group": "Составы команд"
+    },
+    {
+      "key": "showRosterHealth",
+      "label": "Здоровье игроков",
+      "type": "toggle",
+      "default": true,
+      "group": "Составы команд"
+    },
+    {
+      "key": "showRosterKda",
+      "label": "K / D / A игроков",
+      "type": "toggle",
+      "default": true,
+      "group": "Составы команд"
+    },
+    {
+      "key": "showRosterSouls",
+      "label": "Души игроков",
+      "type": "toggle",
+      "default": true,
+      "group": "Составы команд"
+    },
+    {
+      "key": "showRosterUltimates",
+      "label": "Ультимейты игроков",
+      "type": "toggle",
+      "default": true,
+      "group": "Составы команд"
+    },
+    {
+      "key": "showRejuvenators",
+      "label": "Значки Rejuvenator игроков",
+      "type": "toggle",
+      "default": true,
+      "group": "Составы команд"
+    },
+    {
+      "key": "showPlayer",
+      "label": "Выбранный игрок — все блоки",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showPlayerCard",
+      "label": "Карточка героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showPlayerPortrait",
+      "label": "Портрет героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showPlayerName",
+      "label": "Ник выбранного игрока",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showPlayerHero",
+      "label": "Название героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showPlayerLevel",
+      "label": "Уровень героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showHealth",
+      "label": "Здоровье героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showRegen",
+      "label": "Регенерация здоровья",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showStamina",
+      "label": "Выносливость",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showPlayerSouls",
+      "label": "Души героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showItems",
+      "label": "Инвентарь",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showAbilities",
+      "label": "Способности",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showActiveItems",
+      "label": "Активные предметы",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showProtection",
+      "label": "Щиты и состояния героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "showObjectives",
+      "label": "Цели карты — весь блок",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showMidBossTimer",
+      "label": "Время до мид-босса",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showRiftTimer",
+      "label": "Время и состояние рифта",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showBossResult",
+      "label": "Команда, забравшая босса / Rejuvenator",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showRiftNotice",
+      "label": "Предупреждение о рифте",
+      "type": "toggle",
+      "default": false,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showBossNotices",
+      "label": "Уведомления о боссе / Rejuvenator",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showEventFeed",
+      "label": "Лента событий матча",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showItemPurchases",
+      "label": "Уведомления о покупке",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showPurchaseHistory",
+      "label": "История покупок",
+      "type": "toggle",
+      "default": false,
+      "group": "Цели карты и события"
+    },
+    {
+      "key": "showFieldOne",
+      "label": "Плашка 1",
+      "type": "toggle",
+      "default": true,
+      "group": "Настраиваемые плашки"
+    },
+    {
+      "key": "labelOne",
+      "label": "Плашка 1 — подпись",
+      "type": "text",
+      "default": "",
+      "group": "Настраиваемые плашки"
+    },
+    {
+      "key": "fieldOne",
+      "label": "Плашка 1 — путь Panorama",
+      "type": "text",
+      "default": "",
+      "group": "Настраиваемые плашки"
+    },
+    {
+      "key": "showFieldTwo",
+      "label": "Плашка 2",
+      "type": "toggle",
+      "default": true,
+      "group": "Настраиваемые плашки"
+    },
+    {
+      "key": "labelTwo",
+      "label": "Плашка 2 — подпись",
+      "type": "text",
+      "default": "",
+      "group": "Настраиваемые плашки"
+    },
+    {
+      "key": "fieldTwo",
+      "label": "Плашка 2 — путь Panorama",
+      "type": "text",
+      "default": "",
+      "group": "Настраиваемые плашки"
+    },
+    {"key": "showWinEstimate", "label": "Прогноз победы", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showStructures", "label": "Состояние строений", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showRejuvenatorClaims", "label": "Захват каждой сферы", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showInvestment", "label": "Стоимость предметов по категориям", "type": "toggle", "default": true, "group": "Выбранный игрок"}
+  ]
+}

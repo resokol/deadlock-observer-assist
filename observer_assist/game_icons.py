@@ -10,6 +10,7 @@ import re
 import struct
 import subprocess
 import sys
+from threading import Lock
 from tempfile import TemporaryDirectory
 import unicodedata
 
@@ -44,6 +45,9 @@ def index_fingerprint(index):
     return f'{stat.st_size}-{stat.st_mtime_ns}'
 
 
+_refresh_lock = Lock()
+_refresh_process = None
+
 def refresh(citadel):
     """Keep the local atlas current when the portable extractor is configured."""
     directory = icon_root()
@@ -55,7 +59,7 @@ def refresh(citadel):
         existing = json.loads((directory / 'catalog.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         existing = {}
-    if existing.get('fingerprint') == fingerprint and {'shieldAtlas', 'itemTiers', 'itemEconomy'} <= existing.keys():
+    if existing.get('fingerprint') == fingerprint and {'shieldAtlas', 'itemTiers', 'itemEconomy', 'abilityImages'} <= existing.keys():
         return
     tool = next(iter(sorted((app_data() / 'Tools').glob('Source2Viewer-*/Source2Viewer-CLI.exe'),
                             reverse=True)), None)
@@ -63,9 +67,13 @@ def refresh(citadel):
         return
     command = [sys.executable, '--build-game-icons'] if getattr(sys, 'frozen', False) else [
         sys.executable, '-m', 'observer_assist.game_icons']
-    subprocess.Popen([*command, str(citadel), str(tool)], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    global _refresh_process
+    with _refresh_lock:
+        if _refresh_process is not None and _refresh_process.poll() is None:
+            return
+        _refresh_process = subprocess.Popen([*command, str(citadel), str(tool)], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
 def string_token(text):
@@ -199,6 +207,7 @@ def collect(citadel, work, assets):
     portraits, spells, slots, upgrades, hero_names, ability_names = {}, {}, {}, set(), {}, {}
     playable, playable_portraits, shop = set(), set(), set()
     item_tiers = {}
+    ability_images = {}
 
     for name, body in hero_defs.items():
         match = re.search(r'^\t\tm_HeroID = (\d+)', body, re.MULTILINE)
@@ -227,10 +236,23 @@ def collect(citadel, work, assets):
             'm_strAbilityImage', 'm_strSmallAbilityImage', 'm_strShopIconLarge')
         image = next((path for key in choices
                       if (path := resolve_image(fields.get(key), assets, variants))), None)
+        # Keep names even when there is no renderable texture. An installed
+        # item definition is authoritative independently of local atlas art.
+        for label in names[name] | {aliases(name)}:
+            ability_names.setdefault(label, set()).add(ability_id)
         if image:
             spells[ability_id] = image
-            for label in names[name] | {aliases(name)}:
-                ability_names.setdefault(label, set()).add(ability_id)
+        for choice in choices:
+            source = fields.get(choice)
+            if source:
+                stem = PurePosixPath(source).name.split('.')[0].lower()
+                if stem:
+                    ability_images.setdefault(stem, set()).add(ability_id)
+        if image:
+            stem = PurePosixPath(image).name.split('.')[0].lower()
+            stem = re.sub(r'_[a-f0-9]{8}$', '', stem)
+            stem = re.sub(r'_(?:png|psd|vsvg|tga|jpg)$', '', stem)
+            ability_images.setdefault(stem, set()).add(ability_id)
         if is_item:
             upgrades.add(ability_id)
             tier = item_tier(body)
@@ -246,6 +268,7 @@ def collect(citadel, work, assets):
         'heroSlots': slots,
         'heroNames': unique(hero_names),
         'abilityNames': unique(ability_names),
+        'abilityImages': unique(ability_images),
         'items': sorted(upgrades),
         'itemTiers': item_tiers,
         'itemEconomy': item_economy(ability_defs, prices),

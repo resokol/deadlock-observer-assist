@@ -299,3 +299,45 @@ def test_all_graphics_follow_active_hud_palette_and_purchase_toggle(tmp_path):
         assert server.stats()['teamColors'] == {'left':'#123456','right':'#abcdef'}
     finally:
         server.close()
+
+
+def test_tournament_nicknames_and_logos_are_display_only_and_follow_team_side(tmp_path):
+    from observer_assist.hud_packages import HudPackages
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+    from test_tournament_rosters import png_logo
+    logo = png_logo()
+    frame = {'gameClock':'10:00', 'teams': [
+        {'side':2, 'players':[{'name':'Same','hero':'Haze','heroId':1,'_accountId':101}]},
+        {'side':3, 'players':[{'name':'Same','hero':'Seven','heroId':2,'_accountId':102}]},
+    ], 'selected': {'player':'Same','hero':'Seven','heroId':2}}
+    with TournamentStore(tmp_path / 'tournaments.sqlite3') as store:
+        tid = store.create('Cup')
+        left = store.add_team(tid, 'Alpha')
+        right = store.add_team(tid, 'Beta')
+        a = store.add_player(tid, left, 'Same', 101)
+        b = store.add_player(tid, right, 'Same', 102)
+        store.set_player_nickname(tid, left, a, 'Broadcast A')
+        store.set_player_nickname(tid, right, b, 'Broadcast B')
+        store.set_team_logo(tid, left, logo)
+        server = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path))
+        try:
+            server.set_tournament_history(TournamentHistory(store.get(tid), left, right))
+            server.publish(frame, match_id='123')
+            state = server._state('deadlock-default', False)
+            assert state['settings']['leftLogo'] == logo
+            assert state['settings']['rightLogo'] is None
+            teams = state['telemetry']['teams']
+            assert [team['players'][0]['displayName'] for team in teams] == ['Broadcast A', 'Broadcast B']
+            assert [team['players'][0]['name'] for team in teams] == ['Same','Same']
+            assert all('_accountId' not in team['players'][0] for team in teams)
+            assert state['telemetry']['selected']['displayName'] == 'Broadcast B'
+            assert server.tournament_match()['teams'][0]['players'][0]['_accountId'] == 101
+            assert server.stats()['teamLogos']['2'] == logo
+            assert server.hero_stats()['teams'][0]['players'][0]['displayName'] == 'Broadcast A'
+            store.set_team_logo(tid, left, None)
+            store.set_player_nickname(tid, left, a, 'Changed')
+            server.set_tournament_history(TournamentHistory(store.get(tid), left, right))
+            assert server._state('deadlock-default', False)['settings']['leftLogo'] is None
+            assert server.stats()['teams'][0]['players'][0]['displayName'] == 'Changed'
+        finally:
+            server.close()
