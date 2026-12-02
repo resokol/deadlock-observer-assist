@@ -40,6 +40,7 @@ test('reads native Mid Boss and Rejuvenator feed events and preserves player bad
     }
     const amber = card('Amber player', 0, []);
     const sapphire = card('Sapphire player', 6, []);
+    const teammate = card('Sapphire teammate', 7, []);
     const bossLabel = {text: '6:00'};
     const bossTimer = gamePanel('RejuvenatorTimer', ['midboss_cooldown'], {
         FindChildTraverse: id => id === 'MidbossTimerLabel' ? bossLabel : null,
@@ -54,7 +55,7 @@ test('reads native Mid Boss and Rejuvenator feed events and preserves player bad
             FindChildrenWithClassTraverse: key => key === 'mid_boss' ? [minimapBoss] : [],
         }),
         TopBar: gamePanel('TopBar', [], {FindChildTraverse: id => ({
-            TeamFriendly: team(amber), TeamEnemy: team(sapphire), GameTime: {text: gameClock},
+            TeamFriendly: team(amber), TeamEnemy: team(sapphire, teammate), GameTime: {text: gameClock},
             RejuvenatorTimer: bossTimer, MidbossTimerLabel: bossLabel,
         })[id]}),
         DataFeed: gamePanel('DataFeed', [], {
@@ -102,7 +103,8 @@ test('reads native Mid Boss and Rejuvenator feed events and preserves player bad
     advance();
     const firstClaim = recent('midboss').midBoss;
     assert.match(firstClaim.claimId ?? '', /:claim:[0-9]+$/);
-    assert.deepEqual(firstClaim, {...kill, claimedBy: 3, claimedAt: now, claimId: firstClaim.claimId});
+    assert.deepEqual(firstClaim, {...kill, claimedBy: 3, claimedAt: now, claimId: firstClaim.claimId,
+        claims:[{id:firstClaim.claimId, side:3, player:'Sapphire player', at:now}]});
     assert.equal(recent('roster').gameClock, '14:37');
     assert.equal(recent('roster').teams[1].players[0].rejuvenator, 'ready');
     assert.equal(recent('roster').midBossTimer, '6:00');
@@ -148,19 +150,30 @@ test('reads native Mid Boss and Rejuvenator feed events and preserves player bad
     advance();
     const secondClaim = recent('midboss').midBoss;
     assert.notEqual(secondClaim.claimId, firstClaim.claimId);
-    assert.deepEqual(secondClaim, {...kill, claimedBy: 2, claimedAt: now, claimId: secondClaim.claimId});
+    assert.deepEqual(secondClaim, {...kill, claimedBy: 2, claimedAt: now, claimId: secondClaim.claimId,
+        claims:[...firstClaim.claims, {id:secondClaim.claimId, side:2, player:'Amber player', at:now}]});
     assert.equal(recent('roster').teams[1].players[0].rejuvenator, 'spent');
 
     entries.push(entry(['isRejuvenatorUsed'], 'Amber player', 'team_1'));
     advance();
     assert.equal(recent('roster').teams[0].players[0].rejuvenator, 'spent');
 
-    entries.push(entry(['isRejuvenatorPickup'], 'Sapphire player', 'team_2'));
+    entries.push(entry(['isRejuvenatorPickup'], 'Sapphire teammate', 'team_2'));
+    advance();
+    const teammateClaim = recent('midboss').midBoss;
+    assert.equal(recent('roster').teams[1].players[0].rejuvenator, 'spent',
+        'a teammate pickup does not reset a consumed player badge');
+    entries.push(entry(['isRejuvenatorPickup'], 'Sapphire player', 'team_2'),
+        entry(['isRejuvenatorPickup'], 'Sapphire player', 'team_2'));
     advance();
     const thirdClaim = recent('midboss').midBoss;
     assert.notEqual(thirdClaim.claimId, firstClaim.claimId);
     assert.notEqual(thirdClaim.claimId, secondClaim.claimId);
-    assert.deepEqual(thirdClaim, {...kill, claimedBy: 3, claimedAt: now, claimId: thirdClaim.claimId});
+    assert.deepEqual(thirdClaim.claims.slice(0, -2), teammateClaim.claims);
+    assert.deepEqual(thirdClaim.claims.slice(-2).map(claim => [claim.side, claim.player]), [
+        [3, 'Sapphire player'], [3, 'Sapphire player']]);
+    assert.equal(new Set(thirdClaim.claims.map(claim => claim.id)).size, 5);
+    assert.equal(thirdClaim.claims.at(-1).id, thirdClaim.claimId);
     assert.equal(recent('roster').teams[0].players[0].rejuvenator, 'spent');
     assert.equal(recent('roster').teams[1].players[0].rejuvenator, 'ready');
 

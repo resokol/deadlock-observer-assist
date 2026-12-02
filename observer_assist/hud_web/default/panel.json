@@ -8,6 +8,10 @@
     {"key": "showPlayer", "label": "Показывать выбранного героя", "type": "toggle", "default": true},
     {"key": "showItemPurchases", "label": "Показывать уведомления о покупке", "type": "toggle", "default": true},
     {"key": "showPurchaseHistory", "label": "Показывать порядок покупок", "type": "toggle", "default": false},
-    {"key": "showEventFeed", "label": "Показывать ленту событий", "type": "toggle", "default": true}
+    {"key": "showEventFeed", "label": "Показывать ленту событий", "type": "toggle", "default": true},
+    {"key": "showWinEstimate", "label": "Прогноз победы", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showStructures", "label": "Состояние строений", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showRejuvenatorClaims", "label": "Захват каждой сферы", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showInvestment", "label": "Стоимость предметов по категориям", "type": "toggle", "default": true, "group": "Выбранный игрок"}
   ]
 }

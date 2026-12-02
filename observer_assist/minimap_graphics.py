@@ -1,5 +1,7 @@
-"""Read the game minimap without changing native lane colors."""
+"""Capture the native minimap and optionally tint verified rails in the broadcast image."""
 
+from functools import lru_cache
+import re
 from threading import Lock
 from time import monotonic
 
@@ -12,9 +14,132 @@ from .profile import Rect
 from .win32 import WindowsApi
 
 
-def native_minimap(image):
-    """Keep the native game pixels, including POV-dependent colors."""
-    pixels = cv2.cvtColor(image, cv2.COLOR_BGR2BGRA)
+# Midtown rail centers in the 215 × 230 calibrated HUD crop. These paths follow
+# the two captured maps in assets/minimap-reference.png and tests/fixtures/second-minimap.png.
+# Both teams can occupy a rail. The geometry never determines its owner.
+_RAIL_PATHS = (
+    [(113,33),(113,43),(111,47),(108,50),(98,54),(85,53),(79,53),(74,55),
+     (69,59),(60,64),(55,68),(52,73),(48,81),(40,90),(37,94),(35,106),
+     (34,111),(31,118),(30,129),(27,137),(28,141),(35,146),(40,149),
+     (42,156),(44,164),(48,167),(58,171),(66,177),(71,180),(82,184),(89,191),(89,201)],
+    [(117,34),(117,88),(111,89),(106,92),(104,96),(104,109),(105,117),
+     (106,123),(106,141),(103,143),(99,145),(97,147),(93,151),(93,201)],
+    [(121,33),(121,42),(123,47),(129,50),(140,55),(145,56),(151,60),(157,65),
+     (163,68),(167,73),(170,79),(171,86),(175,92)],
+    [(185,98),(183,106),(181,114),(177,122),(175,129),(174,137),(175,140),
+     (171,144),(166,148),(164,151),(161,153),(159,157),(155,160),(151,163),
+     (148,165),(145,166),(142,167),(137,171),(130,176),(124,178),(116,180),
+     (108,180),(102,185),(98,189),(97,201)],
+)
+# Keep fixed map symbols clear, including the neutral center and the base crests.
+_RAIL_SYMBOLS = (
+    (117,31,8),(103,41,4),(132,41,4),(95,54,5),(139,54,5),(117,65,6),
+    (53,72,8),(117,88,8),(167,72,8),(105,117,7),(93,151,9),(45,164,9),
+    (159,167,9),(93,171,5),(71,180,5),(115,180,5),(93,207,9),
+)
+
+
+@lru_cache(maxsize=12)
+def _rail_stencil(width, height):
+    mask = np.zeros((230, 215), np.uint8)
+    for points in _RAIL_PATHS:
+        cv2.polylines(mask, [np.array(points, np.int32)], False, 255, 3)
+    for x, y, radius in _RAIL_SYMBOLS:
+        cv2.circle(mask, (x, y), radius, 0, -1)
+    return cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST) != 0
+
+
+@lru_cache(maxsize=1)
+def _reference_edges():
+    reference = cv2.imread(str(REFERENCE))
+    return _map_edges(reference) if reference is not None else None
+
+
+def _broadcast_rails(image, colors):
+    if (not isinstance(colors, (tuple, list)) or len(colors) != 2 or
+            not all(isinstance(c, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', c) for c in colors)):
+        return image
+    height, width = image.shape[:2]
+    if min(width, height) < 80 or abs((width / height) / (215 / 230) - 1) > .06:
+        return image
+    reference = _reference_edges()
+    if reference is None:
+        return image
+    edges = cv2.dilate(_map_edges(image).astype(np.uint8), np.ones((3, 3), np.uint8))
+    if np.count_nonzero(edges & reference) < .75 * np.count_nonzero(reference):
+        return image
+    # Moving portraits share the rail palette. Mask round HUD symbols in the
+    # calibrated coordinate system before testing any rail pixels.
+    gray = cv2.cvtColor(cv2.resize(image, (215, 230), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    symbols = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, 1, 6, param1=55, param2=13, minRadius=4, maxRadius=9)
+    clear = np.ones(gray.shape, np.uint8)
+    if symbols is not None:
+        for x, y, radius in np.rint(symbols[0]).astype(int):
+            cv2.circle(clear, (x, y), radius + 2, 0, -1)
+    stencil = _rail_stencil(width, height) & (cv2.resize(clear, (width, height), interpolation=cv2.INTER_NEAREST) != 0)
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    hue, saturation, brightness = cv2.split(hsv)
+    scale = width / 215
+    # Rails form narrow, bright ridges on dark terrain. Exclude flat fills, wide
+    # patches and noisy portrait edges, even when their hue is the same as a team.
+    kernel_size = max(3, 2 * round(2.5 * scale) + 1)
+    peak = cv2.morphologyEx(brightness, cv2.MORPH_TOPHAT, np.ones((kernel_size, kernel_size), np.uint8))
+    ridge = (peak >= 12) & (brightness >= 55) & (saturation >= 38)
+    # A player POV may use differently colored lanes on the same side. Confirm
+    # both native team colors at the base crests and reject additional lane hues.
+    for x, y, low, high in ((117, 18, 104, 125), (93, 215, 14, 30)):
+        cx, cy = round(x * width / 215), round(y * height / 230)
+        r = max(1, round(3 * scale))
+        patch = hsv[cy-r:cy+r+1, cx-r:cx+r+1]
+        known = (patch[:, :, 0] >= low) & (patch[:, :, 0] <= high) & (patch[:, :, 1] >= 60)
+        if known.mean() < .50:
+            return image
+    # All three outgoing rail stubs at each base must carry that base's color.
+    # This rejects a POV with friendly blue/yellow/green lanes even if blue is
+    # within the nominal spectator hue window on one of those rails.
+    normalized = cv2.resize(hsv, (215, 230), interpolation=cv2.INTER_NEAREST)
+    for xs, y0, y1, low, high in (((113, 117, 122), 35, 44, 104, 125),
+                                   ((89, 93, 98), 193, 201, 14, 30)):
+        for x in xs:
+            patch = normalized[y0:y1, x-1:x+2]
+            known = ((patch[:, :, 0] >= low) & (patch[:, :, 0] <= high) &
+                     (patch[:, :, 1] >= 40) & (patch[:, :, 2] >= 55))
+            if known.mean() < .38:
+                return image
+    foreign = (stencil & (brightness >= 85) & (saturation >= 90) &
+               ~(((hue >= 9) & (hue <= 33)) | ((hue >= 99) & (hue <= 131))))
+    for low, high in ((0, 8), (34, 98), (132, 179)):
+        alternate = (foreign & (hue >= low) & (hue <= high)).astype(np.uint8)
+        nearby = cv2.morphologyEx(alternate, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        _, _, regions, _ = cv2.connectedComponentsWithStats(nearby)
+        if any(max(w, h) >= 8 * scale for x, y, w, h, area in regions[1:]):
+            return image
+    candidates = []
+    for low, high in ((14, 30), (104, 125)):
+        colored = (hue >= low) & (hue <= high) & ridge
+        extent = max(3, 2 * round(3 * scale) + 1)
+        density = cv2.blur(colored.astype(np.float32), (extent, extent))
+        thick = cv2.dilate((density > .65).astype(np.uint8), np.ones((extent, extent), np.uint8))
+        core = colored & stencil & (thick == 0)
+        near = cv2.dilate(core.astype(np.uint8), np.ones((3, 3), np.uint8)) != 0
+        edge = (hue >= low) & (hue <= high) & (saturation >= 28) & (brightness >= 45)
+        candidates.append(near & stencil & edge & (thick == 0))
+    support = candidates[0] | candidates[1]
+    # Require separated stretches on this map. A different map, a portrait or a
+    # single similarly colored object is insufficient evidence of compatible rails.
+    bands = np.array_split(support, 4)
+    if sum(np.count_nonzero(band) >= 8 * scale for band in bands) < 3:
+        return image
+    result = image.copy()
+    for selected, color in zip(candidates, colors):
+        target = np.frombuffer(bytes.fromhex(color[1:]), dtype=np.uint8)[::-1].astype(np.float32)
+        result[selected] = np.clip(brightness[selected, None] * target / 225, 0, 255).astype(np.uint8)
+    return result
+
+
+def native_minimap(image, colors=None):
+    """Return native pixels in the ordinary view, or a separately colored broadcast crop."""
+    pixels = cv2.cvtColor(_broadcast_rails(image, colors), cv2.COLOR_BGR2BGRA)
     height, width = image.shape[:2]
     contour = np.zeros((height, width), dtype=np.uint8)
     cv2.ellipse(contour, (width // 2, round(height * .52)),
@@ -24,14 +149,14 @@ def native_minimap(image):
     return pixels
 
 
-def _png(image):
-    ok, encoded = cv2.imencode('.png', native_minimap(image), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+def _png(image, colors=None):
+    ok, encoded = cv2.imencode('.png', native_minimap(image, colors), [cv2.IMWRITE_PNG_COMPRESSION, 1])
     return encoded.tobytes() if ok else None
 
 
-def minimap_preview():
+def minimap_preview(colors=None):
     example = cv2.imread(str(REFERENCE))
-    return _png(example) if example is not None else None
+    return _png(example, colors) if example is not None else None
 
 
 def _map_edges(image):
@@ -52,12 +177,13 @@ class SpectatorMinimap:
         self.next_frame = 0
         self.cached = None
         self.perspective = None
+        self.colors = None
 
-    def frame(self, match, perspective=None):
+    def frame(self, match, perspective=None, colors=None):
         with self.lock:
-            return self._frame(match, perspective)
+            return self._frame(match, perspective, colors)
 
-    def _frame(self, match, perspective):
+    def _frame(self, match, perspective, colors):
         from mss import mss
         from mss.exception import ScreenShotError
 
@@ -75,7 +201,8 @@ class SpectatorMinimap:
                                                          self.api.occluders(game.hwnd, set())).valid:
             self.cached = None
             return None
-        if perspective != self.perspective:
+        if perspective != self.perspective or colors != self.colors:
+            self.colors = colors
             self.perspective = perspective
             self.cached = None
             self.next_frame = 0
@@ -107,7 +234,7 @@ class SpectatorMinimap:
                 if np.count_nonzero(edges & self.reference_edges) < .45 * np.count_nonzero(self.reference_edges):
                     self.roi = self.cached = None
                     return None
-                self.cached = _png(image)
+                self.cached = _png(image, colors)
         except (ValueError, OSError, ScreenShotError, cv2.error):
             self.roi = self.cached = None
         return self.cached

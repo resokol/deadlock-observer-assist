@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, ParserConfiguration } from '@deademx/deadlock';
 import { MatchEvents } from './match_events.mjs';
+import { readLoadout, readOwnedItems } from './player_upgrades.mjs';
 
 const emit = record => process.stdout.write(`${JSON.stringify(record)}\n`);
 
@@ -118,19 +119,6 @@ async function readFragment(base, path) {
     }
 }
 
-function readLoadout(demo, hero) {
-    const handles = hero?.getField('m_CCitadelAbilityComponent.m_vecAbilities');
-    if (!Array.isArray(handles)) return null;
-    return handles.flatMap(handle => {
-        const ability = Number.isInteger(handle) ? demo.getEntityByHandle(handle) : null;
-        const id = ability?.getField('m_nSubclassID');
-        const raw = ability?.getField('m_eAbilitySlot');
-        if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(raw) || raw < 0) return [];
-        // The pinned parser reads this signed varint as an unsigned value.
-        return [{ id: id >>> 0, slot: (raw >>> 1) ^ -(raw & 1) }];
-    });
-}
-
 function accountId(controller) {
     const account = controller.getField('m_unEconAccountID');
     if (Number.isSafeInteger(account) && account > 0 && account <= 0xffffffff) return account;
@@ -167,7 +155,8 @@ function readPlayers(demo, streaks, events) {
             netWorth: stats('m_iGoldNetWorth'),
             health: hero?.getField('m_iHealth') ?? stats('m_iHealth'),
             maxHealth: hero?.getField('m_iMaxHealth') ?? stats('m_iHealthMax'),
-            loadout: readLoadout(demo, hero),
+            loadout: readLoadout(demo, hero, controller),
+            ownedItems: readOwnedItems(controller),
             purchaseHistory: events.purchasesFor(controller),
         }];
     }).sort((left, right) => left.team - right.team);

@@ -1,11 +1,12 @@
 """Prepare updated release assets from the user's existing 0.4.14 distribution."""
 from argparse import ArgumentParser
 import json
+import re
 from pathlib import Path
 import shutil
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from observer_assist.build_panorama_health import ADDON_SCRIPT, read_resource, read_vpk, write_resource, write_vpk
+from observer_assist.build_panorama_health import ADDON_SCRIPT, compose_sampler, read_resource, read_vpk, write_resource, write_vpk
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,9 @@ def prepare(app, user_assets, destination):
     tiers = json.loads((WEB / 'item-tiers.json').read_text(encoding='utf8'))['tiers']
     catalog['itemTiers'] = {**{str(item): tiers[str(item)] for item in catalog['items'] if str(item) in tiers},
                             **catalog.get('itemTiers', {})}
+    economy = json.loads((WEB / 'item-economy.json').read_text(encoding='utf8'))['itemEconomy']
+    catalog['itemEconomy'] = {**{str(item): economy[str(item)] for item in catalog['items'] if str(item) in economy},
+                              **catalog.get('itemEconomy', {})}
     catalog_path.write_text(json.dumps(catalog, separators=(',', ':')), encoding='utf8')
 
     battle = destination / 'HUDs' / 'battle-report.zip'
@@ -28,8 +32,8 @@ def prepare(app, user_assets, destination):
     with ZipFile(battle) as original, ZipFile(staged, 'w', compression=ZIP_DEFLATED, compresslevel=9) as output:
         for name in original.namelist():
             renderer = shared.get(name)
-            if name == 'panel.json':
-                content = (ROOT / 'hud-presets' / 'battle-report' / 'panel.json').read_bytes()
+            if name in {'index.html', 'battle-report.js', 'overlay.css', 'panel.json'}:
+                content = (ROOT / 'hud-presets' / 'battle-report' / name).read_bytes()
             else:
                 content = (WEB / 'default' / renderer).read_bytes() if renderer else original.read(name)
             output.writestr(name, content)
@@ -37,21 +41,18 @@ def prepare(app, user_assets, destination):
 
     panorama = destination / 'Panorama'
     panorama.mkdir(exist_ok=True)
-    for pack in (app / 'Panorama' / '0.4.14').glob('*.vpk'):
+    packs = sorted((app / 'Panorama' / '0.4.14').glob('*.vpk'))
+    if not packs:
+        raise ValueError('Missing 0.4.14 Panorama VPKs')
+    for pack in packs:
         resources = read_vpk(pack, None)
         kind, blocks = read_resource(resources[ADDON_SCRIPT])
-        script = blocks[b'DATA']
-        if b'function updateMinimapBackdrop' not in script:
-            shutil.copy2(pack, panorama / pack.name)
-            continue
-        start = script.index(b'    let hiddenMinimapFrame = null;')
-        end = script.index(b'    function updateSpectatorMinimap', start)
-        script = (script[:start] + b"    let hiddenMinimapLocation = null;\n"
-                  b"    let originalMinimapLocationOpacity = '';\n\n" + script[end:])
-        start = script.index(b'        // The transparent-background option')
-        end = script.index(b'        const visibleLocation', start)
-        script = script[:start] + b'        // Preserve the native minimap terrain and lane palette.\n' + script[end:]
-        blocks[b'DATA'] = script
+        previous = blocks[b'DATA']
+        modes = re.findall(rb'const wantsMinimapOnly = (true|false);', previous)
+        numbers = re.findall(rb"const mode = '(off|overlay|replace|local)';", previous)
+        if len(modes) != 1 or len(numbers) > 1:
+            raise ValueError(f'Unrecognized sampler variant: {pack.name}')
+        blocks[b'DATA'] = compose_sampler(modes[0] == b'true', numbers[0].decode() if numbers else 'off')
         resources[ADDON_SCRIPT] = write_resource(kind, blocks)
         target = panorama / pack.name
         write_vpk(target, resources)

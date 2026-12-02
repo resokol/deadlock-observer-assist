@@ -35,5 +35,11 @@ li { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); align-items: c
 time { color: #e3d8bb; font-weight: 750; }
 .name { flex: 0 0 100%; font-size: .82rem; font-weight: 700; overflow-wrap: anywhere; }
 .tier { border: 1px solid #b6b9af; padding: .04rem .18rem; color: #f1e5cc; font-size: .72rem; }
-.tier[data-tier="3"], .tier[data-tier="4"], .tier[data-tier="5"] { background: #59452c; border-color: #d5a558; }
+li:has(.tier[data-tier="1"]) { --tier-color: #b9c5cf; --tier-bg: #384553; }
+li:has(.tier[data-tier="2"]) { --tier-color: #a0df91; --tier-bg: #315337; }
+li:has(.tier[data-tier="3"]) { --tier-color: #8fd4ff; --tier-bg: #274e72; }
+li:has(.tier[data-tier="4"]) { --tier-color: #d5adff; --tier-bg: #583d80; }
+li:has(.tier[data-tier="5"]) { --tier-color: #ffd27c; --tier-bg: #725020; }
+li:has(.tier) > .art { outline: 1px solid var(--tier-color); outline-offset: -1px; }
+.tier[data-tier] { color: var(--tier-color); border-color: var(--tier-color); background: var(--tier-bg); }
 @media (max-width: 1050px) { ol { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

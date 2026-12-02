@@ -2,6 +2,7 @@
 
 import { inventory } from '/hud-inventory.js';
 import { setRejuvenatorBadge } from '/hud-mid-boss.js';
+import { renderMatchExtras } from '/hud-match-extras.js';
 import { ACTIVE_KEYS, createAmmoReading, englishItemName, eventParticipant, heroPortraitState, meter, purchaseOrder, recentEvents, recentPlayerPurchases,
     recentPurchases, seriesScore, splitInventory } from './signals.js';
 
@@ -643,6 +644,7 @@ export function startBroadcast({ transform = state => state, afterRender = () =>
     const paint = state => {
         render(state);
         afterRender(state, gameAtlas);
+        renderMatchExtras(state);
     };
     const refreshGameArt = () => loadGameArt(paint);
     refreshGameArt();

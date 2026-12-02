@@ -422,3 +422,13 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     font: 800 9px/1 var(--face);
     pointer-events: none;
 }
+
+/* Distinguish all five verified item tiers on the icon frame and label.
+   The selectors also cover the shared Battle Report inventory. */
+.slots li:has(.item-tier[data-tier="1"]) { --tier-color: #b9c5cf; --tier-bg: #384553; }
+.slots li:has(.item-tier[data-tier="2"]) { --tier-color: #a0df91; --tier-bg: #315337; }
+.slots li:has(.item-tier[data-tier="3"]) { --tier-color: #8fd4ff; --tier-bg: #274e72; }
+.slots li:has(.item-tier[data-tier="4"]) { --tier-color: #d5adff; --tier-bg: #583d80; }
+.slots li:has(.item-tier[data-tier="5"]) { --tier-color: #ffd27c; --tier-bg: #725020; }
+:is(#items, #active-items) .slots li:has(.item-tier) { border-color: var(--tier-color); }
+.slots .item-tier[data-tier] { color: var(--tier-color); background: var(--tier-bg); }

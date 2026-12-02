@@ -252,3 +252,27 @@ def test_tournament_capture_preserves_only_latest_confirmed_match_id_and_names(t
             assert server.tournament_match() is None
         finally:
             server.close()
+
+
+def test_forecast_updates_at_most_once_per_second(monkeypatch):
+    from observer_assist import panorama_hud_mode as module
+    from copy import deepcopy
+    clock = [10.0]
+    monkeypatch.setattr(module, 'monotonic', lambda: clock[0])
+    bridge = module.PanoramaTelemetryServer(port=0)
+    sample = {'gameClock':'20:00', 'teams': [{'side':2,'netWorth':100,'players':[{'name':'A'}]},
+                                              {'side':3,'netWorth':100,'players':[{'name':'B'}]}]}
+    try:
+        bridge.publish(sample, match_id='1')
+        assert bridge.stats()['winEstimate']['left'] == 50
+        changed = deepcopy(sample); changed['teams'][0]['netWorth'] = 150
+        clock[0] = 10.5
+        bridge.publish(changed, match_id='1')
+        assert bridge.stats()['winEstimate']['left'] == 50
+        clock[0] = 11.0
+        bridge.publish(changed, match_id='1')
+        assert bridge.stats()['winEstimate']['left'] > 50
+        bridge.publish(None, match_id='1')
+        assert 'winEstimate' not in bridge.stats()
+    finally:
+        bridge.close()

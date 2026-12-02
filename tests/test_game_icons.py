@@ -50,3 +50,14 @@ def test_item_tier_reads_numeric_or_quoted_definition():
     assert item_tier('\t\tm_iItemTier = "EModTier_5"\n') == 5
     assert item_tier('\t\tm_iItemTier = 12\n') is None
     assert item_tier('\t\tother = 1\n') is None
+
+
+def test_economy_uses_installed_item_category_and_price_per_tier():
+    from observer_assist.game_icons import item_economy
+    fields = ('\t\tm_eAbilityType = "EAbilityType_Item"\n'
+              '\t\tm_eItemSlotType = "EItemSlotType_Armor"\n'
+              '\t\tm_iItemTier = "EModTier_2"\n')
+    defs = {'upgrade_alpha': fields, 'unknown': fields.replace('EItemSlotType_Armor', 'UNKNOWN')}
+    prices = '\tm_nItemPricePerTier = \n\t[\n\t\t0, 300, 920,\n\t]'
+    assert item_economy(defs, prices) == {str(string_token('upgrade_alpha')): {'category': 'vitality', 'cost': 920}}
+    assert item_economy(defs, '') == {}

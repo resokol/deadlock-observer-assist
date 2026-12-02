@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 
-METADATA_PATHS = ('scripts/heroes.vdata_c', 'scripts/abilities.vdata_c')
+METADATA_PATHS = ('scripts/heroes.vdata_c', 'scripts/abilities.vdata_c', 'scripts/generic_data.vdata_c')
 IMAGE_PREFIX = 'panorama/images/'
 SHIELD_ICONS = {
     'bulletShield': IMAGE_PREFIX + 'hud/core/icon_damage_force.vsvg_c',
@@ -55,7 +55,7 @@ def refresh(citadel):
         existing = json.loads((directory / 'catalog.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         existing = {}
-    if existing.get('fingerprint') == fingerprint and 'shieldAtlas' in existing and 'itemTiers' in existing:
+    if existing.get('fingerprint') == fingerprint and {'shieldAtlas', 'itemTiers', 'itemEconomy'} <= existing.keys():
         return
     tool = next(iter(sorted((app_data() / 'Tools').glob('Source2Viewer-*/Source2Viewer-CLI.exe'),
                             reverse=True)), None)
@@ -169,11 +169,31 @@ def item_tier(body):
     return int(match[1]) if match else None
 
 
+def item_economy(ability_defs, generic_data):
+    prices_match = re.search(r'^\s*m_nItemPricePerTier\s*=\s*\[([\d,\s]+)\]', generic_data, re.MULTILINE)
+    if not prices_match:
+        return {}
+    prices = [int(value) for value in re.findall(r'\d+', prices_match[1])]
+    slots = {'EItemSlotType_WeaponMod': 'weapon', 'EItemSlotType_Armor': 'vitality',
+             'EItemSlotType_Tech': 'spirit'}
+    result = {}
+    for name, body in ability_defs.items():
+        fields = dict(FIELD.findall(body))
+        category = slots.get(fields.get('m_eItemSlotType'))
+        tier = item_tier(body)
+        if (fields.get('m_eAbilityType') == 'EAbilityType_Item' and category and tier
+                and tier < len(prices) and not SHOP_TIER_TEMPLATE.fullmatch(name)):
+            result[str(string_token(name))] = {'category': category, 'cost': prices[tier]}
+    return result
+
+
 def collect(citadel, work, assets):
     variants = {}
     for path in sorted(assets, reverse=True):
         variants[re.sub(r'_[a-f0-9]{8}(?=\.vtex_c$)', '', path)] = path
     ability_defs = definitions((work / 'scripts/abilities.vdata').read_text(encoding='utf-8-sig'))
+    prices_file = work / 'scripts/generic_data.vdata'
+    prices = prices_file.read_text(encoding='utf-8-sig') if prices_file.is_file() else ''
     hero_defs = definitions((work / 'scripts/heroes.vdata').read_text(encoding='utf-8-sig'))
     names = read_localization(citadel, ability_defs.keys() | hero_defs.keys())
     portraits, spells, slots, upgrades, hero_names, ability_names = {}, {}, {}, set(), {}, {}
@@ -228,6 +248,7 @@ def collect(citadel, work, assets):
         'abilityNames': unique(ability_names),
         'items': sorted(upgrades),
         'itemTiers': item_tiers,
+        'itemEconomy': item_economy(ability_defs, prices),
         'coverage': {'playableHeroes': len(playable), 'playablePortraits': len(playable_portraits),
                      'itemDefinitions': len(upgrades), 'itemIcons': len(upgrades & spells.keys()),
                      'shopItems': len(shop), 'shopItemIcons': len(shop & spells.keys()),

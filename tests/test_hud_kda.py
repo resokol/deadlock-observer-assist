@@ -106,3 +106,25 @@ def test_live_stats_keep_source_tv_healing_and_objective_damage():
     assert (first['heroHealing'], first['selfHealing'], first['objectiveDamage']) == (0, 120, 1234)
     assert 'heroHealing' not in second
     assert 'objectiveDamage' not in second
+
+
+def test_each_player_keeps_equipped_abilities_and_only_complete_investment_estimates():
+    teams = [{'side': side, 'players': [{'name': f'{side}-{i}'} for i in range(4)]} for side in (2, 3)]
+    rows = [{'team': t['side'], 'name': p['name'], 'kills': 0, 'deaths': 0, 'assists': 0}
+            for t in teams for p in t['players']]
+    rows[0].update(netWorth=0, ownedItems=[], loadout=[{'slot': 0, 'id': 42}])
+    rows[1].update(ownedItems=[100, 999])
+    rows[4].update(netWorth=2450, ownedItems=[100, 200], loadout=[{'slot': 2, 'id': 45, 'level': 1}])
+    state = fill_kda({'teams': teams, 'gameClock': '00:12', 'selected': {'player': '3-0'}},
+                     [{'gameSeconds': 12, 'players': rows}], item_economy={
+                         '100': {'category': 'weapon', 'cost': 800}, '200': {'category': 'spirit', 'cost': 1600}})
+    first, partial, missing, _ = state['teams'][0]['players']
+    assert first['loadout'] == rows[0]['loadout']
+    assert first['netWorth'] == 0
+    assert first['estimatedInvestment'] == {'weapon': 0, 'vitality': 0, 'spirit': 0}
+    assert 'estimatedInvestment' not in partial and 'estimatedInvestment' not in missing
+    selected = state['teams'][1]['players'][0]
+    assert selected['netWorth'] == 2450
+    assert selected['loadout'] == state['selected']['loadout'] == rows[4]['loadout']
+    assert selected['estimatedInvestment'] == state['selected']['estimatedInvestment'] == {
+        'weapon': 800, 'vitality': 0, 'spirit': 1600}

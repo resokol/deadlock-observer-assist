@@ -50,12 +50,14 @@ function spectatorHud(pauseChildren) {
     const pregame = panel('PregameCountdown', [pregamePause]);
     const pauseParent = panel('PausedInfo', pauseChildren);
     const mainSibling = panel('NormalHUD');
+    const crosshair = panel('crosshair', [panel('HeroReticle')]);
+    const alive = panel('gameplay_hud_alive', [crosshair, panel('StatusEffects')]);
     let observedName = 'Observer';
     const target = panel('spectate_target');
     target.FindChildrenWithClassTraverse = () => [{text: observedName}];
     // The stock HudCore lists PregameCountdown before PausedInfo.
     const root = panel('WindowRoot', [panel('Hud', [panel('HudCore', [
-        panel('Gameplay', [map, mainSibling]), pregame, pauseParent, target,
+        panel('Gameplay', [map, mainSibling, alive]), pregame, pauseParent, target,
     ])])]);
     let tick;
     vm.runInNewContext(script, {$: {
@@ -63,7 +65,7 @@ function spectatorHud(pauseChildren) {
         Schedule: (_, next) => { tick = next; },
         Msg: () => {},
     }});
-    return {map, pauseParent, pregame, mainSibling, tick: () => {
+    return {map, pauseParent, pregame, mainSibling, crosshair, alive, tick: () => {
         const next = tick;
         tick = undefined;
         next();
@@ -112,4 +114,21 @@ test('keeps the native pause visible when Panorama attaches or recreates its pan
     tick();
     assert.equal(rebuilt.style.opacity, '');
     assert.equal(message.style.opacity, '0.0');
+});
+
+test('replacement HUD keeps native hero reticle, including a rebuilt reticle, while masking its siblings', () => {
+    const {crosshair, alive, tick, leave} = spectatorHud([]);
+    tick();
+    assert.equal(alive.style.opacity, '');
+    assert.equal(crosshair.style.opacity, '');
+    assert.equal(crosshair.GetChild(0).style.opacity, '');
+    assert.equal(alive.GetChild(1).style.opacity, '0.0');
+    const next = panel('crosshair', [panel('HeroScope')]);
+    alive.replace(crosshair, next);
+    tick();
+    assert.equal(next.style.opacity, '');
+    assert.equal(next.GetChild(0).style.opacity, '');
+    leave();
+    tick();
+    assert.equal(alive.GetChild(1).style.opacity, '');
 });

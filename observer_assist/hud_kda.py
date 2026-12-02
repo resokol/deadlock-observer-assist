@@ -3,6 +3,7 @@
 from collections import deque
 import json
 import math
+from pathlib import Path
 from time import monotonic
 
 from PySide6.QtCore import QObject, QProcess
@@ -14,7 +15,7 @@ from .source_tv_panel import SOURCE_TV, node_executable
 STATS = ('kills', 'deaths', 'assists')
 PROFILE_STATS = {
     'heroId': 1, 'heroDamage': 0, 'rank': 1, 'lane': 1, 'killStreak': 0,
-    'heroHealing': 0, 'selfHealing': 0, 'objectiveDamage': 0,
+    'heroHealing': 0, 'selfHealing': 0, 'objectiveDamage': 0, 'netWorth': 0,
 }
 
 
@@ -27,19 +28,41 @@ def _clock(text):
     return int(minutes) * 60 + int(seconds)
 
 
-def _item_names():
+def _item_catalog():
+    try:
+        fallback = Path(__file__).with_name('hud_web') / 'item-economy.json'
+        economy = json.loads(fallback.read_text(encoding='utf-8'))['itemEconomy']
+    except (OSError, KeyError, ValueError):
+        economy = {}
+    names = {}
     try:
         catalog = json.loads((icon_root() / 'catalog.json').read_text(encoding='utf-8'))
         names = {int(item): None for item in catalog['items']}
+        economy = {**economy, **catalog.get('itemEconomy', {})}
         for name, item in catalog['abilityNames'].items():
             if not isinstance(name, str) or not name or name.startswith(('upgrade_', 'ability_')):
                 continue
             key = int(item)
             if key in names and (' ' in name or names[key] is None):
                 names[key] = name[:1].upper() + name[1:]
-        return names
     except (OSError, KeyError, TypeError, ValueError):
-        return {}
+        pass
+    return names, economy
+
+
+def _estimated_investment(items, economy):
+    if not isinstance(items, list) or not economy:
+        return None
+    totals = {'weapon': 0, 'vitality': 0, 'spirit': 0}
+    for item in items:
+        definition = economy.get(str(item)) if type(item) is int else None
+        if not isinstance(definition, dict):
+            return None
+        category, cost = definition.get('category'), definition.get('cost')
+        if category not in totals or type(cost) is not int or cost < 0:
+            return None
+        totals[category] += cost
+    return totals
 
 
 def _timed_events(events, clock, limit=100):
@@ -89,7 +112,7 @@ def _relay_kills(source, current, snapshot):
     return result
 
 
-def fill_kda(snapshot, history, item_names=None):
+def fill_kda(snapshot, history, item_names=None, item_economy=None):
     current = _clock(snapshot.get('gameClock'))
     if current is None:
         return snapshot
@@ -111,6 +134,7 @@ def fill_kda(snapshot, history, item_names=None):
     enriched = False
     item_names = item_names or {}
     by_player = {}
+    loadouts = {}
     teams = []
     for team in snapshot['teams']:
         players = []
@@ -128,6 +152,16 @@ def fill_kda(snapshot, history, item_names=None):
             if (player.get('hpPercent') is None and type(hp) is int and type(maximum) is int and
                     0 <= hp <= maximum and maximum > 0):
                 profile['hpPercent'] = round(100 * hp / maximum)
+            loadout = replay.get('loadout')
+            extra = {}
+            if isinstance(loadout, list):
+                extra['loadout'] = loadout
+            investment = _estimated_investment(replay.get('ownedItems'), item_economy)
+            if investment is not None:
+                extra['estimatedInvestment'] = investment
+            if extra:
+                loadouts[team['side'], player['name'].strip()] = extra
+                profile.update(extra)
             purchases = _purchases(replay, current, item_names)
             if purchases:
                 profile['purchaseHistory'] = purchases
@@ -153,9 +187,7 @@ def fill_kda(snapshot, history, item_names=None):
     matching = [(key, player) for key, player in identities.items() if key[1] == selected_name]
     if len(matching) == 1:
         key, replay = matching[0]
-        extra = {}
-        if isinstance(replay.get('loadout'), list):
-            extra['loadout'] = replay['loadout']
+        extra = dict(loadouts.get(key, {}))
         if type(replay.get('killStreak')) is int and replay['killStreak'] >= 0:
             extra['killStreak'] = replay['killStreak']
         purchases = by_player.get(key)
@@ -192,12 +224,13 @@ class BroadcastKda(QObject):
         self._retry_at = 0
         self.history = deque(maxlen=180)
         self._item_names = {}
+        self._item_economy = {}
 
     def update(self, source, snapshot):
         if source != self.source:
             self.source, self._retry_at = source, 0
             self.history.clear()
-            self._item_names = _item_names() if source else {}
+            self._item_names, self._item_economy = _item_catalog() if source else ({}, {})
             if self.process.state() != QProcess.ProcessState.NotRunning:
                 self.process.kill()
         if source and snapshot and self.process.state() == QProcess.ProcessState.NotRunning and monotonic() >= self._retry_at:
@@ -210,7 +243,7 @@ class BroadcastKda(QObject):
         if not snapshot:
             return None
         snapshot = use_current_team_kills(snapshot)
-        return fill_kda(snapshot, self.history, self._item_names)
+        return fill_kda(snapshot, self.history, self._item_names, self._item_economy)
 
     def _read(self):
         while self.process.canReadLine():

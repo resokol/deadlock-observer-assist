@@ -1,11 +1,12 @@
 """Global operator shortcuts for existing local broadcast panels."""
 import sys
 from ctypes import wintypes
+from contextlib import contextmanager
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QObject
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .hotkeys import HotkeyManager
+from .hotkeys import HotkeyManager, parse_hotkey
 from .hud_desktop import DesktopHud
 from .win32 import WindowsApi
 
@@ -16,7 +17,23 @@ PANELS = {
     '/player-card/': ('Alt+3', 'Карточка выбранного игрока'),
     '/fight-recap/': ('Alt+4', 'Сводка боя'),
     '/purchases/': ('Alt+5', 'История покупок выбранного игрока'),
+    '/overview/': ('Alt+6', 'Полноэкранная статистика команд'),
 }
+
+
+DEFAULT_BINDINGS = {**{path: key for path, (key, _) in PANELS.items()}, 'refresh': 'Alt+R'}
+REFRESH_FALLBACKS = ('Alt+Shift+R', 'Ctrl+Alt+R')
+
+
+def canonical_hotkey(value):
+    modifiers, key = parse_hotkey(value)
+    parts = [name for mask, name in ((2, 'Ctrl'), (1, 'Alt'), (4, 'Shift'), (8, 'Win')) if modifiers & mask]
+    parts.append('F' + str(key - 0x70 + 1) if 0x70 <= key <= 0x87 else chr(key))
+    return '+'.join(parts)
+
+
+def binding_setting(action):
+    return 'observerGraphicsBindings/' + action.strip('/')
 
 
 class GraphicsHotkeys(QAbstractNativeEventFilter):
@@ -35,7 +52,7 @@ class GraphicsHotkeys(QAbstractNativeEventFilter):
 
 
 class ObserverGraphics(QObject):
-    def __init__(self, owner, start_server, monitor, *, backend=None, overlay_factory=DesktopHud):
+    def __init__(self, owner, start_server, monitor, *, backend=None, overlay_factory=DesktopHud, settings=None):
         super().__init__(owner)
         self.owner = owner
         self.start_server = start_server
@@ -46,13 +63,79 @@ class ObserverGraphics(QObject):
         self.hotkeys = HotkeyManager(backend or WindowsApi()) if backend or sys.platform == 'win32' else None
         self.event_filter = None
         self.bindings = {}
+        self.settings = settings
+        self.configured_bindings = dict(DEFAULT_BINDINGS)
+        if settings is not None:
+            try:
+                configured = {action: canonical_hotkey(settings.value(binding_setting(action), key, type=str))
+                              for action, key in DEFAULT_BINDINGS.items()}
+                if len(set(configured.values())) == len(configured):
+                    self.configured_bindings = configured
+            except ValueError:
+                pass
+
+    def _alternatives(self, configured):
+        alternatives = {action: (key,) for action, key in configured.items()}
+        if configured['refresh'] == DEFAULT_BINDINGS['refresh']:
+            used = set(configured.values())
+            alternatives['refresh'] += tuple(key for key in REFRESH_FALLBACKS if key not in used)
+        return alternatives
+
+    def _register(self, configured):
+        self.bindings = self.hotkeys.register_available(self._alternatives(configured))
+        return self.bindings
+
+    def set_binding(self, action, value):
+        if action not in DEFAULT_BINDINGS:
+            raise ValueError('Неизвестное действие.')
+        key = canonical_hotkey(value)
+        previous = self.configured_bindings
+        if any(other != action and assigned == key for other, assigned in previous.items()):
+            raise ValueError('Это сочетание назначено другой графике.')
+        proposed = {**previous, action: key}
+        if self.event_filter is not None:
+            try:
+                active = self._register(proposed)
+                if action not in active or (key != DEFAULT_BINDINGS['refresh'] and active[action] != key):
+                    raise ValueError('Сочетание занято. Выберите другое.')
+            except (ValueError, OSError, RuntimeError):
+                self._register(previous)
+                raise
+        self.configured_bindings = proposed
+        if self.settings is not None:
+            self.settings.setValue(binding_setting(action), key)
+            self.settings.sync()
+        return self.bindings
+
+    def reset_bindings(self):
+        proposed = dict(DEFAULT_BINDINGS)
+        if self.event_filter is not None:
+            try:
+                self._register(proposed)
+            except (ValueError, OSError, RuntimeError):
+                self._register(self.configured_bindings)
+                raise
+        self.configured_bindings = proposed
+        if self.settings is not None:
+            self.settings.remove('observerGraphicsBindings')
+            self.settings.sync()
+        return self.bindings
+
+    @contextmanager
+    def capture_keys(self):
+        enabled = self.event_filter is not None
+        if enabled:
+            self.hotkeys.unregister()
+        try:
+            yield
+        finally:
+            if enabled:
+                self._register(self.configured_bindings)
 
     def enable(self):
         if self.hotkeys is None or self.event_filter is not None:
             return self.bindings
-        bindings = {path: (key,) for path, (key, _) in PANELS.items()}
-        bindings['refresh'] = ('Alt+R', 'Alt+Shift+R', 'Ctrl+Alt+R')
-        self.bindings = self.hotkeys.register_available(bindings)
+        self._register(self.configured_bindings)
         self.event_filter = GraphicsHotkeys(self.hotkeys, self.handle)
         QApplication.instance().installNativeEventFilter(self.event_filter)
         return self.bindings

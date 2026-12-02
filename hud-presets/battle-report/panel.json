@@ -337,6 +337,10 @@
       "type": "text",
       "default": "",
       "group": "Настраиваемые плашки"
-    }
+    },
+    {"key": "showWinEstimate", "label": "Прогноз победы", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showStructures", "label": "Состояние строений", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showRejuvenatorClaims", "label": "Захват каждой сферы", "type": "toggle", "default": true, "group": "Цели карты"},
+    {"key": "showInvestment", "label": "Стоимость предметов по категориям", "type": "toggle", "default": true, "group": "Выбранный игрок"}
   ]
 }

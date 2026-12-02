@@ -213,7 +213,22 @@ def _mid_boss_state(value):
                 or not re.fullmatch(r'[0-9A-Za-z:_-]{1,96}', claim_id)):
             return None
         state['claimId'] = claim_id
-    return state if state['killedBy'] or state['claimedBy'] else None
+    claims = value.get('claims')
+    if isinstance(claims, list) and len(claims) <= 12:
+        valid, seen = [], set()
+        for claim in claims:
+            if not isinstance(claim, dict):
+                continue
+            ident, side, player, at = (claim.get(k) for k in ('id', 'side', 'player', 'at'))
+            if (not isinstance(ident, str) or not re.fullmatch(r'[0-9A-Za-z:_-]{1,96}', ident)
+                    or ident in seen or type(side) is not int or side not in (2, 3)
+                    or player is not None and (not isinstance(player, str) or not 0 < len(player) <= 256)
+                    or at is not None and (type(at) is not int or not 0 < at < 2**53)):
+                continue
+            valid.append({'id': ident, 'side': side, 'player': player, 'at': at})
+            seen.add(ident)
+        state['claims'] = valid
+    return state if state['killedBy'] or state['claimedBy'] or state.get('claims') else None
 
 
 class _RespawnCountdowns:
@@ -398,7 +413,8 @@ class PanoramaHealthLog:
             if clock is not None:
                 snapshot = {'version': 1, 'selected': {}, 'gameClock': clock,
                             **_boss_countdown(self._roster),
-                            'teams': self._respawns.project(self._roster['teams'], clock)}
+                            'teams': self._respawns.project(self._roster['teams'], clock),
+                            **({'paused': self._roster['paused']} if type(self._roster.get('paused')) is bool else {})}
         if objectives:
             return {**(snapshot or {'version': 1, 'teams': [], 'selected': {}}), **objectives}
         return snapshot
@@ -481,9 +497,11 @@ class PanoramaHealthLog:
                 details.get('selection') == self._frame.get('selection')):
             legacy.update({key: details[key] for key in legacy if key in details})
         clock = self._frame.get('gameClock')
+        paused = self._frame.get('paused', self._roster.get('paused'))
         self._telemetry = {
             'version': 1,
             'gameClock': clock,
+            **({'paused': paused} if type(paused) is bool else {}),
             **_boss_countdown(self._roster, clock),
             'teams': self._respawns.project(self._roster['teams'], clock),
             'sampledAt': self._frame.get('sampledAt'),

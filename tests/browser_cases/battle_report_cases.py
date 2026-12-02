@@ -206,3 +206,28 @@ def test_boss_notices_switch_preserves_kill_events(hud):
     server.telemetry = {**sample, 'gameClock': '12:01'}
     wait_for(lambda: js(page, "!document.querySelector('#event-feed [data-kind=midBossKilled]')"))
     assert js(page, "!!document.querySelector('#event-feed [data-kind=kill]')")
+
+
+def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(hud):
+    from copy import deepcopy
+    view, page, _, server, sample = hud
+    sample = deepcopy(sample)
+    for team, wealth in zip(sample['teams'], ['150k', '100k']):
+        team['netWorth'] = wealth
+        team['structures'] = {'guardians': [True, False, None], 'walkers': [True, True, False]}
+    sample['midBoss'] = {'id': 'boss:1', 'claims': [
+        {'id': 'claim:1', 'side': 2, 'player': 'A', 'at': 12345},
+        {'id': 'claim:2', 'side': 3, 'player': 'B', 'at': 12346},
+        {'id': 'claim:3', 'side': 2, 'player': 'C', 'at': 12347}]}
+    sample['selected']['estimatedInvestment'] = {'weapon': 6000, 'vitality': 3000, 'spirit': 1000}
+    QTest.qWait(1100)
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelectorAll('.hud-claim').length === 3 && document.querySelectorAll('.hud-tower').length === 12 && !document.querySelector('.hud-outlook').hidden"))
+    assert js(page, "document.querySelector('.hud-outlook').textContent.includes('Прогноз победы')")
+    assert js(page, "document.querySelector('.hud-investment').textContent.includes('оценка')")
+    assert js(page, "document.querySelectorAll('.hud-claim.hud-side-2').length") == 2
+    assert js(page, "document.querySelectorAll('.hud-tower.unknown').length") == 2
+    for size in [(1280,720),(1920,1080),(3440,1440)]:
+        view.resize(*size)
+        QTest.qWait(100)
+        assert js(page, "document.querySelector('.hud-live-extras').getBoundingClientRect().bottom / innerHeight") < .23

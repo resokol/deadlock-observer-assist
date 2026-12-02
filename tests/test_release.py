@@ -159,3 +159,22 @@ def test_hud_without_activation_keeps_updates_and_disables_license_timer(tmp_pat
     assert not controls._watch.isActive()
     assert controls.check_action in controls.menu().actions()
     assert 'Лицензия…' not in [action.text() for action in controls.menu().actions()]
+
+
+def test_official_channel_freshness_preserves_query_and_signature(keys, monkeypatch):
+    from urllib.parse import urlsplit, parse_qs
+    private, public = keys
+    body = {'version':'0.4.17', 'url':'https://github.com/resokol/deadlock-hud-manager-releases/releases/download/v0.4.17/Setup.exe',
+            'size':3, 'sha256':sha256(b'abc').hexdigest()}
+    manifest = signed_record(UPDATE, body, private).encode('ascii')
+    requests = []
+    class FakeOpener:
+        def open(self, request, timeout):
+            requests.append(request.full_url)
+            return BytesIO(manifest)
+    monkeypatch.setattr(release_update, 'build_opener', lambda *args: FakeOpener())
+    channel = 'https://github.com/resokol/deadlock-hud-manager-releases/releases/download/dhm-channel/channel.txt?v=0.4.16'
+    assert release_update.available_update(channel, public, '0.4.16').version == '0.4.17'
+    assert release_update.available_update(channel, public, '0.4.16').version == '0.4.17'
+    assert requests[0] != requests[1]
+    assert all(parse_qs(urlsplit(url).query)['v'] == ['0.4.16'] for url in requests)

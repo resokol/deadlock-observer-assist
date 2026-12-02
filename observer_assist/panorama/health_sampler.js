@@ -10,6 +10,7 @@ const nativeHudOptions = null;
     const hidden = new Map();
     let appliedMap = null;
     let appliedPause = null;
+    let appliedCrosshair = null;
     let nextHudRefresh = 0;
     let lastRoster = 0;
     let bossCountdown = null;
@@ -68,6 +69,7 @@ const nativeHudOptions = null;
         hidden.clear();
         appliedMap = null;
         appliedPause = null;
+        appliedCrosshair = null;
         if (wasHidden) $.Msg('[DOA-PANORAMA] HUD restored');
     }
 
@@ -79,7 +81,10 @@ const nativeHudOptions = null;
         // PregameCountdown has another PausedGameContainer before the actual match pause.
         const pause = appliedPause?.IsValid() ? appliedPause :
             root.FindChildTraverse('PausedInfo')?.FindChildTraverse('PausedGameContainer') ?? null;
-        const samePanels = appliedMap === minimap && appliedPause === pause;
+        // The stock reticle contains weapon/hero-specific children. Preserve its branch
+        // and let the native view_is_in_eye rules decide when those children appear.
+        const crosshair = wantsMinimapOnly ? root.FindChildTraverse('crosshair') : null;
+        const samePanels = appliedMap === minimap && appliedPause === pause && appliedCrosshair === crosshair;
         if (samePanels && (!nativeHudOptions || now < nextHudRefresh)) return;
         nextHudRefresh = now + 200;
         const hud = root.id === 'Hud' ? root : (root.FindChildTraverse('Hud') || root);
@@ -87,7 +92,7 @@ const nativeHudOptions = null;
         const desired = new Set(hide);
         const keep = new Set();
         const parents = new Set();
-        for (const target of wantsMinimapOnly ? [minimap, pause, ...show] : []) {
+        for (const target of wantsMinimapOnly ? [minimap, pause, crosshair, ...show] : []) {
             if (!target) continue;
             const path = [];
             let node = target;
@@ -108,7 +113,7 @@ const nativeHudOptions = null;
             }
         }
         for (const parent of parents) {
-            if (parent === minimap || parent === pause || show.includes(parent)) continue;
+            if (parent === minimap || parent === pause || parent === crosshair || show.includes(parent)) continue;
             for (let index = 0; index < parent.GetChildCount(); index += 1) {
                 const panel = parent.GetChild(index);
                 if (!panel || !panel.IsValid() || keep.has(panel)) continue;
@@ -128,6 +133,7 @@ const nativeHudOptions = null;
         }
         appliedMap = minimap;
         appliedPause = pause;
+        appliedCrosshair = crosshair;
         if (!samePanels && wantsMinimapOnly) {
             $.Msg('[DOA-PANORAMA] minimap-only applied; hidden=' + hidden.size + '; pause=' + keep.has(pause));
         }
@@ -194,22 +200,34 @@ const nativeHudOptions = null;
         if (!colors) return;
         const active = new Set();
         const hadMarkers = minimapStyles.size > 0;
+        function tint(panel, property, color) {
+            if (!panel?.IsValid()) return;
+            if (!minimapStyles.has(panel)) minimapStyles.set(panel, {property, original: panel.style[property] || ''});
+            active.add(panel);
+            if (panel.style[property] !== color) panel.style[property] = color;
+        }
         if (spectating) {
             for (const marker of minimap.FindChildrenWithClassTraverse('map_button')) {
-                if (!marker.IsValid() || !marker.BHasClass('player')) continue;
-                const color = marker.BHasClass('team1') ? colors.left :
-                    marker.BHasClass('team2') ? colors.right : null;
-                const background = color && marker.FindChildTraverse('BackgroundImage');
-                if (!background?.IsValid()) continue;
-                if (!minimapStyles.has(background)) minimapStyles.set(background, background.style.backgroundColor || '');
-                active.add(background);
-                if (background.style.backgroundColor !== color) background.style.backgroundColor = color;
+                if (!marker.IsValid()) continue;
+                const left = marker.BHasClass('team1'), right = marker.BHasClass('team2');
+                if (left === right) continue;
+                const color = left ? colors.left : colors.right;
+                if (marker.BHasClass('player')) tint(marker.FindChildTraverse('BackgroundImage'), 'backgroundColor', color);
+                // Guardian/Walker icons carry actual team ownership. The stock zipline
+                // canvas has no separately addressable team paths.
+                if (wantsMinimapOnly && marker.BHasClass('boss') &&
+                    (marker.BHasClass('boss_icon_t1') || marker.BHasClass('boss_icon_t2'))) {
+                    for (const image of marker.FindChildrenWithClassTraverse('boss_image')) tint(image, 'washColor', color);
+                }
             }
         }
-        for (const [background, original] of minimapStyles) {
-            if (active.has(background)) continue;
-            if (background.IsValid()) background.style.backgroundColor = original;
-            minimapStyles.delete(background);
+        for (const [panel, {property, original}] of minimapStyles) {
+            if (active.has(panel)) continue;
+            if (panel.IsValid()) {
+                if (!original && typeof panel.ClearPropertyFromCode === 'function') panel.ClearPropertyFromCode(property === 'washColor' ? 'wash-color' : 'background-color');
+                else panel.style[property] = original;
+            }
+            minimapStyles.delete(panel);
         }
         if (!hadMarkers && active.size) $.Msg('[DOA-MINIMAP] team colors applied: ' + active.size);
     }
@@ -254,7 +272,7 @@ const nativeHudOptions = null;
     }
 
     function publishMidBoss(now) {
-        logJson('[DOA-TELEMETRY] ', { version: 1, kind: 'midboss', stream: session, midBoss });
+        logTelemetry({ version: 1, kind: 'midboss', stream: session, midBoss });
         lastBossPacket = now;
     }
 
@@ -292,13 +310,15 @@ const nativeHudOptions = null;
                     midBoss.killedBy = fresh[0].side;
                     midBoss.killedAt = sameFeed ? now : null;
                     changed = true;
-                } else if (event === 'claimed' && (sameFeed || fresh.length === 1)) {
-                    for (const {side} of fresh) {
+                } else if (event === 'claimed') {
+                    for (const {side, name, uniqueOnSide} of fresh) {
                         midBoss ??= newMidBoss();
                         midBoss.claimedBy = side;
                         midBoss.claimedAt = sameFeed ? now : null;
                         midBoss.claimId = session + ':claim:' + ++claimSequence;
-                        spentRejuvenators[side].clear();
+                        (midBoss.claims ??= []).push({id: midBoss.claimId, side, player: name || null, at: midBoss.claimedAt});
+                        midBoss.claims = midBoss.claims.slice(-12);
+                        if (uniqueOnSide) spentRejuvenators[side].delete(name);
                         publishMidBoss(now);
                         changed = false;
                     }
@@ -645,10 +665,49 @@ const nativeHudOptions = null;
         return remaining > 0 ? Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0') : null;
     }
 
+    function nativePaused() {
+        const pause = root.FindChildTraverse('PausedInfo');
+        if (pause?.paneltype !== 'CitadelPaused' || !pause.IsValid()) return undefined;
+        const label = pause.FindChildTraverse('PausedGameContainer')?.FindChildTraverse('PausedLabel');
+        return label?.IsValid() ? hasAncestorClass(label, 'gameIsPaused') : undefined;
+    }
+
+    // Valve's live CitadelObjectivesMap exposes numbered icons and an Alive class.
+    // In a three-lane match icon 2 is unused, even though its panel still exists.
+    function structureRows(top, spectating) {
+        const map = spectating && top.FindChildTraverse('ObjectivesMap');
+        if (!map?.IsValid?.() || map.paneltype !== 'CitadelObjectivesMap') return null;
+        const three = hasAncestorClass(map, 'ThreeLane');
+        const four = hasAncestorClass(map, 'FourLane');
+        if (three === four) return null;
+        const lanes = three ? [1, 3, 4] : [1, 2, 3, 4];
+        const rows = {};
+        let initialized = false;
+        for (const [team, side] of [[1, 2], [2, 3]]) {
+            const read = (suffix, group) => {
+                const icon = map.FindChildTraverse('Team' + team + suffix);
+                if (!icon?.IsValid() || !icon.BHasClass('Icon') || !icon.BHasClass('Team' + team) ||
+                    !icon.BHasClass(group)) return null;
+                const alive = icon.BHasClass('Alive');
+                if (alive) initialized = true;
+                return alive;
+            };
+            read('Core', 'Core');
+            read('Titan', 'Titan');
+            rows[side] = {
+                guardians: lanes.map(lane => read('Tier1_' + lane, 'Tier1')),
+                walkers: lanes.map(lane => read('Tier2_' + lane, 'Tier2')),
+            };
+        }
+        // A newly attached or stale widget has only the default inactive styles.
+        return initialized ? rows : null;
+    }
+
     function publishRoster(top, minimap) {
         const gameClock = labelText(top.FindChildTraverse('GameTime'));
         const now = Date.now();
         const spectating = !!minimap?.IsValid() && isSpectating(minimap);
+        const structures = structureRows(top, spectating);
         const teams = [[2, 'Friendly'], [3, 'Enemy']].map(([side, relation]) => {
             const team = top.FindChildTraverse('Team' + relation);
             const score = top.FindChildTraverse('TeamScore' + relation);
@@ -661,6 +720,7 @@ const nativeHudOptions = null;
                 kills: readNumber(firstLabel(top, relation + 'Kills')),
                 rejuvenatorCharges: rejuv.length === 1 ? rejuv[0] : undefined,
                 players: playerRows(team, side, now, spectating),
+                ...(structures ? {structures: structures[side]} : {}),
             };
         });
         const midBossTimer = midBossCountdown(top, minimap, gameClock);
@@ -668,6 +728,7 @@ const nativeHudOptions = null;
             version: 1,
             kind: 'roster',
             stream: session,
+            paused: nativePaused(),
             gameClock,
             midBossTimer,
             midBossRespawnAt: midBossTimer ? bossCountdown.deadline : null,
@@ -677,10 +738,11 @@ const nativeHudOptions = null;
 
     function publishFrame(top, selected, now, switching = false) {
         const gameClock = labelText(top?.FindChildTraverse('GameTime'));
-        const frameKey = JSON.stringify([gameClock, selected, switching]);
+        const paused = nativePaused();
+        const frameKey = JSON.stringify([gameClock, paused, selected, switching]);
         if (frameKey === lastFrameKey && now - lastFrame < 250) return;
         logTelemetry({ version: 1, kind: 'frame', stream: session, selection,
-                       sampledAt: now, gameClock, selected, ...(switching ? {switching} : {}) });
+                       sampledAt: now, gameClock, paused, selected, ...(switching ? {switching} : {}) });
         lastFrameKey = frameKey;
         lastFrame = now;
     }

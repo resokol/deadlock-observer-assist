@@ -42,8 +42,8 @@ def test_serves_native_minimap_only_when_a_match_is_available(tmp_path):
     calls = []
 
     class Capture:
-        def frame(self, match, perspective=None):
-            calls.append((match, perspective))
+        def frame(self, match, perspective=None, colors=None):
+            calls.append((match, perspective, colors))
             return b'frame'
 
     server = PanoramaTelemetryServer(0, library, minimap=Capture())
@@ -59,17 +59,17 @@ def test_serves_native_minimap_only_when_a_match_is_available(tmp_path):
         library.set_settings('battle-report', {'leftColor': '#ff0011', 'rightColor': '#4455aa'})
         with urlopen(url) as response:
             assert response.read() == b'frame'
-        assert calls == [('test-match', None)]
+        assert calls == [('test-match', None, ('#ff0011', '#4455aa'))]
         server.publish({'selected': {'player': 'A'}, 'teams': [
             {'side': 2, 'players': [{'name': 'A'}]}, {'side': 3, 'players': [{'name': 'B'}]}]}, match_id='test-match')
         with urlopen(url) as response:
             assert response.read() == b'frame'
-        assert calls[-1] == ('test-match', 2)
+        assert calls[-1] == ('test-match', 2, ('#ff0011', '#4455aa'))
         server.publish({'selected': {'player': 'B'}, 'teams': [
             {'side': 2, 'players': [{'name': 'A'}]}, {'side': 3, 'players': [{'name': 'B'}]}]}, match_id='test-match')
         with urlopen(url) as response:
             assert response.read() == b'frame'
-        assert calls[-1] == ('test-match', 3)
+        assert calls[-1] == ('test-match', 3, ('#ff0011', '#4455aa'))
     finally:
         server.close()
 
@@ -82,3 +82,50 @@ def test_drops_frame_when_deadlock_loses_focus():
     assert capture.frame('spectator-match') is None
     assert capture.cached is None
     api.occluders.assert_not_called()
+
+
+@pytest.mark.parametrize('fixture', ['reference', 'second'])
+def test_team_rails_in_actual_captured_maps_keep_portraits_symbols_and_terrain(fixture):
+    from pathlib import Path
+    from observer_assist.autocalibration import REFERENCE, locate_minimap
+
+    path = REFERENCE if fixture == 'reference' else Path(__file__).parent / 'fixtures' / 'second-minimap.png'
+    full = cv2.imread(str(path))
+    rect, _ = locate_minimap(full)
+    image = full[rect.top:rect.top + rect.height, rect.left:rect.left + rect.width]
+    native = native_minimap(image)
+    result = native_minimap(image, ('#00ff00', '#ff00ff'))
+    changed = np.any(result != native, axis=2)
+    assert 180 < changed.sum() < .025 * changed.size
+    colors = result[changed, :3]
+    assert np.count_nonzero((colors[:, 1] > 0) & (colors[:, 0] == 0)) > 60  # amber to green
+    assert np.count_nonzero((colors[:, 1] == 0) & (colors[:, 0] > 0)) > 60  # blue to magenta
+    assert np.array_equal(result[:, :, 3], native[:, :, 3])
+    # Base crests, held objective diamonds, center and hero portraits visible in each fixture.
+    untouched = [(117, 25), (93, 210), (95, 54), (45, 164), (105, 117), (67, 109)]
+    untouched.extend([(30, 130), (44, 114)] if fixture == 'reference' else [(40, 146), (98, 96)])
+    for x, y in untouched:
+        cx, cy = round(x * rect.width / 215), round(y * rect.height / 230)
+        assert not changed[cy-2:cy+3, cx-2:cx+3].any()
+
+
+def test_team_tint_uses_live_chroma_and_yields_to_unknown_pov_or_map():
+    from observer_assist.autocalibration import REFERENCE
+
+    image = cv2.imread(str(REFERENCE))
+    palette = ('#00ff00', '#ff00ff')
+    # Change one actual upper branch's blue rail to amber while preserving its shape and brightness.
+    alternate = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    upper = alternate[46:66, 65:105]
+    blue = (upper[:, :, 0] >= 104) & (upper[:, :, 0] <= 125)
+    upper[:, :, 0][blue] = 22
+    changed = cv2.cvtColor(alternate, cv2.COLOR_HSV2BGR)
+    colored = native_minimap(changed, palette)[46:66, 65:105, :3]
+    assert np.count_nonzero(blue & (colored[:, :, 0] == 0) & (colored[:, :, 1] > 40)) > 5
+    # POV-specific third lane colors cannot safely identify team ownership.
+    for y, x, color in [(36, 112, (0, 255, 0)), (53, 73, (240, 0, 200))]:
+        pov = image.copy()
+        cv2.line(pov, (x, y), (x + (14 if x == 73 else 0), y + (0 if x == 73 else 10)), color, 3)
+        assert np.array_equal(native_minimap(pov, palette), native_minimap(pov))
+    unknown = np.roll(image, 38, axis=1)
+    assert np.array_equal(native_minimap(unknown, palette), native_minimap(unknown))

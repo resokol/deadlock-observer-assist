@@ -18,6 +18,7 @@ from .hud_nicknames import clean_aliases, with_display_names
 from .hud_packages import WEB_ROOT
 from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry
+from .match_analytics import player_rates, win_estimate
 from .match_stats import ALL_STATS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
@@ -33,6 +34,9 @@ WEB_FILES = {
     '/hud-rift.js': ('rift.js', 'text/javascript; charset=utf-8'),
     '/hud-rift.css': ('rift.css', 'text/css; charset=utf-8'),
     '/hud-mid-boss.js': ('mid-boss.js', 'text/javascript; charset=utf-8'),
+    '/hud-match-extras.js': ('match-extras.js', 'text/javascript; charset=utf-8'),
+    '/hud-match-extras.css': ('match-extras.css', 'text/css; charset=utf-8'),
+    '/hud-match-clock.js': ('match-clock.js', 'text/javascript; charset=utf-8'),
     '/hud-inventory.js': ('inventory.js', 'text/javascript; charset=utf-8'),
     '/hud-editor/': ('editor/index.html', 'text/html; charset=utf-8'),
     '/hud-editor/editor.css': ('editor/editor.css', 'text/css; charset=utf-8'),
@@ -120,6 +124,8 @@ class PanoramaTelemetryServer:
         self._hero_statistics = HeroStatistics()
         self._tournament_history = None
         self._tournament_match = None
+        self._prediction = None
+        self._prediction_at = float('-inf')
         self._fight_recap = FightRecap()
         self._fight_match = None
         self._broadcast_url = None
@@ -216,7 +222,15 @@ class PanoramaTelemetryServer:
         if match_id is None and broadcast_url:
             match_id = broadcast_url.rsplit('/', 1)[-1].partition('_')[0]
         with self._updates:
-            if (value != self._hero_source or graphic != self._hud_telemetry or
+            now = monotonic()
+            previous_prediction = self._prediction
+            if match_id != self._fight_match or not graphic:
+                self._prediction = None
+                self._prediction_at = float('-inf')
+            if graphic and now - self._prediction_at >= 1:
+                self._prediction = win_estimate(graphic)
+                self._prediction_at = now
+            if (value != self._hero_source or graphic != self._hud_telemetry or self._prediction != previous_prediction or
                     broadcast_url != self._broadcast_url or match_id != self._fight_match):
                 if value != self._hero_source or match_id != self._fight_match:
                     self._fight_recap.observe(value, match_id)
@@ -272,7 +286,11 @@ class PanoramaTelemetryServer:
                 self._updates.notify_all()
 
     def _graphics_telemetry(self, preview):
-        return with_display_names(self._preview if preview else self._hud_telemetry, self._player_aliases)
+        telemetry = with_display_names(self._preview if preview else self._hud_telemetry, self._player_aliases)
+        if telemetry is None:
+            return None
+        forecast = win_estimate(telemetry) if preview else self._prediction
+        return {**telemetry, 'winEstimate': forecast} if forecast is not None else telemetry
 
     def _pov_state(self):
         url, media_format = self._pov
@@ -300,8 +318,15 @@ class PanoramaTelemetryServer:
         with self._updates:
             return deepcopy(self._tournament_match)
 
+    @staticmethod
+    def _rates(stats):
+        return {**stats, 'teams': [{**team, 'players': [{**p, **{k: v for k, v in player_rates(p, stats['gameClock']).items() if v is not None}}
+                                                     for p in (team.get('players') or [])]} for team in stats['teams']]}
+
     def _named_stats(self, source):
-        stats = match_stats(source, self._broadcast_url)
+        stats = self._rates(match_stats(source, self._broadcast_url))
+        if self._prediction is not None:
+            stats['winEstimate'] = self._prediction
         if stats['status'] == 'live' and self._fight_match:
             stats['matchId'] = str(self._fight_match)
         if self._tournament_history is not None and self._tournament_history.name:
@@ -313,7 +338,7 @@ class PanoramaTelemetryServer:
     def stats(self, preview=False):
         with self._updates:
             if preview:
-                return match_stats(self._preview)
+                return self._rates(match_stats(self._preview))
             return self._named_stats(self._telemetry)
 
     def hero_stats(self, preview=False):
@@ -437,14 +462,15 @@ class PanoramaTelemetryServer:
             settings = self.packages.settings('battle-report')
             if settings is None:
                 return None
+            colors = (settings.get('leftColor', '#efad45'), settings.get('rightColor', '#94b8ff'))
             if parse_qs(address.query).get('preview') == ['1']:
-                data = minimap_preview()
+                data = minimap_preview(colors)
             elif self._minimap is not None and self._hud_telemetry and self._hud_telemetry.get('teams'):
                 selected = (self._hud_telemetry.get('selected') or {}).get('player')
                 sides = [team['side'] for team in self._hud_telemetry['teams']
                          if selected and any(player.get('name') == selected for player in team.get('players', ()))]
                 perspective = sides[0] if len(sides) == 1 else None
-                data = self._minimap.frame(self._fight_match or 'spectator', perspective)
+                data = self._minimap.frame(self._fight_match or 'spectator', perspective, colors)
             else:
                 data = None
             return (data, 'image/png') if data else None

@@ -1,0 +1,275 @@
+'use strict';
+
+const node = id => document.getElementById(id);
+const board = node('board');
+const params = new URLSearchParams(location.search);
+const token = params.get('token');
+const preview = token === null && params.get('preview') === '1';
+const number = new Intl.NumberFormat('ru-RU');
+const builtIn = '/hud/packages/deadlock-default/';
+const normalize = text => String(text ?? '').normalize('NFKC').trim().toLowerCase();
+const fallbackKey = text => normalize(text).replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '_');
+const identity = value => typeof value === 'string' && value.trim() || Number.isSafeInteger(value) && value > 0;
+const shown = value => Number.isFinite(value) ? number.format(value) :
+    typeof value === 'string' && value.trim() ? value : '—';
+const categories = [
+    ['weapon', 'Оружие', '#f1b36b'], ['vitality', 'Живучесть', '#a0dab0'], ['spirit', 'Спирит', '#c6a6ef'],
+];
+let catalog;
+let fallback;
+let latest;
+let lastTeams;
+let itemIds = new Set();
+let namesById = new Map();
+
+function element(tag, className, content) {
+    const result = document.createElement(tag);
+    result.className = className;
+    if (content != null) result.textContent = content;
+    return result;
+}
+
+function art(className, label, tile, atlas) {
+    const initials = label && !/^\d+$/.test(label) ? label.slice(0, 2).toUpperCase() : '—';
+    const result = element('span', className, tile ? '' : initials);
+    result.setAttribute('role', 'img');
+    result.setAttribute('aria-label', label || 'Нет данных');
+    if (tile && atlas) {
+        result.style.backgroundImage = 'url("' + atlas.uri + '")';
+        result.style.backgroundSize = (100 * atlas.columns) + '% ' + (100 * atlas.rows) + '%';
+        result.style.backgroundPosition = (100 * tile[0] / Math.max(1, atlas.columns - 1)) + '% ' +
+                                          (100 * tile[1] / Math.max(1, atlas.rows - 1)) + '%';
+    }
+    return result;
+}
+
+function portrait(player) {
+    const heroId = player.heroId ?? catalog?.heroNames?.[normalize(player.hero)];
+    const native = catalog?.heroIcons?.[heroId];
+    const key = normalize(player.hero).replace(/[^a-z0-9]/g, '');
+    const tile = native ?? fallback?.positions?.[fallback?.heroes?.[key]];
+    return art('portrait', player.hero, tile, native ? catalog : fallback);
+}
+
+function idOf(slot) {
+    return slot?.id ?? slot?.itemId ?? catalog?.abilityNames?.[normalize(slot?.name)];
+}
+
+function slotArtwork(slot, kind) {
+    const id = idOf(slot);
+    const label = slot.name || namesById.get(String(id)) || (identity(id) ? String(id) : '—');
+    const native = catalog?.abilityIcons?.[id];
+    const key = kind + '-' + fallbackKey(label);
+    const assetKey = typeof slot.icon === 'string' && slot.icon.startsWith(kind + '-') ? slot.icon : key;
+    const tile = native ?? fallback?.positions?.[assetKey];
+    return art('icon', label, tile, native ? catalog : fallback);
+}
+
+function itemList(player, observed) {
+    const slots = [];
+    const seen = new Set();
+    // Prefer real Panorama item identity over a replay slot; replay also includes
+    // passive items which do not appear in the selected HUD's active slots.
+    const visible = observed?.itemSlots ?? player.itemSlots ?? [];
+    const replay = (observed?.loadout ?? player.loadout ?? []).filter(item => itemIds.has(String(idOf(item))));
+    for (const item of [...visible, ...replay]) {
+        if (!item) continue;
+        const id = idOf(item);
+        const key = id != null ? 'id:' + id : normalize(item.name ?? item.icon);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        slots.push(item);
+    }
+    return slots.slice(0, 12);
+}
+
+function abilityList(player, observed) {
+    const slots = new Map();
+    const ambiguous = new Set();
+    const loadout = observed?.loadout ?? player.loadout ?? [];
+    for (const ability of loadout) {
+        if (!ability || !Number.isInteger(ability.slot) || ability.slot < 0 || ability.slot > 3 ||
+                itemIds.has(String(idOf(ability))) || !identity(idOf(ability))) continue;
+        const index = ability.slot;
+        if (ambiguous.has(index)) continue;
+        const previous = slots.get(index);
+        if (previous && String(idOf(previous)) !== String(idOf(ability))) {
+            ambiguous.add(index);
+            slots.delete(index);
+        } else if (previous) {
+            slots.set(index, {...previous, level: previous.level === ability.level ? previous.level : undefined});
+        } else {
+            slots.set(index, ability);
+        }
+    }
+    for (const [index, ability] of (observed?.abilitySlots ?? player.abilitySlots ?? []).entries()) {
+        if (!ability) continue;
+        const key = String(ability.key ?? '');
+        const slot = /^[1-4]$/.test(key) ? Number(key) - 1 : Number.isInteger(ability.index) ? ability.index : index;
+        if (slot < 0 || slot > 3) continue;
+        const previous = slots.get(slot);
+        const known = idOf(ability);
+        // Do not transplant a replay upgrade level to a different identity.
+        if (previous && known != null && String(known) !== String(idOf(previous))) {
+            slots.set(slot, ability);
+        } else {
+            slots.set(slot, {...previous, ...ability, id: known ?? idOf(previous)});
+        }
+    }
+    return [...slots.entries()].sort(([a], [b]) => a - b).map(([, slot]) => slot);
+}
+
+function itemSlot(item) {
+    const slot = element('div', 'item-slot');
+    slot.append(slotArtwork(item, 'item'));
+    const tier = catalog?.itemTiers?.[idOf(item)] ?? item.tier;
+    if (Number.isInteger(tier) && tier >= 1 && tier <= 5) {
+        slot.dataset.tier = String(tier);
+        const badge = element('span', 'tier', 'T' + tier);
+        badge.dataset.tier = String(tier);
+        badge.setAttribute('aria-label', 'Тир ' + tier);
+        slot.append(badge);
+    }
+    return slot;
+}
+
+function abilitySlot(ability) {
+    const slot = element('div', 'ability-slot');
+    slot.append(slotArtwork(ability, 'ability'));
+    const verified = Number.isInteger(ability.level) && ability.level >= 0 && ability.level <= 3;
+    const upgrade = element('span', 'upgrade', verified ? null : '—');
+    if (verified) {
+        slot.dataset.level = String(ability.level);
+        upgrade.setAttribute('role', 'img');
+        upgrade.setAttribute('aria-label', 'Улучшений: ' + ability.level + ' из 3');
+        for (let pip = 0; pip < 3; pip += 1) {
+            const marker = element('i', 'pip');
+            marker.toggleAttribute('data-lit', pip < ability.level);
+            upgrade.append(marker);
+        }
+    }
+    slot.append(upgrade);
+    return slot;
+}
+
+function loadoutBlock(className, slots, makeSlot) {
+    const result = element('div', className);
+    if (slots.length) result.append(...slots.map(makeSlot));
+    else result.append(element('span', 'unknown', '—'));
+    return result;
+}
+
+function stat(label, value, className) {
+    const result = element('div', '');
+    result.append(element('b', '', label), element('span', className, value));
+    return result;
+}
+
+function progression(player, observed) {
+    const root = element('div', 'progression');
+    const estimates = observed?.estimatedInvestment ?? player.estimatedInvestment;
+    const known = categories.every(([key]) => Number.isFinite(estimates?.[key]) && estimates[key] >= 0);
+    const total = known ? categories.reduce((sum, [key]) => sum + estimates[key], 0) : 0;
+    root.setAttribute('aria-label', 'Оценка вложений по предметам');
+    root.title = 'Оценка вложений по текущему инвентарю; не расходы за весь матч';
+    for (const [key, label, color] of categories) {
+        const category = element('div', '');
+        category.style.setProperty('--category', color);
+        category.append(element('b', '', label), element('span', '', known ? shown(estimates[key]) : '—'));
+        if (known) {
+            const track = element('span', 'progress-track');
+            const fill = element('div', 'progress-fill');
+            fill.style.width = (total > 0 ? 100 * estimates[key] / total : 0) + '%';
+            track.append(fill);
+            category.append(track);
+        }
+        root.append(category);
+    }
+    return root;
+}
+
+function playerCard(player, observed) {
+    const card = element('article', 'player-card');
+    card.toggleAttribute('data-observed', Boolean(observed));
+    const heading = element('header', 'player-head');
+    const title = player.displayName || player.name;
+    const label = element('div', 'identity');
+    const name = element('h3', '', shown(title));
+    name.title = title ?? '';
+    label.append(name, element('p', '', shown(player.hero)));
+    heading.append(portrait(player), label);
+    const stats = element('div', 'stats');
+    const kda = ['kills', 'deaths', 'assists'].map(field => shown(player[field])).join(' / ');
+    stats.append(stat('K / D / A', kda, 'kda'), stat('ДУШИ', shown(player.souls ?? player.netWorth), 'souls'),
+                 stat('УРОВЕНЬ', shown(player.level), 'level'));
+    card.append(heading, stats,
+        element('p', 'loadout-label', 'Предметы'), loadoutBlock('inventory', itemList(player, observed), itemSlot),
+        element('p', 'loadout-label', 'Способности'), loadoutBlock('abilities', abilityList(player, observed), abilitySlot),
+        element('p', 'loadout-label', 'Оценка вложений по предметам'), progression(player, observed));
+    return card;
+}
+
+function teamSection(team, side, selected) {
+    const section = element('section', 'team');
+    section.dataset.side = side;
+    const header = element('header', 'team-head');
+    header.append(element('h2', '', team?.name || (side === 2 ? 'Янтарные' : 'Сапфировые')),
+                  element('span', 'worth', 'Души · ' + shown(team?.netWorth)),
+                  element('span', 'score', shown(team?.kills)));
+    const cards = element('div', 'cards');
+    for (const player of (team?.players ?? []).slice(0, 6))
+        cards.append(playerCard(player, selected?.player === player.name ? selected : null));
+    section.append(header, cards);
+    return section;
+}
+
+function render(snapshot) {
+    latest = snapshot;
+    const { status, selected } = snapshot;
+    const teams = snapshot.teams ?? [];
+    board.hidden = status !== 'live';
+    if (board.hidden) return;
+    node('clock').textContent = shown(snapshot.gameClock);
+    node('preview').hidden = !preview;
+    const matches = teams.flatMap(team => (team.players ?? []).filter(player => player.name === selected?.player));
+    const observed = matches.length === 1 ? selected : null;
+    const signature = JSON.stringify([teams, observed?.player, observed?.itemSlots, observed?.abilitySlots,
+        observed?.loadout, observed?.estimatedInvestment]);
+    if (signature === lastTeams) return;
+    lastTeams = signature;
+    node('teams').replaceChildren(...[2, 3].map(side => teamSection(teams.find(team => team.side === side), side, observed)));
+}
+
+function refreshAtlas(url, update) {
+    fetch(url).then(response => response.ok && response.json()).then(data => {
+        if (data && update(data) && latest) {
+            lastTeams = undefined;
+            render(latest);
+        }
+    }).catch(() => {});
+}
+refreshAtlas(builtIn + 'icons.json', data => {
+    fallback = {...data, uri: builtIn + 'icons.webp'};
+    return true;
+});
+function refreshNative() {
+    refreshAtlas('/game-icons/catalog.json', data => {
+        if (!/^icons-[0-9a-f]{16}\.webp$/.test(data.image) ||
+            data.image === catalog?.image && JSON.stringify(data.itemTiers) === JSON.stringify(catalog.itemTiers)) return false;
+        catalog = {...data, uri: '/game-icons/' + data.image};
+        itemIds = new Set((data.items ?? []).map(String));
+        namesById = new Map();
+        for (const [name, id] of Object.entries(data.abilityNames ?? {})) {
+            if (name.startsWith('upgrade_') || name.startsWith('ability_')) continue;
+            const key = String(id);
+            if (!namesById.has(key) || name.includes(' ')) namesById.set(key, name);
+        }
+        return true;
+    });
+}
+refreshNative();
+setInterval(refreshNative, 10000);
+const query = token !== null ? '?' + new URLSearchParams({token}) : (preview ? '?preview=1' : '');
+const stream = new EventSource('/api/v1/stats/events' + query);
+stream.onmessage = ({data}) => render(JSON.parse(data));
+stream.onerror = () => { board.hidden = true; };

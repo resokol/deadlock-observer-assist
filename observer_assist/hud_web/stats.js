@@ -13,8 +13,8 @@ const schema = [
     ['D', 'deaths', 'kda'],
     ['A', 'assists', 'kda'],
     ['Души', 'souls', 'souls'],
-    ['Ур.', 'level', 'status'],
-    ['Возр.', 'respawn', 'status'],
+    ['Душ/мин', 'soulsPerMinute', 'status'],
+    ['Урон/мин', 'damagePerMinute', 'status'],
     ['Отхил', 'heroHealing', 'healing'],
     ['Урон объектам', 'objectiveDamage', 'objective'],
 ];

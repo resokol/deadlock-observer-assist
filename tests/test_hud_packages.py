@@ -216,6 +216,8 @@ def test_stored_stock_battle_report_defaults_history_to_off_but_retains_explicit
     from pathlib import Path
     preset = Path(__file__).resolve().parents[1] / 'hud-presets' / 'battle-report'
     current = (preset / 'panel.json').read_text(encoding='utf-8')
+    # Reconstruct exact pre-0.4.17 stock metadata, not a custom panel.
+    current = current.partition(',\n    {"key": "showWinEstimate"')[0] + '\n  ]\n}\n'
     field = '"key": "showPurchaseHistory",\n      "label": "История покупок",\n      "type": "toggle",\n      "default": '
     legacy = current.replace(field + 'false', field + 'true').encode('utf-8')
     source = tmp_path / 'legacy.zip'
@@ -226,5 +228,6 @@ def test_stored_stock_battle_report_defaults_history_to_off_but_retains_explicit
     packages = HudPackages(tmp_path / 'library')
     packages.install(source)
     assert packages.settings('battle-report')['showPurchaseHistory'] is False
+    assert packages.settings('battle-report')['showWinEstimate'] is True
     packages.set_settings('battle-report', {'showPurchaseHistory': True})
     assert packages.settings('battle-report')['showPurchaseHistory'] is True

@@ -144,11 +144,16 @@ def _describe(path, read, files, built_in=False):
     # Stock 1.8.0 Battle Report archives installed before Alt+5 used an
     # always-on history. Update only that exact stock default; custom
     # metadata and the operator's explicitly saved settings remain intact.
-    if (package_id == 'battle-report' and panel is not None and
-            sha256(panel.replace(b'\r\n', b'\n')).hexdigest() ==
-            '3ea713a69b97d3e26397d96886df997a8ac9d1e887c841c72e2e3a4d200d9a46'):
-        fields = tuple(replace(field, default=False) if field.key == 'showPurchaseHistory' else field
-                       for field in fields)
+    if package_id == 'battle-report' and panel is not None:
+        digest = sha256(panel.replace(b'\r\n', b'\n')).hexdigest()
+        if digest == '3ea713a69b97d3e26397d96886df997a8ac9d1e887c841c72e2e3a4d200d9a46':
+            fields = tuple(replace(field, default=False) if field.key == 'showPurchaseHistory' else field
+                           for field in fields)
+        if digest in ('3ea713a69b97d3e26397d96886df997a8ac9d1e887c841c72e2e3a4d200d9a46',
+                      '782c1562444eeacd4adbcd94aaabef0d5a2f88164e0202baf183086010c58867'):
+            extra = {'showWinEstimate', 'showStructures', 'showRejuvenatorClaims', 'showInvestment'}
+            fields += tuple(field for field in _read_fields((WEB_ROOT / 'default' / 'panel.json').read_bytes())
+                            if field.key in extra)
     return HudPackage(package_id, _text(data, 'name'), _text(data, 'author'), _text(data, 'version'),
                       tuple(variants), fields, frozenset(files), path, built_in)
 
@@ -353,10 +358,13 @@ class HudPackages:
                     # files so local customizations and settings stay intact.
                     if package_id == 'battle-report':
                         shared = {
-                            'overlay.js': ('706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca', 'overlay.js'),
-                            'broadcast.css': ('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885', 'overlay.css'),
+                            'overlay.js': (('706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca',
+                                            'bbd596b608cab1330243fa7386ea6d2a43d368ec5710988ffd27734c1014e77c',
+                                            '202b38cbe2fac731e3e2563c5f67203f77533f81f84311e280be808866855bff'), 'overlay.js'),
+                            'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
+                                               '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6'), 'overlay.css'),
                         }.get(name)
-                        if shared and sha256(payload.replace(b'\r\n', b'\n')).hexdigest() == shared[0]:
+                        if shared and sha256(payload.replace(b'\r\n', b'\n')).hexdigest() in shared[0]:
                             return (WEB_ROOT / 'default' / shared[1]).read_bytes()
                     return payload
             except (BadZipFile, CompressionError, EOFError, KeyError, RuntimeError):

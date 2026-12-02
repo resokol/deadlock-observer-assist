@@ -9,7 +9,8 @@ import re
 import subprocess
 import sys
 from tempfile import mkdtemp
-from urllib.parse import urlsplit
+from time import time_ns
+from urllib.parse import urlsplit, urlunsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
 
 from .release_security import UPDATE, verified_record
@@ -72,7 +73,14 @@ class Update:
 
 
 def available_update(channel, key, installed, *, product='dhm', opener=_open):
-    with opener(https_url(channel)) as stream:
+    address = https_url(channel)
+    # GitHub can cache a redirect to the previous channel asset after publishing.
+    # Keep the same signed channel and signature check, but request a fresh redirect.
+    parsed = urlsplit(address)
+    if opener is _open and parsed.hostname == 'github.com' and parsed.path.endswith('/channel.txt') and '/releases/' in parsed.path:
+        query = parsed.query + ('&' if parsed.query else '') + 'doa_check=' + str(time_ns())
+        address = urlunsplit(parsed._replace(query=query))
+    with opener(address) as stream:
         raw = stream.read(MAX_CHANNEL_BYTES + 1)
     if len(raw) > MAX_CHANNEL_BYTES:
         raise ValueError('Слишком большой ответ канала обновлений.')

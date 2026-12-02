@@ -2,16 +2,17 @@
 
 from ipaddress import IPv4Interface
 from secrets import token_urlsafe
+import sys
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
 from .match_stats import StatsLanServer, is_lan_address
-from .observer_graphics import ObserverGraphics, PANELS
+from .observer_graphics import ObserverGraphics, PANELS, canonical_hotkey
 from .hero_stats import PLAYER_CARD_FIELDS
 
 
@@ -37,13 +38,61 @@ def lan_interfaces():
     return [(name, address) for _, name, address in sorted(result)]
 
 
+class HotkeyCaptureDialog(QDialog):
+    """One chord, no text entry or extra confirmation."""
+    def __init__(self, title, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Назначить горячую клавишу')
+        self.setModal(True)
+        self.sequence = None
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(title))
+        self.prompt = QLabel('Нажмите сочетание клавиш с Ctrl, Alt, Shift или Win. Esc — отмена.')
+        self.prompt.setWordWrap(True)
+        layout.addWidget(self.prompt)
+        self.setMinimumWidth(320)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key == Qt.Key.Key_Escape and not event.modifiers():
+            self.reject()
+            return
+        if event.isAutoRepeat() or key in (Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Shift,
+                                           Qt.Key.Key_Meta, Qt.Key.Key_AltGr):
+            return
+        if Qt.Key.Key_F1 <= key <= Qt.Key.Key_F24:
+            letter = 'F' + str(key - Qt.Key.Key_F1 + 1)
+        elif Qt.Key.Key_0 <= key <= Qt.Key.Key_9 or Qt.Key.Key_A <= key <= Qt.Key.Key_Z:
+            letter = chr(key)
+        else:
+            # Win32 virtual keys keep their letter/digit identity when Shift
+            # changes the typed symbol or a non-Latin keyboard layout is active.
+            native = event.nativeVirtualKey() if sys.platform == 'win32' else 0
+            if 0x30 <= native <= 0x39 or 0x41 <= native <= 0x5A:
+                letter = chr(native)
+            else:
+                self.prompt.setText('Используйте букву, цифру или F1–F24. Esc — отмена.')
+                return
+        mods = event.modifiers()
+        parts = [name for modifier, name in (
+            (Qt.KeyboardModifier.ControlModifier, 'Ctrl'), (Qt.KeyboardModifier.AltModifier, 'Alt'),
+            (Qt.KeyboardModifier.ShiftModifier, 'Shift'), (Qt.KeyboardModifier.MetaModifier, 'Win'),
+        ) if mods & modifier]
+        try:
+            self.sequence = canonical_hotkey('+'.join([*parts, letter]))
+        except ValueError as error:
+            self.prompt.setText(str(error) + '. Esc — отмена.')
+            return
+        self.accept()
+
+
 class LiveStatsPanel(QGroupBox):
     def __init__(self, settings, start_server, *, owner=None, monitor=lambda: ""):
         super().__init__('Статистика матча')
         self.settings = settings
         self.start_server = start_server
         self._export = None
-        self.graphics = ObserverGraphics(owner or self, start_server, monitor)
+        self.graphics = ObserverGraphics(owner or self, start_server, monitor, settings=settings)
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel('Графика для эфира'))
@@ -55,7 +104,7 @@ class LiveStatsPanel(QGroupBox):
             button = QPushButton(f'{title} · {shortcut}')
             button.clicked.connect(lambda _checked=False, route=path: self.graphics.handle(route))
             self.graphics_buttons[path] = (button, title)
-            layout.addWidget(button)
+            self._add_hotkey_row(layout, button, path, title)
         section = QWidget()
         fields = QVBoxLayout(section)
         fields.setContentsMargins(12, 0, 0, 0)
@@ -77,7 +126,11 @@ class LiveStatsPanel(QGroupBox):
         refresh = QPushButton('Обновить графику · Alt+R')
         refresh.clicked.connect(lambda: self.graphics.handle('refresh'))
         self.graphics_buttons['refresh'] = (refresh, 'Обновить графику')
-        layout.addWidget(refresh)
+        self._add_hotkey_row(layout, refresh, 'refresh', 'Обновить графику')
+        reset_keys = QPushButton('Сбросить горячие клавиши')
+        reset_keys.clicked.connect(self._reset_hotkeys)
+        layout.addWidget(reset_keys)
+        self._update_graphics_labels(False)
         self._graphics_timer = QTimer(self, singleShot=True, interval=0)
         self._graphics_timer.timeout.connect(lambda: self.graphics_enabled.setChecked(
             self.settings.value('observerGraphicsEnabled', True, type=bool)))
@@ -162,15 +215,55 @@ class LiveStatsPanel(QGroupBox):
         except (OSError, ValueError) as error:
             self._status(f'Графика недоступна. {error}')
 
+    def _add_hotkey_row(self, layout, button, action, title):
+        row = QHBoxLayout()
+        row.addWidget(button, 1)
+        change = QToolButton()
+        change.setText('Изм.')
+        change.setAccessibleName('Назначить горячую клавишу: ' + title)
+        change.setToolTip('Нажмите и введите новое сочетание клавиш')
+        change.clicked.connect(lambda _checked=False: self._capture_hotkey(action, title))
+        row.addWidget(change)
+        layout.addLayout(row)
+
+    def _update_graphics_labels(self, enabled):
+        for route, (button, title) in self.graphics_buttons.items():
+            active = self.graphics.bindings.get(route)
+            configured = self.graphics.configured_bindings[route]
+            button.setText(f'{title} · {active or configured}')
+            button.setToolTip('Глобальные горячие клавиши выключены.' if not enabled else
+                              'Горячая клавиша занята; используйте кнопку.' if not active else
+                              f'Назначено {configured}; действует запасное сочетание {active}.' if configured != active else '')
+
+    def _capture_hotkey(self, action, title):
+        try:
+            with self.graphics.capture_keys():
+                dialog = HotkeyCaptureDialog(title, self)
+                accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            if accepted:
+                self.graphics.set_binding(action, dialog.sequence)
+                self._status('Горячая клавиша сохранена.')
+        except (OSError, RuntimeError, ValueError) as error:
+            self._status(f'Не удалось назначить клавишу. {error}')
+        finally:
+            self._update_graphics_labels(self.graphics_enabled.isChecked())
+
+    def _reset_hotkeys(self):
+        try:
+            self.graphics.reset_bindings()
+            self._status('Восстановлены стандартные сочетания.')
+        except (OSError, RuntimeError, ValueError) as error:
+            self._status(f'Не удалось восстановить сочетания. {error}')
+        finally:
+            self._update_graphics_labels(self.graphics_enabled.isChecked())
+
     def _set_graphics_enabled(self, enabled):
         try:
-            bindings = self.graphics.enable() if enabled else {}
-            if not enabled:
+            if enabled:
+                self.graphics.enable()
+            else:
                 self.graphics.stop()
-            for route, (button, title) in self.graphics_buttons.items():
-                key = bindings.get(route)
-                button.setText(f'{title} · {key}' if key else title)
-                button.setToolTip('Горячая клавиша занята; используйте кнопку.' if enabled and not key else '')
+            self._update_graphics_labels(enabled)
             self.settings.setValue('observerGraphicsEnabled', enabled)
         except (OSError, RuntimeError, ValueError) as error:
             self.graphics_enabled.blockSignals(True)

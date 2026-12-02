@@ -72,11 +72,11 @@ main {
 .team td:nth-child(2), .team td:nth-child(7), .team td:nth-child(8) { color: var(--muted); }
 .team td:nth-child(6) { color: var(--team); white-space: nowrap; }
 .team tbody tr.observed { background: color-mix(in srgb, var(--team) 18%, var(--surface)); }
-.identity { width: 19%; }
-.hero { width: 15%; }
+.identity { width: 17%; }
+.hero { width: 13%; }
 .kda { width: 5%; }
 .souls { width: 11%; }
-.status { width: 7%; }
+.status { width: 9%; }
 .healing { width: 12%; }
 .objective { width: 14%; }
 footer { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }

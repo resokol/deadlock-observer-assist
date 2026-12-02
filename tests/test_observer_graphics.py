@@ -16,7 +16,7 @@ def test_global_graphics_switch_and_release():
                                   lambda: 'screen', backend=backend, overlay_factory=factory)
     try:
         controller.enable()
-        assert backend.register.call_count == 6
+        assert backend.register.call_count == 7
         for route in PANELS:
             previous = controller.overlay
             controller.toggle(route)
@@ -29,13 +29,13 @@ def test_global_graphics_switch_and_release():
         controller.handle('refresh')
         controller.overlay.view.reload.assert_called_once()
         previous = controller.overlay
-        controller.toggle('/purchases/')
+        controller.toggle('/overview/')
         previous.close.assert_called_once()
         assert controller.overlay is None
     finally:
         controller.stop()
         owner.close()
-    assert backend.unregister.call_count == 6
+    assert backend.unregister.call_count == 7
 
 
 def test_occupied_refresh_uses_fallback_without_disabling_panels():
@@ -66,7 +66,7 @@ def test_unavailable_panel_leaves_other_global_keys_registered():
         assert '/stats/' not in bindings
         assert bindings['/hero-stats/'] == 'Alt+2'
         assert bindings['refresh'] == 'Alt+R'
-        assert len(controller.hotkeys.actions) == 5
+        assert len(controller.hotkeys.actions) == 6
     finally:
         controller.stop()
         owner.close()
@@ -102,6 +102,114 @@ def test_tournament_statistics_default_is_enabled_without_eager_server(tmp_path)
         start_server.assert_not_called()
         panel.hero_history.click()
         start_server.return_value.set_hero_history_enabled.assert_called_once_with(False)
+    finally:
+        panel.stop()
+        panel.close()
+
+
+
+def test_fullscreen_overview_has_its_own_global_shortcut():
+    assert PANELS['/overview/'][0] == 'Alt+6'
+
+
+def test_configurable_hotkey_persists_and_reregisters_without_disabling_others(tmp_path):
+    from PySide6.QtCore import QSettings
+    app = QApplication.instance() or QApplication([])
+    owner = QWidget()
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    backend = Mock()
+    backend.register.return_value = True
+    controller = ObserverGraphics(owner, lambda: None, lambda: '', backend=backend, settings=settings)
+    try:
+        controller.enable()
+        controller.set_binding('/overview/', 'Ctrl+6')
+        assert controller.bindings['/overview/'] == 'Ctrl+6'
+        assert controller.bindings['/stats/'] == 'Alt+1'
+        assert controller.bindings['refresh'] == 'Alt+R'
+        reopened = ObserverGraphics(owner, lambda: None, lambda: '', backend=backend, settings=settings)
+        assert reopened.configured_bindings['/overview/'] == 'Ctrl+6'
+        controller.reset_bindings()
+        assert controller.bindings['/overview/'] == 'Alt+6'
+        assert not settings.contains('observerGraphicsBindings/overview')
+    finally:
+        controller.stop()
+        owner.close()
+
+
+def test_configurable_hotkey_rejects_invalid_duplicate_and_occupied_without_losing_previous(tmp_path):
+    import pytest
+    from PySide6.QtCore import QSettings
+    app = QApplication.instance() or QApplication([])
+    owner = QWidget()
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    backend = Mock()
+    backend.register.side_effect = lambda ident, mods, key: key != ord('X')
+    controller = ObserverGraphics(owner, lambda: None, lambda: '', backend=backend, settings=settings)
+    try:
+        previous = dict(controller.enable())
+        for key in ('1', 'ALT+1', 'Ctrl+X'):
+            with pytest.raises(ValueError):
+                controller.set_binding('/overview/', key)
+            assert controller.bindings == previous
+            assert controller.configured_bindings['/overview/'] == 'Alt+6'
+            assert not settings.contains('observerGraphicsBindings/overview')
+    finally:
+        controller.stop()
+        owner.close()
+
+
+def test_refresh_fallback_cannot_steal_an_explicitly_configured_shortcut(tmp_path):
+    from PySide6.QtCore import QSettings
+    app = QApplication.instance() or QApplication([])
+    owner = QWidget()
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    backend = Mock()
+    backend.register.side_effect = lambda ident, mods, key: (mods & 0xf, key) != (1, ord('R'))
+    controller = ObserverGraphics(owner, lambda: None, lambda: '', backend=backend, settings=settings)
+    try:
+        controller.set_binding('/overview/', 'Alt+Shift+R')
+        bindings = controller.enable()
+        assert bindings['/overview/'] == 'Alt+Shift+R'
+        assert bindings['refresh'] == 'Ctrl+Alt+R'
+    finally:
+        controller.stop()
+        owner.close()
+
+
+def test_capture_dialog_accepts_a_single_valid_pressed_combination():
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+    from observer_assist.live_stats_panel import HotkeyCaptureDialog
+    app = QApplication.instance() or QApplication([])
+    dialog = HotkeyCaptureDialog('Обзор команд')
+    try:
+        dialog.show()
+        QTest.keyClick(dialog, Qt.Key.Key_6)
+        assert dialog.isVisible()
+        assert dialog.sequence is None
+        QTest.keyClick(dialog, Qt.Key.Key_6, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert dialog.sequence == 'Ctrl+Shift+6'
+    finally:
+        dialog.close()
+
+
+def test_live_stats_quick_bind_persists_the_pressed_combination(tmp_path):
+    from PySide6.QtCore import QSettings, QTimer, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QToolButton
+    from observer_assist.live_stats_panel import LiveStatsPanel
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    panel = LiveStatsPanel(settings, Mock())
+    try:
+        button = next(control for control in panel.findChildren(QToolButton)
+                      if control.accessibleName() == 'Назначить горячую клавишу: Полноэкранная статистика команд')
+        QTimer.singleShot(0, lambda: QTest.keyClick(app.activeModalWidget(), Qt.Key.Key_7, Qt.KeyboardModifier.ControlModifier))
+        button.click()
+        assert settings.value('observerGraphicsBindings/overview') == 'Ctrl+7'
+        assert panel.graphics_buttons['/overview/'][0].text().endswith('Ctrl+7')
     finally:
         panel.stop()
         panel.close()

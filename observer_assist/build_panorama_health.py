@@ -141,6 +141,25 @@ def _layout_resource(resource, xml):
     return write_resource(kind, layout_blocks)
 
 
+def compose_sampler(minimap_only, numbers):
+    directory = Path(__file__).parent / 'panorama'
+    script = b'\n'.join((directory / name).read_bytes() for name in (
+        'spectator_slots.js', 'native_hud_elements.js', 'native_objectives.js', 'health_sampler.js',
+    ))
+    default_mode = b'const wantsMinimapOnly = false;'
+    if script.count(default_mode) != 1:
+        raise ValueError('Не найдено место для режима HUD.')
+    if minimap_only:
+        script = script.replace(default_mode, b'const wantsMinimapOnly = true;')
+    if numbers != 'off':
+        module = (directory / 'minimap_numbers.js').read_bytes()
+        default_numbers = b"const mode = 'off';"
+        if module.count(default_numbers) != 1:
+            raise ValueError('Не найдено место для режима номеров на миникарте.')
+        script += b'\n' + module.replace(default_numbers, f"const mode = '{numbers}';".encode())
+    return script
+
+
 def build(citadel, output, minimap_only=False, numbers='off'):
     if numbers not in ('off', *NUMBER_MODES):
         raise ValueError('Неизвестный режим номеров на миникарте.')
@@ -155,25 +174,13 @@ def build(citadel, output, minimap_only=False, numbers='off'):
     overlay = overlay.replace(debug_label, debug_label + ' style="opacity: 0;"')
     script_kind, script_blocks = read_resource(resources[SCRIPT_TEMPLATE])
     directory = Path(__file__).parent / 'panorama'
-    script = b'\n'.join((directory / name).read_bytes() for name in (
-        'spectator_slots.js', 'native_hud_elements.js', 'native_objectives.js', 'health_sampler.js',
-    ))
+    script = compose_sampler(minimap_only, numbers)
     overlay_script = (directory / 'match_id.js').read_bytes()
-    default_mode = b'const wantsMinimapOnly = false;'
-    if script.count(default_mode) != 1:
-        raise ValueError('Не найдено место для режима HUD.')
     if minimap_only:
-        script = script.replace(default_mode, b'const wantsMinimapOnly = true;')
         default_logo = b'const hideDefaultLogo = false;'
         if overlay_script.count(default_logo) != 1:
             raise ValueError('Не найдено место для настройки логотипа в HUD.')
         overlay_script = overlay_script.replace(default_logo, b'const hideDefaultLogo = true;')
-    if numbers != 'off':
-        module = (directory / 'minimap_numbers.js').read_bytes()
-        default_numbers = b"const mode = 'off';"
-        if module.count(default_numbers) != 1:
-            raise ValueError('Не найдено место для режима номеров на миникарте.')
-        script += b'\n' + module.replace(default_numbers, f"const mode = '{numbers}';".encode())
     write_vpk(output, {
         STOCK_LAYOUT: _layout_resource(resources[STOCK_LAYOUT], _include(xml, ADDON_SCRIPT)),
         OVERLAY_LAYOUT: _layout_resource(resources[OVERLAY_LAYOUT], _include(overlay, MATCH_SCRIPT)),
