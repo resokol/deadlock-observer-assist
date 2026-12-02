@@ -41,6 +41,14 @@ function createHudSession(dataDir, spectator, onExit) {
         await Promise.race([handshake,stopped,new Promise((_,reject)=>{
           timer=setTimeout(()=>reject(Error('HUD Manager не подтвердил готовность. Проверьте его окно. Журнал: ' + logPath)),90000);
         })]);
+      } catch (error) {
+        // A failed startup must not leave a session that absorbs subsequent launch clicks.
+        if (session === current) {
+          session = undefined;
+          bridge.close();
+          child.kill();
+        }
+        throw error;
       } finally { clearTimeout(timer); }
     } catch (error) {
       if (!session) bridge.close();

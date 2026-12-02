@@ -1,6 +1,6 @@
 {
   "name": "esports-tools-constellation",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",

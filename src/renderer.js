@@ -132,12 +132,19 @@ function renderRelease(app) {
       () => appAction(app, api.install, 'Подготовка к установке…'), 'primary'));
   }
   actions.append(button('GitHub', () => appAction(app, api.openRepo, 'Открытие репозитория…')));
-  const remove = button('Убрать', () => {
+  if (app.installed) {
+    actions.append(button('Удалить с ПК', () => {
+      if (confirm('Удалить «' + app.name + '» с компьютера?')) {
+        appAction(app, api.uninstall, 'Удаление приложения…');
+      }
+    }));
+  }
+  const remove = button('Убрать из библиотеки', () => {
     if (confirm('Убрать «' + app.name + '» из библиотеки? Файлы останутся на компьютере.')) {
       appAction(app, api.remove, 'Удаление из библиотеки…');
     }
   });
-  actions.append(remove);
+  if (!app.installed) actions.append(remove);
   for (const control of actions.children) control.disabled = pending.has(app.id);
   const notice = element('div', progress.get(app.id) || '', 'progress');
   progressNodes.set(app.id, notice);

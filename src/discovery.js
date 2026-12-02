@@ -4,7 +4,7 @@ const {execFile}=require('node:child_process');
 const {promisify}=require('node:util');
 const exec=promisify(execFile);
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-async function valid(p){if(!p||!path.isAbsolute(p)||!p.toLowerCase().endsWith('.exe')||/uninstall|setup|update\.exe/i.test(path.basename(p)))return false;try{return (await fs.stat(p)).isFile()}catch{return false}}
+async function valid(p){if(!p||!path.isAbsolute(p)||!p.toLowerCase().endsWith('.exe')||/unins(?:tall|\d+)|setup|update\.exe/i.test(path.basename(p)))return false;try{return (await fs.stat(p)).isFile()}catch{return false}}
 async function findExecutable(a){
  const wanted=norm(a.name), names=new Set([wanted,wanted+'exe']);
  const matches=p=>names.has(norm(path.basename(p,'.exe')));

@@ -17,7 +17,20 @@ async function download(a,dest){const r=await fetch(a.url,{headers:{'User-Agent'
 async function run(cmd,args,cwd,id){return new Promise((resolve,reject)=>{const p=spawn(cmd,args,{cwd,windowsHide:true,stdio:['ignore','pipe','pipe']});p.stdout.on('data',b=>notify(id,b.toString().slice(-500)));p.stderr.on('data',b=>notify(id,b.toString().slice(-500)));p.on('error',reject);p.on('exit',code=>code===0?resolve():reject(Error('Код завершения '+code)))})}
 async function install(a){if(busy.has(a.id))throw Error('Уже выполняется');busy.add(a.id);try{await refresh(a);const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Продолжить'],defaultId:0,cancelId:0,message:'Установить '+a.name+'?',detail:'Будет скачан код из '+a.repo+' и выполнен установщик или команды зависимостей. Продолжайте только если доверяете автору.'});if(answer.response!==1)return;const dir=path.join(root(),a.id);await fs.mkdir(dir,{recursive:true});const dest=path.join(dir,a.type==='exe'?'setup.exe':'archive.zip');await download(a,dest);if(a.type==='exe'){notify(a.id,'Запуск установщика');await run(dest,[],dir,a.id);a.installed=a.latest;a.launchPath=await findExecutable(a)||null;}else{const stage=await fs.mkdtemp(path.join(dir,'version-'));const esc=s=>"'"+s.replace(/'/g,"''")+"'";await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`Expand-Archive -LiteralPath ${esc(dest)} -DestinationPath ${esc(stage)} -Force`],dir,a.id);let cwd=stage;const entries=await fs.readdir(stage,{withFileTypes:true});if(entries.length===1&&entries[0].isDirectory())cwd=path.join(stage,entries[0].name);if(a.type==='python'){await run('py',['-3','-m','venv','.venv'],cwd,a.id);const py=path.join(cwd,'.venv','Scripts','python.exe');if(await exists(path.join(cwd,'requirements.txt')))await run(py,['-m','pip','install','-r','requirements.txt'],cwd,a.id);else if(await exists(path.join(cwd,'pyproject.toml')))await run(py,['-m','pip','install','.'],cwd,a.id)}if(a.type==='node')await run('cmd.exe',['/d','/s','/c',await exists(path.join(cwd,'package-lock.json'))?'npm ci':'npm install'],cwd,a.id);a.cwd=cwd;a.installed=a.latest;}await save();}finally{busy.delete(a.id);notify(a.id,'')}}
 async function exists(p){try{await fs.access(p);return true}catch{return false}}
-async function launch(a){if(!a.installed)throw Error('Сначала установите приложение');if(a.id==='HUD' && hudSession.active()){hudSession.raise();return;}if(a.type==='python'){const target=path.resolve(a.cwd,a.entry||'main.py');if(!target.startsWith(a.cwd+path.sep))throw Error('Некорректный путь');spawn(path.join(a.cwd,'.venv','Scripts','python.exe'),[target],{cwd:a.cwd,detached:true,stdio:'ignore'}).on('error',e=>notify(a.id,e.message)).unref()}else if(a.type==='node'){spawn('cmd.exe',['/d','/s','/c','npm start'],{cwd:a.cwd,detached:true,stdio:'ignore'}).on('error',e=>notify(a.id,e.message)).unref()}else{if(!await valid(a.launchPath)){a.launchPath=a.type==='exe'?await findExecutable(a):null;if(a.launchPath)await save();}if(!a.launchPath){const r=await dialog.showOpenDialog(win,{title:'Не удалось автоматически найти '+a.name,properties:['openFile'],defaultPath:a.cwd||path.join(process.env.LOCALAPPDATA||app.getPath('home'),'Programs'),filters:[{name:'Приложение',extensions:['exe']}]});if(r.canceled)return;if(!await valid(r.filePaths[0])||path.resolve(r.filePaths[0]).toLowerCase()===path.resolve(process.execPath).toLowerCase())throw Error('Выберите EXE самого приложения, а не установщик или лаунчер');a.launchPath=r.filePaths[0];await save()}if(path.resolve(a.launchPath).toLowerCase()===path.resolve(process.execPath).toLowerCase()){a.launchPath=null;await save();throw Error('Сохранён путь к самому лаунчеру. Нажмите Запустить повторно.')}if(a.id==='HUD')return hudSession.open(a.launchPath);await new Promise((resolve,reject)=>{const p=spawn(a.launchPath,[],{cwd:path.dirname(a.launchPath),detached:true,stdio:'ignore'});p.once('error',reject);p.once('spawn',()=>{p.unref();resolve()})})}}
+async function launch(a, integrated=false){if(busy.has(a.id))throw Error('Дождитесь завершения операции');if(!a.installed)throw Error('Сначала установите приложение');if(a.id==='HUD' && hudSession.active()){hudSession.raise();return;}if(a.type==='python'){const target=path.resolve(a.cwd,a.entry||'main.py');if(!target.startsWith(a.cwd+path.sep))throw Error('Некорректный путь');spawn(path.join(a.cwd,'.venv','Scripts','python.exe'),[target],{cwd:a.cwd,detached:true,stdio:'ignore'}).on('error',e=>notify(a.id,e.message)).unref()}else if(a.type==='node'){spawn('cmd.exe',['/d','/s','/c','npm start'],{cwd:a.cwd,detached:true,stdio:'ignore'}).on('error',e=>notify(a.id,e.message)).unref()}else{if(!await valid(a.launchPath)){a.launchPath=a.type==='exe'?await findExecutable(a):null;if(a.launchPath)await save();}if(!a.launchPath){const r=await dialog.showOpenDialog(win,{title:'Не удалось автоматически найти '+a.name,properties:['openFile'],defaultPath:a.cwd||path.join(process.env.LOCALAPPDATA||app.getPath('home'),'Programs'),filters:[{name:'Приложение',extensions:['exe']}]});if(r.canceled)return;if(!await valid(r.filePaths[0])||path.resolve(r.filePaths[0]).toLowerCase()===path.resolve(process.execPath).toLowerCase())throw Error('Выберите EXE самого приложения, а не установщик или лаунчер');a.launchPath=r.filePaths[0];await save()}if(path.resolve(a.launchPath).toLowerCase()===path.resolve(process.execPath).toLowerCase()){a.launchPath=null;await save();throw Error('Сохранён путь к самому лаунчеру. Нажмите Запустить повторно.')}if(integrated && a.id==='HUD')return hudSession.open(a.launchPath);await startExecutable(a.launchPath)}}
+async function startExecutable(executable) {
+  const child = spawn(executable, [], {cwd:path.dirname(executable), detached:true, stdio:'ignore'});
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, 2000);
+    child.once('error', error => { clearTimeout(timer); reject(error); });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(Error('Приложение завершилось при запуске (' + (signal || code) + '). Файл: ' + executable));
+    });
+  });
+  child.unref();
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -38,7 +51,7 @@ if (!app.requestSingleInstanceLock()) {
         if (existing) { entry.launchPath = existing; entry.installed = 'обнаружен'; await save(); }
       }
       if (!entry.installed) await install(entry);
-      if (entry.installed) await launch(entry);
+      if (entry.installed) await launch(entry, true);
     });
     hudSession = require('./hud-session').createHudSession(app.getPath('userData'), workspaces.spectator, () => {
       if (win && !win.isDestroyed() && !win.isVisible()) win.show();
@@ -57,6 +70,15 @@ if (!app.requestSingleInstanceLock()) {
       }
       await save();
     }
+    // Recover installed managers whose library cards were removed in older versions.
+    for (const seed of seeds) {
+      if (db.some(item => item.id === seed.id)) continue;
+      const launchPath = await findExecutable(seed);
+      if (launchPath) {
+        db.push({...seed, launchPath, installed:'обнаружен'});
+        await save();
+      }
+    }
     win=new BrowserWindow({width:1250,height:850,minWidth:800,minHeight:600,backgroundColor:'#111323',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});win.loadFile(path.join(__dirname,'index.html'));win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
     win.removeMenu();
     win.on('close', event => {
@@ -71,3 +93,24 @@ ipcMain.handle('workspace', (event, tool, game) => {
 });
 app.on('window-all-closed',()=>app.quit());
 ipcMain.handle('list',()=>db);ipcMain.handle('refresh',async(_,id)=>refresh(get(id)));ipcMain.handle('install',async(_,id)=>install(get(id)));ipcMain.handle('launch',async(_,id)=>launch(get(id)));ipcMain.handle('add',async(_,x)=>{const u=new URL(x.url);if(u.origin!=='https://github.com'||!/^\/[\w.-]+\/[\w.-]+\/?$/.test(u.pathname))throw Error('Нужна ссылка https://github.com/owner/repo');if(!['exe','zip','python','node'].includes(x.type))throw Error('Неверный тип');const repo=u.pathname.replace(/^\/|\/$/g,'');const a={id:require('node:crypto').randomUUID(),repo,name:String(x.name||repo.split('/')[1]),type:x.type,prefix:String(x.prefix||''),asset:String(x.asset||''),entry:String(x.entry||'')};await refresh(a);db.push(a);await save();return a});ipcMain.handle('remove',async(_,id)=>{if(busy.has(id))throw Error('Идёт установка');db=db.filter(a=>a.id!==id);await save()});ipcMain.handle('openRepo',(_,id)=>shell.openExternal('https://github.com/'+get(id).repo));
+
+ipcMain.handle('uninstall', async (event, id) => {
+  if (event.sender !== win.webContents || busy.has(id)) throw Error('Операция недоступна');
+  const entry = get(id);
+  if (!entry.installed) return;
+  if (id === 'HUD' && hudSession.active()) throw Error('Закройте окно HUD Manager перед удалением.');
+  busy.add(id);
+  try {
+    if (entry.type === 'exe') {
+      await require('./manager-install').uninstallManager(id);
+    } else {
+      const dir = path.resolve(root(), id);
+      if (path.dirname(dir) !== root()) throw Error('Некорректная папка приложения');
+      await fs.rm(dir, {recursive:true, force:true});
+    }
+    delete entry.installed;
+    delete entry.launchPath;
+    delete entry.cwd;
+    await save();
+  } finally { busy.delete(id); }
+});
