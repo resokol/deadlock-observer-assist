@@ -71,7 +71,7 @@ html[data-hide-rosterkda] .roster .record,
 html[data-hide-rostersouls] .roster-facts,
 html[data-hide-rosterultimates] .roster-ultimate,
 html[data-hide-rejuvenators] .hud-rejuvenator,
-html[data-hide-playercard] #player-details,
+html[data-hide-playercard] :is(#player-details, .vitals-dock),
 html[data-hide-playerportrait] #player-portrait,
 html[data-hide-playername] #player-name,
 html[data-hide-playerhero] #hero-name,
@@ -484,13 +484,34 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     background: var(--surface);
     box-shadow: none;
     display: grid;
+    --identity-row: clamp(33px, 3.15vw, 60px);
+    --souls-row: clamp(36px, 2.85vw, 54px);
+    --inventory-row: calc(2 * var(--inventory-slot) + var(--spacing) + 2 * var(--inventory-padding));
     grid-template:
-        "identity" clamp(33px, 3.15vw, 60px)
+        "identity" var(--identity-row)
         "health" var(--health-row, clamp(29px, 2.34vw, 45px))
         "stamina" var(--stamina-row, clamp(7px, .68vw, 13px))
-        "souls" var(--souls-row, clamp(36px, 2.85vw, 54px))
-        "inventory" var(--inventory-row, calc(2 * var(--inventory-slot) + var(--spacing) + 2 * var(--inventory-padding))) / minmax(0, 1fr);
+        "souls" var(--souls-row)
+        "inventory" var(--inventory-row) / minmax(0, 1fr);
 }
+.center-vitals .player {
+    grid-template:
+        "identity" var(--identity-row)
+        "souls" var(--souls-row)
+        "inventory" var(--inventory-row) / minmax(0, 1fr);
+}
+.vitals-dock {
+    position: absolute;
+    inset-inline: 0;
+    bottom: calc(var(--action-height) + var(--spacing));
+    text-align: start;
+}
+.vitals-dock > div {
+    box-sizing: border-box;
+    background: var(--surface);
+}
+.vitals-dock #health { height: clamp(29px, 2.34vw, 45px); }
+.vitals-dock #stamina { height: clamp(7px, .68vw, 13px); }
 .player-line { grid-area: identity; }
 #health { grid-area: health; }
 #stamina { grid-area: stamina; }
@@ -914,6 +935,16 @@ html[data-critical] #health-fill { background: var(--warning); }
 @media (max-width: 780px) {
     :root { --left-width: calc(50vw - var(--action-half) - var(--overlay-margin) - var(--dock-gap)); }
     .purchase-stack { margin-block-end: calc(var(--action-height) + var(--dock-gap)); }
+    .center-vitals .purchase-stack {
+        margin-block-end: calc(var(--action-height) + var(--dock-gap) + var(--spacing)
+            + var(--center-health, 0px) + var(--center-stamina, 0px));
+    }
+    .center-vitals:not([data-hide-playercard], [data-hide-health]):has(.vitals-dock #health:not([hidden])) {
+        --center-health: clamp(29px, 2.34vw, 45px);
+    }
+    .center-vitals:not([data-hide-playercard], [data-hide-stamina]):has(.vitals-dock #stamina:not([hidden])) {
+        --center-stamina: clamp(7px, .68vw, 13px);
+    }
 }
 @media (max-width: 620px) {
     .team, .team.right { gap: 3px; padding-inline: 3px; min-height: 24px; }

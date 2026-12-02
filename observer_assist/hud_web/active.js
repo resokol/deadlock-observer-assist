@@ -27,7 +27,8 @@ async function update() {
         const opacity = Number.isFinite(active.opacity) ? active.opacity / 100 : 1;
         const query = new URLSearchParams(active.studio ? { package: active.id } : { v: active.revision });
         if (preview) query.set('preview', '1');
-        if (variant) query.set('variant', variant);
+        const selectedVariant = variant ?? active.variant;
+        if (selectedVariant) query.set('variant', selectedVariant);
         const path = active.studio ? '/hud-editor/overlay.html' : '/hud/packages/' + encodeURIComponent(active.id) + '/';
         const url = path + '?' + query;
         if (url !== activeUrl) {

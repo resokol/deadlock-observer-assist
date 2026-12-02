@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -231,3 +232,41 @@ def test_stored_stock_battle_report_defaults_history_to_off_but_retains_explicit
     assert packages.settings('battle-report')['showWinEstimate'] is True
     packages.set_settings('battle-report', {'showPurchaseHistory': True})
     assert packages.settings('battle-report')['showPurchaseHistory'] is True
+
+
+def test_stock_layout_upgrade_is_non_destructive_and_preserves_custom_sources(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from observer_assist import hud_packages as hp
+    preset = Path(hp.WEB_ROOT).parents[1] / 'hud-presets' / 'battle-report'
+    # Independent fixture for the exact-match migration rule.
+    legacy = {name: (preset / name).read_bytes() for name in hp.STOCK_BATTLE_REPORT}
+    legacy['hud.json'] = legacy['hud.json'].replace(b'1.9.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
+    legacy['battle-report.js'] = b'// stock legacy script'
+    legacy['overlay.css'] = b'/* stock legacy styles */'
+    monkeypatch.setattr(hp, 'STOCK_BATTLE_REPORT', {name: sha256(data).hexdigest() for name, data in legacy.items()})
+    source = tmp_path / 'stock.zip'
+    with ZipFile(source, 'w') as archive:
+        for name, data in legacy.items():
+            archive.writestr(name, data)
+        archive.writestr('panel.json', (preset / 'panel.json').read_bytes())
+    packages = HudPackages(tmp_path / 'library')
+    package = packages.install(source)
+    assert package.stock_center_vitals and 'center-vitals' in package.variants
+    assert package.path.read_bytes() == source.read_bytes()
+    for name in hp.STOCK_BATTLE_REFRESH:
+        assert packages.asset(package.id, name) == (preset / name).read_bytes()
+    packages.set_variant(package.id, 'center-vitals')
+    packages.set_settings(package.id, {'leftColor': '#332211'})
+    packages.update_sources(package.id, {'index.html': legacy['index.html'] + b'<!--custom-->'},
+                            expected_revision=packages.active(package.id)['revision'])
+    assert packages.active(package.id)['variant'] == 'center-vitals'
+    assert packages.settings(package.id)['leftColor'] == '#332211'
+    assert packages.asset(package.id, 'index.html').endswith(b'<!--custom-->')
+    assert not packages.get(package.id).stock_center_vitals
+    assert 'center-vitals' in HudPackages(packages.directory).get(package.id).variants
+    with ZipFile(source, 'w') as archive:
+        for name, data in legacy.items():
+            archive.writestr(name, data + b'\n/* customized */' if name == 'overlay.css' else data)
+    custom = packages.install(source)
+    assert not custom.stock_center_vitals and 'center-vitals' not in custom.variants
+    assert packages.asset(custom.id, 'overlay.css').endswith(b'/* customized */')

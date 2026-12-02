@@ -35,34 +35,68 @@ const charge = (start, degrees, classes = []) => panel('', ['charge', 'has_charg
     new Panel('progress', ['charge_fg'], [], {style: {clip: `radial( 50.0% 50.0%, ${start}deg, ${degrees}deg )`}}),
 ]);
 
-test('leaves native lane backgrounds and zipline canvas intact in spectator mode', () => {
+for (const transparent of [false, true]) test('preserves both floor layers with ' +
+    (transparent ? 'transparent HUD' : 'the released contour backdrop'), () => {
     const frame = new Panel('minimap_frame', [], [], {style: {opacity: '0.85',
         backgroundImage: 'stock-image', backgroundColor: 'transparent', opacityMask: 'stock-mask'}});
     const street = new Panel('minimap_location', [], [], {style: {opacity: '0.8'}});
     const blur = new Panel('minimap_blur', [], [], {style: {opacity: '0.60'}});
     const canvas = new Panel('canvas', [], [], {style: {opacity: '1.0'}});
-    const terrain = panel('MinimapBackgroundTest', [], [canvas]);
+    const floors = [1,2,3].map(i => new Panel('', ['backgroundImage' + i], [], {paneltype: 'Image'}));
+    const terrain = panel('MinimapBackgroundTest', [], [...floors,canvas]);
     const nativeMap = panel('hud_minimap', [], [terrain]);
     const root = panel('Hud', ['TeamSpectator'], [
         panel('minimap_persp', [], [panel('minimap_container', [], [blur, frame, nativeMap]), street]),
     ]);
     let now = 1000;
     let sample;
-    vm.runInNewContext(script, {Date: {now: () => now}, $: {
+    const configured = transparent ? script.replace('const nativeHudOptions = null;',
+        'const nativeHudOptions = {minimapBackground:false};') : script;
+    vm.runInNewContext(configured, {Date: {now: () => now}, $: {
+        CreatePanel(type,parent,id) {
+            const image = new Panel(id, [], [], {paneltype:type});
+            image.parent = parent;
+            parent.children.push(image);
+            return image;
+        },
         GetContextPanel: () => root, Schedule: (_, callback) => { sample = callback; }, Msg: () => {},
     }});
     sample();
-    assert.equal(frame.style.opacity, '0.85');
+    // The full transparent HUD pass can also hide the stock frame. It never mounts a backdrop.
+    assert.equal(frame.style.opacity, '0.0');
     assert.equal(frame.style.backgroundImage, 'stock-image');
     assert.equal(frame.style.opacityMask, 'stock-mask');
-    assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), undefined);
-    assert.equal(blur.style.opacity, '0.60');
+    const backdrop = terrain.FindChildTraverse('DhmMinimapBackdrop');
+    if (transparent) assert.equal(backdrop, undefined);
+    else {
+        assert.equal(backdrop.image, 's2r://panorama/images/doa/minimap_surface.vsvg');
+        assert.equal(backdrop.style.zIndex, '-4');
+        assert.equal(backdrop.style.opacity, '0.86');
+        assert.equal(backdrop.hittest, false);
+        floors[0].visible = false;
+        floors[1].visible = true;
+        now += 250;
+        sample();
+        assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), backdrop);
+        assert.equal(backdrop.imageLoads, 1);
+        assert.deepEqual(floors.map(floor => floor.style), [{},{},{}]);
+        const newTerrain = panel('MinimapBackgroundTest', [], []);
+        newTerrain.parent = nativeMap;
+        nativeMap.children = [newTerrain];
+        now += 250;
+        sample();
+        assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), undefined);
+        assert.equal(newTerrain.FindChildTraverse('DhmMinimapBackdrop').image, backdrop.image);
+    }
+    assert.equal(blur.style.opacity, transparent ? '0.0' : '0.60');
     assert.equal(canvas.style.opacity, '1.0');
     assert.equal(street.style.opacity, '0.0');
     root.classes.clear();
     now += 250;
     sample();
     assert.equal(street.style.opacity, '0.8');
+    assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), undefined);
+    assert.equal(frame.style.opacity, '0.85');
 });
 
 test('colors spectator minimap hero backgrounds for both teams and restores the original styles', () => {

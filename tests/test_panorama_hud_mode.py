@@ -276,3 +276,26 @@ def test_forecast_updates_at_most_once_per_second(monkeypatch):
         assert 'winEstimate' not in bridge.stats()
     finally:
         bridge.close()
+
+
+def test_all_graphics_follow_active_hud_palette_and_purchase_toggle(tmp_path):
+    from observer_assist.hud_packages import HudPackages
+    packages = HudPackages(tmp_path)
+    packages.set_settings('deadlock-default', {'leftColor':'#ff3377','rightColor':'#11aaff',
+                                                 'leftName':'Alpha','rightName':'Beta','showPurchaseHistory':False})
+    server = PanoramaTelemetryServer(port=0, packages=packages)
+    try:
+        for read in (server.stats, server.hero_stats, server.player_card, server.fight_recap):
+            snapshot = read(True)
+            assert snapshot['teamColors'] == {'left':'#ff3377','right':'#11aaff'}
+            assert snapshot['teamNames'] == {'2':'Alpha','3':'Beta'}
+        assert not server._state('deadlock-default', False)['settings']['showPurchaseHistory']
+        assert server.toggle_purchase_history() is True
+        assert server._state('deadlock-default', False)['settings']['showPurchaseHistory'] is True
+        assert server._state('deadlock-default', True)['settings']['showPurchaseHistory'] is False
+        assert server.toggle_purchase_history() is False
+        assert not server._state('deadlock-default', False)['settings']['showPurchaseHistory']
+        packages.set_settings('deadlock-default', {'leftColor':'#123456','rightColor':'#abcdef'})
+        assert server.stats()['teamColors'] == {'left':'#123456','right':'#abcdef'}
+    finally:
+        server.close()

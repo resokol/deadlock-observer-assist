@@ -659,3 +659,39 @@ def test_slave_tournament_and_series_are_read_only_and_local_state_returns(app, 
         assert window.series_best_of.isEnabled()
     finally:
         window.close()
+
+
+def test_battle_report_center_vitals_is_a_persistent_per_package_layout(app, settings, tmp_path):
+    from runpy import run_path
+    from pathlib import Path
+
+    library = tmp_path / 'HUDs'
+    pack = run_path(str(Path(__file__).resolve().parents[1] / 'hud-presets/pack.py'))['pack']
+    archive = tmp_path / 'battle-report.zip'
+    pack('battle-report', archive)
+    window = HudManager(settings, hud_directory=library)
+    try:
+        picker = window.hud_library
+        assert picker.install_package(archive)
+        assert picker.variants.currentData() == ''
+        index = picker.variants.findData('center-vitals')
+        assert index > 0
+        assert 'над способностями' in picker.variants.itemText(index)
+        picker.variants.setCurrentIndex(index)
+        assert window.hud_packages.active()['variant'] == 'center-vitals'
+        picker.selector.setCurrentIndex(picker.selector.findData('deadlock-default'))
+        assert not window.hud_packages.active().get('variant')
+        assert window.hud_packages.active('battle-report')['variant'] == 'center-vitals'
+    finally:
+        window.close()
+
+    reopened = HudManager(settings, hud_directory=library)
+    try:
+        picker = reopened.hud_library
+        picker.selector.setCurrentIndex(picker.selector.findData('battle-report'))
+        assert picker.variants.currentData() == 'center-vitals'
+        assert picker._package_route() == '/hud/?package=battle-report&variant=center-vitals'
+        picker.variants.setCurrentIndex(0)
+        assert not reopened.hud_packages.active().get('variant')
+    finally:
+        reopened.close()

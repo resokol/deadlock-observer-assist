@@ -25,6 +25,16 @@ MAX_EXPANDED = 240 * 1024 * 1024
 MAX_ASSET = 48 * 1024 * 1024
 MAX_METADATA = 64 * 1024
 SOURCE_EXTENSIONS = {'.html', '.htm', '.css', '.js', '.mjs'}
+# Upgrade the exact official 1.8 layout without overwriting installed archives.
+STOCK_BATTLE_REPORT = {
+    'hud.json': 'b860d9f81263dcfbdd82728159a3643c8bb335dd2b5cc1853842a84928d5fdc5',
+    'battle-report.js': '3b9c3f7fb4cfaab7a8b4e511832d38e756114b626f23a4e66db3d5709c9bf113',
+    'overlay.css': '43fdde7f049ba810bd95f3b146695ef8cb49f21e037b53e72144ca5e8b997b51',
+    'index.html': '33156bb4bd06aa68718952885903f0c2a4f81c28c3d07197f5a9a1b0896a873e',
+}
+STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
+                        'battle-report.js': 'battle-report-stock.js',
+                        'overlay.css': 'battle-report-stock.css'}
 
 
 @dataclass(frozen=True)
@@ -61,6 +71,7 @@ class HudPackage:
     files: frozenset[str]
     path: Path
     built_in: bool = False
+    stock_center_vitals: bool = False
 
     @property
     def source_files(self):
@@ -134,6 +145,12 @@ def _describe(path, read, files, built_in=False):
         raise ValueError('Укажите уникальный id из латинских строчных букв, цифр и дефисов.')
     if data.get('game') != 'deadlock':
         raise ValueError('В hud.json укажите "game": "deadlock".')
+    stock_center_vitals = (package_id == 'battle-report' and
+        STOCK_BATTLE_REPORT.keys() <= files and
+        all(sha256(read(name).replace(b'\r\n', b'\n')).hexdigest() == digest
+            for name, digest in STOCK_BATTLE_REPORT.items()))
+    if stock_center_vitals:
+        data = _parse_json((WEB_ROOT / STOCK_BATTLE_REFRESH['hud.json']).read_bytes(), 'hud.json')
     variants = data.get('variants', [])
     if (not isinstance(variants, list) or len(variants) > 12 or
             any(not isinstance(item, str) or not SLUG.fullmatch(item) for item in variants) or
@@ -155,7 +172,7 @@ def _describe(path, read, files, built_in=False):
             fields += tuple(field for field in _read_fields((WEB_ROOT / 'default' / 'panel.json').read_bytes())
                             if field.key in extra)
     return HudPackage(package_id, _text(data, 'name'), _text(data, 'author'), _text(data, 'version'),
-                      tuple(variants), fields, frozenset(files), path, built_in)
+                      tuple(variants), fields, frozenset(files), path, built_in, stock_center_vitals)
 
 
 def _read_zip(path, *, verify=False):
@@ -200,6 +217,7 @@ class HudPackages:
         self._active = built_in.id
         self._opacity = 100
         self._settings = {}
+        self._variants = {}
         self.unreadable = []
         for path in sorted(self.directory.glob('*.zip')):
             try:
@@ -220,6 +238,8 @@ class HudPackages:
             return self._packages.get(package_id)
 
     def _register(self, package):
+        if self._variants.get(package.id) not in package.variants:
+            self._variants.pop(package.id, None)
         self._packages[package.id] = package
         self._revisions[package.id] = uuid4().hex
 
@@ -262,13 +282,15 @@ class HudPackages:
                     target.comment = source.comment
                     for entry in source.infolist():
                         content = changes.get(entry.filename)
+                        if content is None and package.stock_center_vitals and entry.filename in STOCK_BATTLE_REFRESH:
+                            content = (WEB_ROOT / STOCK_BATTLE_REFRESH[entry.filename]).read_bytes()
                         if content is not None:
                             target.writestr(copy(entry), content)
                         else:
                             with source.open(entry) as original, target.open(copy(entry), 'w') as preserved:
                                 shutil.copyfileobj(original, preserved)
                 saved = replace(_read_zip(temporary), path=package.path)
-                if saved != package:
+                if saved != replace(package, stock_center_vitals=False):
                     raise ValueError('Состав пакета HUD изменился. Откройте его заново.')
                 temporary.replace(package.path)
                 self._register(saved)
@@ -303,6 +325,7 @@ class HudPackages:
             del self._packages[package_id]
             self._revisions.pop(package_id)
             self._settings.pop(package_id, None)
+            self._variants.pop(package_id, None)
             if self._active == package_id:
                 self._active = DEFAULT_ID
 
@@ -320,12 +343,24 @@ class HudPackages:
         with self._lock:
             self._opacity = max(0, min(100, percent))
 
+    def set_variant(self, package_id, variant):
+        with self._lock:
+            package = self._packages[package_id]
+            if variant and variant not in package.variants:
+                raise ValueError('Неизвестный вариант HUD.')
+            if variant:
+                self._variants[package_id] = variant
+            else:
+                self._variants.pop(package_id, None)
+
     def active(self, package_id=None):
         with self._lock:
             package_id = self._active if package_id is None else package_id
             if package_id not in self._revisions:
                 return None
             state = {'id': package_id, 'revision': self._revisions[package_id], 'opacity': self._opacity}
+            if package_id in self._variants:
+                state['variant'] = self._variants[package_id]
             if 'studio.json' in self._packages[package_id].files:
                 state['studio'] = True
             return state
@@ -350,6 +385,8 @@ class HudPackages:
                 return None
             if package.built_in:
                 return (package.path / name).read_bytes()
+            if package.stock_center_vitals and name in STOCK_BATTLE_REFRESH:
+                return (WEB_ROOT / STOCK_BATTLE_REFRESH[name]).read_bytes()
             try:
                 with ZipFile(package.path) as archive:
                     payload = archive.read(name)
@@ -360,9 +397,11 @@ class HudPackages:
                         shared = {
                             'overlay.js': (('706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca',
                                             'bbd596b608cab1330243fa7386ea6d2a43d368ec5710988ffd27734c1014e77c',
-                                            '202b38cbe2fac731e3e2563c5f67203f77533f81f84311e280be808866855bff'), 'overlay.js'),
+                                            '202b38cbe2fac731e3e2563c5f67203f77533f81f84311e280be808866855bff',
+                                            'a76b5d66e415d5f371f889895736e9aa3d1579cc03ef39ae790662e93d544d7f'), 'overlay.js'),
                             'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
-                                               '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6'), 'overlay.css'),
+                                               '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
+                                               'a8b8b7201b5dd921a5933e6054bbb10e589d60773ff90ea91c40ef04713c753f'), 'overlay.css'),
                         }.get(name)
                         if shared and sha256(payload.replace(b'\r\n', b'\n')).hexdigest() in shared[0]:
                             return (WEB_ROOT / 'default' / shared[1]).read_bytes()

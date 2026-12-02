@@ -48,6 +48,7 @@ for (const table of tables) {
 }
 
 function render(snapshot) {
+    window.DeadlockPalette.apply(snapshot);
     node('board').hidden = snapshot.status !== 'live';
     if (node('board').hidden) return;
     node('preview').hidden = !preview;
@@ -61,7 +62,7 @@ function render(snapshot) {
     }
     for (const table of tables) {
         const team = snapshot.teams.find(entry => entry.side === table.side);
-        const title = team?.name || table.name;
+        const title = window.DeadlockPalette.name(table.side, team?.name || table.name);
         node(table.slug + '-name').textContent = title;
         table.body.parentElement.setAttribute('aria-label', title);
         text(node(table.slug + '-kills'), team?.kills);

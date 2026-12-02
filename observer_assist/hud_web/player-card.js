@@ -14,7 +14,11 @@ function metric(row, output, value) {
     return value != null;
 }
 
-function render({player, preview, fields, tournamentName}) {
+function render(snapshot) {
+    window.DeadlockPalette.apply(snapshot);
+    const {player, preview, fields, tournamentName, hudPackage, hudVariant} = snapshot;
+    document.documentElement.classList.toggle('center-vitals',
+        hudPackage === 'battle-report' && hudVariant === 'center-vitals');
     if (!player) {
         card.hidden = true;
         return;

@@ -1,12 +1,13 @@
 """Prepare updated release assets from the user's existing 0.4.14 distribution."""
 from argparse import ArgumentParser
+import hashlib
 import json
 import re
 from pathlib import Path
 import shutil
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from observer_assist.build_panorama_health import ADDON_SCRIPT, compose_sampler, read_resource, read_vpk, write_resource, write_vpk
+from observer_assist.build_panorama_health import ADDON_SCRIPT, MINIMAP_BACKDROP, compose_sampler, read_resource, read_vpk, write_resource, write_vpk
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +33,7 @@ def prepare(app, user_assets, destination):
     with ZipFile(battle) as original, ZipFile(staged, 'w', compression=ZIP_DEFLATED, compresslevel=9) as output:
         for name in original.namelist():
             renderer = shared.get(name)
-            if name in {'index.html', 'battle-report.js', 'overlay.css', 'panel.json'}:
+            if name in {'index.html', 'battle-report.js', 'overlay.css', 'panel.json', 'hud.json'}:
                 content = (ROOT / 'hud-presets' / 'battle-report' / name).read_bytes()
             else:
                 content = (WEB / 'default' / renderer).read_bytes() if renderer else original.read(name)
@@ -44,6 +45,12 @@ def prepare(app, user_assets, destination):
     packs = sorted((app / 'Panorama' / '0.4.14').glob('*.vpk'))
     if not packs:
         raise ValueError('Missing 0.4.14 Panorama VPKs')
+    # This released resource matches panorama/minimap_surface.svg. Legacy variants
+    # omit it, but use the same sampler after this update.
+    reference = app / 'Panorama' / '0.4.14' / 'minimap-logo-fast-pause-rift-midboss.vpk'
+    backdrop = read_vpk(reference, {MINIMAP_BACKDROP})[MINIMAP_BACKDROP]
+    if hashlib.sha256(backdrop).hexdigest() != 'e33d81667c48caaea8114e682d3b1c7af4f13175a4c040475ab651d89f252bdd':
+        raise ValueError('Unexpected minimap contour in the 0.4.14 release')
     for pack in packs:
         resources = read_vpk(pack, None)
         kind, blocks = read_resource(resources[ADDON_SCRIPT])
@@ -54,6 +61,7 @@ def prepare(app, user_assets, destination):
             raise ValueError(f'Unrecognized sampler variant: {pack.name}')
         blocks[b'DATA'] = compose_sampler(modes[0] == b'true', numbers[0].decode() if numbers else 'off')
         resources[ADDON_SCRIPT] = write_resource(kind, blocks)
+        resources[MINIMAP_BACKDROP] = backdrop
         target = panorama / pack.name
         write_vpk(target, resources)
         if read_vpk(target, None) != resources:

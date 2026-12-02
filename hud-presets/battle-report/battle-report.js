@@ -426,5 +426,12 @@ if (variant === 'minimap') {
     });
 } else {
     if (variant === 'player') document.querySelector('.utility-dock').prepend(node('field-plates'));
+    if (variant === 'center-vitals') {
+        document.documentElement.classList.add('center-vitals');
+        const vitals = element('div');
+        vitals.className = 'vitals-dock';
+        vitals.append(node('health'), node('stamina'));
+        document.querySelector('.action-bar').prepend(vitals);
+    }
     startBroadcast({ transform: broadcastState, afterRender: updateBroadcast, fixedLayout: true });
 }

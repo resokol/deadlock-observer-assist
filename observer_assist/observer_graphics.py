@@ -16,7 +16,7 @@ PANELS = {
     '/hero-stats/': ('Alt+2', 'Статистика героев'),
     '/player-card/': ('Alt+3', 'Карточка выбранного игрока'),
     '/fight-recap/': ('Alt+4', 'Сводка боя'),
-    '/purchases/': ('Alt+5', 'История покупок выбранного игрока'),
+    '/purchases/': ('Alt+5', 'Показать / скрыть покупки в HUD'),
     '/overview/': ('Alt+6', 'Полноэкранная статистика команд'),
 }
 
@@ -153,13 +153,18 @@ class ObserverGraphics(QObject):
     def toggle(self, route):
         if route not in PANELS:
             raise ValueError('Неизвестная графика.')
+        if route == '/purchases/':
+            # The purchase dock belongs to the base HUD. Its visibility is an
+            # independent setting rather than another desktop web window.
+            self.start_server().toggle_purchase_history()
+            return
         previous = self.route
         self.hide()
         if route == previous:
             return
         overlay = self.overlay_factory(
             self.start_server().url, self.owner, monitor_id=self.monitor(),
-            route=route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/') else route,
+            route=route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/') else route,
             preview_when_idle=False, exclude_capture=False,
         )
         try:

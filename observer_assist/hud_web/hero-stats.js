@@ -55,7 +55,7 @@ function portrait(player) {
 }
 
 function teamTable(team, title) {
-    title = team?.name || title;
+    title = window.DeadlockPalette.name(team?.side, title);
     const section = element('section', 'team');
     section.append(element('h2', '', title));
     const table = element('table');
@@ -121,6 +121,7 @@ function laneCard(lane, names) {
 }
 
 function render(snapshot) {
+    window.DeadlockPalette.apply(snapshot);
     latest = snapshot;
     node('board').hidden = snapshot.status !== 'live';
     if (node('board').hidden) return;
@@ -129,11 +130,11 @@ function render(snapshot) {
     const state = historyStatus[snapshot.historyStatus] ?? snapshot.tournamentName;
     node('history-status').hidden = !state;
     node('history-status').textContent = state ?? '';
-    const rows = JSON.stringify(snapshot.teams);
+    const rows = JSON.stringify([snapshot.teams, snapshot.teamNames]);
     if (rows !== lastRows) {
         lastRows = rows;
         const team = side => snapshot.teams.find(entry => entry.side === side);
-        node('teams').replaceChildren(teamTable(team(2), 'Янтарные'), teamTable(team(3), 'Сапфировые'));
+        node('teams').replaceChildren(teamTable(team(2), window.DeadlockPalette.name(2, team(2)?.name || 'Янтарные')), teamTable(team(3), window.DeadlockPalette.name(3, team(3)?.name || 'Сапфировые')));
     }
     node('lanes').hidden = !preview || !snapshot.lanes?.length;
     const names = new Map(snapshot.teams.flatMap(team => team.players.map(player => [player.heroId, player.hero])));

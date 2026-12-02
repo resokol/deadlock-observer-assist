@@ -75,3 +75,20 @@ test('keeps a named studio frame alive through layout and opacity changes', asyn
     assert.equal(frame.style.opacity, 0.5);
     assert.deepEqual(hud.requests, Array(2).fill('/api/v1/huds/active?package=studio'));
 });
+
+test('desktop and OBS follow the saved variant while pinned links retain their requested layout', async () => {
+    const original = {id: 'battle-report', revision: 'one', opacity: 100};
+    const centered = {...original, variant: 'center-vitals'};
+    const active = await viewer('', original);
+    const frame = active.frame;
+    await active.poll(centered);
+    assert.notEqual(active.frame, frame);
+    assert.equal(active.frame.src, '/hud/packages/battle-report/?v=one&variant=center-vitals');
+    await active.poll(original);
+    assert.equal(active.frame.src, '/hud/packages/battle-report/?v=one');
+
+    for (const [search, expected] of [['?variant=', ''], ['?variant=player', '&variant=player']]) {
+        const pinned = await viewer(search, centered);
+        assert.equal(pinned.frame.src, '/hud/packages/battle-report/?v=one' + expected);
+    }
+});

@@ -1,4 +1,4 @@
-"""Group confirmed player kills on the game clock and summarize a finished fight."""
+"""Group confirmed player kills on the game clock and publish live and completed fight recaps."""
 
 from collections import deque
 from dataclasses import dataclass, replace
@@ -7,7 +7,8 @@ import re
 
 
 FIGHT_RECAP_ROUTE = '/api/v1/fight-recap'
-QUIET_SECONDS = 12
+LINK_SECONDS = 12
+QUIET_SECONDS = 4
 LEAD_SECONDS = 6
 TEAMS = {2: 'Янтарные', 3: 'Сапфировые'}
 
@@ -83,14 +84,14 @@ def _parse_kill(event, snapshot, people, current, *, native):
                  tuple(helper for helper in assists if helper and helper[0] == actor[0] and helper != actor), native)
 
 
-def _latest_finished(kills, current):
+def _latest_fight(kills):
     groups = []
     for kill in sorted(kills, key=lambda entry: entry.seconds):
         participants = set(kill.participants)
         linked, separate = [], []
         for group in groups:
-            if (kill.seconds - group[-1].seconds <= QUIET_SECONDS and
-                    any(kill.seconds - entry.seconds <= QUIET_SECONDS and
+            if (kill.seconds - group[-1].seconds <= LINK_SECONDS and
+                    any(kill.seconds - entry.seconds <= LINK_SECONDS and
                         not participants.isdisjoint(entry.participants) for entry in group)):
                 linked.extend(group)
             else:
@@ -98,8 +99,7 @@ def _latest_finished(kills, current):
         linked.sort(key=lambda entry: entry.seconds)
         linked.append(kill)
         groups = [*separate, linked]
-    return next((group for group in reversed(groups)
-                 if len(group) >= 2 and current - group[-1].seconds >= QUIET_SECONDS), [])
+    return next((group for group in reversed(groups) if len(group) >= 2), [])
 
 
 class FightRecap:
@@ -182,26 +182,34 @@ class FightRecap:
             self._seen = {stamp: time for stamp, time in self._seen.items() if time >= current - 60}
         if not (updated or clock_changed):
             return
-        group = _latest_finished(self._kills, current)
+        group = _latest_fight(self._kills)
         if not group:
-            self._recap = self._signature = None
             return
         signature = tuple(group)
-        end = group[-1].seconds + QUIET_SECONDS
-        if signature != self._signature or (updated and len(self._damage) and self._damage[-1][0] <= end):
-            previous = self._recap if signature == self._signature else None
-            self._recap = self._summarize(group, people, previous)
-            self._signature = signature
+        end = min(current, group[-1].seconds + QUIET_SECONDS)
+        if (signature == self._signature and self._recap['windowEndSeconds'] == end and
+                not (updated and self._damage and self._damage[-1][0] <= end)):
+            return
+        previous = self._recap
+        recap = self._summarize(group, people, end, previous)
+        if previous:
+            # A late relay assist can link an earlier kill into an already published fight.
+            identifiers = {event['id'] for event in previous['events']}
+            if any(kill.id in identifiers for kill in group):
+                recap['id'] = previous['id']
+        self._recap = recap
+        self._signature = signature
 
-    def _at(self, seconds):
+    def _at(self, seconds, *, earliest=0):
         # Clamp to the measured window. An old counter cannot supply a credible boundary.
-        return next((counts for time, counts in reversed(self._damage) if seconds - 3 <= time <= seconds), {})
+        return next((counts for time, counts in reversed(self._damage) if max(earliest, seconds - 3) <= time <= seconds), {})
 
-    def _summarize(self, group, people, previous):
+    def _summarize(self, group, people, end, previous):
         first, last = group[0].seconds, group[-1].seconds
-        start, end = max(0, first - LEAD_SECONDS), last + QUIET_SECONDS
-        before, after = self._at(start), self._at(end)
-        prior = {(team['side'], player['name']): player['heroDamage'] for team in (previous or {}).get('teams', ())
+        start = max(0, first - LEAD_SECONDS)
+        before, after = self._at(start), self._at(end, earliest=last)
+        same_window = previous and (previous['windowStartSeconds'], previous['windowEndSeconds']) == (start, end)
+        prior = {(team['side'], player['name']): player['heroDamage'] for team in (previous['teams'] if same_window else ())
                  for player in team['players']}
 
         def player(identity):
@@ -234,6 +242,7 @@ class FightRecap:
         winner = max(teams, key=lambda team: team['kills'])['side'] if teams[0]['kills'] != teams[1]['kills'] else None
         return {'id': group[0].id, 'firstKillSeconds': first, 'lastKillSeconds': last,
                 'windowStartSeconds': start, 'windowEndSeconds': end,
+                'phase': 'final' if end == last + QUIET_SECONDS else 'provisional',
                 'winnerSide': winner, 'teams': teams, 'events': events}
 
     def state(self, aliases=None):
@@ -278,5 +287,5 @@ def example_recap(telemetry):
                           for team, totals in zip(teams, damages)]}
 
     fight.observe(snapshot('14:22', 862, [[0, 0, 0], [0, 0, 0]], []), None)
-    fight.observe(snapshot('14:55', 895, [[1631, 2903, 1142], [1518, 4460, 2574]], kills), None)
+    fight.observe(snapshot('14:47', 887, [[1631, 2903, 1142], [1518, 4460, 2574]], kills), None)
     return fight.state()

@@ -31,13 +31,19 @@ def kill(identifier, seconds, actor, target, souls=None):
             'actor': actor, 'target': target, 'souls': souls}
 
 
-def test_freezes_during_quiet_window_and_keeps_last_completed_fight():
+def test_native_recap_publishes_on_second_kill_and_finalizes_on_game_clock():
     fights = FightRecap()
     events = [kill('a', 30, 'A', 'C', 200), kill('b', 37, 'C', 'B', 250), kill('c', 40, 'B', 'D')]
-    for seconds in (30, 40, 51, 51):
+    fights.observe(sample(30, events), 'one')
+    assert fights.state()['recap'] is None
+    for seconds in (37, 37, 40, 43, 43):
         fights.observe(sample(seconds, events), 'one')
-        assert fights.state()['recap'] is None
-    fights.observe(sample(52, events), 'one')
+        recap = fights.state()['recap']
+        assert recap and recap['phase'] == 'provisional'
+        assert recap['id'] == 'a'
+        assert recap['windowEndSeconds'] == seconds
+    fights.observe(sample(44, events), 'one')
+    assert fights.state()['recap']['phase'] == 'final'
     recap = fights.state({'A': 'Alias'})['recap']
     assert (recap['firstKillSeconds'], recap['lastKillSeconds']) == (30, 40)
     assert recap['winnerSide'] == 2
@@ -66,7 +72,7 @@ def test_links_native_kills_to_delayed_source_and_uses_in_window_counter_deltas(
     assert recap['winnerSide'] is None
     assert recap['teams'][0]['players'][1]['assists'] == 1
     assert recap['teams'][0]['players'][0]['heroDamage'] is None
-    fights.observe(sample(64, events, source=[relay], damage={'A': 2000, 'B': 650}, damage_clock=61), 'one')
+    fights.observe(sample(64, events, source=[relay], damage={'A': 2000, 'B': 650}, damage_clock=53), 'one')
     assert [p['heroDamage'] for p in fights.state()['recap']['teams'][0]['players']] == [800, 150]
 
 
@@ -102,14 +108,40 @@ def test_standalone_page_and_lan_stream(tmp_path):
             urlopen(origin + route + '/events', timeout=2)
         assert failure.value.code == 403
         kills = [kill('a', 25, 'A', 'C'), kill('b', 31, 'A', 'D')]
-        bridge.publish(sample(44, kills), match_id='141000001')
+        bridge.publish(sample(31, kills), match_id='141000001')
         with urlopen(origin + route + '/events?token=test-key', timeout=2) as response:
             assert response.headers.get_content_type() == 'text/event-stream'
             live = json.loads(response.readline().removeprefix(b'data: '))
             assert live['recap']['teams'][0]['kills'] == 2
+            assert live['recap']['phase'] == 'provisional'
             assert live['matchId'] == '141000001'
         with urlopen(bridge.url + '/doa-telemetry', timeout=2) as response:
             assert '_fightSource' not in json.load(response)
     finally:
         lan.close()
         bridge.close()
+
+def test_continuation_after_quiet_and_delayed_earlier_relay_keep_first_published_id():
+    fights = FightRecap()
+    initial = [kill('first', 40, 'A', 'C'), kill('second', 42, 'B', 'C')]
+    fights.observe(sample(46, initial), 'match')
+    assert fights.state()['recap']['phase'] == 'final'
+    relay = {'id': 'earlier', 'kind': 'kill', 'gameSeconds': 37,
+             'killer': {'team': 3, 'name': 'D'}, 'victim': {'team': 2, 'name': 'A'}}
+    fights.observe(sample(50, initial + [kill('third', 50, 'C', 'B')], source=[relay]), 'match')
+    recap = fights.state()['recap']
+    assert (recap['id'], recap['phase']) == ('first', 'provisional')
+    assert [row['id'] for row in recap['events']] == ['earlier', 'first', 'second', 'third']
+    fights.observe(sample(54), 'match')
+    assert fights.state()['recap']['phase'] == 'final'
+
+
+def test_provisional_damage_waits_for_a_counter_sample_covering_the_last_kill():
+    fights = FightRecap()
+    fights.observe(sample(34, damage={'A': 500}, damage_clock=34), 'one')
+    kills = [kill('a', 40, 'A', 'C'), kill('b', 42, 'A', 'D')]
+    fights.observe(sample(42, kills, damage={'A': 800}, damage_clock=41), 'one')
+    player = lambda: fights.state()['recap']['teams'][0]['players'][0]
+    assert player()['heroDamage'] is None
+    fights.observe(sample(42, kills, damage={'A': 1000}, damage_clock=42), 'one')
+    assert player()['heroDamage'] == 500

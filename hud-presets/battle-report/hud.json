@@ -2,12 +2,13 @@
   "id": "battle-report",
   "name": "Боевая сводка",
   "author": "Deadlock HUD Manager",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "game": "deadlock",
   "variants": [
     "scoreboard",
     "player",
     "telemetry",
-    "minimap"
+    "minimap",
+    "center-vitals"
   ]
 }

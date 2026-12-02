@@ -175,8 +175,38 @@ const nativeHudOptions = null;
 
     const minimapStyles = new Map();
     let nextMinimapUpdate = 0;
+    let hiddenMinimapFrame = null;
+    let originalMinimapFrameOpacity = '';
+    let terrainBackdrop = null;
     let hiddenMinimapLocation = null;
     let originalMinimapLocationOpacity = '';
+
+    function updateMinimapBackdrop(frame, terrain) {
+        if (hiddenMinimapFrame !== frame) {
+            if (hiddenMinimapFrame) restorePanelOpacity(hiddenMinimapFrame, originalMinimapFrameOpacity);
+            hiddenMinimapFrame = frame;
+            if (frame) {
+                originalMinimapFrameOpacity = frame.style.opacity || '';
+                frame.style.opacity = '0.0';
+            }
+        }
+        if (terrainBackdrop?.IsValid() && terrainBackdrop.GetParent() !== terrain) {
+            terrainBackdrop.DeleteAsync(0);
+            terrainBackdrop = null;
+        }
+        if (terrain && !terrainBackdrop?.IsValid()) {
+            terrainBackdrop = $.CreatePanel('Image', terrain, 'DhmMinimapBackdrop');
+            terrainBackdrop.AddClass('can_zoom');
+            terrainBackdrop.hittest = false;
+            terrainBackdrop.hittestchildren = false;
+            Object.assign(terrainBackdrop.style, {
+                width: '100%', height: '100%', zIndex: '-4', opacity: '0.86',
+            });
+            // Native terrain layers change floors, but player markers still cover the full map.
+            terrainBackdrop.SetImage('s2r://panorama/images/doa/minimap_surface.vsvg');
+            $.Msg('[DOA-MINIMAP] terrain backdrop applied');
+        }
+    }
 
     function updateSpectatorMinimap(minimap, now) {
         if (now < nextMinimapUpdate) return;
@@ -185,8 +215,11 @@ const nativeHudOptions = null;
         const container = minimap?.FindChildTraverse?.('minimap_container');
         const location = minimap?.FindChildTraverse?.('minimap_location');
         const spectating = (colors || container || location) && minimap?.IsValid() && isSpectating(minimap);
-        // Keep the original minimap frame and terrain layers so all three
-        // lane colors are supplied by the active game map.
+        // The transparent-background option already hides the frame with the other HUD panels.
+        const backdropEnabled = spectating && nativeHudOptions?.minimapBackground !== false;
+        const frame = backdropEnabled ? container?.FindChildTraverse('minimap_frame') : null;
+        const terrain = backdropEnabled ? container?.FindChildTraverse('MinimapBackgroundTest') : null;
+        updateMinimapBackdrop(frame?.IsValid() ? frame : null, terrain?.IsValid() ? terrain : null);
         const visibleLocation = spectating && location?.IsValid() ? location : null;
         if (visibleLocation !== hiddenMinimapLocation) {
             if (hiddenMinimapLocation) restorePanelOpacity(hiddenMinimapLocation, originalMinimapLocationOpacity);

@@ -213,7 +213,7 @@ function teamSection(team, side, selected) {
     const section = element('section', 'team');
     section.dataset.side = side;
     const header = element('header', 'team-head');
-    header.append(element('h2', '', team?.name || (side === 2 ? 'Янтарные' : 'Сапфировые')),
+    header.append(element('h2', '', window.DeadlockPalette.name(side, team?.name || (side === 2 ? 'Янтарные' : 'Сапфировые'))),
                   element('span', 'worth', 'Души · ' + shown(team?.netWorth)),
                   element('span', 'score', shown(team?.kills)));
     const cards = element('div', 'cards');
@@ -224,6 +224,7 @@ function teamSection(team, side, selected) {
 }
 
 function render(snapshot) {
+    window.DeadlockPalette.apply(snapshot);
     latest = snapshot;
     const { status, selected } = snapshot;
     const teams = snapshot.teams ?? [];
@@ -233,7 +234,7 @@ function render(snapshot) {
     node('preview').hidden = !preview;
     const matches = teams.flatMap(team => (team.players ?? []).filter(player => player.name === selected?.player));
     const observed = matches.length === 1 ? selected : null;
-    const signature = JSON.stringify([teams, observed?.player, observed?.itemSlots, observed?.abilitySlots,
+    const signature = JSON.stringify([teams, snapshot.teamNames, observed?.player, observed?.itemSlots, observed?.abilitySlots,
         observed?.loadout, observed?.estimatedInvestment]);
     if (signature === lastTeams) return;
     lastTeams = signature;

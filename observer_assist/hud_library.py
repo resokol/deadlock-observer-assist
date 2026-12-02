@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
@@ -79,6 +79,7 @@ class HudLibrary(QGroupBox):
         self.variant_text = QLabel('Вариант')
         self.variants = QComboBox()
         self.variants.setAccessibleName('Вариант HUD')
+        self.variants.currentIndexChanged.connect(self._change_variant)
         self.variant_text.setBuddy(self.variants)
         self.variant_url = QPushButton('Ссылка варианта')
         self.variant_url.clicked.connect(self._copy_variant)
@@ -212,15 +213,28 @@ class HudLibrary(QGroupBox):
                                     'Открыть исходники HTML, CSS и JavaScript' if package.source_files else
                                     'Встроенный HUD можно экспортировать как шаблон и импортировать копию.')
         self.remove.setEnabled(not package.built_in)
-        self.variants.clear()
-        self.variants.addItem('Основной', '')
-        for variant in package.variants:
-            self.variants.addItem('Миникарта' if package.id == 'battle-report' and variant == 'minimap' else variant, variant)
+        with QSignalBlocker(self.variants):
+            self.variants.clear()
+            self.variants.addItem('Основной', '')
+            labels = {'minimap': 'Миникарта', 'center-vitals': 'Здоровье и выносливость над способностями'}
+            for variant in package.variants:
+                title = labels.get(variant, variant) if package.id == 'battle-report' else variant
+                self.variants.addItem(title, variant)
+            active = self.packages.active(package.id)
+            self.variants.setCurrentIndex(max(0, self.variants.findData(active.get('variant', ''))))
         for widget in (self.variant_text, self.variants, self.variant_url):
             widget.setVisible(bool(package.variants))
         self.show_message(f'{package.author} · {package.version}')
 
+    def _change_variant(self):
+        package_id = self.selector.currentData()
+        variant = self.variants.currentData() or ''
+        self.packages.set_variant(package_id, variant)
+        self.settings.setValue(f'hudVariants/{package_id}', variant)
+
     def _load_settings(self, package):
+        variant = self.settings.value(f'hudVariants/{package.id}', '', type=str)
+        self.packages.set_variant(package.id, variant if variant in package.variants else '')
         values = {
             field.key: self.settings.value(f'customHud/{package.id}/{field.key}', field.default, type=type(field.default))
             for field in package.fields
@@ -302,6 +316,7 @@ class HudLibrary(QGroupBox):
             self.show_message(f'Не удалось удалить HUD. {exc}')
             return
         self.settings.remove(f'customHud/{package.id}')
+        self.settings.remove(f'hudVariants/{package.id}')
         self._refresh(DEFAULT_ID)
 
     def _open_url(self, path):
@@ -315,7 +330,7 @@ class HudLibrary(QGroupBox):
         selected = self.selector.currentData()
         query = {'package': package_id or selected}
         variant = self.variants.currentData() if query['package'] == selected else None
-        if variant:
+        if variant is not None:
             query['variant'] = variant
         if preview:
             query['preview'] = 1

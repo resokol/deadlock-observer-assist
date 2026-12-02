@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 from PySide6.QtWidgets import QApplication, QWidget
@@ -12,18 +11,21 @@ def test_global_graphics_switch_and_release():
     backend = Mock()
     backend.register.return_value = True
     factory = Mock(side_effect=lambda *a, **kw: Mock())
-    controller = ObserverGraphics(owner, lambda: SimpleNamespace(url='http://127.0.0.1:53557'),
+    server = Mock(url='http://127.0.0.1:53557')
+    controller = ObserverGraphics(owner, lambda: server,
                                   lambda: 'screen', backend=backend, overlay_factory=factory)
     try:
         controller.enable()
         assert backend.register.call_count == 7
         for route in PANELS:
+            if route == '/purchases/':
+                continue
             previous = controller.overlay
             controller.toggle(route)
             if previous:
                 previous.close.assert_called_once()
             assert controller.route == route
-            assert factory.call_args.kwargs['route'] == (route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/') else route)
+            assert factory.call_args.kwargs['route'] == (route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/') else route)
             assert factory.call_args.kwargs['preview_when_idle'] is False
             assert factory.call_args.kwargs['exclude_capture'] is False
         controller.handle('refresh')
@@ -213,3 +215,28 @@ def test_live_stats_quick_bind_persists_the_pressed_combination(tmp_path):
     finally:
         panel.stop()
         panel.close()
+
+
+
+def test_purchase_shortcut_toggles_existing_hud_dock_without_switching_desktop_graphic():
+    app = QApplication.instance() or QApplication([])
+    owner = QWidget()
+    server = Mock(url='http://127.0.0.1:53557')
+    factory = Mock(side_effect=lambda *a, **kw: Mock())
+    controller = ObserverGraphics(owner, lambda: server, lambda: '', overlay_factory=factory)
+    try:
+        controller.handle('/purchases/')
+        assert controller.overlay is None
+        factory.assert_not_called()
+        server.toggle_purchase_history.assert_called_once_with()
+        controller.toggle('/player-card/')
+        current = controller.overlay
+        controller.toggle('/purchases/')
+        assert controller.overlay is current
+        assert controller.route == '/player-card/'
+        current.close.assert_not_called()
+        factory.assert_called_once()
+        assert server.toggle_purchase_history.call_count == 2
+    finally:
+        controller.stop()
+        owner.close()

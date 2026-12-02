@@ -126,6 +126,7 @@ class PanoramaTelemetryServer:
         self._tournament_match = None
         self._prediction = None
         self._prediction_at = float('-inf')
+        self._purchase_visibility = {}
         self._fight_recap = FightRecap()
         self._fight_match = None
         self._broadcast_url = None
@@ -335,16 +336,52 @@ class PanoramaTelemetryServer:
                               for t in stats['teams']]
         return stats
 
+    def _overlay_context(self, preview=False):
+        if self.packages is None:
+            return {}
+        active = self.packages.active() or {}
+        settings = self.packages.settings(active.get('id')) or {}
+        colors, names = {}, {}
+        for side, key, default_color, default_name in ((2, 'left', '#efad45', 'Янтарные'),
+                                                        (3, 'right', '#94b8ff', 'Сапфировые')):
+            color = settings.get(key + 'Color')
+            colors[key] = color if isinstance(color, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', color) else default_color
+            name = self._tournament_history.team_name(side) if not preview and self._tournament_history else None
+            names[str(side)] = name or settings.get(key + 'Name') or default_name
+        return {'teamColors': colors, 'teamNames': names,
+                'hudPackage': active.get('id'), 'hudVariant': active.get('variant', '')}
+
+    def _purchase_setting(self, package_id, settings):
+        saved = settings.get('showPurchaseHistory') is True
+        override = self._purchase_visibility.get(package_id)
+        if override is not None:
+            if override[0] == saved:
+                return override[1]
+            self._purchase_visibility.pop(package_id, None)
+        return saved
+
+    def toggle_purchase_history(self):
+        with self._updates:
+            active = self.packages.active() if self.packages else None
+            package_id = active.get('id') if active else None
+            settings = self.packages.settings(package_id) if package_id else None
+            if settings is None or 'showPurchaseHistory' not in settings:
+                raise ValueError('Активный HUD не содержит встроенной истории покупок.')
+            visible = not self._purchase_setting(package_id, settings)
+            self._purchase_visibility[package_id] = (settings['showPurchaseHistory'] is True, visible)
+            self._revision += 1
+            self._updates.notify_all()
+            return visible
+
     def stats(self, preview=False):
         with self._updates:
-            if preview:
-                return self._rates(match_stats(self._preview))
-            return self._named_stats(self._telemetry)
+            stats = self._rates(match_stats(self._preview)) if preview else self._named_stats(self._telemetry)
+            return {**stats, **self._overlay_context(preview)}
 
     def hero_stats(self, preview=False):
         with self._updates:
             stats = match_stats(self._preview) if preview else self._named_stats(self._hero_source)
-        return self._hero_statistics.state(stats, preview)
+        return {**self._hero_statistics.state(stats, preview), **self._overlay_context(preview)}
 
     def player_card(self, preview=False):
         with self._updates:
@@ -352,11 +389,12 @@ class PanoramaTelemetryServer:
             stats = (match_stats(with_display_names(source, self._player_aliases)) if preview else
                      self._named_stats(with_display_names(source, self._player_aliases)))
             fields = self._player_card_fields
-        return {**self._hero_statistics.player_card(stats, preview), 'fields': fields}
+        return {**self._hero_statistics.player_card(stats, preview), 'fields': fields, **self._overlay_context(preview)}
 
     def fight_recap(self, preview=False):
         with self._updates:
-            return self._recap_preview if preview else self._fight_recap.state(self._player_aliases)
+            result = self._recap_preview if preview else self._fight_recap.state(self._player_aliases)
+            return {**result, **self._overlay_context(preview)}
 
     def all_stats(self):
         with self._updates:
@@ -390,6 +428,8 @@ class PanoramaTelemetryServer:
         settings = self.packages.settings(package_id) if self.packages else None
         if settings is None:
             return None
+        if not preview and 'showPurchaseHistory' in settings:
+            settings = {**settings, 'showPurchaseHistory': self._purchase_setting(package_id, settings)}
         if self._series is not None:
             settings = {**settings, 'series': self._series}
         if not preview and self._tournament_history is not None:

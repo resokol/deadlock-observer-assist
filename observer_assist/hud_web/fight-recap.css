@@ -99,3 +99,30 @@ th:last-child, td:last-child { padding-inline-end: .6rem; }
     .timeline li { gap: .25rem; }
     .timeline .label .portrait { display: none; }
 }
+
+
+/* Desktop only: avoid the minimap at the lower right, preserve the centre
+   gameplay area, and fit a complete two-team recap above the bottom HUD. */
+html.observer-overlay { font-size: clamp(9px, min(.78vw, 1.35vh), 15px); }
+.observer-overlay main {
+    position: fixed;
+    top: 23vh;
+    right: clamp(10px, 1.9vw, 38px);
+    width: min(30vw, 560px);
+    max-height: 42vh;
+    margin: 0;
+}
+.observer-overlay .team-head { min-height: 2.3rem; padding-block: .18rem; }
+.observer-overlay .team-head > div { min-width: 0; }
+.observer-overlay .team-head :is(h2, small) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.observer-overlay .top { padding-block: .4rem; }
+.observer-overlay .portrait { width: 1.5rem; }
+.observer-overlay .timeline .portrait { width: 1.08rem; }
+.observer-overlay td, .observer-overlay th { padding-block: .13rem; }
+.observer-overlay .timeline { padding-block: .24rem; }
+.observer-overlay .timeline li { padding-block: .09rem; }

@@ -8,7 +8,7 @@ from PySide6.QtCore import QUrl
 from battle_report_cases import hud, qt_application, js, wait_for
 
 
-@pytest.mark.parametrize('route', ['/stats/', '/hero-stats/', '/player-card/'])
+@pytest.mark.parametrize('route', ['/stats/', '/hero-stats/'])
 @pytest.mark.parametrize('size', [(1280, 720), (1920, 1080), (2560, 1440), (3440, 1440)])
 def test_desktop_statistics_reserve_top_and_bottom_hud(hud, route, size):
     view, page, _, server, _ = hud
@@ -154,3 +154,94 @@ def test_base_hud_inventory_tiers_color_badges_and_frames(hud, tmp_path, package
     assert len(colors) == 5
     assert len({entry[0] for entry in colors.values()}) == 5
     assert len({entry[1] for entry in colors.values()}) == 5
+
+
+@pytest.mark.parametrize('variant', ['', 'center-vitals'])
+@pytest.mark.parametrize('size', [(1280, 720), (1920, 1080), (3440, 1440)])
+def test_desktop_player_card_docks_above_actual_battle_report_player_panel(hud, size, variant):
+    from PySide6.QtTest import QTest
+    view, page, packages, server, sample = hud
+    view.resize(*size)
+    if variant:
+        packages.set_variant('battle-report', variant)
+        view.setUrl(QUrl(server.url + '/hud/packages/battle-report/?variant=' + variant))
+        wait_for(lambda: js(page, "document.documentElement.classList.contains('center-vitals') && !document.querySelector('#player').hidden"))
+    QTest.qWait(80)
+    player = json.loads(js(page, '''JSON.stringify((() => {
+        const rect = document.querySelector('#player-details').getBoundingClientRect();
+        return {left: rect.left, top: rect.top, right: rect.right};
+    })())'''))
+    view.setUrl(QUrl(server.url + '/player-card/?observer=1&preview=1'))
+    wait_for(lambda: js(page, "location.pathname === '/player-card/' && Boolean(document.querySelector('#card:not([hidden])'))"))
+    card = json.loads(js(page, '''JSON.stringify((() => {
+        const card = document.querySelector('#card');
+        const rect = card.getBoundingClientRect();
+        return {left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+                client: card.clientHeight, scroll: card.scrollHeight, height: innerHeight, width: innerWidth};
+    })())'''))
+    assert abs(card['left'] - player['left']) <= 3
+    assert card['bottom'] <= player['top'] - 5
+    assert player['top'] - card['bottom'] <= 30
+    assert card['right'] <= card['width'] * .35
+    assert card['top'] >= card['height'] * .22
+    assert card['scroll'] <= card['client'] + 1
+
+
+@pytest.mark.parametrize('size', [(1280, 720), (1920, 1080), (3440, 1440)])
+def test_desktop_fight_recap_stays_above_minimap_even_with_all_twelve_players(hud, size):
+    view, page, packages, server, sample = hud
+    packages.set_settings('battle-report', {'leftName': 'Очень длинное название левой команды',
+                                             'rightName': 'Очень длинное название правой команды'})
+    # Use the existing recap SSE preview with its maximal two full rosters.
+    recap = deepcopy(server.fight_recap(preview=True))
+    for team, source in zip(recap['recap']['teams'], sample['teams']):
+        team['name'] = 'Очень длинное название команды'
+        team['players'] = [{**player, 'side': team['side'], 'heroDamage': 18750, 'kills': 15}
+                           for player in source['players']]
+    server._recap_preview = recap
+    view.resize(*size)
+    view.setUrl(QUrl(server.url + '/fight-recap/?observer=1&preview=1'))
+    wait_for(lambda: js(page, "location.pathname === '/fight-recap/' && document.querySelectorAll('tbody tr').length === 12"))
+    board = json.loads(js(page, '''JSON.stringify((() => {
+        const board = document.querySelector('#board');
+        const rect = board.getBoundingClientRect();
+        return {left: rect.left / innerWidth, top: rect.top / innerHeight, right: rect.right / innerWidth,
+                bottom: rect.bottom / innerHeight, client: board.clientHeight, scroll: board.scrollHeight};
+    })())'''))
+    assert board['left'] >= .67
+    assert board['right'] <= 1
+    assert board['top'] >= .22
+    assert board['bottom'] <= .66
+    assert board['scroll'] <= board['client'] + 1
+
+
+def test_purchase_toggle_updates_existing_battle_report_dock_without_new_page(hud):
+    _, page, packages, server, sample = hud
+    sample = deepcopy(sample)
+    sample['selected']['purchaseHistory'] = [{'name': 'Extra Health', 'gameSeconds': 120}]
+    server.telemetry = sample
+    assert js(page, "document.querySelector('#purchase-history').hidden")
+    assert server.toggle_purchase_history() is True
+    wait_for(lambda: js(page, "!document.querySelector('#purchase-history').hidden"))
+    assert js(page, "document.querySelector('#purchase-history-list time').textContent") == '2:00'
+    assert js(page, "location.pathname") == '/hud/packages/battle-report/'
+    assert packages.settings('battle-report')['showPurchaseHistory'] is False
+    assert server.toggle_purchase_history() is False
+    wait_for(lambda: js(page, "document.querySelector('#purchase-history').hidden"))
+
+
+@pytest.mark.parametrize('route', ['/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/'])
+def test_broadcast_graphics_follow_live_hud_palette(hud, route):
+    view, page, packages, server, _ = hud
+    settings = packages.settings('battle-report')
+    settings.update(leftColor='#f05248', rightColor='#bb49ed', leftName='Team A', rightName='Team B')
+    packages.set_settings('battle-report', settings)
+    view.setUrl(QUrl(server.url + route + '?preview=1'))
+    wait_for(lambda: js(page, "getComputedStyle(document.documentElement).getPropertyValue('--amber').trim() === '#f05248'"))
+    assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--sapphire').trim()") == '#bb49ed'
+    if route in ('/stats/', '/hero-stats/', '/fight-recap/', '/overview/'):
+        wait_for(lambda: js(page, "document.body.innerText.includes('Team A') && document.body.innerText.includes('Team B')"))
+    settings.update(leftColor='#258944', rightColor='#6542cb')
+    packages.set_settings('battle-report', settings)
+    wait_for(lambda: js(page, "getComputedStyle(document.documentElement).getPropertyValue('--amber').trim() === '#258944'"))
+    assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--sapphire').trim()") == '#6542cb'

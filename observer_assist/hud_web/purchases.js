@@ -63,6 +63,7 @@ function purchaseRow(item) {
 }
 
 function render(snapshot) {
+    window.DeadlockPalette.apply(snapshot);
     latest = snapshot;
     const { selected, teams, status } = snapshot;
     if (status !== 'live' || !selected?.player) {

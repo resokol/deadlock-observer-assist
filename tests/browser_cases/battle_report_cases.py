@@ -231,3 +231,51 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
         view.resize(*size)
         QTest.qWait(100)
         assert js(page, "document.querySelector('.hud-live-extras').getBoundingClientRect().bottom / innerHeight") < .23
+
+
+def test_center_vitals_variant_moves_original_meters_above_the_unchanged_ability_bar(hud):
+    view, page, packages, server, sample = hud
+    sample['selected'].update(stamina=2, maxStamina=4)
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelector('#stamina-bar').getAttribute('aria-valuenow') === '2'"))
+    def bounds(url, size, meter_parent):
+        view.setUrl(QUrl(url))
+        # A previous document can still answer JavaScript while the next page
+        # loads. Check navigation, telemetry and geometry in one DOM read.
+        query = f"""JSON.stringify((() => {{
+            if (location.href !== {json.dumps(url)} || innerWidth !== {size[0]} ||
+                innerHeight !== {size[1]} || document.readyState !== 'complete' ||
+                document.fonts.status !== 'loaded' ||
+                document.querySelector('{meter_parent} #stamina-bar')?.getAttribute('aria-valuenow') !== '2')
+                return null;
+            const result = {{width:innerWidth}};
+            for (const [key, selector] of Object.entries({{
+                health:'#health', stamina:'#stamina', abilities:'.ability-dock', items:'#items', identity:'.player-line'
+            }})) {{
+                const rect = document.querySelector(selector)?.getBoundingClientRect();
+                if (!rect || !rect.width || !rect.height) return null;
+                result[key] = [rect.x, rect.y, rect.width, rect.height];
+            }}
+            return result;
+        }})())"""
+        return wait_for(lambda: json.loads(js(page, query) or 'null'))
+
+    for size in [(1920, 1080), (1280, 720), (700, 500)]:
+        view.resize(*size)
+        url = server.url + f'/hud/packages/battle-report/?geometry={size[0]}'
+        original = bounds(url, size, '#player-details')
+        centered = bounds(url + '&variant=center-vitals', size, '.vitals-dock')
+        assert centered['abilities'] == original['abilities']
+        assert centered['items'] == original['items'], (original, centered)
+        assert centered['identity'][0] == original['identity'][0]
+        hp, stamina, abilities = (centered[k] for k in ('health', 'stamina', 'abilities'))
+        for x, y, width, height in (hp, stamina):
+            assert height > 0 and width > 0
+            assert abs(x + width / 2 - centered['width'] / 2) < 1
+        assert hp[1] + hp[3] <= stamina[1] + 1
+        assert stamina[1] + stamina[3] < abilities[1]
+    settings = packages.settings('battle-report')
+    packages.set_settings('battle-report', {**settings, 'showHealth': False, 'showStamina': True})
+    server.telemetry = {**sample, 'gameClock': '12:02'}
+    wait_for(lambda: js(page, "document.querySelector('#health').getBoundingClientRect().height === 0"))
+    assert js(page, "document.querySelector('#stamina').getBoundingClientRect().height > 0")

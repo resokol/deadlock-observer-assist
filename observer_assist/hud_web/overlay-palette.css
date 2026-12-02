@@ -1,0 +1,4 @@
+.amber { --team: var(--amber, #ffc678); }
+.sapphire { --team: var(--sapphire, #96daec); }
+#card[data-side="2"], main[data-side="2"] { --accent: var(--amber, #efad45); }
+#card[data-side="3"], main[data-side="3"] { --accent: var(--sapphire, #94b8ff); }

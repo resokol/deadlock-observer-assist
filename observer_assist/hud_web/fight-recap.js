@@ -2,6 +2,7 @@
 
 const node = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
+if (query.get('observer') === '1') document.documentElement.classList.add('observer-overlay');
 const token = query.get('token');
 const preview = token === null && query.get('preview') === '1';
 const integer = new Intl.NumberFormat('ru-RU');
@@ -51,13 +52,13 @@ function teamBlock(team) {
     block.dataset.side = team.side;
     const head = element('header', 'team-head');
     const name = element('div');
-    name.append(element('h2', '', team.name));
+    name.append(element('h2', '', window.DeadlockPalette.name(team.side, team.name)));
     if (team.soulsFromKills !== null) name.append(element('small', '', `${count(team.soulsFromKills)} душ за убийства`));
     const score = element('strong', 'score', count(team.kills));
     score.setAttribute('aria-label', `${team.kills} убийств`);
     head.append(name, score);
     const table = element('table');
-    table.setAttribute('aria-label', team.name);
+    table.setAttribute('aria-label', window.DeadlockPalette.name(team.side, team.name));
     const cols = element('colgroup');
     for (const kind of ['identity-col', 'kills-col', '']) cols.append(element('col', kind));
     table.append(cols);
@@ -91,12 +92,16 @@ function timelineKill(event) {
 }
 
 function render(snapshot) {
+    window.DeadlockPalette.apply(snapshot);
     latest = snapshot;
     const fight = snapshot?.recap;
     node('board').hidden = !fight;
     if (!fight) return;
     const leader = fight.teams.find(team => team.side === fight.winnerSide);
-    node('outcome').textContent = leader ? `${leader.name} выиграли по убийствам` : 'Ничья по убийствам';
+    const name = leader && window.DeadlockPalette.name(leader.side, leader.name);
+    node('outcome').textContent = fight.phase === 'provisional'
+        ? (name ? `${name} лидируют · бой продолжается` : 'Бой продолжается · равный счёт')
+        : (name ? `${name} выиграли по убийствам` : 'Ничья по убийствам');
     node('interval').textContent = clock(fight.firstKillSeconds) + '–' + clock(fight.lastKillSeconds);
     node('preview').hidden = !preview;
     node('teams').replaceChildren(...fight.teams.map(teamBlock));
