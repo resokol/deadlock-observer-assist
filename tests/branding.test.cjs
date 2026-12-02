@@ -42,8 +42,8 @@ test('branding stores real SQLite BLOBs, per-game libraries and exclusive side a
 
 test('team editor IPC saves and assigns logo, live HTTP exposes only the assigned public identity',async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'branding-http-'));
-  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
-  const live=await startService(dir,{port:0});t.after(()=>live.close());
+  const live=await startService(dir,{port:0});
+  t.after(async()=>{await live.close(); await fs.rm(dir,{recursive:true,force:true});});
   const handlers={};
   registerBranding({handle:(name,fn)=>handlers[name]=fn},dir,async()=>live);
   for(const game of ['cs2','dota2','deadlock']) {
