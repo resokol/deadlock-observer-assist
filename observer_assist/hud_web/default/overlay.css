@@ -49,7 +49,7 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     overflow: hidden;
     overflow-wrap: anywhere;
 }
-.team b { font-size: calc(clamp(10px, 1.15vw, 19px) * var(--team-name-scale, 1)); line-height: 1.05; font-weight: 760; letter-spacing: .04em; text-transform: uppercase; }
+.team b { font-size: calc(clamp(10px, 1.15vw, 19px) * var(--team-name-scale, 1)); line-height: 1.16; font-weight: 760; letter-spacing: .04em; text-transform: uppercase; }
 .team.right b { text-align: end; }
 .team b { display: block; flex: 0 1 auto; white-space: nowrap; text-overflow: ellipsis; }
 .team-logo {
@@ -272,7 +272,7 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     border: 1px solid #b49a70;
 }
 .player-identity { min-width: 0; flex: 1 1 0; }
-.player-line strong { font-size: calc(clamp(16px, 1.5vw, 22px) * var(--selected-name-scale, 1)); font-weight: 800; line-height: 1.08; }
+.player-line strong { font-size: calc(clamp(16px, 1.5vw, 22px) * var(--selected-name-scale, 1)); font-weight: 800; line-height: 1.16; }
 #player-name { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .player-identity > div { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .player-identity > div > span:first-child {
