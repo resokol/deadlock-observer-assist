@@ -491,6 +491,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
         "identity" var(--identity-row)
         "health" var(--health-row, clamp(29px, 2.34vw, 45px))
         "stamina" var(--stamina-row, clamp(7px, .68vw, 13px))
+        "investment" clamp(30px, 2.5vw, 48px)
         "souls" var(--souls-row)
         "inventory" var(--inventory-row) / minmax(0, 1fr);
 }
@@ -501,7 +502,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
         "souls" var(--souls-row)
         "inventory" var(--inventory-row) / minmax(0, 1fr);
 }
-.center-vitals .player .hud-investment {
+.player .hud-investment {
     grid-area: investment;
     margin: 0;
     min-height: 0;

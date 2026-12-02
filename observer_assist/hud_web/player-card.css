@@ -43,12 +43,12 @@ html.observer-overlay {
     --dock-slot: min(clamp(15px, 2.22vw, 41px),
         calc((var(--dock-width) - 2 * var(--dock-padding) - 5 * var(--dock-spacing)) / 6));
     --dock-vitals: calc(clamp(29px, 2.34vw, 45px) + clamp(7px, .68vw, 13px));
-    --dock-height: calc(2px + clamp(33px, 3.15vw, 60px) + var(--dock-vitals) + clamp(36px, 2.85vw, 54px) +
+    --dock-height: calc(2px + clamp(33px, 3.15vw, 60px) + var(--dock-vitals) + clamp(30px, 2.5vw, 48px) + clamp(36px, 2.85vw, 54px) +
         2 * var(--dock-slot) + var(--dock-spacing) + 2 * var(--dock-padding));
     --card-bottom: calc(var(--dock-margin) + var(--dock-height) + var(--dock-gap));
 }
-/* The compact investment row stays in the left dock in this layout. */
-html.observer-overlay.center-vitals { --dock-vitals: clamp(30px, 2.5vw, 48px); }
+/* The investment row stays in the left dock in either layout. */
+html.observer-overlay.center-vitals { --dock-vitals: 0px; }
 .observer-overlay #card {
     position: fixed;
     bottom: var(--card-bottom);
