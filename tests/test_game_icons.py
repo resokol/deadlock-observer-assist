@@ -1,4 +1,4 @@
-from observer_assist.game_icons import aliases, definitions, resolve_image, string_token
+from observer_assist.game_icons import aliases, definitions, resolve_image, string_token, item_tier
 
 
 def test_ids_match_real_broadcast_entities():
@@ -43,3 +43,9 @@ def test_server_exposes_only_the_generated_icon_resources(tmp_path):
         assert exc.value.code == 404
     finally:
         server.close()
+
+def test_item_tier_reads_numeric_or_quoted_definition():
+    assert item_tier('\t\tm_iItemTier = 2\n') == 2
+    assert item_tier('\t\tm_iItemTier = "4"\n') == 4
+    assert item_tier('\t\tm_iItemTier = 12\n') is None
+    assert item_tier('\t\tother = 1\n') is None

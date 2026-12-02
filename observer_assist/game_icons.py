@@ -55,7 +55,7 @@ def refresh(citadel):
         existing = json.loads((directory / 'catalog.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         existing = {}
-    if existing.get('fingerprint') == fingerprint and 'shieldAtlas' in existing:
+    if existing.get('fingerprint') == fingerprint and 'shieldAtlas' in existing and 'itemTiers' in existing:
         return
     tool = next(iter(sorted((app_data() / 'Tools').glob('Source2Viewer-*/Source2Viewer-CLI.exe'),
                             reverse=True)), None)
@@ -164,6 +164,11 @@ def read_localization(citadel, keys):
     return result
 
 
+def item_tier(body):
+    match = re.search(r'^\t\tm_iItemTier\s*=\s*"?([1-4])"?(?=\s*$)', body, re.MULTILINE)
+    return int(match[1]) if match else None
+
+
 def collect(citadel, work, assets):
     variants = {}
     for path in sorted(assets, reverse=True):
@@ -173,6 +178,7 @@ def collect(citadel, work, assets):
     names = read_localization(citadel, ability_defs.keys() | hero_defs.keys())
     portraits, spells, slots, upgrades, hero_names, ability_names = {}, {}, {}, set(), {}, {}
     playable, playable_portraits, shop = set(), set(), set()
+    item_tiers = {}
 
     for name, body in hero_defs.items():
         match = re.search(r'^\t\tm_HeroID = (\d+)', body, re.MULTILINE)
@@ -207,6 +213,9 @@ def collect(citadel, work, assets):
                 ability_names.setdefault(label, set()).add(ability_id)
         if is_item:
             upgrades.add(ability_id)
+            tier = item_tier(body)
+            if tier is not None:
+                item_tiers[ability_id] = tier
             if (fields.get('m_iItemTier') and not SHOP_TIER_TEMPLATE.fullmatch(name) and
                     not re.search(r'^\t\tm_bDisabled = true', body, re.MULTILINE)):
                 shop.add(ability_id)
@@ -218,6 +227,7 @@ def collect(citadel, work, assets):
         'heroNames': unique(hero_names),
         'abilityNames': unique(ability_names),
         'items': sorted(upgrades),
+        'itemTiers': item_tiers,
         'coverage': {'playableHeroes': len(playable), 'playablePortraits': len(playable_portraits),
                      'itemDefinitions': len(upgrades), 'itemIcons': len(upgrades & spells.keys()),
                      'shopItems': len(shop), 'shopItemIcons': len(shop & spells.keys()),

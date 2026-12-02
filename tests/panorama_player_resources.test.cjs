@@ -35,60 +35,33 @@ const charge = (start, degrees, classes = []) => panel('', ['charge', 'has_charg
     new Panel('progress', ['charge_fg'], [], {style: {clip: `radial( 50.0% 50.0%, ${start}deg, ${degrees}deg )`}}),
 ]);
 
-test('masks the spectator backdrop with the native terrain and hides the compass and street label', () => {
+test('leaves native lane backgrounds and zipline canvas intact in spectator mode', () => {
     const frame = new Panel('minimap_frame', [], [], {style: {opacity: '0.85',
         backgroundImage: 'stock-image', backgroundColor: 'transparent', opacityMask: 'stock-mask'}});
     const street = new Panel('minimap_location', [], [], {style: {opacity: '0.8'}});
     const blur = new Panel('minimap_blur', [], [], {style: {opacity: '0.60'}});
     const canvas = new Panel('canvas', [], [], {style: {opacity: '1.0'}});
-    const marker = panel('RiftMarker', ['map_button', 'capture_point'], []);
     const terrain = panel('MinimapBackgroundTest', [], [canvas]);
-    const nativeMap = panel('hud_minimap', [], [terrain, marker]);
-    const minimap = panel('minimap_persp', [], [panel('minimap_container', [], [blur, frame, nativeMap]), street]);
-    const root = panel('Hud', ['TeamSpectator'], [minimap]);
+    const nativeMap = panel('hud_minimap', [], [terrain]);
+    const root = panel('Hud', ['TeamSpectator'], [
+        panel('minimap_persp', [], [panel('minimap_container', [], [blur, frame, nativeMap]), street]),
+    ]);
     let now = 1000;
     let sample;
     vm.runInNewContext(script, {Date: {now: () => now}, $: {
         GetContextPanel: () => root, Schedule: (_, callback) => { sample = callback; }, Msg: () => {},
-        CreatePanel: (paneltype, parent, id) => {
-            const child = new Panel(id, [], [], {parent, paneltype});
-            parent.children.push(child);
-            return child;
-        },
     }});
-
     sample();
-    const backdrop = terrain.FindChildTraverse('DhmMinimapBackdrop');
-    assert.equal(frame.style.opacity, '0.0');
+    assert.equal(frame.style.opacity, '0.85');
     assert.equal(frame.style.backgroundImage, 'stock-image');
     assert.equal(frame.style.opacityMask, 'stock-mask');
-    assert.equal(backdrop.paneltype, 'Image');
-    assert.equal(backdrop.BHasClass('can_zoom'), true);
-    assert.equal(backdrop.style.opacity, '0.86');
-    assert.equal(backdrop.image, 's2r://panorama/images/doa/minimap_surface.vsvg');
-    assert.deepEqual([backdrop.style.width, backdrop.style.height, backdrop.style.zIndex], ['100%', '100%', '-4']);
-    assert.equal(backdrop.hittest, false);
-    assert.equal(street.style.opacity, '0.0');
+    assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), undefined);
     assert.equal(blur.style.opacity, '0.60');
     assert.equal(canvas.style.opacity, '1.0');
-    assert.equal(marker.style.opacity, undefined);
-    root.classes.add('dl_midtown');
-    root.classes.add('is_underground');
-    now += 250;
-    sample();
-    assert.equal(backdrop.image, 's2r://panorama/images/doa/minimap_surface.vsvg');
-    root.classes.delete('is_underground');
-    root.classes.add('in_tunnels');
-    now += 250;
-    sample();
-    assert.equal(backdrop.image, 's2r://panorama/images/doa/minimap_surface.vsvg');
-    assert.equal(backdrop.imageLoads, 1);
-    assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), backdrop);
+    assert.equal(street.style.opacity, '0.0');
     root.classes.clear();
     now += 250;
     sample();
-    assert.equal(frame.style.opacity, '0.85');
-    assert.equal(terrain.FindChildTraverse('DhmMinimapBackdrop'), undefined);
     assert.equal(street.style.opacity, '0.8');
 });
 

@@ -329,7 +329,9 @@ class HudManager(QWidget):
         self.source_tv.hide()
         source_layout.addWidget(self.source_tv)
 
-        self.live_stats = LiveStatsPanel(self.settings, self._start_overlay_server)
+        self.live_stats = LiveStatsPanel(self.settings, self._start_overlay_server, owner=self,
+                                        monitor=lambda: self.hud_library.desktop_monitor.currentData() or "")
+        self.hud_library.desktop_monitor_changed.connect(self.live_stats.graphics.update_monitor)
         statistics = QWidget()
         self._statistics = QBoxLayout(QBoxLayout.Direction.LeftToRight, statistics)
         self._statistics.setContentsMargins(0, 0, 0, 0)

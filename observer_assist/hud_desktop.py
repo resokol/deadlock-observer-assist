@@ -70,10 +70,12 @@ class HudPage(QWebEnginePage):
 class DesktopHud(QObject):
     closed = Signal()
 
-    def __init__(self, server_url, owner, api=None, *, pov_navigation=None, monitor_id=''):
+    def __init__(self, server_url, owner, api=None, *, pov_navigation=None, monitor_id='', route='/hud/', preview_when_idle=True, exclude_capture=True):
         super().__init__(owner)
         self.owner = owner
-        self.url = server_url + '/hud/'
+        self.url = server_url + route
+        self.preview_when_idle = preview_when_idle
+        self.exclude_capture = exclude_capture
         self.api = api
         if self.api is None and sys.platform == 'win32':
             self.api = WindowsApi()
@@ -98,7 +100,7 @@ class DesktopHud(QObject):
     def start(self):
         self.refresh()
         self.view.show()
-        if self.api is not None:
+        if self.api is not None and self.exclude_capture:
             self.api.exclude_overlay(int(self.view.winId()))
         self._timer.start()
 
@@ -133,7 +135,7 @@ class DesktopHud(QObject):
     def refresh(self):
         game = self._game_window()
         screens = QGuiApplication.screens()
-        preview = game is None
+        preview = game is None and self.preview_when_idle
         selected = None
         if self._monitor_id:
             selected = screen_by_id(screens, self._monitor_id) or QGuiApplication.primaryScreen()

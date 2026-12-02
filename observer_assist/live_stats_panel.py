@@ -3,15 +3,15 @@
 from ipaddress import IPv4Interface
 from secrets import token_urlsafe
 
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QTimer
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout,
+    QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QVBoxLayout,
 )
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
 from .match_stats import StatsLanServer, is_lan_address
+from .observer_graphics import ObserverGraphics, PANELS
 
 
 def lan_interfaces():
@@ -32,32 +32,29 @@ def lan_interfaces():
 
 
 class LiveStatsPanel(QGroupBox):
-    def __init__(self, settings, start_server):
+    def __init__(self, settings, start_server, *, owner=None, monitor=lambda: ""):
         super().__init__('Статистика матча')
         self.settings = settings
         self.start_server = start_server
         self._export = None
-        self._copy_graphics = []
+        self.graphics = ObserverGraphics(owner or self, start_server, monitor)
 
         layout = QVBoxLayout(self)
-        for path, preview_title, copy_title in (
-            ('/stats/', 'Предпросмотр таблицы', 'Копировать URL таблицы'),
-            ('/hero-stats/', 'Предпросмотр героев', 'Копировать URL героев'),
-            ('/fight-recap/', 'Предпросмотр Fight Recap', 'Копировать URL Fight Recap'),
-        ):
-            links = QHBoxLayout()
-            preview = QPushButton(preview_title)
-            preview.clicked.connect(lambda _checked=False, route=path: self._preview(route))
-            obs = QPushButton(copy_title)
-            obs.clicked.connect(lambda _checked=False, route=path: self._copy_table(route))
-            network_url = QPushButton('URL по сети')
-            network_url.setAccessibleName(copy_title + ' по сети')
-            network_url.clicked.connect(lambda _checked=False, route=path: self._copy_network_table(route))
-            self._copy_graphics.append(network_url)
-            links.addWidget(preview)
-            links.addWidget(obs)
-            links.addWidget(network_url)
-            layout.addLayout(links)
+        layout.addWidget(QLabel('Графика для эфира'))
+        self.graphics_enabled = QCheckBox('Глобальные горячие клавиши')
+        self.graphics_enabled.toggled.connect(self._set_graphics_enabled)
+        layout.addWidget(self.graphics_enabled)
+        for path, (shortcut, title) in PANELS.items():
+            button = QPushButton(f'{title} · {shortcut}')
+            button.clicked.connect(lambda _checked=False, route=path: self.graphics.handle(route))
+            layout.addWidget(button)
+        refresh = QPushButton('Обновить графику · Alt+R')
+        refresh.clicked.connect(lambda: self.graphics.handle('refresh'))
+        layout.addWidget(refresh)
+        self._graphics_timer = QTimer(self, singleShot=True, interval=0)
+        self._graphics_timer.timeout.connect(lambda: self.graphics_enabled.setChecked(
+            self.settings.value('observerGraphicsEnabled', True, type=bool)))
+        self._graphics_timer.start()
 
         self.hero_history = QCheckBox('История игроков через Deadlock API')
         self.hero_history.setToolTip('Отправляет Steam Account ID и ID героев для запроса истории на выбранном герое.')
@@ -122,24 +119,21 @@ class LiveStatsPanel(QGroupBox):
             self._status(f'Таблица недоступна. {exc}')
             return None
 
-    def _preview(self, path):
-        url = self._table_url(path)
-        if url:
-            QDesktopServices.openUrl(QUrl(url + '?preview=1'))
-
-    def _copy_table(self, path):
-        url = self._table_url(path)
-        if url:
-            QApplication.clipboard().setText(url)
-            self._status('URL таблицы скопирован. Добавьте его в OBS как источник «Браузер».')
-
-    def _copy_network_table(self, path):
-        if self._export is not None:
-            QApplication.clipboard().setText(self._export.graphic_url(path))
-            self._status('Сетевой URL скопирован. На втором ПК добавьте его в OBS как источник «Браузер».')
+    def _set_graphics_enabled(self, enabled):
+        try:
+            if enabled:
+                self.graphics.enable()
+            else:
+                self.graphics.stop()
+            self.settings.setValue('observerGraphicsEnabled', enabled)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.graphics_enabled.blockSignals(True)
+            self.graphics_enabled.setChecked(False)
+            self.graphics_enabled.blockSignals(False)
+            QMessageBox.warning(self, 'Графика наблюдателя', str(error))
 
     def _enable_network_links(self, enabled):
-        for button in (self.copy_json, self.copy_hero_json, self.copy_pov_json, *self._copy_graphics):
+        for button in (self.copy_json, self.copy_hero_json, self.copy_pov_json):
             button.setEnabled(enabled)
 
     def _configure_history(self, enabled):
@@ -211,6 +205,8 @@ class LiveStatsPanel(QGroupBox):
         self._status('XQuery скопирован. Вставьте его в источник XML/JSON в CharacterWorks.')
 
     def stop(self):
+        self._graphics_timer.stop()
+        self.graphics.stop()
         if self._export is not None:
             self._export.close()
             self._export = None

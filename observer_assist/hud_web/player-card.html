@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Карточка игрока · Deadlock</title>
+    <link rel="stylesheet" href="player-card.css">
+    <script defer src="player-card.js"></script>
+</head>
+<body>
+    <main id="card" hidden>
+        <header id="heading">
+            <h1 id="name"></h1>
+            <p id="identity" hidden></p>
+        </header>
+        <dl>
+            <div id="kda-row"><dt>K / D / A в матче</dt><dd id="kda"></dd></div>
+            <div id="win-row"><dt>Победы на герое</dt><dd id="wins"></dd></div>
+            <div id="sample-row"><dt>Матчей в выборке</dt><dd id="matches"></dd></div>
+            <div id="damage-row"><dt>Средний урон на герое</dt><dd id="damage"></dd></div>
+        </dl>
+        <footer id="preview" hidden>Тестовые данные</footer>
+    </main>
+</body>
+</html>

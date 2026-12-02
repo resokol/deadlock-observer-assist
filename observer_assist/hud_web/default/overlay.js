@@ -263,7 +263,8 @@ function renderSlots(list, slots, kind, elapsed, player, catalog, bindings = [])
         const tile = catalog?.abilityIcons[id];
         const caption = kind === 'item' ? itemCaption({ ...slot, id }, catalog) : slot.name;
         const image = tile ? undefined : iconKey({ ...slot, name: caption }, kind, player?.hero, slotIndex);
-        const identity = JSON.stringify([id, image, caption, slot.key, catalog?.fingerprint]);
+        const tier = kind === 'item' ? catalog?.itemTiers?.[id] : undefined;
+        const identity = JSON.stringify([id, image, caption, slot.key, tier, catalog?.fingerprint]);
         let cell = old[index];
         if (!cell || cell.dataset.identity !== identity) {
             cell = document.createElement('li');
@@ -272,6 +273,12 @@ function renderSlots(list, slots, kind, elapsed, player, catalog, bindings = [])
             const artwork = icon(image, caption || slot.key, tile, catalog);
             cell.append(artwork);
             if (showBinding && slot.key) cell.append(element('span', 'binding', slot.key));
+            if (kind === 'item' && Number.isInteger(tier) && tier >= 1 && tier <= 4) {
+                const badge = element('span', 'item-tier', 'T' + tier);
+                badge.dataset.tier = String(tier);
+                badge.setAttribute('aria-label', 'Тир ' + tier);
+                cell.append(badge);
+            }
             if (kind === 'ability') {
                 const level = element('span', showUpgradePips ? 'slot-level upgrade-pips' : 'slot-level');
                 if (showUpgradePips) {
@@ -624,7 +631,8 @@ async function loadGameArt(paint) {
         if (!response.ok) return;
         const catalog = await response.json();
         if (!/^icons-[0-9a-f]{16}\.webp$/.test(catalog.image) ||
-                catalog.image === gameAtlas?.image && catalog.shieldAtlas?.image === gameAtlas?.shieldAtlas?.image) return;
+                catalog.image === gameAtlas?.image && catalog.shieldAtlas?.image === gameAtlas?.shieldAtlas?.image &&
+                JSON.stringify(catalog.itemTiers) === JSON.stringify(gameAtlas?.itemTiers)) return;
         gameAtlas = { ...catalog, itemIds: new Set(catalog.items) };
         tables.clear();
         if (latest && !latest.preview) paint(latest);
