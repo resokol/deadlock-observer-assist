@@ -49,3 +49,7 @@ dialog::backdrop { background: #070d13bd; }
 dialog .actions { justify-content: flex-end; margin-top: 8px; }
 [hidden], p:empty { display: none; }
 @media (max-width: 720px) { main { grid-template-columns: 1fr; } }
+
+#photoInfo { display: flex; align-items: center; gap: 8px; }
+#photoInfo[hidden] { display: none; }
+#photoPreview { width: 76px; height: 56px; object-fit: contain; background: var(--field); }

@@ -6,7 +6,7 @@ const profiles = [
   { tool: 'Stat', title: 'Stat Manager', description: 'Статистика матча', games: ['cs2', 'dota2'] },
   { tool: 'POV', title: 'POV Manager', description: 'Универсальный профиль камеры', games: ['universal'] }
 ];
-const tabs = { all: 'Библиотека', installed: 'Установленные', updates: 'Обновления' };
+const tabs = { all: 'Библиотека', spectator: 'Наблюдатель Deadlock', installed: 'Установленные', updates: 'Обновления' };
 const pending = new Set();
 const progress = new Map();
 const progressNodes = new Map();
@@ -136,7 +136,11 @@ function renderRelease(app) {
 function render() {
   const query = byId('search').value.trim().toLowerCase();
   byId('heading').textContent = tabs[tab];
+  const isSpectator = tab === 'spectator';
+  window.spectatorPanel.setVisible(isSpectator);
+  for (const id of ['search', 'releases', 'refresh', 'status']) byId(id).hidden = isSpectator;
   renderProfiles(query);
+  if (isSpectator) return;
   progressNodes.clear();
   const cards = byId('cards');
   cards.replaceChildren();

@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { normalize } = require('./normalize');
+const { openBranding } = require('../branding');
 
 const GAMES = ['cs2', 'dota2'];
 const APP_IDS = { cs2: 730, dota2: 570 };
@@ -131,6 +132,13 @@ async function startService(dataDir, { port = 39861 } = {}) {
     });
     await store.layoutWrites;
   }
+  let brandingDb;
+  const branding = () => brandingDb ||= openBranding(dataDir);
+  function brandingChanged(game) {
+    if(!stores[game]) return;
+    const event='event: branding\ndata: '+JSON.stringify(branding().sides(game))+'\n\n';
+    for(const client of stores[game].clients) streamWrite(client,event);
+  }
   let baseURL;
   let closed = false;
   async function handle(req, res) {
@@ -141,13 +149,24 @@ async function startService(dataDir, { port = 39861 } = {}) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (!baseURL || req.headers.host !== new URL(baseURL).host) return end(403, 'Invalid host');
+    const pathname = new URL(req.url, baseURL).pathname;
+    const publicBrand = req.method === 'GET' && pathname.startsWith('/branding/');
     const origin = req.headers.origin;
-    if (origin && origin !== baseURL && !(req.method === 'GET' && origin === 'null')) return end(403, 'Invalid origin');
+    if (origin && origin !== baseURL && !(req.method === 'GET' && origin === 'null') && !(publicBrand && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))) return end(403, 'Invalid origin');
     if (origin && req.method === 'GET') {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
-    const pathname = new URL(req.url, baseURL).pathname;
+    if(publicBrand) {
+      const match = /^\/branding\/(cs2|dota2|deadlock)(?:\/logo\/([a-f0-9-]{36})\/([a-f0-9-]{36})\.png)?$/.exec(pathname);
+      if(!match) return end(404,'Unknown team');
+      const [,game,id,revision]=match;
+      if(!id) return end(200,JSON.stringify(branding().sides(game)),'application/json');
+      const image=branding().image(game,id,revision);
+      if(!image) return end(404,'Unknown logo');
+      res.setHeader('Cache-Control','private, max-age=31536000, immutable');
+      return end(200,image,'image/png');
+    }
     if (pathname.startsWith('/studio/') && req.method === 'GET') {
       const file = pathname.slice(8) || 'overlay.html';
       if (!ASSETS.has(file)) return end(404, 'Unknown asset');
@@ -200,7 +219,7 @@ async function startService(dataDir, { port = 39861 } = {}) {
   }, 15000);
   timer.unref();
   return {
-    baseURL,
+    baseURL, branding, brandingChanged,
     config(game) {
       storeFor(game);
       return gameConfig(game, baseURL, tokens[game]);
@@ -214,6 +233,7 @@ async function startService(dataDir, { port = 39861 } = {}) {
       const stopped = new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
       server.closeAllConnections();
       await stopped;
+      brandingDb?.close();
       await Promise.all(GAMES.flatMap(game => [flush(game), stores[game].layoutWrites]));
     },
   };

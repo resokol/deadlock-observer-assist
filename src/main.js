@@ -51,6 +51,14 @@ if (!app.requestSingleInstanceLock()) {
     win.on('closed', () => app.quit());
   }).catch(error => { dialog.showErrorBox('Esports Tools Constellation', error.message); app.quit(); });
 }
+ipcMain.handle('spectator', (event, action, value) => {
+  if (event.sender !== win.webContents) throw Error('Недоступно');
+  return workspaces.spectator.command(action, value);
+});
+ipcMain.handle('deadlock-branding', event => {
+  if (event.sender !== win.webContents) throw Error('Недоступно');
+  return workspaces.spectator.branding();
+});
 ipcMain.handle('workspace', (event, tool, game) => {
   if (event.sender !== win.webContents) throw Error('Недоступно');
   return workspaces.openManager(tool, game);

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'">
   <title>Constellation · POV Manager</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="model.js"></script>
@@ -11,7 +11,7 @@
 </head>
 <body>
   <header><div><div class="brand">CONSTELLATION</div><h1>POV Manager</h1></div>
-    <label>Профиль<select id="game"><option value="cs2">Counter-Strike 2</option><option value="dota2">Dota 2</option><option value="manual">Универсальный</option></select></label>
+    <label>Профиль<select id="game"><option value="deadlock">Deadlock</option><option value="cs2">Counter-Strike 2</option><option value="dota2">Dota 2</option><option value="manual">Универсальный</option></select></label>
   </header>
   <main>
     <section class="workspace">
@@ -42,8 +42,13 @@
     <label>Название<input id="label" required placeholder="Камера игрока"></label>
     <label id="playerField">ID игрока<input id="player" list="players" placeholder="Выберите из матча или введите ID"></label>
     <datalist id="players"></datalist>
-    <label>Вход vMix<input id="source" list="sources" required placeholder="Имя, номер или ключ входа"></label>
+    <label>Видеовход vMix<input id="source" list="sources" placeholder="Имя, номер или ключ входа"></label>
     <datalist id="sources"></datalist>
+    <label>Фото игрока<input type="file" id="photoFile" accept="image/png,image/jpeg,image/webp"></label>
+    <div id="photoInfo" hidden><img id="photoPreview" alt="Фото игрока"><button type="button" id="clearPhoto">Убрать фото</button></div>
+    <label>Вход с фото в удалённом vMix<input id="photoInput" list="sources" placeholder="Имя, номер или ключ входа Image"></label>
+    <label class="toggle"><input id="photoOnly" type="checkbox">Показывать фото вместо видео</label>
+    <p class="status">При отсутствии видеовхода используется фото. Локальный vMix загрузит его автоматически. Для удалённого vMix заранее добавьте фото как вход Image.</p>
     <output id="editorError" role="alert"></output>
     <div class="actions"><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div>
   </form></dialog>

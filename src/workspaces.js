@@ -155,15 +155,24 @@ function registerWorkspaces(dataDir, openDeadlock) {
     }
   });
 
-  registerPov(ipcMain, dataDir);
-  let shuttingDown = false;
-  app.on('will-quit', event => {
-    if (!servicePromise || shuttingDown) return;
-    event.preventDefault();
-    shuttingDown = true;
-    servicePromise.then(live => live.close()).catch(error => console.error(error.message)).finally(() => app.quit());
+  require('./branding').registerBranding(ipcMain, dataDir, service);
+  const spectator = require('./spectator-workspace').spectatorWorkspace(service, () => {
+    for (const window of overlays.values()) if (!window.isDestroyed()) window.webContents.reloadIgnoringCache();
   });
-  return { openManager, start: service };
+  registerPov(ipcMain, dataDir);
+  let closing = false;
+  let flushed = false;
+  app.on('before-quit', event => {
+    if (!servicePromise || flushed) return;
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    servicePromise.then(live => live.close()).catch(error => console.error(error.message)).finally(() => {
+      flushed = true;
+      app.quit();
+    });
+  });
+  return { openManager, start: service, spectator };
 }
 
 module.exports = { registerWorkspaces };

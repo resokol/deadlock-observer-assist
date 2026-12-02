@@ -6,8 +6,14 @@ const api = window.pov;
 let config;
 let game = PovModel.games.includes(query.get('game')) ? query.get('game') : 'manual';
 let stream;
+let connectionGeneration = 0;
+let deadlockTimer;
 let state = {};
 let editing;
+let editorSession = 0;
+let editPhoto = '';
+let pendingPhoto;
+let photoGeneration = 0;
 let generation = 0;
 let queued = Promise.resolve();
 let switchNumber = 0;
@@ -51,7 +57,7 @@ function renderCameras() {
     const title = document.createElement('strong');
     title.textContent = camera.label;
     const detail = document.createElement('small');
-    detail.textContent = 'vMix · ' + camera.source + (camera.player ? '  /  ID ' + camera.player : '');
+    detail.textContent = (camera.photoOnly || !camera.source ? 'Фото игрока' : 'vMix · ' + camera.source + (camera.photo || camera.photoInput ? ' · Фото в резерве' : '')) + (camera.player ? '  /  ID ' + camera.player : '');
     info.append(title, detail);
 
     const actions = document.createElement('div');
@@ -77,12 +83,28 @@ function send(camera, action, automatic = false) {
   const task = queued.then(async () => {
     if (!current()) return;
     try {
-      if (action === 'SetLayer') {
-        if (!output.target) throw new Error('Сохраните вход композиции и номер слоя.');
-        const inputs = await readInputs(endpoint);
+      if (action === 'SetLayer' && !output.target) throw new Error('Сохраните вход композиции и номер слоя.');
+      if (action === 'SetLayer' || camera.photo || camera.photoInput || camera.photoOnly) {
+        let inputs = await readInputs(endpoint);
         if (!current()) return;
-        const assignment = PovModel.layerAssignment(inputs, output, camera);
-        await api.switch(endpoint, action, assignment.source, assignment);
+        let plan = PovModel.imagePlan(inputs, camera, endpoint);
+        if (plan.importPhoto) {
+          await api.addPhoto(endpoint, plan.importPhoto);
+          for (let attempt = 0; attempt < 8 && plan.importPhoto; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 200));
+            if (!current()) return;
+            inputs = await readInputs(endpoint);
+            plan = PovModel.imagePlan(inputs, camera, endpoint);
+          }
+          if (plan.importPhoto) throw new Error('vMix ещё не подтвердил вход Image. Обновите список входов.');
+        }
+        if (!current()) return;
+        if (action === 'SetLayer') {
+          const assignment = PovModel.layerAssignment(inputs, output, {source: plan.input.key});
+          await api.switch(endpoint, action, assignment.source, assignment);
+        } else {
+          await api.switch(endpoint, action, plan.input.key);
+        }
       } else {
         await api.switch(endpoint, action, camera.source);
       }
@@ -101,14 +123,14 @@ function send(camera, action, automatic = false) {
 
 function follow() {
   if (!$('auto').checked) return;
-  const camera = PovModel.matchCamera(config.profiles[game], state.focusId);
+  const camera = PovModel.matchCamera(config.profiles[game], state.focusId, state.focusAliases);
   if (!camera) {
     autoSource = '';
     switchNumber++;
     return;
   }
-  if (camera.source === autoSource) return;
-  autoSource = camera.source;
+  if (camera.id === autoSource) return;
+  autoSource = camera.id;
   send(camera, 'SetLayer', true);
 }
 
@@ -137,7 +159,29 @@ function acceptState(next) {
   follow();
 }
 
+async function pollDeadlock(connection) {
+  if (connection !== connectionGeneration) return;
+  let delay = 450;
+  try {
+    const next = await api.deadlock();
+    if (connection !== connectionGeneration) return;
+    $('auto').disabled = false;
+    $('feedState').textContent = next.live ? 'Подключено к HUD Manager Deadlock.' : 'HUD Manager ожидает состав матча.';
+    acceptState(next);
+  } catch {
+    if (connection !== connectionGeneration) return;
+    delay = 2000;
+    resetAuto();
+    $('auto').disabled = true;
+    acceptState({});
+    $('feedState').textContent = 'Запустите HUD Manager Deadlock на этом ПК. Поиск подключения…';
+  }
+  deadlockTimer = setTimeout(() => pollDeadlock(connection), delay);
+}
+
 function connect() {
+  const connection = ++connectionGeneration;
+  clearTimeout(deadlockTimer);
   $('target').value = config.outputs[game].target;
   $('layer').value = config.outputs[game].layer;
   stream?.close();
@@ -150,6 +194,11 @@ function connect() {
   $('auto').disabled = true;
   if (game === 'manual') {
     $('feedState').textContent = 'Для ручного переключения выберите «На слой» у камеры.';
+    return;
+  }
+  if (game === 'deadlock') {
+    $('feedState').textContent = 'Подключение к HUD Manager Deadlock…';
+    pollDeadlock(connection);
     return;
   }
   if (!query.get('base')) {
@@ -181,7 +230,21 @@ function connect() {
 }
 
 function edit(camera) {
+  const session = ++editorSession;
   editing = camera?.id || null;
+  pendingPhoto = null;
+  editPhoto = camera?.photo || '';
+  $('photoFile').value = '';
+  $('photoOnly').checked = !!camera?.photoOnly;
+  $('photoInput').value = camera?.photoInput || '';
+  $('photoInfo').hidden = !editPhoto;
+  $('photoPreview').removeAttribute('src');
+  if (editPhoto) {
+    const id = editPhoto;
+    api.previewPhoto(id).then(data => {
+      if (session === editorSession && editPhoto === id && !pendingPhoto) $('photoPreview').src = data;
+    }).catch(error => { if (session === editorSession) $('editorError').textContent = error.message; });
+  }
   $('editorTitle').textContent = editing ? 'Изменить камеру' : 'Добавить камеру';
   $('label').value = camera?.label || '';
   $('player').value = camera?.player || '';
@@ -218,8 +281,25 @@ async function readInputs(endpoint) {
   return [...doc.querySelectorAll('inputs > input')].map(input => ({
     key: input.getAttribute('key') || '',
     number: input.getAttribute('number') || '',
+    shortTitle: input.getAttribute('shortTitle') || '',
     title: input.getAttribute('title') || input.textContent
   }));
+}
+
+async function preparePhoto(file) {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 24 * 1024 * 1024) {
+    throw new Error('Выберите PNG, JPEG или WebP до 24 МБ.');
+  }
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+  if (!png) throw new Error('Не удалось прочитать изображение.');
+  return {bytes: new Uint8Array(await png.arrayBuffer()), preview: canvas.toDataURL('image/png')};
 }
 
 async function start() {
@@ -273,27 +353,63 @@ async function start() {
       throw error;
     }
   });
-  $('cameraForm').onsubmit = event => {
+  $('clearPhoto').onclick = () => {
+    photoGeneration++;
+    pendingPhoto = null;
+    editPhoto = '';
+    $('photoFile').value = '';
+    $('photoInfo').hidden = true;
+    $('photoPreview').removeAttribute('src');
+    $('cameraForm').querySelector('.primary').disabled = false;
+  };
+  $('photoFile').onchange = async () => {
+    const file = $('photoFile').files[0];
+    if (!file) return;
+    const generation = ++photoGeneration;
+    const session = editorSession;
+    const active = () => generation === photoGeneration && session === editorSession;
+    const submit = $('cameraForm').querySelector('.primary');
+    submit.disabled = true;
+    try {
+      const photo = await preparePhoto(file);
+      if (!active()) return;
+      pendingPhoto = photo.bytes;
+      $('photoPreview').src = photo.preview;
+      $('photoInfo').hidden = false;
+      $('editorError').textContent = '';
+    } catch (error) {
+      if (active()) $('editorError').textContent = error.message;
+    } finally { if (active()) submit.disabled = false; }
+  };
+  $('cameraForm').onsubmit = async event => {
     event.preventDefault();
     const profile = game;
     const row = {
       id: editing || crypto.randomUUID(), label: $('label').value,
-      player: game === 'manual' ? '' : $('player').value, source: $('source').value
+      player: game === 'manual' ? '' : $('player').value, source: $('source').value,
+      photoOnly: $('photoOnly').checked, photoInput: $('photoInput').value, photo: editPhoto
     };
     const submit = $('cameraForm').querySelector('.primary');
     submit.disabled = true;
-    change(next => {
-      const rows = next.profiles[profile];
-      const index = rows.findIndex(camera => camera.id === row.id);
-      if (index >= 0) rows[index] = row;
-      else rows.push(row);
-    }).then(() => {
+    try {
+      if (pendingPhoto) row.photo = await api.storePhoto(pendingPhoto);
+      await change(next => {
+        const rows = next.profiles[profile];
+        const index = rows.findIndex(camera => camera.id === row.id);
+        if (index >= 0) rows[index] = row;
+        else rows.push(row);
+      });
       $('editor').close();
       notice('Камера сохранена.');
-    }).catch(error => {
+    } catch (error) {
       $('editorError').textContent = error.message;
-    }).finally(() => { submit.disabled = false; });
+    } finally { submit.disabled = false; }
   };
-  $('editor').onclose = () => { $('editorError').textContent = ''; };
+  $('editor').onclose = () => {
+    editorSession++;
+    pendingPhoto = null;
+    $('editorError').textContent = '';
+    $('cameraForm').querySelector('.primary').disabled = false;
+  };
 }
 start().catch(showError);

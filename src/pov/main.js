@@ -2,8 +2,9 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { fileURLToPath } = require('node:url');
-const { emptySettings, settings, vmixUrl } = require('./model');
+const { emptySettings, settings, vmixUrl, localVmix, photoId } = require('./model');
 
 async function requestVmix(url) {
   let response;
@@ -47,6 +48,37 @@ function registerPov(ipcMain, dataDir) {
     });
     pending = write.catch(() => {});
     return write;
+  });
+  const photoDir = path.join(dataDir, 'pov-photos');
+  function photoFile(id) {
+    if (typeof id !== 'string' || !photoId.test(id)) throw new Error('Недопустимое фото.');
+    return path.join(photoDir, id);
+  }
+  handle('store-photo', async bytes => {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength > 16 * 1024 * 1024) throw new Error('Слишком большое фото.');
+    const png = Buffer.from(bytes);
+    if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) throw new Error('Выберите изображение PNG.');
+    const id = createHash('sha256').update(png).digest('hex') + '.png';
+    await fs.mkdir(photoDir, {recursive:true});
+    await fs.writeFile(photoFile(id), png);
+    return id;
+  });
+  handle('photo-preview', async id => 'data:image/png;base64,' + (await fs.readFile(photoFile(id))).toString('base64'));
+  handle('add-photo', async (endpoint, id) => {
+    if (!localVmix(endpoint)) throw new Error('Для удалённого vMix укажите готовый вход с фото.');
+    const filename = photoFile(id);
+    await fs.access(filename);
+    const url = vmixUrl(endpoint);
+    url.searchParams.set('Function', 'AddInput');
+    url.searchParams.set('Value', 'Image|' + filename);
+    await requestVmix(url);
+  });
+  handle('deadlock', async () => {
+    const { POV_MATCH_URL } = require('../deadlock-graphics');
+    const { normalizeDeadlock } = require('./deadlock');
+    const response = await fetch(POV_MATCH_URL, {redirect:'error', signal:AbortSignal.timeout(1500)});
+    if (!response.ok) throw new Error('Данные Deadlock временно недоступны.');
+    return normalizeDeadlock(await response.json());
   });
   handle('inputs', endpoint => requestVmix(vmixUrl(endpoint)));
   handle('switch', async (endpoint, action, source, destination) => {

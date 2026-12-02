@@ -74,3 +74,16 @@ form .actions { justify-content: flex-end; }
   .masthead { padding: 10px; flex-wrap: wrap; }
   main { padding: 14px; }
 }
+.spectator-settings { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; }
+.spectator-settings label { max-width: 24rem; margin: 14px 0 10px; }
+#spectator-status, .panel-hint { color: var(--subtle); }
+#spectator-error { color: #ffbbb4; white-space: pre-line; margin-top: 6px; }
+#spectator-error:empty { display: none; }
+.overlay-controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 240px), 1fr)); gap: 8px; margin-top: 12px; }
+.overlay-controls button { display: flex; justify-content: space-between; align-items: center; gap: .75rem; text-align: left; min-height: 44px; }
+.overlay-controls button[aria-pressed=true] { border-color: var(--accent); background: #25393b; }
+.overlay-controls button:disabled { cursor: default; }
+kbd { font: 12px Consolas, monospace; color: var(--accent); border: 1px solid #456460; background: var(--rail); border-radius: 3px; padding: .15rem .35rem; white-space: nowrap; }
+.spectator-settings .overlay-base { display: flex; align-items: center; gap: .55rem; max-width: none; }
+.overlay-base input { accent-color: var(--accent); }
+#spectator-status { margin-top: 10px; }

@@ -11,6 +11,8 @@
   let design = Hud.defaults(game), selected = 'score', sample = true, state = null, connected = false;
   let frames = [], drag = null, writing = false, pending = null, saveError = null;
   const example = Hud.sample(game);
+  let branding=null;
+  window.addEventListener('teambranding',({detail})=>{branding=detail;if(!stats)board();});
   function message(text) {
     $('notice').textContent = text;
     $('notice').hidden = !text;
@@ -51,7 +53,7 @@
   action('copy', async () => {await api.copyURL(game); message('URL источника для OBS скопирован.');});
   const getBlock = () => design.blocks.find(b=>b.id===selected);
   function board() {
-    Hud.render($('board'),game,sample?example:state,design,{editor:true,selected});
+    Hud.render($('board'),game,sample?example:state,design,{editor:true,selected,branding});
   }
   function inspector() {
     $('blocks').replaceChildren();
@@ -207,6 +209,9 @@
         table(); timeline();
       } else if(!sample) board();
     };
+    events.addEventListener('branding',({data})=>{
+      branding={...JSON.parse(data),baseURL:origin};if(!stats)board();
+    });
     events.addEventListener('layout',({data})=>{
       if(stats||writing||drag) return;
       design=Hud.layout(game,JSON.parse(data)); inspector(); board();

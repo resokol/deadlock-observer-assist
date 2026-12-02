@@ -15,3 +15,5 @@
 
 .hud-networth{padding:.5em .65em}.hud-rank{display:flex;justify-content:space-between;gap:.45em;padding:.35em 0;border-bottom:1px solid #40464a}.hud-rank:last-child{border-bottom:0}.hud-rank b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hud-rank span{color:var(--accent)}
 .hud-bomb{background:#622923;border-color:#ffc3a0}.hud-bomb .hud-label{color:#ffd4bd}.hud-countdown{font-family:Consolas,monospace;font-size:1.25em}
+
+.hud-team{display:inline-flex;align-items:center;justify-content:center;gap:.32em;min-width:0;max-width:100%}.hud-team .hud-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hud-team-logo{flex:none;width:1.55em;height:1.55em;object-fit:contain}.hud-score-strip{grid-template-columns:minmax(0,1.5fr) .65fr 1.4fr .65fr minmax(0,1.5fr)}

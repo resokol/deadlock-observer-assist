@@ -89,7 +89,7 @@ window.Hud = (() => {
   function focus(state) {
     return state.players?.find(p=>state.focusId != null && String(p.id) === String(state.focusId));
   }
-  function render(board,game,state,design,{editor=false,selected=null}={}) {
+  function render(board,game,state,design,{editor=false,selected=null,branding=null}={}) {
     board.replaceChildren();
     board.style.setProperty('--accent',design.accent);
     if (!state && !editor) return;
@@ -102,14 +102,22 @@ window.Hud = (() => {
       box.style.setProperty('--font-scale',block.scale);
       if(editor) {box.title=labels[block.id]; box.setAttribute('aria-label',labels[block.id]);}
       const label=t=>node('span','hud-label',t);
+      const teamLabel=idx=>{
+        const team=branding?.sides?.[idx],wrap=node('span','hud-team');
+        if(team?.logoPath && branding.baseURL) {
+          const image=node('img','hud-team-logo');
+          image.alt='';image.src=branding.baseURL+team.logoPath;wrap.append(image);
+        }
+        wrap.append(label(team?.name||sides[idx]));return wrap;
+      };
       const field=(k,v)=>{const a=node('div','hud-field');a.append(label(k),node('b','',value(v)));return a;};
       if(block.id==='score') {
         const strip=node('div','hud-score-strip');
-        strip.append(label(sides[0]),node('b','score-number',value(state.score?.[0])),node('strong','hud-clock',clock(state.clock)),node('b','score-number',value(state.score?.[1])),label(sides[1]));
+        strip.append(teamLabel(0),node('b','score-number',value(state.score?.[0])),node('strong','hud-clock',clock(state.clock)),node('b','score-number',value(state.score?.[1])),teamLabel(1));
         box.append(strip);
       } else if(block.id==='left'||block.id==='right') {
         const idx=block.id==='right'?1:0;
-        box.append(label(sides[idx]));
+        box.append(teamLabel(idx));
         const team=players.filter(row=>side(row,game)===idx);
         for(const row of team.slice(0,5)) {
           const line=node('div','hud-roster-row');
