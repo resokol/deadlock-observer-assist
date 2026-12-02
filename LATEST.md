@@ -1,7 +1,5 @@
-# Esports Tools Constellation 0.3.7
+# Esports Tools Constellation 0.3.8
 
-«Запустить» открывает окно Deadlock HUD Manager 0.4.14. Экранный HUD включается вручную на вкладке HUD. Горячие клавиши работают отдельно. При закрытии лаунчера закрываются запущенный им менеджер и его оверлеи.
+Кнопка проверки обновлений каждый раз запрашивает свежий номер версии по публичному адресу. Если в версии 0.3.6 видно «Актуальная версия», закройте Constellation и запустите установщик поверх текущей установки. Версия 0.3.8 включает исправления HUD из 0.3.7.
 
-При обнаружении изменённого пакета Panorama кнопка «Запустить Deadlock» передаёт запуск в Steam с текущим пакетом. Чтобы применить выбранный режим HUD, нажмите правой кнопкой на «Запустить Deadlock» и выберите «Выбрать действие при конфликте Panorama…». Менеджер предложит сохранить копию перед заменой.
-
-[Скачать для Windows x64](https://github.com/resokol/deadlock-observer-assist/blob/constellation-downloads/0.3.7/Esports-Tools-Constellation-Setup-0.3.7.exe?raw=true)
+[Скачать для Windows x64](https://github.com/resokol/deadlock-observer-assist/blob/constellation-downloads/0.3.8/Esports-Tools-Constellation-Setup-0.3.8.exe?raw=true)
