@@ -7,8 +7,8 @@ from pathlib import Path
 from sqlite3 import Error as SqliteError
 
 from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, Qt
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
-                               QPushButton, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
+                               QPushButton, QSizePolicy, QTabWidget, QVBoxLayout, QWidget)
 
 from observer_assist.hud_export import encode_export, overlay_export
 from observer_assist.tournament_analytics import tournament_analytics
@@ -101,26 +101,27 @@ class GoldAnalyticsPanel(QWidget):
         layout.addWidget(self._bind(label('', subtle=True), (
             'Только подтверждённые матчи выбранного турнира. n — число наблюдений; — означает отсутствие данных.',
             'Confirmed matches in the selected tournament only. n = sample count; — means unavailable.')))
-        controls = QHBoxLayout()
-        tournament_label = self._bind(QLabel(), ('Турнир', 'Tournament'))
+        self.control_row = QWidget()
+        # The parent can shrink below the one-row toolbar's natural hint.
+        # Reflow its controls before Qt clips buttons on high-DPI platforms.
+        self.control_row.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.controls = QGridLayout(self.control_row)
+        self.controls.setContentsMargins(0, 0, 0, 0)
+        self.tournament_label = tournament_label = self._bind(QLabel(), ('Турнир', 'Tournament'))
         self.tournament = QComboBox()
         self.tournament.setObjectName('goldTournament')
         self.tournament.setProperty('i18nUserData', True)
-        self.tournament.setMinimumContentsLength(16)
+        self.tournament.setMinimumContentsLength(8)
         self.tournament.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         tournament_label.setBuddy(self.tournament)
-        controls.addWidget(tournament_label)
-        controls.addWidget(self.tournament, 1)
-        refresh = self._bind(QPushButton(), ('Обновить', 'Refresh'))
+        self.refresh_button = refresh = self._bind(QPushButton(), ('Обновить', 'Refresh'))
         refresh.clicked.connect(self.refresh_tournaments)
-        controls.addWidget(refresh)
         self.export_buttons = []
         for fmt in ('json', 'csv'):
             button = self._bind(QPushButton(), (f'Сохранить {fmt.upper()}…', f'Save {fmt.upper()}…'))
             button.clicked.connect(lambda checked=False, f=fmt: self.choose_export(f))
             self.export_buttons.append(button)
-            controls.addWidget(button)
-        layout.addLayout(controls)
+        layout.addWidget(self.control_row)
         self.notice = label('', subtle=True)
         self.notice.setProperty('i18nUserData', True)
         layout.addWidget(self.notice)
@@ -131,12 +132,17 @@ class GoldAnalyticsPanel(QWidget):
         category_label = self._bind(QLabel(), ('Раздел аналитики', 'Analytics category'))
         self.category_selector = QComboBox()
         self.category_selector.setObjectName('goldCategory')
+        self.category_selector.setMinimumContentsLength(8)
+        self.category_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         category_label.setBuddy(self.category_selector)
         selector_layout.addWidget(category_label)
         selector_layout.addWidget(self.category_selector, 1)
         layout.addWidget(self.category_row)
         self.tabs = QTabWidget()
-        self.tabs.setUsesScrollButtons(False)
+        # Enable Qt's small minimum-size hint but hide the entire tab bar in
+        # compact mode. A tab bar is shown only when every tab fits.
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         for key, (caption, _) in TABLES.items():
             table = table_view(self.tabs)
             table.setObjectName('goldAnalytics_' + key)
@@ -152,19 +158,56 @@ class GoldAnalyticsPanel(QWidget):
         self.tournament.currentIndexChanged.connect(self._update_report)
         self.refresh_tournaments()
         self.tables['builds'].setColumnWidth(1, 360)
+        self.arrange_controls()
+        self.arrange_categories()
+
+    def arrange_controls(self):
+        widgets = [self.tournament_label, self.tournament, self.refresh_button, *self.export_buttons]
+        spacing = max(0, self.controls.horizontalSpacing())
+        required = sum(widget.sizeHint().width() for widget in widgets) + 4 * spacing
+        actions_required = sum(widget.sizeHint().width() for widget in widgets[2:]) + 2 * spacing
+        mode = 0 if self.width() >= required else 1 if self.width() >= actions_required else 2
+        if getattr(self, '_controls_mode', None) == mode:
+            return
+        self._controls_mode = mode
+        for widget in widgets:
+            self.controls.removeWidget(widget)
+        for column in range(5):
+            self.controls.setColumnStretch(column, 0)
+        self.controls.addWidget(self.tournament_label, 0, 0)
+        if mode == 1:
+            # Full-width second row, rather than wasting the label column.
+            self.controls.addWidget(self.tournament, 0, 1, 1, 2)
+            for index, button in enumerate(widgets[2:]):
+                self.controls.addWidget(button, 1, index)
+                self.controls.setColumnStretch(index, 1)
+        elif mode == 2:
+            # Even larger platform text: put each action on a separate row.
+            self.controls.addWidget(self.tournament, 0, 1)
+            for index, button in enumerate(widgets[2:], 1):
+                self.controls.addWidget(button, index, 0, 1, 2)
+            self.controls.setColumnStretch(1, 1)
+        else:
+            for column, widget in enumerate(widgets[1:], 1):
+                self.controls.addWidget(widget, 0, column)
+            self.controls.setColumnStretch(1, 1)
+
+    def wide_category_width(self):
+        bar = self.tabs.tabBar()
+        # Native DPI/style can yield larger tab minimums than text metrics.
+        # Reserve margin for the selected bold tab and outer pane.
+        return max(bar.sizeHint().width() + 8,
+                   sum(bar.fontMetrics().horizontalAdvance(self.tabs.tabText(index)) + 36
+                       for index in range(self.tabs.count())))
 
     def arrange_categories(self):
-        bar = self.tabs.tabBar()
-        # Allow padding, border and bold-selected text to fit without Qt's
-        # platform-specific tiny clipped tab-bar scroll controls.
-        required = sum(bar.fontMetrics().horizontalAdvance(self.tabs.tabText(index)) + 36
-                       for index in range(self.tabs.count()))
-        compact = self.width() < required
+        compact = self.width() < self.wide_category_width()
         self.category_row.setVisible(compact)
-        bar.setVisible(not compact)
+        self.tabs.tabBar().setVisible(not compact)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.arrange_controls()
         self.arrange_categories()
 
     def _t(self, ru, en):
@@ -223,6 +266,7 @@ class GoldAnalyticsPanel(QWidget):
         for index, (caption, _) in enumerate(TABLES.values()):
             self.tabs.setTabText(index, self._t(*caption))
             self.category_selector.setItemText(index, self._t(*caption))
+        self.arrange_controls()
         self.arrange_categories()
         self._render()
 

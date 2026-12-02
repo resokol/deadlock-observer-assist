@@ -140,12 +140,19 @@ def test_narrow_analytics_has_explicit_category_selector(app):
         panel.resize(660, 520)
         panel.show()
         app.processEvents()
+        assert panel.width() == 660
+        assert panel.minimumSizeHint().width() <= 660
         assert panel.category_selector.isVisible()
         assert not panel.tabs.tabBar().isVisible()
+        for control in (panel.tournament, panel.refresh_button, *panel.export_buttons):
+            assert panel.control_row.rect().contains(control.geometry())
+            assert control.width() >= control.minimumSizeHint().width()
         assert panel.category_selector.count() == len(panel.tables)
         panel.category_selector.setCurrentIndex(panel.category_selector.findData('lanes'))
         assert panel.tabs.currentWidget() is panel.tables['lanes']
-        panel.resize(1200, 520)
+        # Native tab size differs across Windows DPI and Linux styles.
+        roomy = panel.wide_category_width() + 80
+        panel.resize(roomy, 520)
         app.processEvents()
         assert panel.tabs.tabBar().isVisible()
         assert not panel.category_selector.isVisible()
@@ -153,3 +160,32 @@ def test_narrow_analytics_has_explicit_category_selector(app):
     finally:
         panel.close()
         panel.deleteLater()
+
+
+def test_actual_manager_narrow_analytics_controls_fit(app, tmp_path):
+    """Exercise the real nested page, two languages, and native Qt theme."""
+    from PySide6.QtCore import QPoint
+    from stat_manager.stat_manager_ui import StatManagerWindow
+
+    window = StatManagerWindow(tmp_path / 'settings.json', start_workers=False)
+    try:
+        window.resize(710, 760)
+        window.show()
+        window.open_section('analytics')
+        for language in ('ru', 'en'):
+            window.language.set_language(language)
+            app.processEvents()
+            panel = window.analytics_panel
+            assert window.width() == 710
+            assert panel.category_selector.isVisible()
+            assert panel.minimumSizeHint().width() <= panel.width()
+            for control in (panel.tournament, panel.refresh_button, *panel.export_buttons):
+                assert panel.control_row.rect().contains(control.geometry())
+                assert control.width() >= control.minimumSizeHint().width()
+            for control in (panel.control_row, panel.category_row, panel.tabs):
+                assert panel.rect().contains(control.geometry())
+            assert panel.category_selector.count() == len(panel.tables)
+            panel.category_selector.setCurrentIndex(panel.category_selector.findData('lanes'))
+            assert panel.tabs.currentWidget() is panel.tables['lanes']
+    finally:
+        window.close()
