@@ -202,6 +202,7 @@ async function refresh() {
   const trigger = byId('refresh');
   if (trigger.disabled) return;
   trigger.disabled = true;
+  const selfCheck = launcherUpdate.check();
   const errors = [];
   byId('status').textContent = 'Проверка релизов GitHub…';
   try {
@@ -216,6 +217,7 @@ async function refresh() {
   } catch (error) {
     errors.push(message(error));
   } finally {
+    await selfCheck;
     trigger.disabled = false;
     byId('status').textContent = errors.join('\n') || 'Проверка завершена.';
   }

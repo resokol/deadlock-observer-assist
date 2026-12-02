@@ -22,6 +22,7 @@ if (!app.requestSingleInstanceLock()) {
     if (win && !win.isDestroyed()) { win.show(); win.focus(); }
   });
   app.whenReady().then(async () => {
+    require('./launcher-update').registerLauncherUpdate(() => win);
     workspaces = require('./workspaces').registerWorkspaces(app.getPath('userData'), async tool => {
       let entry = db.find(item => item.id === tool);
       if (!entry) {
