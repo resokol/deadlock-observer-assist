@@ -7,6 +7,7 @@ test('403 on startup shares one check and leaves all installers available', asyn
   const catalog = createManagerCatalog(async () => { calls++; throw Error('GitHub HTTP 403'); });
   const result = await Promise.all(['HUD','Stat','POV'].map(id => catalog({id})));
   assert.equal(calls, 1);
+  assert.ok(result.every(r => r.reason === 'GitHub HTTP 403'));
   assert.deepEqual(result.map(r => [r.latest, r.offline]), [
     ['v0.4.14',true], ['dsm-v1.0.11',true], ['dpm-v2.8.13',true],
   ]);

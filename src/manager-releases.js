@@ -33,11 +33,11 @@ function createManagerCatalog(request) {
   return async entry => {
     if (!cached || Date.now() >= expires) {
       expires = Date.now() + 60000;
-      cached = request('repos/' + repo + '/releases?per_page=100').catch(() => null);
+      cached = request('repos/' + repo + '/releases?per_page=100').catch(error => ({reason:error.cause?.code || error.message || 'Ошибка соединения'}));
     }
     const releases = await cached;
     const fallback = knownRelease(entry);
-    if (!Array.isArray(releases)) return {...fallback, offline:true};
+    if (!Array.isArray(releases)) return {...fallback, offline:true, reason:releases?.reason || 'Некорректный ответ GitHub'};
     const {prefix} = products[entry.id];
     const tags = releases.filter(r => !r.draft && !r.prerelease && r.tag_name.startsWith(prefix))
       .map(r => ({version:r.tag_name.slice(prefix.length), assets:r.assets}))

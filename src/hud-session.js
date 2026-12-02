@@ -9,6 +9,7 @@ function createHudSession(dataDir, spectator, onExit, onCloseCancelled) {
   let session;
   let opening;
   let closing = false;
+  let notifyCloseCancelled;
 
   async function start(executable) {
     // A standalone copy serves the same native port. Two managers would contend for the match and hotkeys.
@@ -21,6 +22,7 @@ function createHudSession(dataDir, spectator, onExit, onCloseCancelled) {
     const handshake = new Promise(resolve => { ready=resolve; });
     const bridge = await createHudBridge(spectator,ready,() => {
       closing = false;
+      notifyCloseCancelled?.();
       onCloseCancelled?.();
     });
     try {
@@ -69,6 +71,42 @@ function createHudSession(dataDir, spectator, onExit, onCloseCancelled) {
     requestClose() {
       closing = true;
       session?.bridge.requestClose();
+    },
+    async closeForUninstall(confirmStop) {
+      if (!session && !opening) return true;
+      closing = true;
+      if (!session) {
+        try { await opening; } catch { /* Startup failed before the HUD was ready. */ }
+      }
+      const current = session;
+      if (!current) return true;
+      const child = current.child;
+      if (child.exitCode != null || child.signalCode) return true;
+      let timer, exited, cancelled;
+      const stopped = new Promise(resolve => {
+        exited = () => resolve('exited');
+        cancelled = () => resolve('cancelled');
+        child.once('exit', exited);
+        notifyCloseCancelled = cancelled;
+      });
+      try {
+        current.bridge.requestClose();
+        const result = await Promise.race([stopped, new Promise(resolve => {
+          timer = setTimeout(() => resolve('timeout'), 12000);
+        })]);
+        if (result !== 'timeout') return result === 'exited';
+        if (!await confirmStop()) return false;
+        if (child.exitCode != null || child.signalCode) return true;
+        if (session !== current || !child.kill()) throw Error('Не удалось завершить процесс HUD Manager.');
+        return await Promise.race([stopped, new Promise((_,reject) => {
+          timer = setTimeout(() => reject(Error('Windows ещё не подтвердила завершение HUD Manager.')), 10000);
+        })]) === 'exited';
+      } finally {
+        clearTimeout(timer);
+        child.removeListener('exit', exited);
+        notifyCloseCancelled = undefined;
+        closing = false;
+      }
     },
     async open(path) {
       if (opening) return opening;

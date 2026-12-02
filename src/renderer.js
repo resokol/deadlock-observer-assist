@@ -28,7 +28,7 @@ function button(label, handler, className) {
 }
 
 function message(error) {
-  return error?.message || String(error);
+  return (error?.message || String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 }
 
 function showLauncherError(error) {
@@ -210,13 +210,14 @@ async function refresh() {
   if (trigger.disabled) return;
   trigger.disabled = true;
   const selfCheck = launcherUpdate.check();
-  let offline = false;
+  let catalogError = '';
   const errors = [];
   byId('status').textContent = 'Проверка релизов GitHub…';
   try {
     for (const app of apps) {
       try {
-        if ((await api.refresh(app.id))?.offline) offline = true;
+        const result = await api.refresh(app.id);
+        if (result?.offline) catalogError = result.reason;
       } catch (error) {
         errors.push(app.name + ' — ' + message(error));
       }
@@ -227,7 +228,7 @@ async function refresh() {
   } finally {
     await selfCheck;
     trigger.disabled = false;
-    byId('status').textContent = offline ? 'GitHub не ответил на проверку. Для установки доступны известные версии.' : 'Проверка завершена.';
+    byId('status').textContent = catalogError ? 'Версии менеджеров из локального каталога. Причина: ' + catalogError : 'Проверка завершена.';
     if (errors.length) showLauncherError(errors.join('\n'));
   }
 }
