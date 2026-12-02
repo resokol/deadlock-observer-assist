@@ -139,12 +139,6 @@ function renderRelease(app) {
       }
     }));
   }
-  const remove = button('Убрать из библиотеки', () => {
-    if (confirm('Убрать «' + app.name + '» из библиотеки? Файлы останутся на компьютере.')) {
-      appAction(app, api.remove, 'Удаление из библиотеки…');
-    }
-  });
-  if (!app.installed) actions.append(remove);
   for (const control of actions.children) control.disabled = pending.has(app.id);
   const notice = element('div', progress.get(app.id) || '', 'progress');
   progressNodes.set(app.id, notice);
@@ -216,12 +210,13 @@ async function refresh() {
   if (trigger.disabled) return;
   trigger.disabled = true;
   const selfCheck = launcherUpdate.check();
+  let offline = false;
   const errors = [];
   byId('status').textContent = 'Проверка релизов GitHub…';
   try {
     for (const app of apps) {
       try {
-        await api.refresh(app.id);
+        if ((await api.refresh(app.id))?.offline) offline = true;
       } catch (error) {
         errors.push(app.name + ' — ' + message(error));
       }
@@ -232,7 +227,7 @@ async function refresh() {
   } finally {
     await selfCheck;
     trigger.disabled = false;
-    byId('status').textContent = 'Проверка завершена.';
+    byId('status').textContent = offline ? 'GitHub не ответил на проверку. Для установки доступны известные версии.' : 'Проверка завершена.';
     if (errors.length) showLauncherError(errors.join('\n'));
   }
 }

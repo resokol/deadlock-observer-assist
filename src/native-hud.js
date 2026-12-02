@@ -21,7 +21,7 @@ async function prepareRuntime(executable, dataDir, resources) {
   const internal = path.join(path.dirname(executable), '_internal');
   const hash = crypto.createHash('sha256').update(await fs.readFile(executable)).digest('hex');
   if (hash !== HUD_0414_SHA256) {
-    throw Error('Для встроенных настроек нужна официальная версия Deadlock HUD Manager 0.4.14. Выберите установленный DeadlockHUDManager.exe.');
+    throw Object.assign(Error('Для встроенных настроек нужна официальная версия Deadlock HUD Manager 0.4.14. Выберите установленный DeadlockHUDManager.exe.'), {code:'UNSUPPORTED_HUD'});
   }
   await fs.access(path.join(internal, 'base_library.zip'));
   await fs.access(path.join(resources, 'bootstrap.py'));
