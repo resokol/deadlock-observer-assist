@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Esports Tools Constellation</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="mark" aria-hidden="true">✧</span><strong>Esports Tools <span>Constellation</span></strong></div>
+    <button id="refresh" type="button">Проверить обновления</button>
+  </header>
+  <div class="layout">
+    <aside><nav aria-label="Разделы библиотеки">
+      <button data-tab="all" aria-current="page">Библиотека</button>
+      <button data-tab="installed">Установленные</button>
+      <button data-tab="updates">Обновления</button>
+    </nav></aside>
+    <main>
+      <div class="heading"><h1 id="heading">Библиотека</h1><input type="search" id="search" placeholder="Поиск по библиотеке" aria-label="Поиск по библиотеке"></div>
+      <section id="profiles"><h2>Профили запуска</h2><div id="modes" class="grid"></div></section>
+      <section>
+        <div class="heading section-heading"><h2 id="releases-heading">Приложения из GitHub</h2><button id="add">Добавить репозиторий</button></div>
+        <div id="cards" class="list"></div>
+      </section>
+      <p id="status" role="status"></p>
+    </main>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-heading">
+    <form id="form">
+      <h2 id="modal-heading">Добавить приложение</h2>
+      <label>Ссылка на GitHub<input name="url" type="url" required placeholder="https://github.com/owner/repo" autofocus></label>
+      <label>Название (необязательно)<input name="name"></label>
+      <label>Тип приложения<select name="type"><option value="exe">EXE — установщик</option><option value="zip">ZIP — портативное приложение</option><option value="python">Python</option><option value="node">JavaScript / Node.js</option></select></label>
+      <label>Префикс тега (необязательно)<input name="prefix" placeholder="v"></label>
+      <label>Префикс имени файла (необязательно)<input name="asset"></label>
+      <label id="python-entry" hidden>Файл запуска Python<input name="entry" placeholder="main.py"></label>
+      <p id="form-error" role="alert"></p>
+      <div class="actions"><button type="button" id="cancel">Отмена</button><button class="primary" type="submit">Добавить</button></div>
+    </form>
+  </dialog>
+  <script src="renderer.js"></script>
+</body>
+</html>

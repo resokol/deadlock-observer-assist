@@ -1,0 +1,51 @@
+:root {
+  color-scheme: dark;
+  --shell: #161e26;
+  --panel: #1b2630;
+  --field: #131c24;
+  --line: #354653;
+  --text: #e8f0f2;
+  --muted: #a5b6bf;
+  --mint: #91d9ca;
+  font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--shell);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+header, main { max-width: 1440px; margin: auto; padding: 24px clamp(16px, 3vw, 46px); }
+header { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--line); }
+.brand { color: var(--mint); font-weight: 650; font-size: 11px; letter-spacing: .16em; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 30px; letter-spacing: -.04em; }
+h2 { font-size: 17px; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, 29%); gap: 16px; align-items: start; }
+aside { display: grid; gap: 16px; }
+section, dialog { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); padding: 18px; }
+aside section, form, label { display: grid; gap: 10px; }
+label { gap: 4px; color: var(--muted); font-size: 13px; }
+button, select, input { font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: 5px; background: var(--field); padding: 7px 10px; }
+button, select { cursor: pointer; }
+button:hover { border-color: var(--mint); }
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+button:disabled, input:disabled { opacity: .5; cursor: default; }
+.primary { background: var(--mint); color: #142824; font-weight: 650; }
+.bar, .actions, .camera { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bar { justify-content: space-between; }
+ul { padding: 0; margin: 16px 0 0; list-style: none; }
+ul:empty { display: none; }
+.camera { padding: 14px 0; border-top: 1px solid var(--line); }
+.camera-info { flex: 1 1 170px; min-width: 0; overflow-wrap: anywhere; }
+.camera-info small { display: block; color: var(--muted); }
+.camera .actions { gap: 5px; }
+.empty { padding: 38px 0; text-align: center; }
+.toggle { display: flex; align-items: center; gap: 8px; color: var(--text); }
+input[type=checkbox] { accent-color: var(--mint); }
+.status, .empty, #focus { color: var(--muted); font-size: 13px; }
+output { grid-column: 1 / -1; color: var(--mint); overflow-wrap: anywhere; }
+output.error { color: #ffb6ac; }
+dialog { width: min(440px, 90vw); color: var(--text); }
+dialog::backdrop { background: #070d13bd; }
+dialog .actions { justify-content: flex-end; margin-top: 8px; }
+[hidden], p:empty { display: none; }
+@media (max-width: 720px) { main { grid-template-columns: 1fr; } }

@@ -1,0 +1,59 @@
+const {findExecutable,valid}=require('./discovery');
+const {app,BrowserWindow,ipcMain,dialog,shell}=require('electron');
+const fs=require('node:fs/promises'), path=require('node:path'), {spawn,execFile}=require('node:child_process'), {promisify}=require('node:util'), {pipeline}=require('node:stream/promises'), {Readable}=require('node:stream');
+const exec=promisify(execFile); let win,db,workspaces; const busy=new Set(); let queue=Promise.resolve();
+const repo='resokol/deadlock-hud-manager-releases';
+const seeds=[['HUD','v','0.4.14'],['POV','dpm-v','2.8.13'],['Stat','dsm-v','1.0.9']].map(([n,p,v])=>({id:n,name:`Deadlock ${n} Manager`,repo,type:'exe',prefix:p,asset:`Deadlock-${n}-Manager-Setup-`,fallback:`https://github.com/${repo}/releases/download/${p}${v}/Deadlock-${n}-Manager-Setup-${v}.exe`,fallbackVersion:v}));
+const root=()=>path.join(app.getPath('userData'),'apps'); const file=()=>path.join(app.getPath('userData'),'library.json');
+const save=()=>{const snapshot=JSON.stringify(db,null,2);queue=queue.catch(()=>{}).then(async()=>{await fs.writeFile(file()+'.tmp',snapshot);await fs.rename(file()+'.tmp',file())});return queue};
+const get=id=>{const a=db.find(x=>x.id===id);if(!a)throw Error('Приложение не найдено');return a};
+async function api(p){const r=await fetch('https://api.github.com/'+p,{headers:{Accept:'application/vnd.github+json','User-Agent':'Personal-GitHub-Launcher'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('GitHub HTTP '+r.status);return r.json()}
+async function refresh(a){const info=await api('repos/'+a.repo);a.description=info.description||'';a.avatar=info.owner?.avatar_url;let releases=await api('repos/'+a.repo+'/releases?per_page=100');const re=a.prefix?new RegExp('^'+a.prefix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[0-9]'):null;const rel=releases.find(r=>!r.draft&&!r.prerelease&&(!re||re.test(r.tag_name))&&(['python','node'].includes(a.type)||r.assets.some(x=>(!a.asset||x.name.startsWith(a.asset))&&x.name.toLowerCase().endsWith(a.type==='exe'?'.exe':'.zip'))));if(rel){a.latest=rel.tag_name;a.notes=rel.body||'';a.url=['python','node'].includes(a.type)?rel.zipball_url:rel.assets.find(x=>(!a.asset||x.name.startsWith(a.asset))&&x.name.toLowerCase().endsWith(a.type==='exe'?'.exe':'.zip')).browser_download_url}else if(['python','node'].includes(a.type)){const c=await api('repos/'+a.repo+'/commits/'+encodeURIComponent(info.default_branch));a.latest=c.sha;a.url='https://api.github.com/repos/'+a.repo+'/zipball/'+c.sha}else if(a.fallback){a.latest=a.prefix+a.fallbackVersion;a.url=a.fallback}else{throw Error('Подходящий релиз не найден')}await save();return a}
+function notify(id,message){if(!win || win.isDestroyed())return;win.webContents.send('progress',{id,message})}
+async function download(a,dest){const r=await fetch(a.url,{headers:{'User-Agent':'Personal-GitHub-Launcher'},signal:AbortSignal.timeout(600000)});if(!r.ok)throw Error('Загрузка HTTP '+r.status);const total=Number(r.headers.get('content-length'));let size=0,last=0;const stream=Readable.fromWeb(r.body);stream.on('data',b=>{size+=b.length;if(Date.now()-last>300){last=Date.now();notify(a.id,total?`Загрузка ${Math.round(size/total*100)}%`:`Загрузка ${Math.round(size/1048576)} МБ`)}});await pipeline(stream,require('node:fs').createWriteStream(dest));}
+async function run(cmd,args,cwd,id){return new Promise((resolve,reject)=>{const p=spawn(cmd,args,{cwd,windowsHide:true,stdio:['ignore','pipe','pipe']});p.stdout.on('data',b=>notify(id,b.toString().slice(-500)));p.stderr.on('data',b=>notify(id,b.toString().slice(-500)));p.on('error',reject);p.on('exit',code=>code===0?resolve():reject(Error('Код завершения '+code)))})}
+async function install(a){if(busy.has(a.id))throw Error('Уже выполняется');busy.add(a.id);try{await refresh(a);const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Продолжить'],defaultId:0,cancelId:0,message:'Установить '+a.name+'?',detail:'Будет скачан код из '+a.repo+' и выполнен установщик или команды зависимостей. Продолжайте только если доверяете автору.'});if(answer.response!==1)return;const dir=path.join(root(),a.id);await fs.mkdir(dir,{recursive:true});const dest=path.join(dir,a.type==='exe'?'setup.exe':'archive.zip');await download(a,dest);if(a.type==='exe'){notify(a.id,'Запуск установщика');await run(dest,[],dir,a.id);a.installed=a.latest;a.launchPath=await findExecutable(a)||null;}else{const stage=await fs.mkdtemp(path.join(dir,'version-'));const esc=s=>"'"+s.replace(/'/g,"''")+"'";await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`Expand-Archive -LiteralPath ${esc(dest)} -DestinationPath ${esc(stage)} -Force`],dir,a.id);let cwd=stage;const entries=await fs.readdir(stage,{withFileTypes:true});if(entries.length===1&&entries[0].isDirectory())cwd=path.join(stage,entries[0].name);if(a.type==='python'){await run('py',['-3','-m','venv','.venv'],cwd,a.id);const py=path.join(cwd,'.venv','Scripts','python.exe');if(await exists(path.join(cwd,'requirements.txt')))await run(py,['-m','pip','install','-r','requirements.txt'],cwd,a.id);else if(await exists(path.join(cwd,'pyproject.toml')))await run(py,['-m','pip','install','.'],cwd,a.id)}if(a.type==='node')await run('cmd.exe',['/d','/s','/c',await exists(path.join(cwd,'package-lock.json'))?'npm ci':'npm install'],cwd,a.id);a.cwd=cwd;a.installed=a.latest;}await save();}finally{busy.delete(a.id);notify(a.id,'')}}
+async function exists(p){try{await fs.access(p);return true}catch{return false}}
+async function launch(a){if(!a.installed)throw Error('Сначала установите приложение');if(a.type==='python'){const target=path.resolve(a.cwd,a.entry||'main.py');if(!target.startsWith(a.cwd+path.sep))throw Error('Некорректный путь');spawn(path.join(a.cwd,'.venv','Scripts','python.exe'),[target],{cwd:a.cwd,detached:true,stdio:'ignore'}).on('error',e=>notify(a.id,e.message)).unref()}else if(a.type==='node'){spawn('cmd.exe',['/d','/s','/c','npm start'],{cwd:a.cwd,detached:true,stdio:'ignore'}).on('error',e=>notify(a.id,e.message)).unref()}else{if(!await valid(a.launchPath)){a.launchPath=a.type==='exe'?await findExecutable(a):null;if(a.launchPath)await save();}if(!a.launchPath){const r=await dialog.showOpenDialog(win,{title:'Не удалось автоматически найти '+a.name,properties:['openFile'],defaultPath:a.cwd||path.join(process.env.LOCALAPPDATA||app.getPath('home'),'Programs'),filters:[{name:'Приложение',extensions:['exe']}]});if(r.canceled)return;if(!await valid(r.filePaths[0])||path.resolve(r.filePaths[0]).toLowerCase()===path.resolve(process.execPath).toLowerCase())throw Error('Выберите EXE самого приложения, а не установщик или лаунчер');a.launchPath=r.filePaths[0];await save()}if(path.resolve(a.launchPath).toLowerCase()===path.resolve(process.execPath).toLowerCase()){a.launchPath=null;await save();throw Error('Сохранён путь к самому лаунчеру. Нажмите Запустить повторно.')}await new Promise((resolve,reject)=>{const p=spawn(a.launchPath,[],{cwd:path.dirname(a.launchPath),detached:true,stdio:'ignore'});p.once('error',reject);p.once('spawn',()=>{p.unref();resolve()})})}}
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+  });
+  app.whenReady().then(async () => {
+    workspaces = require('./workspaces').registerWorkspaces(app.getPath('userData'), async tool => {
+      let entry = db.find(item => item.id === tool);
+      if (!entry) {
+        entry = { ...seeds.find(item => item.id === tool) };
+        db.push(entry);
+        await save();
+      }
+      if (!entry.installed) await install(entry);
+      if (entry.installed) await launch(entry);
+    });
+    // Keep OBS connected when the operator closes a manager and leaves the launcher open.
+    workspaces.start().catch(error => console.error('GSI:', error.message));
+    try {
+      db = JSON.parse(await fs.readFile(file(), 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      db = seeds;
+      for (const name of ['GitHub Launcher', 'github-launcher']) {
+        const previous = path.join(app.getPath('appData'), name, 'library.json');
+        try { db = JSON.parse(await fs.readFile(previous, 'utf8')); break; }
+        catch (readError) { if (readError.code !== 'ENOENT') throw readError; }
+      }
+      await save();
+    }
+    win=new BrowserWindow({width:1250,height:850,minWidth:800,minHeight:600,backgroundColor:'#111323',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});win.loadFile(path.join(__dirname,'index.html'));win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
+    win.removeMenu();
+    win.on('closed', () => app.quit());
+  }).catch(error => { dialog.showErrorBox('Esports Tools Constellation', error.message); app.quit(); });
+}
+ipcMain.handle('workspace', (event, tool, game) => {
+  if (event.sender !== win.webContents) throw Error('Недоступно');
+  return workspaces.openManager(tool, game);
+});
+app.on('window-all-closed',()=>app.quit());
+ipcMain.handle('list',()=>db);ipcMain.handle('refresh',async(_,id)=>refresh(get(id)));ipcMain.handle('install',async(_,id)=>install(get(id)));ipcMain.handle('launch',async(_,id)=>launch(get(id)));ipcMain.handle('add',async(_,x)=>{const u=new URL(x.url);if(u.origin!=='https://github.com'||!/^\/[\w.-]+\/[\w.-]+\/?$/.test(u.pathname))throw Error('Нужна ссылка https://github.com/owner/repo');if(!['exe','zip','python','node'].includes(x.type))throw Error('Неверный тип');const repo=u.pathname.replace(/^\/|\/$/g,'');const a={id:require('node:crypto').randomUUID(),repo,name:String(x.name||repo.split('/')[1]),type:x.type,prefix:String(x.prefix||''),asset:String(x.asset||''),entry:String(x.entry||'')};await refresh(a);db.push(a);await save();return a});ipcMain.handle('remove',async(_,id)=>{if(busy.has(id))throw Error('Идёт установка');db=db.filter(a=>a.id!==id);await save()});ipcMain.handle('openRepo',(_,id)=>shell.openExternal('https://github.com/'+get(id).repo));

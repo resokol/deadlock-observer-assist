@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'">
+  <title>Constellation · POV Manager</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="model.js"></script>
+  <script defer src="renderer.js"></script>
+</head>
+<body>
+  <header><div><div class="brand">CONSTELLATION</div><h1>POV Manager</h1></div>
+    <label>Профиль<select id="game"><option value="cs2">Counter-Strike 2</option><option value="dota2">Dota 2</option><option value="manual">Универсальный</option></select></label>
+  </header>
+  <main>
+    <section class="workspace">
+      <div class="bar"><h2>Камеры</h2><button id="add" class="primary">Добавить камеру</button></div>
+      <p class="empty" id="empty">Добавьте камеру и укажите соответствующий вход vMix.</p>
+      <ul id="cameras"></ul>
+    </section>
+    <aside>
+      <section><h2>vMix Web Controller</h2>
+        <form id="connection"><label>Адрес<input type="url" id="endpoint" placeholder="http://127.0.0.1:8088" required></label>
+        <button>Сохранить адрес</button></form>
+        <button id="refresh">Загрузить входы vMix</button><p class="status" id="mixState" role="status"></p>
+      </section>
+      <section><h2>Слой POV</h2>
+        <form id="outputForm"><label>Вход композиции<input id="target" list="sources" placeholder="Имя, номер или ключ входа"></label>
+          <label>Номер слоя<input type="number" id="layer" min="1" max="10" required></label>
+          <button>Сохранить слой</button>
+        </form></section>
+      <section><h2>Переключение</h2>
+        <label class="toggle"><input id="auto" type="checkbox">Следовать за наблюдателем</label>
+        <p id="feedState" class="status" role="status"></p><p id="focus"></p>
+      </section>
+    </aside>
+    <output id="notice" role="status"></output>
+  </main>
+  <dialog id="editor"><form id="cameraForm">
+    <h2 id="editorTitle">Добавить камеру</h2>
+    <label>Название<input id="label" required placeholder="Камера игрока"></label>
+    <label id="playerField">ID игрока<input id="player" list="players" placeholder="Выберите из матча или введите ID"></label>
+    <datalist id="players"></datalist>
+    <label>Вход vMix<input id="source" list="sources" required placeholder="Имя, номер или ключ входа"></label>
+    <datalist id="sources"></datalist>
+    <output id="editorError" role="alert"></output>
+    <div class="actions"><button type="button" id="cancel">Отмена</button><button class="primary">Сохранить</button></div>
+  </form></dialog>
+</body>
+</html>

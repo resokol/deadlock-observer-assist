@@ -1,0 +1,55 @@
+{
+  "name": "esports-tools-constellation",
+  "version": "0.3.0",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "local.esports.constellation",
+    "productName": "Esports Tools Constellation",
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!**/*.test.*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Esports-Tools-Constellation-Setup-${version}.${ext}",
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "extraFiles": [
+      "GAMES.md",
+      "README.txt"
+    ],
+    "publish": []
+  },
+  "description": "Esports Tools Constellation broadcast managers",
+  "author": "Esports Tools Constellation",
+  "productName": "Esports Tools Constellation"
+}

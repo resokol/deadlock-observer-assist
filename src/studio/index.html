@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'">
+<title>Constellation · Broadcast Studio</title>
+<link rel="stylesheet" href="hud.css"><link rel="stylesheet" href="studio.css">
+<script src="hud.js" defer></script><script src="studio.js" defer></script>
+</head><body>
+<header class="mast"><div class="brand"><span class="emblem" aria-hidden="true">✦</span> Constellation</div><div class="signal" id="signal" role="status">Подключение…</div></header>
+<main>
+<div class="titlebar"><div><select class="discipline" id="discipline" aria-label="Открыть дисциплину"><option value="cs2">Counter-Strike 2</option><option value="dota2">Dota 2</option><option value="deadlock">Deadlock</option></select><h1 id="title"></h1></div><div class="actions"><button id="install">Настроить GSI</button><button id="open-overlay" class="primary">Показать / скрыть HUD</button></div></div>
+<div class="note" role="status" id="notice" hidden></div>
+<section id="editor" hidden>
+<div class="workbench"><section class="canvas-pane">
+<header class="section-head"><h2>Холст</h2><div class="switch" aria-label="Источник данных для холста"><button id="demo" aria-pressed="true">Демо</button><button id="live" aria-pressed="false">Из игры</button></div></header>
+<div id="board" class="board"></div>
+<div class="canvas-foot"><span>1920 × 1080</span><span id="save-state" role="status">Макет эфира</span></div>
+</section>
+<aside class="inspector"><h2>Блоки HUD</h2><div id="blocks"></div>
+<div class="geometry"><h3 id="inspector-title">Положение</h3><div class="inputs"><label>X, %<input id="pos-x" type="number" step="0.1" min="0" max="100"></label><label>Y, %<input id="pos-y" type="number" step="0.1" min="0" max="95"></label><label>Ширина, %<input id="width" type="number" step="0.1" min="12" max="72"></label><label>Шрифт, %<input id="scale" type="number" min="60" max="180" step="5"></label></div></div>
+<label class="color-row">Цвет HUD<input type="color" id="accent"></label>
+</aside></div>
+<section class="source-row"><div><h2>Источник для OBS</h2><code id="obs-url"></code></div><button id="copy">Скопировать URL</button></section>
+</section>
+<section id="statistics" hidden>
+<div class="scoreboard"><div class="team-score"><small id="side-a"></small><b id="score-a">—</b></div><div class="match"><strong id="map">Ожидание матча</strong><span id="match-detail">—</span></div><div class="team-score"><small id="side-b"></small><b id="score-b">—</b></div></div>
+<div class="section-head"><h2>Игроки</h2><button id="csv" disabled>Скачать CSV</button></div>
+<div class="filters"><label>Команда<select id="team"><option value="all">Все команды</option></select></label><label>Порядок<select id="sort"><option value="kills">Убийства</option><option value="assists">Помощь</option><option id="economy" value="money">Деньги</option><option value="name">Имя</option></select></label></div>
+<div class="table-wrap"><table><thead id="thead"></thead><tbody id="players"></tbody></table><p class="empty" id="no-players">Ожидание данных игроков от GSI.</p></div>
+<div class="section-head history-head"><h2>Хронология счёта</h2><span id="history-count"></span></div><div class="timeline" id="timeline"></div>
+</section>
+<details class="instructions"><summary>Подключение игры и управление штатным HUD</summary><p id="setup-help"></p><p>Команды в консоли наблюдателя: <code>exec constellation_hide</code> — скрыть штатный HUD, <code>exec constellation_restore</code> — восстановить.</p></details>
+</main></body></html>
