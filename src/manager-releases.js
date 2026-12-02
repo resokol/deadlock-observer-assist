@@ -2,9 +2,9 @@
 
 const repo = 'resokol/deadlock-hud-manager-releases';
 const products = {
-  HUD:  {prefix:'v', version:'0.4.18', size:274031400, sha256:'bba52d54ea9541ad4c3b0c27af6345c42b4f69ab7b4bee170d093d76f53c1014'},
-  POV:  {prefix:'dpm-v', version:'2.8.13', size:270797850, sha256:'1891a81433fb6f281c4092b67a6d83f27b6d5949fa0af40add966586629855c5'},
-  Stat: {prefix:'dsm-v', version:'1.0.11', size:76282662, sha256:'eba3eba56043246d7ced5b7ebbeb0093effcdf17da4390fe6bddf0d7a8095b68'},
+  HUD:  {prefix:'v', version:'0.4.19', size:274120482, sha256:'f6861a275d9430c6cfcae3300e26a4b12fbff6da12bfe5bade0c898e876cb0ef'},
+  POV:  {prefix:'dpm-v', version:'2.8.14', size:270893947, sha256:'3c2a6c0567e6a61aaf5c2e962c4bd3d74163b4641a454403bfdca50257305d7d'},
+  Stat: {prefix:'dsm-v', version:'1.0.12', size:73906759, sha256:'666bb3b8be6955fe66c2ffe752d322aa38917d3c3b6fe44e1cd3f98631423cd7'},
 };
 
 function managerRelease(id, version) {

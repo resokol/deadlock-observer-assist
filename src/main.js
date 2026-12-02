@@ -3,7 +3,7 @@ const {app,BrowserWindow,ipcMain,dialog,shell,net}=require('electron');
 const fs=require('node:fs/promises'), path=require('node:path'), {spawn,execFile}=require('node:child_process'), {promisify}=require('node:util');
 const exec=promisify(execFile); let win,db,workspaces,hudSession; let closeAfterHud = false; const busy=new Set(); let queue=Promise.resolve();
 const repo='resokol/deadlock-hud-manager-releases';
-const seeds=[['HUD','v','0.4.14'],['POV','dpm-v','2.8.13'],['Stat','dsm-v','1.0.11']].map(([n,p,v])=>({id:n,name:`Deadlock ${n} Manager`,repo,type:'exe',prefix:p,asset:`Deadlock-${n}-Manager-Setup-`,fallback:`https://github.com/${repo}/releases/download/${p}${v}/Deadlock-${n}-Manager-Setup-${v}.exe`,fallbackVersion:v}));
+const seeds=[['HUD','v','0.4.19'],['POV','dpm-v','2.8.14'],['Stat','dsm-v','1.0.12']].map(([n,p,v])=>({id:n,name:`Deadlock ${n} Manager`,repo,type:'exe',prefix:p,asset:`Deadlock-${n}-Manager-Setup-`,fallback:`https://github.com/${repo}/releases/download/${p}${v}/Deadlock-${n}-Manager-Setup-${v}.exe`,fallbackVersion:v}));
 const root=()=>path.join(app.getPath('userData'),'apps'); const file=()=>path.join(app.getPath('userData'),'library.json');
 const save=()=>{const snapshot=JSON.stringify(db,null,2);queue=queue.catch(()=>{}).then(async()=>{await fs.writeFile(file()+'.tmp',snapshot);await fs.rename(file()+'.tmp',file())});return queue};
 const get=id=>{const a=db.find(x=>x.id===id);if(!a)throw Error('Приложение не найдено');return a};

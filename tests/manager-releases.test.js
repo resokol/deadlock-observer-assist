@@ -9,14 +9,14 @@ test('403 on startup shares one check and leaves all installers available', asyn
   assert.equal(calls, 1);
   assert.ok(result.every(r => r.reason === 'GitHub HTTP 403'));
   assert.deepEqual(result.map(r => [r.latest, r.offline]), [
-    ['v0.4.18',true], ['dsm-v1.0.11',true], ['dpm-v2.8.13',true],
+    ['v0.4.19',true], ['dsm-v1.0.12',true], ['dpm-v2.8.14',true],
   ]);
-  assert.equal(result[0].url, 'https://github.com/resokol/deadlock-hud-manager-releases/releases/download/v0.4.18/Deadlock-HUD-Manager-Setup-0.4.18.exe');
+  assert.equal(result[0].url, 'https://github.com/resokol/deadlock-hud-manager-releases/releases/download/v0.4.19/Deadlock-HUD-Manager-Setup-0.4.19.exe');
 });
 
 test('install preserves a newer known official release even when GitHub is unavailable', () => {
   assert.equal(knownRelease({id:'Stat',latest:'dsm-v1.1.0'}).latest, 'dsm-v1.1.0');
-  assert.equal(knownRelease({id:'HUD',latest:'dpm-v2.8.13'}).latest, 'v0.4.18');
+  assert.equal(knownRelease({id:'HUD',latest:'dpm-v2.8.13'}).latest, 'v0.4.19');
   assert.equal(isManager({id:'HUD',repo:'example/custom'}),false);
 });
 
