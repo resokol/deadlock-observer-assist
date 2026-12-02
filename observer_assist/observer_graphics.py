@@ -44,15 +44,17 @@ class ObserverGraphics(QObject):
         self.route = None
         self.hotkeys = HotkeyManager(backend or WindowsApi()) if backend or sys.platform == 'win32' else None
         self.event_filter = None
+        self.bindings = {}
 
     def enable(self):
         if self.hotkeys is None or self.event_filter is not None:
-            return
-        bindings = {path: key for path, (key, _) in PANELS.items()}
-        bindings['refresh'] = 'Alt+R'
-        self.hotkeys.register(bindings)
+            return self.bindings
+        bindings = {path: (key,) for path, (key, _) in PANELS.items()}
+        bindings['refresh'] = ('Alt+R', 'Alt+Shift+R')
+        self.bindings = self.hotkeys.register_available(bindings)
         self.event_filter = GraphicsHotkeys(self.hotkeys, self.handle)
         QApplication.instance().installNativeEventFilter(self.event_filter)
+        return self.bindings
 
     def handle(self, action):
         try:
@@ -101,3 +103,4 @@ class ObserverGraphics(QObject):
             self.event_filter = None
         if self.hotkeys is not None:
             self.hotkeys.unregister()
+        self.bindings = {}

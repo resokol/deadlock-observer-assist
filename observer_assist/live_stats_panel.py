@@ -6,7 +6,7 @@ from secrets import token_urlsafe
 from PySide6.QtCore import QTimer
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
@@ -50,9 +50,11 @@ class LiveStatsPanel(QGroupBox):
         self.graphics_enabled = QCheckBox('Глобальные горячие клавиши')
         self.graphics_enabled.toggled.connect(self._set_graphics_enabled)
         layout.addWidget(self.graphics_enabled)
+        self.graphics_buttons = {}
         for path, (shortcut, title) in PANELS.items():
             button = QPushButton(f'{title} · {shortcut}')
             button.clicked.connect(lambda _checked=False, route=path: self.graphics.handle(route))
+            self.graphics_buttons[path] = (button, title)
             layout.addWidget(button)
         section = QWidget()
         fields = QVBoxLayout(section)
@@ -74,6 +76,7 @@ class LiveStatsPanel(QGroupBox):
         layout.addWidget(section)
         refresh = QPushButton('Обновить графику · Alt+R')
         refresh.clicked.connect(lambda: self.graphics.handle('refresh'))
+        self.graphics_buttons['refresh'] = (refresh, 'Обновить графику')
         layout.addWidget(refresh)
         self._graphics_timer = QTimer(self, singleShot=True, interval=0)
         self._graphics_timer.timeout.connect(lambda: self.graphics_enabled.setChecked(
@@ -153,16 +156,19 @@ class LiveStatsPanel(QGroupBox):
 
     def _set_graphics_enabled(self, enabled):
         try:
-            if enabled:
-                self.graphics.enable()
-            else:
+            bindings = self.graphics.enable() if enabled else {}
+            if not enabled:
                 self.graphics.stop()
+            for route, (button, title) in self.graphics_buttons.items():
+                key = bindings.get(route)
+                button.setText(f'{title} · {key}' if key else title)
+                button.setToolTip('Горячая клавиша занята; используйте кнопку.' if enabled and not key else '')
             self.settings.setValue('observerGraphicsEnabled', enabled)
         except (OSError, RuntimeError, ValueError) as error:
             self.graphics_enabled.blockSignals(True)
             self.graphics_enabled.setChecked(False)
             self.graphics_enabled.blockSignals(False)
-            QMessageBox.warning(self, 'Графика наблюдателя', str(error))
+            self._status(f'Горячие клавиши недоступны. {error}')
 
     def _enable_network_links(self, enabled):
         for button in (self.copy_json, self.copy_hero_json, self.copy_pov_json):

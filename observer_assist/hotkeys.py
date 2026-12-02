@@ -42,6 +42,23 @@ class HotkeyManager:
             self.unregister()
             raise
 
+    def register_available(self, bindings):
+        """Keep independent shortcuts active when Windows reserves one of them."""
+        self.unregister()
+        active = {}
+        try:
+            for ident, (action, alternatives) in enumerate(bindings.items(), 1):
+                for key in alternatives:
+                    mods, vk = parse_hotkey(key)
+                    if self.backend.register(ident, mods | 0x4000, vk):
+                        self.actions[ident] = action
+                        active[action] = key
+                        break
+        except Exception:
+            self.unregister()
+            raise
+        return active
+
     def unregister(self):
         for i in list(self.actions):
             self.backend.unregister(i)

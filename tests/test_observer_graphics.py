@@ -36,3 +36,37 @@ def test_global_graphics_switch_and_release():
         controller.stop()
         owner.close()
     assert backend.unregister.call_count == 5
+
+
+def test_occupied_refresh_uses_fallback_without_disabling_panels():
+    app = QApplication.instance() or QApplication([])
+    owner = QWidget()
+    backend = Mock()
+    # Alt+R is commonly reserved by a GPU overlay; Alt+Shift+R is available.
+    backend.register.side_effect = lambda ident, mods, key: (mods & 0xF, key) != (1, ord('R'))
+    controller = ObserverGraphics(owner, lambda: None, lambda: '', backend=backend)
+    try:
+        bindings = controller.enable()
+        assert bindings == {**{route: key for route, (key, title) in PANELS.items()},
+                            'refresh': 'Alt+Shift+R'}
+        assert set(controller.hotkeys.actions.values()) == {*PANELS, 'refresh'}
+    finally:
+        controller.stop()
+        owner.close()
+
+
+def test_unavailable_panel_leaves_other_global_keys_registered():
+    app = QApplication.instance() or QApplication([])
+    owner = QWidget()
+    backend = Mock()
+    backend.register.side_effect = lambda ident, mods, key: key != ord('1')
+    controller = ObserverGraphics(owner, lambda: None, lambda: '', backend=backend)
+    try:
+        bindings = controller.enable()
+        assert '/stats/' not in bindings
+        assert bindings['/hero-stats/'] == 'Alt+2'
+        assert bindings['refresh'] == 'Alt+R'
+        assert len(controller.hotkeys.actions) == 4
+    finally:
+        controller.stop()
+        owner.close()
