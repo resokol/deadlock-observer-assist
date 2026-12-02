@@ -37,7 +37,7 @@
   $('statistics').hidden = !stats;
   $('setup-help').textContent = 'Нажмите «Настроить GSI», укажите папку игры и перезапустите игру. '+
     (cs ? 'Полный состав и оружие доступны в режиме наблюдателя. При скрытии штатного HUD сохраняются прицел и лента убийств.' :
-     'Добавьте -gamestateintegration в параметры запуска Dota 2 в Steam и перейдите в режим наблюдателя. Обе команды ниже переключают видимость: выполните первую один раз при видимом HUD, вторую — один раз при скрытом.');
+     'При запуске вне менеджера добавьте -gamestateintegration в параметры запуска Dota 2 в Steam и перейдите в режим наблюдателя. Обе команды ниже переключают видимость: выполните первую один раз при видимом HUD, вторую — один раз при скрытом.');
   function action(id, handler) {
     $(id).onclick = async () => {
       $(id).disabled = true;
@@ -45,6 +45,7 @@
       finally {$(id).disabled = false;}
     };
   }
+  action('launch-game', async () => {const result = await api.launchGame(game); message(result.message);});
   action('install', async () => {const result=await api.install(game); if(result?.message) message(result.message);});
   action('open-overlay', async () => {await api.overlay(game);});
   action('copy', async () => {await api.copyURL(game); message('URL источника для OBS скопирован.');});

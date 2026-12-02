@@ -2,7 +2,11 @@
 
 Все действия выполняются на компьютере наблюдателя. Игра передаёт состояние матча через Game State Integration (GSI) локальному менеджеру. Для контрольного прогона подойдут демозапись CS2 и повтор Dota 2. Чтобы увидеть обе команды, откройте матч как наблюдатель. Состав данных зависит от роли клиента и фазы матча. [Протокол Valve](https://developer.valvesoftware.com/wiki/Counter-Strike:_Global_Offensive_Game_State_Integration) · [Пример Dota GSI](https://github.com/lexogrine/dota2gsi)
 
-## Первый запуск
+## Запуск из менеджера
+
+Закройте игру и нажмите **«Запустить игру для эфира»** в HUD Manager или Stat Manager. При первом запуске выберите корневую папку игры. Constellation запомнит её, проверит конфиги и передаст Steam параметры для этого запуска. CS2 получает `+exec constellation_hide`, Dota 2 получает `-gamestateintegration +exec constellation_hide`. В Dota команда переключает видимость один раз при старте. Проверьте результат после загрузки повтора. Для возврата HUD используйте `exec constellation_restore` в игре.
+
+## Ручная настройка
 
 1. В Steam откройте свойства игры → «Установленные файлы» → «Обзор». Откроется корневая папка именно этой установки Steam.
 2. Запустите Esports Tools Constellation, выберите HUD Manager нужной игры и нажмите «Настроить GSI». Укажите открытую папку целиком. Для CS2 папка обычно называется `Counter-Strike Global Offensive`, для Dota 2 — `dota 2 beta`.

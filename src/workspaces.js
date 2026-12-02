@@ -1,6 +1,9 @@
 'use strict';
 
 const path = require('node:path');
+const fs = require('node:fs/promises');
+const { launchGame } = require('./game-launch');
+const { randomUUID } = require('node:crypto');
 const { fileURLToPath } = require('node:url');
 const { app, BrowserWindow, clipboard, dialog, ipcMain, screen } = require('electron');
 const { startService } = require('./live');
@@ -94,14 +97,36 @@ function registerWorkspaces(dataDir, openDeadlock) {
   studioHandle('copyURL', (live, game) => clipboard.writeText(overlayURL(live, game)));
   studioHandle('layout', (live, game) => live.getLayout(game));
   studioHandle('saveLayout', (live, game, window, layout) => live.setLayout(game, layout));
-  studioHandle('install', async (live, game, window) => {
-    const picked = await dialog.showOpenDialog(window, {
-      title: 'Выберите папку ' + (game === 'cs2' ? 'Counter-Strike Global Offensive' : 'dota 2 beta'),
-      properties: ['openDirectory'],
-    });
-    if (picked.canceled) return { canceled: true, message: 'Установка отменена' };
-    const installed = await installGameConfig(game, picked.filePaths[0], live.config(game));
+  async function configure(live, game, window, reuse) {
+    const savedPath = path.join(dataDir, 'game-root-' + game + '.txt');
+    let root;
+    if (reuse) {
+      try { root = await fs.readFile(savedPath, 'utf8'); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (root && !(await fs.stat(root).catch(() => null))?.isDirectory()) root = null;
+    }
+    if (!root) {
+      const picked = await dialog.showOpenDialog(window, {
+        title: 'Выберите папку ' + (game === 'cs2' ? 'Counter-Strike Global Offensive' : 'dota 2 beta'),
+        properties: ['openDirectory'],
+      });
+      if (picked.canceled) return { canceled: true, message: 'Выбор папки отменён' };
+      root = picked.filePaths[0];
+    }
+    const installed = await installGameConfig(game, root, live.config(game));
+    const temp = savedPath + '.' + randomUUID();
+    try {
+      await fs.writeFile(temp, root);
+      await fs.rename(temp, savedPath);
+    } finally { await fs.rm(temp, { force: true }); }
     return { canceled: false, message: 'Конфигурация установлена: ' + installed.cfgDir };
+  }
+  studioHandle('install', (live, game, window) => configure(live, game, window, false));
+  studioHandle('launchGame', async (live, game, window) => {
+    const setup = await configure(live, game, window, true);
+    if (setup.canceled) return setup;
+    await launchGame(game);
+    return { canceled: false, message: 'Запрос на запуск передан Steam. Если игра уже была открыта, полностью закройте её и повторите запуск.' };
   });
   studioHandle('overlay', async (live, game, parent) => {
     const existing = overlays.get(game);
