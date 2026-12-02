@@ -1,6 +1,6 @@
 const {findExecutable,valid}=require('./discovery');
 const {app,BrowserWindow,ipcMain,dialog,shell,net}=require('electron');
-const fs=require('node:fs/promises'), path=require('node:path'), {spawn,execFile}=require('node:child_process'), {promisify}=require('node:util'), {pipeline}=require('node:stream/promises'), {Readable}=require('node:stream');
+const fs=require('node:fs/promises'), path=require('node:path'), {spawn,execFile}=require('node:child_process'), {promisify}=require('node:util');
 const exec=promisify(execFile); let win,db,workspaces,hudSession; let closeAfterHud = false; const busy=new Set(); let queue=Promise.resolve();
 const repo='resokol/deadlock-hud-manager-releases';
 const seeds=[['HUD','v','0.4.14'],['POV','dpm-v','2.8.13'],['Stat','dsm-v','1.0.11']].map(([n,p,v])=>({id:n,name:`Deadlock ${n} Manager`,repo,type:'exe',prefix:p,asset:`Deadlock-${n}-Manager-Setup-`,fallback:`https://github.com/${repo}/releases/download/${p}${v}/Deadlock-${n}-Manager-Setup-${v}.exe`,fallbackVersion:v}));
@@ -19,9 +19,66 @@ async function refresh(a){
   }
   const info=await api('repos/'+a.repo);a.description=info.description||'';a.avatar=info.owner?.avatar_url;let releases=await api('repos/'+a.repo+'/releases?per_page=100');const re=a.prefix?new RegExp('^'+a.prefix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[0-9]'):null;const rel=releases.find(r=>!r.draft&&!r.prerelease&&(!re||re.test(r.tag_name))&&(['python','node'].includes(a.type)||r.assets.some(x=>(!a.asset||x.name.startsWith(a.asset))&&x.name.toLowerCase().endsWith(a.type==='exe'?'.exe':'.zip'))));if(rel){a.latest=rel.tag_name;a.notes=rel.body||'';a.url=['python','node'].includes(a.type)?rel.zipball_url:rel.assets.find(x=>(!a.asset||x.name.startsWith(a.asset))&&x.name.toLowerCase().endsWith(a.type==='exe'?'.exe':'.zip')).browser_download_url}else if(['python','node'].includes(a.type)){const c=await api('repos/'+a.repo+'/commits/'+encodeURIComponent(info.default_branch));a.latest=c.sha;a.url='https://api.github.com/repos/'+a.repo+'/zipball/'+c.sha}else if(a.fallback){a.latest=a.prefix+a.fallbackVersion;a.url=a.fallback}else{throw Error('Подходящий релиз не найден')}await save();return a}
 function notify(id,message){if(!win || win.isDestroyed())return;win.webContents.send('progress',{id,message})}
-async function download(a,dest){const r=await net.fetch(a.url,{headers:{'User-Agent':'Personal-GitHub-Launcher'},signal:AbortSignal.timeout(600000)});if(!r.ok)throw Error('Загрузка HTTP '+r.status);const total=Number(r.headers.get('content-length'));let size=0,last=0;const stream=Readable.fromWeb(r.body);stream.on('data',b=>{size+=b.length;if(Date.now()-last>300){last=Date.now();notify(a.id,total?`Загрузка ${Math.round(size/total*100)}%`:`Загрузка ${Math.round(size/1048576)} МБ`)}});await pipeline(stream,require('node:fs').createWriteStream(dest));}
+const {downloadFile, runInstaller} = require('./transfer');
+function installProgress(id, title, state) {
+  if (win && !win.isDestroyed()) win.webContents.send('progress', {id, title, ...state});
+}
 async function run(cmd,args,cwd,id){return new Promise((resolve,reject)=>{const p=spawn(cmd,args,{cwd,windowsHide:true,stdio:['ignore','pipe','pipe']});p.stdout.on('data',b=>notify(id,b.toString().slice(-500)));p.stderr.on('data',b=>notify(id,b.toString().slice(-500)));p.on('error',reject);p.on('exit',code=>code===0?resolve():reject(Error('Код завершения '+code)))})}
-async function install(a){if(busy.has(a.id))throw Error('Уже выполняется');busy.add(a.id);try{if(isManager(a)) Object.assign(a,knownRelease(a)); else await refresh(a);const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Продолжить'],defaultId:0,cancelId:0,message:'Установить '+a.name+'?',detail:'Будет скачан код из '+a.repo+' и выполнен установщик или команды зависимостей. Продолжайте только если доверяете автору.'});if(answer.response!==1)return;const dir=path.join(root(),a.id);await fs.mkdir(dir,{recursive:true});const dest=path.join(dir,a.type==='exe'?'setup.exe':'archive.zip');await download(a,dest);if(a.type==='exe'){notify(a.id,'Запуск установщика');await run(dest,isManager(a) && a.id === 'HUD' ? ['/SILENT','/NORESTART'] : [],dir,a.id);a.installed=a.latest;a.launchPath=await findExecutable(a)||null;}else{const stage=await fs.mkdtemp(path.join(dir,'version-'));const esc=s=>"'"+s.replace(/'/g,"''")+"'";await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`Expand-Archive -LiteralPath ${esc(dest)} -DestinationPath ${esc(stage)} -Force`],dir,a.id);let cwd=stage;const entries=await fs.readdir(stage,{withFileTypes:true});if(entries.length===1&&entries[0].isDirectory())cwd=path.join(stage,entries[0].name);if(a.type==='python'){await run('py',['-3','-m','venv','.venv'],cwd,a.id);const py=path.join(cwd,'.venv','Scripts','python.exe');if(await exists(path.join(cwd,'requirements.txt')))await run(py,['-m','pip','install','-r','requirements.txt'],cwd,a.id);else if(await exists(path.join(cwd,'pyproject.toml')))await run(py,['-m','pip','install','.'],cwd,a.id)}if(a.type==='node')await run('cmd.exe',['/d','/s','/c',await exists(path.join(cwd,'package-lock.json'))?'npm ci':'npm install'],cwd,a.id);a.cwd=cwd;a.installed=a.latest;}await save();}finally{busy.delete(a.id);notify(a.id,'')}}
+async function install(a) {
+  if (busy.has(a.id)) throw Error('Уже выполняется');
+  busy.add(a.id);
+  const report = state => installProgress(a.id, a.name, state);
+  try {
+    report({stage:'metadata'});
+    let selected;
+    if (isManager(a)) {
+      selected = knownRelease(a);
+      if (!selected.verifiedRelease) selected = await managerCatalog(a);
+      if (selected.verifiedRelease?.tag !== selected.latest) {
+        throw Error('Нет контрольной суммы официального установщика. Повторите проверку обновлений.');
+      }
+    } else {
+      selected = {...await refresh(a)};
+    }
+    const answer = await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Продолжить'],defaultId:0,cancelId:0,message:'Установить '+a.name+'?',detail:'Будет скачан код из '+a.repo+' и выполнен установщик или команды зависимостей. Продолжайте только если доверяете автору.'});
+    if (answer.response !== 1) { report({stage:'cancelled'}); return; }
+    const dir = path.join(root(), a.id);
+    await fs.mkdir(dir, {recursive:true});
+    const dest = path.join(dir, a.type === 'exe' ? 'setup.exe' : 'archive.zip');
+    await downloadFile(selected.url, dest, {request:net.fetch.bind(net), report, ...selected.verifiedRelease});
+    if (a.type === 'exe') {
+      await runInstaller(dest, isManager(a) && a.id === 'HUD' ? ['/SILENT','/NORESTART'] : [], report);
+      a.launchPath = await findExecutable(a) || null;
+    } else {
+      report({stage:'unpack'});
+      const stage = await fs.mkdtemp(path.join(dir, 'version-'));
+      const escapePath = value => "'" + value.replace(/'/g, "''") + "'";
+      await run('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
+        `Expand-Archive -LiteralPath ${escapePath(dest)} -DestinationPath ${escapePath(stage)} -Force`], dir, a.id);
+      const entries = await fs.readdir(stage, {withFileTypes:true});
+      const cwd = entries.length === 1 && entries[0].isDirectory() ? path.join(stage, entries[0].name) : stage;
+      if (a.type === 'python') {
+        report({stage:'dependencies'});
+        await run('py', ['-3','-m','venv','.venv'], cwd, a.id);
+        const py = path.join(cwd, '.venv','Scripts','python.exe');
+        if (await exists(path.join(cwd, 'requirements.txt'))) await run(py, ['-m','pip','install','-r','requirements.txt'], cwd, a.id);
+        else if (await exists(path.join(cwd, 'pyproject.toml'))) await run(py, ['-m','pip','install','.'], cwd, a.id);
+      }
+      if (a.type === 'node') {
+        report({stage:'dependencies'});
+        const command = await exists(path.join(cwd, 'package-lock.json')) ? 'npm ci' : 'npm install';
+        await run('cmd.exe', ['/d','/s','/c',command], cwd, a.id);
+      }
+      a.cwd = cwd;
+    }
+    a.installed = selected.latest;
+    await save();
+    report({stage:'done'});
+  } catch (error) {
+    report({stage:'failed', detail:error.message});
+    throw error;
+  } finally { busy.delete(a.id); }
+}
 async function exists(p){try{await fs.access(p);return true}catch{return false}}
 async function launch(a, integrated=false){if(busy.has(a.id))throw Error('Дождитесь завершения операции');if(!a.installed)throw Error('Сначала установите приложение');if(a.id==='HUD' && hudSession.active()){closeAfterHud=false;hudSession.raise();return;}if(a.type==='python'){const target=path.resolve(a.cwd,a.entry||'main.py');if(!target.startsWith(a.cwd+path.sep))throw Error('Некорректный путь');spawn(path.join(a.cwd,'.venv','Scripts','python.exe'),[target],{cwd:a.cwd,detached:true,stdio:'ignore'}).on('error',e=>notify(a.id,e.message)).unref()}else if(a.type==='node'){spawn('cmd.exe',['/d','/s','/c','npm start'],{cwd:a.cwd,detached:true,stdio:'ignore'}).on('error',e=>notify(a.id,e.message)).unref()}else{if(!await valid(a.launchPath)){a.launchPath=a.type==='exe'?await findExecutable(a):null;if(a.launchPath)await save();}if(!a.launchPath){const r=await dialog.showOpenDialog(win,{title:'Не удалось автоматически найти '+a.name,properties:['openFile'],defaultPath:a.cwd||path.join(process.env.LOCALAPPDATA||app.getPath('home'),'Programs'),filters:[{name:'Приложение',extensions:['exe']}]});if(r.canceled)return;if(!await valid(r.filePaths[0])||path.resolve(r.filePaths[0]).toLowerCase()===path.resolve(process.execPath).toLowerCase())throw Error('Выберите EXE самого приложения, а не установщик или лаунчер');a.launchPath=r.filePaths[0];await save()}if(path.resolve(a.launchPath).toLowerCase()===path.resolve(process.execPath).toLowerCase()){a.launchPath=null;await save();throw Error('Сохранён путь к самому лаунчеру. Нажмите Запустить повторно.')}if(isManager(a) && a.id==='HUD'){
   try { return await hudSession.open(a.launchPath); }

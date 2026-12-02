@@ -165,7 +165,62 @@ function render() {
   }
 }
 
-api.progress(({ id, message }) => {
+const stageLabels = {
+  metadata:'Проверка данных выпуска', connecting:'Подключение к серверу',
+  download:'Скачивание', verify:'Проверка SHA-256', launch:'Запуск установщика',
+  waiting:'Ожидание завершения установщика Windows', unpack:'Распаковка архива',
+  dependencies:'Установка зависимостей', done:'Установка завершена',
+  restart:'Установщик завершён. Откройте обновлённый лаунчер для проверки версии.',
+  cancelled:'Установка отменена', failed:'Не удалось завершить установку'
+};
+
+function formatBytes(bytes) {
+  return (bytes / 1048576).toLocaleString('ru-RU', {minimumFractionDigits:1, maximumFractionDigits:1}) + ' МиБ';
+}
+
+function showTransfer({id, title, stage, received, total, detail}) {
+  const panel = byId('transfers');
+  let row = byId('transfer-' + id);
+  if (!row) {
+    row = element('article', '', 'transfer');
+    row.id = 'transfer-' + id;
+    const label = element('strong');
+    const status = element('span', '', 'stage');
+    status.setAttribute('role','status');
+    const bytes = element('span', '', 'bytes');
+    const bar = element('progress');
+    const dismiss = button('Закрыть', () => {
+      row.remove();
+      panel.hidden = !panel.childElementCount;
+    });
+    row.append(label, status, bytes, bar, dismiss);
+    panel.prepend(row);
+  }
+  const [label, status, bytes, bar, dismiss] = row.children;
+  panel.hidden = false;
+  label.textContent = title;
+  const text = stageLabels[stage] + (detail ? ' · ' + detail : '');
+  if (status.textContent !== text) status.textContent = text;
+  bar.setAttribute('aria-label', title + ' · ' + stageLabels[stage]);
+  const terminal = ['done', 'cancelled', 'failed', 'restart'].includes(stage);
+  bar.hidden = terminal;
+  dismiss.hidden = !terminal;
+  bytes.textContent = '';
+  if (Number.isFinite(received)) {
+    bytes.textContent = formatBytes(received);
+    if (total > 0) {
+      bar.max = total;
+      bar.value = received;
+      bytes.textContent += ' / ' + formatBytes(total) + ' · ' + Math.floor(received / total * 100) + '%';
+      return;
+    }
+  }
+  bar.removeAttribute('value');
+}
+
+api.progress(event => {
+  if (event.stage) { showTransfer(event); return; }
+  const {id, message} = event;
   progress.set(id, message);
   const notice = progressNodes.get(id);
   if (notice) notice.textContent = message;

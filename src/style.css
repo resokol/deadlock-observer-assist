@@ -77,3 +77,11 @@ form .actions { justify-content: flex-end; }
 #launcher-error { margin: auto; }
 #launcher-error-message { margin: 14px 0 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #launcher-error button { justify-self: end; }
+
+#transfers { display: grid; gap: 8px; position: sticky; top: 0; z-index: 1; background: var(--bg); }
+.transfer { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.transfer strong { grid-column: 1 / -1; }
+.transfer .stage { color: var(--subtle); }
+.transfer .bytes { font-variant-numeric: tabular-nums; }
+.transfer progress { width: 100%; height: 7px; grid-column: 1 / -1; accent-color: var(--accent); }
+.transfer button { grid-column: 2; grid-row: 2; }

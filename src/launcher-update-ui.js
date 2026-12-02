@@ -5,10 +5,14 @@ const launcherUpdate = (() => {
   const button = document.getElementById('launcher-update-action');
   let action;
   let installed = '';
+  let busy = false;
   async function check() {
+    if (busy) return;
     button.hidden = true;
     try {
       installed = await api.update('version');
+      const updated = await api.update('installed-update');
+      if (updated) window.showTransfer({id:'launcher', title:'Constellation ' + updated, stage:'done'});
       text.textContent = 'Constellation ' + installed + ' · Проверка…';
       const result = await api.update('check');
       if (result.state === 'current' || result.state === 'ahead') {
@@ -17,7 +21,7 @@ const launcherUpdate = (() => {
       }
       action = result.state === 'available' ? 'download' : 'login';
       text.textContent = 'Constellation ' + installed + (action === 'download' ? ' → ' + result.latest : ' · Для проверки нужен доступ к GitHub');
-      button.textContent = action === 'download' ? 'Скачать обновление' : 'Войти в GitHub';
+      button.textContent = action === 'download' ? 'Обновить лаунчер' : 'Войти в GitHub';
     } catch {
       text.textContent = 'Constellation ' + installed + ' · Не удалось проверить версию';
       action = 'releases';
@@ -26,8 +30,11 @@ const launcherUpdate = (() => {
     button.hidden = false;
   }
   button.onclick = async () => {
+    if (busy) return;
+    busy = button.disabled = true;
     try { await api.update(action); }
     catch (error) {window.showLauncherError(error);}
+    finally { busy = button.disabled = false; }
   };
   api.onUpdateAccountClosed(check);
   return {check};
