@@ -28,7 +28,10 @@ def prepare(app, user_assets, destination):
     with ZipFile(battle) as original, ZipFile(staged, 'w', compression=ZIP_DEFLATED, compresslevel=9) as output:
         for name in original.namelist():
             renderer = shared.get(name)
-            content = (WEB / 'default' / renderer).read_bytes() if renderer else original.read(name)
+            if name == 'panel.json':
+                content = (ROOT / 'hud-presets' / 'battle-report' / 'panel.json').read_bytes()
+            else:
+                content = (WEB / 'default' / renderer).read_bytes() if renderer else original.read(name)
             output.writestr(name, content)
     staged.replace(battle)
 

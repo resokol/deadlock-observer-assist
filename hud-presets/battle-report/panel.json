@@ -293,7 +293,7 @@
       "key": "showPurchaseHistory",
       "label": "История покупок",
       "type": "toggle",
-      "default": true,
+      "default": false,
       "group": "Цели карты и события"
     },
     {

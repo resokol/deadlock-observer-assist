@@ -18,6 +18,9 @@ from .hud_desktop import DesktopHud
 from .hud_help import SetupHelpDialog
 from .hud_kda import BroadcastKda
 from .hud_library import HudLibrary
+from .hud_sync_panel import HudSyncPanel
+from .tournaments import TournamentStore
+from .tournament_panel import TournamentPanel
 from .hud_packages import HudPackages
 from .hud_theme import hud_palette, hud_stylesheet, theme_icon
 from .live_stats_panel import LiveStatsPanel, saved_player_card_fields
@@ -47,6 +50,8 @@ class HudManager(QWidget):
         self._local_minimap = None
         self._studio = None
         self._help_dialog = None
+        self._sync_role = 'standalone'
+        self._local_series = None
         data_home = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
         self.hud_packages = HudPackages(hud_directory if hud_directory is not None else
                                         Path(data_home) / 'DeadlockHUDManager' / 'HUDs')
@@ -142,6 +147,18 @@ class HudManager(QWidget):
         self.hud_library.desktop_overlay.toggled.connect(self._toggle_desktop_hud)
         self.hud_library.desktop_monitor_changed.connect(self._change_desktop_monitor)
         self.hud_library.studio_requested.connect(self._open_studio)
+        if hud_directory is not None:
+            database_path = Path(hud_directory).parent / 'tournaments.sqlite3'
+        elif settings is not None and settings.format() == QSettings.Format.IniFormat:
+            database_path = Path(settings.fileName()).with_suffix('.tournaments.sqlite3')
+        else:
+            database_path = Path(data_home) / 'DeadlockHUDManager' / 'tournaments.sqlite3'
+        self.tournament_store = TournamentStore(database_path)
+        self.tournaments = TournamentPanel(self.tournament_store, self.settings,
+                                           lambda: self._telemetry.tournament_match() if self._telemetry else None)
+        self.tournaments.changed.connect(self._tournament_changed)
+        self.hud_sync = HudSyncPanel(self.settings, self._shared_hud_state, self._apply_shared_hud_state)
+        self.hud_sync.role_changed.connect(self._sync_role_changed)
         statistics = self._statistics_panel()
 
         modules = QGroupBox('Модули')
@@ -188,6 +205,8 @@ class HudManager(QWidget):
         self._match_section = self._add_section('Матч', overview)
         self._add_section('HUD', self.hud_library)
         self._statistics_section = self._add_section('Статистика', statistics)
+        self._add_section('Турниры', self.tournaments)
+        modules_layout.addWidget(self.hud_sync)
         self._add_section('Модули', modules)
 
         self.status = QLabel()
@@ -347,9 +366,14 @@ class HudManager(QWidget):
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
             self._telemetry.set_player_card_fields(saved_player_card_fields(self.settings))
             self._telemetry.set_series(*self._series)
+            self._telemetry.set_tournament_history(self.tournaments.history)
+            if not self.settings.contains('heroHistoryEnabled'):
+                self._telemetry.set_hero_history_enabled(True)
         return self._telemetry
 
     def _change_series(self):
+        if self._sync_role == 'slave':
+            return
         best_of = self.series_best_of.currentData() or 1
         maximum = best_of // 2 + 1
         left = min(self.series_left_wins.value(), maximum)
@@ -364,6 +388,50 @@ class HudManager(QWidget):
             self.settings.setValue(key, value)
         if self._telemetry:
             self._telemetry.set_series(*self._series)
+
+    def _tournament_changed(self):
+        if self._telemetry:
+            self._telemetry.set_tournament_history(self.tournaments.history)
+
+    def _shared_hud_state(self):
+        return {**self.tournaments.shared_state(), 'series': list(self._series)}
+
+    def _show_synced_series(self, series):
+        best, left, right = series
+        with QSignalBlocker(self.series_best_of), QSignalBlocker(self.series_left_wins), QSignalBlocker(self.series_right_wins):
+            self.series_best_of.setCurrentIndex(self.series_best_of.findData(best))
+            maximum = best // 2 + 1
+            self.series_left_wins.setMaximum(min(maximum, best - right))
+            self.series_right_wins.setMaximum(min(maximum, best - left))
+            self.series_left_wins.setValue(left)
+            self.series_right_wins.setValue(right)
+        self._series = tuple(series)
+        if self._telemetry:
+            self._telemetry.set_series(*self._series)
+
+    def _sync_role_changed(self, role):
+        previous, self._sync_role = self._sync_role, role
+        slave = role == 'slave'
+        if slave and previous != 'slave':
+            self._local_series = self._series
+        self.tournaments.set_slave(slave)
+        for control in (self.series_best_of, self.series_left_wins, self.series_right_wins):
+            control.setEnabled(not slave)
+        if previous == 'slave' and not slave and self._local_series is not None:
+            self._show_synced_series(self._local_series)
+            self._local_series = None
+
+    def _apply_shared_hud_state(self, state):
+        if self._sync_role != 'slave':
+            return
+        series = state.get('series')
+        if not isinstance(series, list) or len(series) != 3 or any(type(n) is not int for n in series):
+            raise ValueError('Некорректный счёт серии Main.')
+        best, left, right = series
+        if not 1 <= best <= 9 or not 0 <= left <= best // 2 + 1 or not 0 <= right <= best // 2 + 1 or left + right > best:
+            raise ValueError('Некорректный счёт серии Main.')
+        self.tournaments.apply_shared(state)
+        self._show_synced_series(series)
 
     def _native_hud_controls(self):
         group = QGroupBox('Штатный HUD Deadlock')
@@ -698,6 +766,9 @@ class HudManager(QWidget):
         if self._local_minimap is not None:
             self._local_minimap.close()
         self.live_stats.stop()
+        self.hud_sync.stop()
+        self.tournaments.stop()
+        self.tournament_store.close()
         self._health_timer.stop()
         self._broadcast_kda.close()
         if self._telemetry:

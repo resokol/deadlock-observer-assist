@@ -2,6 +2,7 @@
 
 const node = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+if (params.get('observer') === '1') document.documentElement.classList.add('observer-overlay');
 const token = params.get('token');
 const preview = token === null && params.get('preview') === '1';
 const number = new Intl.NumberFormat('ru-RU');
@@ -60,6 +61,9 @@ function render(snapshot) {
     }
     for (const table of tables) {
         const team = snapshot.teams.find(entry => entry.side === table.side);
+        const title = team?.name || table.name;
+        node(table.slug + '-name').textContent = title;
+        table.body.parentElement.setAttribute('aria-label', title);
         text(node(table.slug + '-kills'), team?.kills);
         text(node(table.slug + '-souls'), team?.netWorth);
         const players = team?.players ?? [];

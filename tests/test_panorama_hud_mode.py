@@ -225,3 +225,30 @@ def test_browser_stream_keeps_the_whole_frame_until_the_new_player_is_ready(tmp_
             assert state['selected'] == {**second, 'lowHp': False, 'displayName': 'B'}
     finally:
         bridge.close()
+
+
+def test_tournament_capture_preserves_only_latest_confirmed_match_id_and_names(tmp_path):
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    with TournamentStore(tmp_path / 'tour.sqlite3') as store:
+        tid = store.create('Cup')
+        amber = store.add_team(tid, 'Alpha')
+        sapphire = store.add_team(tid, 'Beta')
+        server = PanoramaTelemetryServer(port=0)
+        try:
+            server.set_tournament_history(TournamentHistory(store.get(tid), amber, sapphire))
+            frame = {'gameClock': '10:00', 'teams': [
+                {'side': 2, 'players': [{'name': 'Ada', 'hero': 'Haze'}]},
+                {'side': 3, 'players': [{'name': 'Ben', 'hero': 'Seven'}]},
+            ]}
+            server.publish(frame, match_id='123')
+            assert server.stats()['matchId'] == '123'
+            assert server.stats()['teams'][0]['name'] == 'Alpha'
+            assert server.hero_stats()['tournamentName'] == 'Cup'
+            assert server.tournament_match()['matchId'] == '123'
+            server.publish(None, match_id='123')
+            assert server.tournament_match()['matchId'] == '123'
+            server.publish(None, match_id='124')
+            assert server.tournament_match() is None
+        finally:
+            server.close()

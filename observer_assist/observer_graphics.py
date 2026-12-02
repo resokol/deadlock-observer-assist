@@ -15,6 +15,7 @@ PANELS = {
     '/hero-stats/': ('Alt+2', 'Статистика героев'),
     '/player-card/': ('Alt+3', 'Карточка выбранного игрока'),
     '/fight-recap/': ('Alt+4', 'Сводка боя'),
+    '/purchases/': ('Alt+5', 'История покупок выбранного игрока'),
 }
 
 
@@ -75,7 +76,8 @@ class ObserverGraphics(QObject):
             return
         overlay = self.overlay_factory(
             self.start_server().url, self.owner, monitor_id=self.monitor(),
-            route=route, preview_when_idle=False, exclude_capture=False,
+            route=route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/') else route,
+            preview_when_idle=False, exclude_capture=False,
         )
         try:
             overlay.start()

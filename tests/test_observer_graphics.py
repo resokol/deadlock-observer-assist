@@ -16,26 +16,26 @@ def test_global_graphics_switch_and_release():
                                   lambda: 'screen', backend=backend, overlay_factory=factory)
     try:
         controller.enable()
-        assert backend.register.call_count == 5
+        assert backend.register.call_count == 6
         for route in PANELS:
             previous = controller.overlay
             controller.toggle(route)
             if previous:
                 previous.close.assert_called_once()
             assert controller.route == route
-            assert factory.call_args.kwargs['route'] == route
+            assert factory.call_args.kwargs['route'] == (route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/') else route)
             assert factory.call_args.kwargs['preview_when_idle'] is False
             assert factory.call_args.kwargs['exclude_capture'] is False
         controller.handle('refresh')
         controller.overlay.view.reload.assert_called_once()
         previous = controller.overlay
-        controller.toggle('/fight-recap/')
+        controller.toggle('/purchases/')
         previous.close.assert_called_once()
         assert controller.overlay is None
     finally:
         controller.stop()
         owner.close()
-    assert backend.unregister.call_count == 5
+    assert backend.unregister.call_count == 6
 
 
 def test_occupied_refresh_uses_fallback_without_disabling_panels():
@@ -66,7 +66,7 @@ def test_unavailable_panel_leaves_other_global_keys_registered():
         assert '/stats/' not in bindings
         assert bindings['/hero-stats/'] == 'Alt+2'
         assert bindings['refresh'] == 'Alt+R'
-        assert len(controller.hotkeys.actions) == 4
+        assert len(controller.hotkeys.actions) == 5
     finally:
         controller.stop()
         owner.close()
@@ -83,3 +83,25 @@ def test_refresh_has_second_fallback_when_both_alt_variants_are_reserved():
     finally:
         controller.stop()
         owner.close()
+
+
+def test_purchase_history_has_its_own_global_shortcut():
+    assert PANELS['/purchases/'][0] == 'Alt+5'
+
+
+def test_tournament_statistics_default_is_enabled_without_eager_server(tmp_path):
+    from PySide6.QtCore import QSettings
+    from observer_assist.live_stats_panel import LiveStatsPanel
+
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    start_server = Mock()
+    panel = LiveStatsPanel(settings, start_server)
+    try:
+        assert panel.hero_history.isChecked()
+        start_server.assert_not_called()
+        panel.hero_history.click()
+        start_server.return_value.set_hero_history_enabled.assert_called_once_with(False)
+    finally:
+        panel.stop()
+        panel.close()

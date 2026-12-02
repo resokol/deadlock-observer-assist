@@ -5,6 +5,7 @@ const card = node('card');
 const number = new Intl.NumberFormat('ru-RU');
 const percent = new Intl.NumberFormat('ru-RU', {style: 'percent', maximumFractionDigits: 1});
 const params = new URLSearchParams(location.search);
+if (params.get('observer') === '1') document.documentElement.classList.add('observer-overlay');
 const endpoint = '/api/v1/player-card/events?' + params;
 
 function metric(row, output, value) {
@@ -13,7 +14,7 @@ function metric(row, output, value) {
     return value != null;
 }
 
-function render({player, preview, fields}) {
+function render({player, preview, fields, tournamentName}) {
     if (!player) {
         card.hidden = true;
         return;
@@ -28,6 +29,8 @@ function render({player, preview, fields}) {
     node('identity').hidden = !identity;
     node('heading').hidden = !name && !identity;
     node('preview').hidden = !preview;
+    node('tournament').textContent = tournamentName ?? '';
+    node('tournament').hidden = !tournamentName;
     const kda = visible('kda') && player.kda.some(Number.isFinite)
         ? player.kda.map(value => Number.isFinite(value) ? number.format(value) : '—').join(' / ') : null;
     const history = player.history;

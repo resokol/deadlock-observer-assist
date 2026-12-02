@@ -1,5 +1,6 @@
 """Serve local HUD web packages and their current Panorama state."""
 
+from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 import json
@@ -117,6 +118,8 @@ class PanoramaTelemetryServer:
         self._player_card_fields = tuple(PLAYER_CARD_FIELDS)
         self._hero_source = None
         self._hero_statistics = HeroStatistics()
+        self._tournament_history = None
+        self._tournament_match = None
         self._fight_recap = FightRecap()
         self._fight_match = None
         self._broadcast_url = None
@@ -217,6 +220,11 @@ class PanoramaTelemetryServer:
                     broadcast_url != self._broadcast_url or match_id != self._fight_match):
                 if value != self._hero_source or match_id != self._fight_match:
                     self._fight_recap.observe(value, match_id)
+                if match_id != self._fight_match:
+                    self._tournament_match = None
+                if match_id and value and value.get('teams') and all(t.get('players') for t in value['teams']):
+                    snapshot = match_stats(value, broadcast_url)
+                    self._tournament_match = {**snapshot, 'matchId': str(match_id)}
                 self._fight_match = match_id
                 self._hero_source = value
                 self._telemetry = public
@@ -281,21 +289,43 @@ class PanoramaTelemetryServer:
                     return STUDIO_POLICY
         return WEB_POLICY
 
+    def set_tournament_history(self, history):
+        with self._updates:
+            self._tournament_history = history
+            self._hero_statistics.set_tournament_history(history)
+            self._revision += 1
+            self._updates.notify_all()
+
+    def tournament_match(self):
+        with self._updates:
+            return deepcopy(self._tournament_match)
+
+    def _named_stats(self, source):
+        stats = match_stats(source, self._broadcast_url)
+        if stats['status'] == 'live' and self._fight_match:
+            stats['matchId'] = str(self._fight_match)
+        if self._tournament_history is not None and self._tournament_history.name:
+            stats['tournamentName'] = self._tournament_history.name
+            stats['teams'] = [{**t, **({'name': n} if (n := self._tournament_history.team_name(t['side'])) else {})}
+                              for t in stats['teams']]
+        return stats
+
     def stats(self, preview=False):
         with self._updates:
             if preview:
                 return match_stats(self._preview)
-            return match_stats(self._telemetry, self._broadcast_url)
+            return self._named_stats(self._telemetry)
 
     def hero_stats(self, preview=False):
         with self._updates:
-            stats = match_stats(self._preview) if preview else match_stats(self._hero_source, self._broadcast_url)
+            stats = match_stats(self._preview) if preview else self._named_stats(self._hero_source)
         return self._hero_statistics.state(stats, preview)
 
     def player_card(self, preview=False):
         with self._updates:
             source = self._preview if preview else self._hero_source
-            stats = match_stats(with_display_names(source, self._player_aliases), self._broadcast_url)
+            stats = (match_stats(with_display_names(source, self._player_aliases)) if preview else
+                     self._named_stats(with_display_names(source, self._player_aliases)))
             fields = self._player_card_fields
         return {**self._hero_statistics.player_card(stats, preview), 'fields': fields}
 
@@ -337,6 +367,10 @@ class PanoramaTelemetryServer:
             return None
         if self._series is not None:
             settings = {**settings, 'series': self._series}
+        if not preview and self._tournament_history is not None:
+            for side, field in ((2, 'leftName'), (3, 'rightName')):
+                if name := self._tournament_history.team_name(side):
+                    settings = {**settings, field: name}
         state = {
             'preview': preview, 'telemetry': self._graphics_telemetry(preview),
             'settings': settings, 'opacity': self.packages.opacity, **self._pov_state(),

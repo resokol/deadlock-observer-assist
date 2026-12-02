@@ -10,6 +10,8 @@ from time import monotonic
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .tournaments import history_key
+
 
 HERO_STATS_ROUTE = '/api/v1/hero-stats'
 PLAYER_CARD_ROUTE = '/api/v1/player-card'
@@ -173,6 +175,13 @@ class HeroStatistics:
         self._history = _Lookup()
         self._lanes = _Lookup()
         self._history_enabled = False
+        self._tournament_history = None
+
+    def set_tournament_history(self, history):
+        with self._lock:
+            self._tournament_history = history
+            self._history.clear()
+            self._lanes.clear()
 
     def enable_history(self, enabled):
         with self._lock:
@@ -202,6 +211,14 @@ class HeroStatistics:
 
     def _roster_history(self, stats):
         with self._lock:
+            tournament = self._tournament_history
+            if tournament is not None:
+                if not tournament.name:
+                    return {}, 'no-tournament'
+                if not self._history_enabled:
+                    return {}, 'disabled'
+                rows = tournament.history(stats)
+                return rows, 'ready' if rows else 'empty'
             if not self._history_enabled:
                 return {}, 'disabled'
             pairs = tuple(sorted({_player_key(player) for team in stats['teams'] for player in team['players']
@@ -227,9 +244,10 @@ class HeroStatistics:
             status = 'ready'
         else:
             rows, status = self._roster_history(stats)
-            history = rows.get(_player_key(player))
+            history = rows.get(history_key(player))
         return {
             'preview': preview, 'historyStatus': status,
+            **({'tournamentName': self._tournament_history.name} if not preview and self._tournament_history is not None else {}),
             'player': {
                 'name': selected.get('displayName') or name, 'side': side,
                 'hero': player.get('hero') or selected.get('hero'), 'rank': rank,
@@ -246,9 +264,16 @@ class HeroStatistics:
         teams = stats['teams']
         with self._lock:
             matchups = _matchups(teams)
-            if matchups:
+            tournament = self._tournament_history
+            if tournament is not None:
+                if self._history_enabled:
+                    lanes = tournament.lanes(matchups)
+            elif matchups:
                 lanes, _ = self._lanes.get((stats['matchId'], matchups), lambda: self._lane_batch(matchups))
-        return _graphic(stats, history, status, matchups, lanes)
+        result = _graphic(stats, history, status, matchups, lanes)
+        if tournament is not None:
+            result['tournamentName'] = tournament.name
+        return result
 
 
 def _graphic(stats, history, status, matchups, lanes):
@@ -259,10 +284,10 @@ def _graphic(stats, history, status, matchups, lanes):
         'gameClock': stats['gameClock'],
         'historyStatus': status,
         'teams': [
-            {'side': team['side'], 'players': [
+            {'side': team['side'], **({'name': team['name']} if team.get('name') else {}), 'players': [
                 {'name': player['name'], 'hero': player.get('hero'), 'heroId': player.get('heroId'),
                  'lane': player.get('lane'), 'rank': _rank(player.get('rank')),
-                 'heroDamage': player.get('heroDamage'), 'history': history.get(_player_key(player))}
+                 'heroDamage': player.get('heroDamage'), 'history': history.get(history_key(player))}
                 for player in team.get('players', ())
             ]}
             for team in stats['teams']

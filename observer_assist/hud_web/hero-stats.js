@@ -2,6 +2,7 @@
 
 const node = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+if (params.get('observer') === '1') document.documentElement.classList.add('observer-overlay');
 const token = params.get('token');
 const preview = token === null && params.get('preview') === '1';
 const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
@@ -9,15 +10,17 @@ const signed = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0, signDi
 const percentage = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 });
 const format = (value, formatter = number) => Number.isFinite(value) ? formatter.format(value) : '—';
 const historyColumns = [
-    ['Победы', 'winRate', percentage], ['Урон / матч', 'avgHeroDamage', number],
+    ['Матчи', 'matches', number], ['Победы', 'winRate', percentage], ['Урон / матч', 'avgHeroDamage', number],
     ['Души / мин', 'soulsPerMinute', number], ['Хедшоты', 'headshotRate', percentage],
     ['Точность', 'accuracy', percentage],
 ];
 const historyStatus = {
-    disabled: 'История игроков выключена в HUD Manager',
-    waiting: 'Ждём данные для истории игроков',
-    loading: 'Загружается история игроков',
-    unavailable: 'Сервис истории игроков временно недоступен',
+    disabled: 'Статистика турнира выключена в HUD Manager',
+    'no-tournament': 'Турнир не выбран',
+    empty: 'Нет завершённых матчей для статистики турнира',
+    waiting: 'Ждём данные турнира',
+    loading: 'Загружается статистика турнира',
+    unavailable: 'Статистика турнира недоступна',
 };
 let fallback;
 let catalog;
@@ -52,6 +55,7 @@ function portrait(player) {
 }
 
 function teamTable(team, title) {
+    title = team?.name || title;
     const section = element('section', 'team');
     section.append(element('h2', '', title));
     const table = element('table');
@@ -69,7 +73,7 @@ function teamTable(team, title) {
         th.rowSpan = 2;
         first.append(th);
     }
-    const history = element('th', 'history-band', 'История на этом герое');
+    const history = element('th', 'history-band', 'В этом турнире');
     history.colSpan = historyColumns.length;
     history.scope = 'colgroup';
     first.append(history);
@@ -122,7 +126,7 @@ function render(snapshot) {
     if (node('board').hidden) return;
     node('clock').textContent = snapshot.gameClock ?? '—';
     node('preview').hidden = !preview;
-    const state = historyStatus[snapshot.historyStatus];
+    const state = historyStatus[snapshot.historyStatus] ?? snapshot.tournamentName;
     node('history-status').hidden = !state;
     node('history-status').textContent = state ?? '';
     const rows = JSON.stringify(snapshot.teams);
@@ -131,12 +135,13 @@ function render(snapshot) {
         const team = side => snapshot.teams.find(entry => entry.side === side);
         node('teams').replaceChildren(teamTable(team(2), 'Янтарные'), teamTable(team(3), 'Сапфировые'));
     }
-    node('lanes').hidden = !snapshot.lanes.length;
+    node('lanes').hidden = !preview || !snapshot.lanes?.length;
     const names = new Map(snapshot.teams.flatMap(team => team.players.map(player => [player.heroId, player.hero])));
-    const lanes = JSON.stringify([snapshot.lanes, [...names]]);
+    const laneRows = preview ? snapshot.lanes ?? [] : [];
+    const lanes = JSON.stringify([laneRows, [...names]]);
     if (lanes !== lastLanes) {
         lastLanes = lanes;
-        node('matchups').replaceChildren(...snapshot.lanes.map(lane => laneCard(lane, names)));
+        node('matchups').replaceChildren(...laneRows.map(lane => laneCard(lane, names)));
     }
 }
 

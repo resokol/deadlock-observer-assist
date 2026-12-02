@@ -28,3 +28,17 @@ dl > div {
 dt, footer { color: #d5c9b0; }
 dd { font-weight: 700; font-variant-numeric: tabular-nums; }
 footer { padding: 7px 14px; font-size: .8rem; }
+
+html.observer-overlay { font-size: clamp(10px, min(1.2vw, 1.55vh), 19px); }
+.observer-overlay #card {
+    position: fixed;
+    top: 23vh;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(85vw, 21rem);
+    max-height: 47vh;
+    overflow: hidden;
+}
+.observer-overlay header { padding: .66rem .9rem; }
+.observer-overlay dl > div { padding: .4rem .9rem; }
+.observer-overlay footer { padding: .4rem .9rem; }

@@ -19,7 +19,7 @@ STATS_ROUTE = '/api/v1/stats'
 ALL_STATS_ROUTE = STATS_ROUTE + '/all'
 STATS_PORT = 53558
 LAN_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
-STATS_PAGES = ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/')
+STATS_PAGES = ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/')
 STATS_WEB_FILES = {
     '/stats/': ('stats.html', 'text/html; charset=utf-8'),
     '/stats/stats.js': ('stats.js', 'text/javascript; charset=utf-8'),
@@ -33,6 +33,9 @@ STATS_WEB_FILES = {
     '/fight-recap/': ('fight-recap.html', 'text/html; charset=utf-8'),
     '/fight-recap/fight-recap.js': ('fight-recap.js', 'text/javascript; charset=utf-8'),
     '/fight-recap/fight-recap.css': ('fight-recap.css', 'text/css; charset=utf-8'),
+    '/purchases/': ('purchases.html', 'text/html; charset=utf-8'),
+    '/purchases/purchases.js': ('purchases.js', 'text/javascript; charset=utf-8'),
+    '/purchases/purchases.css': ('purchases.css', 'text/css; charset=utf-8'),
 }
 
 

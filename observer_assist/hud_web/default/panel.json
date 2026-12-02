@@ -7,7 +7,7 @@
     {"key": "showRoster", "label": "Показывать составы команд", "type": "toggle", "default": true},
     {"key": "showPlayer", "label": "Показывать выбранного героя", "type": "toggle", "default": true},
     {"key": "showItemPurchases", "label": "Показывать уведомления о покупке", "type": "toggle", "default": true},
-    {"key": "showPurchaseHistory", "label": "Показывать порядок покупок", "type": "toggle", "default": true},
+    {"key": "showPurchaseHistory", "label": "Показывать порядок покупок", "type": "toggle", "default": false},
     {"key": "showEventFeed", "label": "Показывать ленту событий", "type": "toggle", "default": true}
   ]
 }

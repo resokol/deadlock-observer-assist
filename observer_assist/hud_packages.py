@@ -139,9 +139,18 @@ def _describe(path, read, files, built_in=False):
             any(not isinstance(item, str) or not SLUG.fullmatch(item) for item in variants) or
             len(set(variants)) != len(variants)):
         raise ValueError('В variants укажите уникальные имена вариантов HUD.')
+    panel = read('panel.json') if 'panel.json' in files else None
+    fields = tuple(_read_fields(panel)) if panel is not None else ()
+    # Stock 1.8.0 Battle Report archives installed before Alt+5 used an
+    # always-on history. Update only that exact stock default; custom
+    # metadata and the operator's explicitly saved settings remain intact.
+    if (package_id == 'battle-report' and panel is not None and
+            sha256(panel.replace(b'\r\n', b'\n')).hexdigest() ==
+            '3ea713a69b97d3e26397d96886df997a8ac9d1e887c841c72e2e3a4d200d9a46'):
+        fields = tuple(replace(field, default=False) if field.key == 'showPurchaseHistory' else field
+                       for field in fields)
     return HudPackage(package_id, _text(data, 'name'), _text(data, 'author'), _text(data, 'version'),
-                      tuple(variants), tuple(_read_fields(read('panel.json'))) if 'panel.json' in files else (),
-                      frozenset(files), path, built_in)
+                      tuple(variants), fields, frozenset(files), path, built_in)
 
 
 def _read_zip(path, *, verify=False):

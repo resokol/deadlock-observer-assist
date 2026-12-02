@@ -1,0 +1,39 @@
+:root {
+    color-scheme: dark;
+    font: 500 clamp(10px, min(1.15vw, 1.6vh), 18px)/1.25 "Bahnschrift", "Segoe UI", Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    color: #f4ead1;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: transparent; }
+main {
+    --accent: #f4ead1;
+    position: fixed;
+    inset: 23vh 0 auto;
+    width: min(86vw, 69rem);
+    max-height: 47vh;
+    margin-inline: auto;
+    padding: .75rem;
+    border-top: 3px solid var(--accent);
+    background: #191b1ef5;
+    overflow: hidden;
+    pointer-events: none;
+}
+main[data-side="2"] { --accent: #efad45; }
+main[data-side="3"] { --accent: #94b8ff; }
+header { display: flex; justify-content: space-between; gap: .75rem; align-items: center; margin-bottom: .6rem; }
+header div { min-width: 0; }
+h1 { margin: 0; font-size: 1.35rem; }
+p { margin: .14rem 0; }
+#identity { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
+#preview, #empty { color: #c9c3b3; font-size: .85rem; }
+ol { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .45rem; padding: 0; margin: 0; list-style: none; }
+li { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); align-items: center; gap: .38rem; padding: .35rem; background: #292d32; min-width: 0; }
+.art { display: grid; place-items: center; aspect-ratio: 1; width: 100%; background: #3b4048 no-repeat; font-weight: 750; }
+.details { display: flex; flex-wrap: wrap; align-items: center; gap: .24rem; min-width: 0; }
+time { color: #e3d8bb; font-weight: 750; }
+.name { flex: 0 0 100%; font-size: .82rem; font-weight: 700; overflow-wrap: anywhere; }
+.tier { border: 1px solid #b6b9af; padding: .04rem .18rem; color: #f1e5cc; font-size: .72rem; }
+.tier[data-tier="3"], .tier[data-tier="4"], .tier[data-tier="5"] { background: #59452c; border-color: #d5a558; }
+@media (max-width: 1050px) { ol { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

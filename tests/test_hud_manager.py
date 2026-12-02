@@ -523,7 +523,7 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
 def test_theme_and_statistics_navigation(app, settings, tmp_path):
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
-        assert [button.text() for button in window._sections.buttons()] == ['Матч', 'HUD', 'Статистика', 'Модули']
+        assert [button.text() for button in window._sections.buttons()] == ['Матч', 'HUD', 'Статистика', 'Турниры', 'Модули']
         assert not window.sections.currentWidget().isAncestorOf(window.source_tv.connection)
         assert window.dark_theme.isChecked()
         assert all(not button.text() and not button.icon().isNull() and button.accessibleName()
@@ -624,5 +624,38 @@ def test_observer_capture_restores_manager_when_capture_fails(app, settings, obs
         assert window.isVisible()
         assert panel.isVisible()
         assert 'Снимок не получен' in panel.status.text()
+    finally:
+        window.close()
+
+
+def test_slave_tournament_and_series_are_read_only_and_local_state_returns(app, settings, tmp_path):
+    from observer_assist.tournaments import TournamentStore
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        local = window.tournament_store.create('Local Cup')
+        settings.setValue('tournament/active', local)
+        window.tournaments._refresh_local()
+        window.series_best_of.setCurrentIndex(window.series_best_of.findData(3))
+        window.series_left_wins.setValue(1)
+        assert window._shared_hud_state()['series'] == [3, 1, 0]
+        with TournamentStore(tmp_path / 'main.sqlite3') as main:
+            remote = main.create('Main Cup')
+            left = main.add_team(remote, 'Alpha')
+            right = main.add_team(remote, 'Beta')
+            snapshot = {'tournament': main.get(remote), 'amber': left, 'sapphire': right, 'series': [5, 2, 1]}
+        window._sync_role_changed('slave')
+        assert not window.tournaments.create.isEnabled()
+        assert not window.series_best_of.isEnabled()
+        window._apply_shared_hud_state(snapshot)
+        assert window.tournaments.history.name == 'Main Cup'
+        assert window.tournaments.history.team_name(2) == 'Alpha'
+        assert window._series == (5, 2, 1)
+        assert settings.value('seriesBestOf', type=int) == 3
+        assert window.tournament_store.list() == [(local, 'Local Cup')]
+        window._sync_role_changed('standalone')
+        assert window.tournaments.history.name == 'Local Cup'
+        assert window._series == (3, 1, 0)
+        assert window.tournaments.create.isEnabled()
+        assert window.series_best_of.isEnabled()
     finally:
         window.close()

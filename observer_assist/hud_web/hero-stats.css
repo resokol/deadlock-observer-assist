@@ -121,3 +121,20 @@ footer span { padding: .3rem .65rem; }
     .portrait { width: 1.45rem; }
     .identity-cell { padding-inline-start: .1rem; }
 }
+
+html.observer-overlay { font-size: clamp(8px, min(1.06vw, 1.3vh), 18px); }
+.observer-overlay main {
+    position: fixed;
+    inset: 23vh 0 auto;
+    width: min(90vw, 1720px);
+    max-height: 49vh;
+    margin: 0 auto;
+}
+.observer-overlay .teams { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.observer-overlay .team + .team { border-inline-start: 1px solid var(--rule); }
+.observer-overlay .portrait { width: 1.65rem; }
+.observer-overlay .matchups { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.observer-overlay td, .observer-overlay th { padding-block: .15rem; }
+.observer-overlay .title { padding-block: .42rem; }
+.observer-overlay .lanes { padding-block: .4rem; }

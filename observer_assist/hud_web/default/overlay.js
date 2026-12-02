@@ -579,7 +579,7 @@ function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, s
     renderLoadout(selected, preview, player, catalog);
     renderPurchase(selected.itemPurchase, settings.showItemPurchases !== false, catalog, player.hero);
     const history = fixedPlayerLayout ? recentPlayerPurchases(selected, player) : recentPurchases(selected.purchaseHistory);
-    const showHistory = settings.showPurchaseHistory !== false;
+    const showHistory = settings.showPurchaseHistory === true;
     renderPurchaseHistory(showHistory ? history : [], catalog, showHistory && history.length > 0, player.hero);
 }
 

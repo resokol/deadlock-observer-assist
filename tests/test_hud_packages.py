@@ -203,3 +203,28 @@ def test_live_routes_preserve_transparency_until_data_and_preview_is_explicit(tm
             assert error.value.code in (403, 404)
     finally:
         server.close()
+
+
+def test_purchase_history_is_opt_in_for_builtin_hud(tmp_path):
+    packages = HudPackages(tmp_path / 'installed')
+    assert packages.settings(DEFAULT_ID)['showPurchaseHistory'] is False
+    packages.set_settings(DEFAULT_ID, {'showPurchaseHistory': True})
+    assert packages.settings(DEFAULT_ID)['showPurchaseHistory'] is True
+
+
+def test_stored_stock_battle_report_defaults_history_to_off_but_retains_explicit_setting(tmp_path):
+    from pathlib import Path
+    preset = Path(__file__).resolve().parents[1] / 'hud-presets' / 'battle-report'
+    current = (preset / 'panel.json').read_text(encoding='utf-8')
+    field = '"key": "showPurchaseHistory",\n      "label": "История покупок",\n      "type": "toggle",\n      "default": '
+    legacy = current.replace(field + 'false', field + 'true').encode('utf-8')
+    source = tmp_path / 'legacy.zip'
+    with ZipFile(source, 'w') as archive:
+        archive.writestr('hud.json', (preset / 'hud.json').read_bytes())
+        archive.writestr('index.html', (preset / 'index.html').read_bytes())
+        archive.writestr('panel.json', legacy)
+    packages = HudPackages(tmp_path / 'library')
+    packages.install(source)
+    assert packages.settings('battle-report')['showPurchaseHistory'] is False
+    packages.set_settings('battle-report', {'showPurchaseHistory': True})
+    assert packages.settings('battle-report')['showPurchaseHistory'] is True

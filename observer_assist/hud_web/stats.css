@@ -93,3 +93,18 @@ footer span { background: var(--ink); padding: .28em .6em; color: var(--muted); 
     .summary strong { font-size: 1.12rem; }
     .summary span { font-size: .8rem; }
 }
+
+/* Desktop graphics must not cover the native or custom top and bottom HUD.
+   Standalone browser-source layouts are unchanged without ?observer=1. */
+html.observer-overlay { font-size: clamp(8px, min(1.08vw, 1.55vh), 20px); }
+.observer-overlay main {
+    position: fixed;
+    inset: 23vh 0 auto;
+    width: min(90vw, 1660px);
+    max-height: 47vh;
+    margin: 0 auto;
+    overflow: hidden;
+}
+.observer-overlay .teams { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.observer-overlay .summary { flex-wrap: nowrap; }
+.observer-overlay .team th, .observer-overlay .team td { padding-block: .38em; }

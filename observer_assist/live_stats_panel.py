@@ -83,8 +83,8 @@ class LiveStatsPanel(QGroupBox):
             self.settings.value('observerGraphicsEnabled', True, type=bool)))
         self._graphics_timer.start()
 
-        self.hero_history = QCheckBox('История игроков через Deadlock API')
-        self.hero_history.setToolTip('Отправляет Steam Account ID и ID героев для запроса истории на выбранном герое.')
+        self.hero_history = QCheckBox('Статистика текущего турнира')
+        self.hero_history.setToolTip('Показывает статистику игроков из матчей выбранного турнира.')
         self.hero_history.toggled.connect(self._configure_history)
         layout.addWidget(self.hero_history)
 
@@ -133,7 +133,15 @@ class LiveStatsPanel(QGroupBox):
         self.share.toggled.connect(self._configure_export)
         self.network.currentIndexChanged.connect(self._configure_export)
         self.share.setChecked(settings.value('statsExportEnabled', False, type=bool))
-        self.hero_history.setChecked(settings.value('heroHistoryEnabled', False, type=bool))
+        if settings.contains('heroHistoryEnabled'):
+            self.hero_history.setChecked(settings.value('heroHistoryEnabled', type=bool))
+        else:
+            # The tournament default is enabled, but merely opening the UI
+            # should not start the HTTP server. The bridge applies this
+            # default when it first starts for another reason.
+            self.hero_history.blockSignals(True)
+            self.hero_history.setChecked(True)
+            self.hero_history.blockSignals(False)
 
     def _status(self, value):
         self.message.setText(value)
@@ -178,7 +186,7 @@ class LiveStatsPanel(QGroupBox):
         try:
             self.start_server().set_hero_history_enabled(enabled)
         except (OSError, ValueError) as exc:
-            self._status(f'История героев недоступна. {exc}')
+            self._status(f'Статистика турнира недоступна. {exc}')
             self.hero_history.blockSignals(True)
             self.hero_history.setChecked(False)
             self.hero_history.blockSignals(False)
