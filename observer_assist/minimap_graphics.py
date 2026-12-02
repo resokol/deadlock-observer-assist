@@ -1,4 +1,4 @@
-"""Read a spectator minimap crop and apply the active broadcast palette."""
+"""Read the game minimap without changing native lane colors."""
 
 from threading import Lock
 from time import monotonic
@@ -8,26 +8,13 @@ import numpy as np
 
 from .autocalibration import REFERENCE, locate_minimap
 from .capture import validate_snapshot
-from .hud_packages import COLOR
 from .profile import Rect
 from .win32 import WindowsApi
 
 
-def recolor_minimap(image, colors):
-    """Keep map detail and line positions from the current game frame."""
-    hue, saturation, light = np.moveaxis(cv2.cvtColor(image, cv2.COLOR_BGR2HSV).astype(np.float32), -1, 0)
-    result = image.astype(np.float32)
-    for color, center, spread in zip(colors, (22, 114), (15, 12)):
-        if not isinstance(color, str) or not COLOR.fullmatch(color):
-            continue
-        ink = np.array([int(color[i:i + 2], 16) for i in (5, 3, 1)], dtype=np.float32)
-        membership = np.clip((spread - np.abs(hue - center)) / 5, 0, 1)
-        membership *= np.clip((saturation - 36) / 26, 0, 1)
-        membership *= np.clip((light - 55) / 41, 0, 1)
-        weight = membership[:, :, None]
-        target = np.clip((light[:, :, None] / 205) * ink, 0, 255)
-        result += weight * (target - result)
-    pixels = cv2.cvtColor(np.rint(result).astype(np.uint8), cv2.COLOR_BGR2BGRA)
+def native_minimap(image):
+    """Keep the native game pixels, including POV-dependent colors."""
+    pixels = cv2.cvtColor(image, cv2.COLOR_BGR2BGRA)
     height, width = image.shape[:2]
     contour = np.zeros((height, width), dtype=np.uint8)
     cv2.ellipse(contour, (width // 2, round(height * .52)),
@@ -37,14 +24,14 @@ def recolor_minimap(image, colors):
     return pixels
 
 
-def _png(image, colors):
-    ok, encoded = cv2.imencode('.png', recolor_minimap(image, colors), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+def _png(image):
+    ok, encoded = cv2.imencode('.png', native_minimap(image), [cv2.IMWRITE_PNG_COMPRESSION, 1])
     return encoded.tobytes() if ok else None
 
 
-def minimap_preview(colors):
+def minimap_preview():
     example = cv2.imread(str(REFERENCE))
-    return _png(example, colors) if example is not None else None
+    return _png(example) if example is not None else None
 
 
 def _map_edges(image):
@@ -64,12 +51,13 @@ class SpectatorMinimap:
         self.retry_at = 0
         self.next_frame = 0
         self.cached = None
+        self.perspective = None
 
-    def frame(self, match, colors):
+    def frame(self, match, perspective=None):
         with self.lock:
-            return self._frame(match, colors)
+            return self._frame(match, perspective)
 
-    def _frame(self, match, colors):
+    def _frame(self, match, perspective):
         from mss import mss
         from mss.exception import ScreenShotError
 
@@ -87,6 +75,10 @@ class SpectatorMinimap:
                                                          self.api.occluders(game.hwnd, set())).valid:
             self.cached = None
             return None
+        if perspective != self.perspective:
+            self.perspective = perspective
+            self.cached = None
+            self.next_frame = 0
         if now < self.next_frame:
             return self.cached
         self.next_frame = now + .12
@@ -115,7 +107,7 @@ class SpectatorMinimap:
                 if np.count_nonzero(edges & self.reference_edges) < .45 * np.count_nonzero(self.reference_edges):
                     self.roi = self.cached = None
                     return None
-                self.cached = _png(image, colors)
+                self.cached = _png(image)
         except (ValueError, OSError, ScreenShotError, cv2.error):
             self.roi = self.cached = None
         return self.cached

@@ -8,6 +8,7 @@ param(
     [string]$Channel = '',
     [string]$Activation = '',
     [switch]$WithoutActivation,
+    [switch]$SetupArchX64,
     [Parameter(Mandatory=$true)][string]$OutDir
 )
 $ErrorActionPreference = 'Stop'
@@ -83,7 +84,9 @@ try {
         & $bundledNode --input-type=module -e "await import('@deademx/deadlock')"
         if ($LASTEXITCODE -ne 0) { throw 'Bundled SourceTV parser check failed' }
     } finally { Pop-Location }
-    & $Compiler "/DVersion=$version" "/DAppDir=$app" "/DAssetDir=$Assets" "/DOutDir=$OutDir" "/DIconFile=$icon" (Join-Path $PSScriptRoot 'manager.iss')
+    $setupArchitecture = @()
+    if ($SetupArchX64) { $setupArchitecture += "/DSetupArchX64=1" }
+    & $Compiler @setupArchitecture "/DVersion=$version" "/DAppDir=$app" "/DAssetDir=$Assets" "/DOutDir=$OutDir" "/DIconFile=$icon" (Join-Path $PSScriptRoot 'manager.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Windows installer compilation failed' }
     Get-Item -LiteralPath (Join-Path $OutDir "Deadlock-HUD-Manager-Setup-$version.exe")
 } finally {

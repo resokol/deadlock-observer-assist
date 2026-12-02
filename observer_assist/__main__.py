@@ -80,7 +80,9 @@ def main(argv=None):
     from .win32 import set_dpi_awareness
     set_dpi_awareness()
     from PySide6.QtWidgets import QApplication
+    from .numeric_input import install_numeric_wheel_filter
     app=QApplication(sys.argv[:1])
+    install_numeric_wheel_filter(app)
     panel=create_panel(
         profile, panorama_log=args.panorama_log, portrait_keys=args.portrait_keys,
         hero_icon_dir=args.hero_icons, source_tv_worker=args.sourcetv_worker,

@@ -8,24 +8,28 @@ import numpy as np
 import pytest
 
 from observer_assist.hud_packages import HudPackages
-from observer_assist.minimap_graphics import SpectatorMinimap, recolor_minimap
+from observer_assist.minimap_graphics import SpectatorMinimap, native_minimap
 from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
 
 
-def test_remaps_both_live_line_colors_and_leaves_neutral_pixels_and_shape():
+def test_preserves_native_colors_across_pov_changes():
     image = np.full((90, 90, 3), 62, dtype=np.uint8)
-    image[40, 35:45] = [28, 153, 205]
-    image[41, 35:45] = [104, 128, 136]
-    image[48, 45:55] = [205, 71, 31]
-    result = recolor_minimap(image, ('#ff0040', '#00f859'))
-    assert list(result[40, 38]) == [64, 0, 255, 255]
-    assert result[41, 38, 2] > 3 * int(result[41, 38, 1])
-    assert list(result[48, 48]) == [89, 248, 0, 255]
-    assert list(result[44, 44]) == [62, 62, 62, 255]
-    assert list(result[0, 0]) == [0, 0, 0, 0]
+    colors = ([28, 153, 205], [43, 205, 64], [205, 71, 31], [38, 55, 140])
+    for y, color in enumerate(colors, 40):
+        image[y, 35:45] = color
+    result = native_minimap(image)
+    for y, color in enumerate(colors, 40):
+        assert list(result[y, 38]) == [*color, 255]
+    switched = image.copy()
+    switched[40, 35:45], switched[43, 35:45] = colors[3], colors[0]
+    after = native_minimap(switched)
+    assert list(after[40, 38]) == [*colors[3], 255]
+    assert list(after[43, 38]) == [*colors[0], 255]
+    assert list(after[44, 44]) == [62, 62, 62, 255]
+    assert list(after[0, 0]) == [0, 0, 0, 0]
 
 
-def test_serves_palette_from_battle_report_only_when_a_match_is_available(tmp_path):
+def test_serves_native_minimap_only_when_a_match_is_available(tmp_path):
     archive = tmp_path / 'battle.zip'
     with ZipFile(archive, 'w') as package:
         package.writestr('index.html', '<html></html>')
@@ -38,8 +42,8 @@ def test_serves_palette_from_battle_report_only_when_a_match_is_available(tmp_pa
     calls = []
 
     class Capture:
-        def frame(self, match, colors):
-            calls.append((match, colors))
+        def frame(self, match, perspective=None):
+            calls.append((match, perspective))
             return b'frame'
 
     server = PanoramaTelemetryServer(0, library, minimap=Capture())
@@ -55,7 +59,17 @@ def test_serves_palette_from_battle_report_only_when_a_match_is_available(tmp_pa
         library.set_settings('battle-report', {'leftColor': '#ff0011', 'rightColor': '#4455aa'})
         with urlopen(url) as response:
             assert response.read() == b'frame'
-        assert calls == [('test-match', ('#ff0011', '#4455aa'))]
+        assert calls == [('test-match', None)]
+        server.publish({'selected': {'player': 'A'}, 'teams': [
+            {'side': 2, 'players': [{'name': 'A'}]}, {'side': 3, 'players': [{'name': 'B'}]}]}, match_id='test-match')
+        with urlopen(url) as response:
+            assert response.read() == b'frame'
+        assert calls[-1] == ('test-match', 2)
+        server.publish({'selected': {'player': 'B'}, 'teams': [
+            {'side': 2, 'players': [{'name': 'A'}]}, {'side': 3, 'players': [{'name': 'B'}]}]}, match_id='test-match')
+        with urlopen(url) as response:
+            assert response.read() == b'frame'
+        assert calls[-1] == ('test-match', 3)
     finally:
         server.close()
 
@@ -65,6 +79,6 @@ def test_drops_frame_when_deadlock_loses_focus():
     api.foreground_snapshot.return_value = Mock(title='Another window')
     capture = SpectatorMinimap(api)
     capture.cached = b'previous map'
-    assert capture.frame('spectator-match', ('#ff0011', '#4455aa')) is None
+    assert capture.frame('spectator-match') is None
     assert capture.cached is None
     api.occluders.assert_not_called()

@@ -1,4 +1,7 @@
 [Setup]
+#ifdef SetupArchX64
+SetupArchitecture=x64
+#endif
 AppId={{DB4ECEFE-0BE6-45D3-9A49-FCD9F0400470}
 AppName=Deadlock HUD Manager
 AppVersion={#Version}

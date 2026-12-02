@@ -1056,6 +1056,14 @@ function paintView() {
     $('zoom-reset').textContent = Math.round(zoom * 100) + '%';
 }
 
+document.querySelector('.inspector').addEventListener('wheel', event => {
+    if (!event.target.matches('input[type="number"]') || document.activeElement !== event.target) return;
+    event.preventDefault();
+    const panel = event.currentTarget;
+    const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? panel.clientHeight : 1;
+    panel.scrollTop += event.deltaY * units;
+}, { passive: false });
+
 stage.addEventListener('wheel', event => {
     if (!event.shiftKey) return;
     event.preventDefault();

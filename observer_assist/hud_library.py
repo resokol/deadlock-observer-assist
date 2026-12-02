@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-    QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
     QScrollArea, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -437,12 +437,11 @@ class HudSettingsDialog(QDialog):
             if field.group not in forms:
                 if field.group:
                     group = QGroupBox(field.group)
-                    form = QFormLayout(group)
+                    form = QVBoxLayout(group)
                     content_layout.addWidget(group)
                 else:
-                    form = QFormLayout()
+                    form = QVBoxLayout()
                     content_layout.addLayout(form)
-                form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
                 forms[field.group] = form
             form = forms[field.group]
             value = field.normalize(values.get(field.key))
@@ -469,7 +468,14 @@ class HudSettingsDialog(QDialog):
             label.setText(field.label)
             label.setWordWrap(True)
             label.setBuddy(editor)
-            form.addRow(label, editor)
+            if field.kind == 'toggle':
+                row = QHBoxLayout()
+                row.addWidget(editor, 0, Qt.AlignmentFlag.AlignTop)
+                row.addWidget(label, 1)
+                form.addLayout(row)
+            else:
+                form.addWidget(label)
+                form.addWidget(editor)
         content_layout.addStretch()
         scroll.setWidget(content)
         layout.addWidget(scroll)

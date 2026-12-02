@@ -12,6 +12,12 @@ from urllib.request import Request, urlopen
 
 
 HERO_STATS_ROUTE = '/api/v1/hero-stats'
+PLAYER_CARD_ROUTE = '/api/v1/player-card'
+PLAYER_CARD_FIELDS = {
+    'name': 'Ник игрока', 'hero': 'Герой', 'rank': 'Ранг',
+    'kda': 'K / D / A в матче', 'winRate': 'Процент побед на герое',
+    'matches': 'Матчей в выборке', 'avgHeroDamage': 'Средний урон на герое',
+}
 API = 'https://api.deadlock-api.com/v1'
 LANES = {1: 'Жёлтая', 4: 'Синяя', 6: 'Зелёная'}
 RANKS = ('', 'Initiate', 'Seeker', 'Acolyte', 'Sentinel', 'Mystic', 'Ritualist',
@@ -194,19 +200,51 @@ class HeroStatistics:
             raise OSError('Lane statistics unavailable')
         return rows
 
+    def _roster_history(self, stats):
+        with self._lock:
+            if not self._history_enabled:
+                return {}, 'disabled'
+            pairs = tuple(sorted({_player_key(player) for team in stats['teams'] for player in team['players']
+                                  if all(_player_key(player))}))
+            if not pairs:
+                return {}, 'waiting'
+            return self._history.get((stats['matchId'], pairs), lambda: self._fetch_history(pairs))
+
+    def player_card(self, stats, preview=False):
+        selected = stats.get('selected') or {}
+        name = selected.get('player')
+        matches = [(team['side'], player) for team in stats['teams'] for player in team['players']
+                   if name and player.get('name') == name]
+        if len(matches) != 1:
+            return {'player': None, 'preview': preview}
+        side, player = matches[0]
+        rank = _rank(player.get('rank'))
+        if preview:
+            demo = _preview(stats)
+            demo_player = next(player for team in demo['teams'] if team['side'] == side
+                               for player in team['players'] if player['name'] == name)
+            history, rank = demo_player['history'], demo_player['rank']
+            status = 'ready'
+        else:
+            rows, status = self._roster_history(stats)
+            history = rows.get(_player_key(player))
+        return {
+            'preview': preview, 'historyStatus': status,
+            'player': {
+                'name': selected.get('displayName') or name, 'side': side,
+                'hero': player.get('hero') or selected.get('hero'), 'rank': rank,
+                'kda': [player.get(key) for key in ('kills', 'deaths', 'assists')],
+                'history': history,
+            },
+        }
+
     def state(self, stats, preview=False):
         if preview:
             return _preview(stats)
-        history, lanes = {}, {}
-        status = 'disabled'
+        history, status = self._roster_history(stats)
+        lanes = {}
         teams = stats['teams']
         with self._lock:
-            if self._history_enabled:
-                pairs = tuple(sorted({_player_key(player) for team in teams for player in team['players']
-                                      if all(_player_key(player))}))
-                status = 'waiting'
-                if pairs:
-                    history, status = self._history.get((stats['matchId'], pairs), lambda: self._fetch_history(pairs))
             matchups = _matchups(teams)
             if matchups:
                 lanes, _ = self._lanes.get((stats['matchId'], matchups), lambda: self._lane_batch(matchups))

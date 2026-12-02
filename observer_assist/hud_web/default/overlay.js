@@ -273,7 +273,7 @@ function renderSlots(list, slots, kind, elapsed, player, catalog, bindings = [])
             const artwork = icon(image, caption || slot.key, tile, catalog);
             cell.append(artwork);
             if (showBinding && slot.key) cell.append(element('span', 'binding', slot.key));
-            if (kind === 'item' && Number.isInteger(tier) && tier >= 1 && tier <= 4) {
+            if (kind === 'item' && Number.isInteger(tier) && tier >= 1 && tier <= 5) {
                 const badge = element('span', 'item-tier', 'T' + tier);
                 badge.dataset.tier = String(tier);
                 badge.setAttribute('aria-label', 'Тир ' + tier);

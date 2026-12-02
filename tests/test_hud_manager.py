@@ -379,7 +379,7 @@ def test_source_tv_input_is_in_statistics_with_observer_and_source_tv_disabled(a
     window.show()
     try:
         assert not window.observer_enabled.isChecked()
-        assert not window.source_tv_enabled.isChecked()
+        assert not window.source_tv.stop_button.isEnabled()
         assert not window.source_tv.url.isVisible()
         window._sections.button(window._statistics_section).click()
         assert window.source_tv.url.isVisible()

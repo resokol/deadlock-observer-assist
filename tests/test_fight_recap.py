@@ -76,6 +76,8 @@ def test_clock_rewind_clears_a_fight_and_single_kill_does_not_form_one():
     fights.observe(sample(35, events), None)
     assert fights.state()['recap'] is None
     fights.observe(sample(40, events + [kill('c', 25, 'B', 'C')]), None)
+    assert fights.state()['recap'] is None
+    fights.observe(sample(50, [kill('d', 33, 'D', 'B')]), None)
     assert fights.state()['recap']
     fights.observe(sample(12), None)
     assert fights.state()['recap'] is None
@@ -99,7 +101,7 @@ def test_standalone_page_and_lan_stream(tmp_path):
         with pytest.raises(HTTPError) as failure:
             urlopen(origin + route + '/events', timeout=2)
         assert failure.value.code == 403
-        kills = [kill('a', 25, 'A', 'C'), kill('b', 31, 'B', 'D')]
+        kills = [kill('a', 25, 'A', 'C'), kill('b', 31, 'A', 'D')]
         bridge.publish(sample(44, kills), match_id='141000001')
         with urlopen(origin + route + '/events?token=test-key', timeout=2) as response:
             assert response.headers.get_content_type() == 'text/event-stream'

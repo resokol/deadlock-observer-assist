@@ -5,7 +5,7 @@ const card = node('card');
 const number = new Intl.NumberFormat('ru-RU');
 const percent = new Intl.NumberFormat('ru-RU', {style: 'percent', maximumFractionDigits: 1});
 const params = new URLSearchParams(location.search);
-const endpoint = '/api/v1/stats/events?' + params;
+const endpoint = '/api/v1/player-card/events?' + params;
 
 function metric(row, output, value) {
     node(row).hidden = value == null;
@@ -43,30 +43,6 @@ function render({player, preview, fields}) {
     card.hidden = !name && !identity && !shown.some(Boolean);
 }
 
-let match = null, heroes = null;
-function paint() {
-    const selected = match?.selected?.player;
-    const players = (match?.teams ?? []).flatMap(team =>
-        (team.players ?? []).map(player => ({...player, side: team.side})));
-    const matches = selected ? players.filter(player => player.name === selected) : [];
-    const player = matches.length === 1 ? matches[0] : null;
-    if (player) {
-        player.kda = [player.kills, player.deaths, player.assists];
-        const historyTeam = heroes?.matchId === match.matchId
-            ? heroes.teams?.find(team => team.side === player.side) : null;
-        const identity = historyTeam?.players?.filter(entry => entry.name === player.name);
-        if (identity?.length === 1) {
-            player.rank = identity[0].rank;
-            player.history = identity[0].history;
-        }
-    }
-    render({player, preview: params.get('preview') === '1'});
-}
-
 const events = new EventSource(endpoint);
-events.onmessage = event => { match = JSON.parse(event.data); paint(); };
-events.onerror = () => { match = null; paint(); };
-
-const historyEvents = new EventSource('/api/v1/hero-stats/events?' + params);
-historyEvents.onmessage = event => { heroes = JSON.parse(event.data); paint(); };
-historyEvents.onerror = () => { heroes = null; paint(); };
+events.onmessage = event => render(JSON.parse(event.data));
+events.onerror = () => { card.hidden = true; };

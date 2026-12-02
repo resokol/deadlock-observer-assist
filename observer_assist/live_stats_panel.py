@@ -6,12 +6,18 @@ from secrets import token_urlsafe
 from PySide6.QtCore import QTimer
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QVBoxLayout,
+    QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
 from .match_stats import StatsLanServer, is_lan_address
 from .observer_graphics import ObserverGraphics, PANELS
+from .hero_stats import PLAYER_CARD_FIELDS
+
+
+def saved_player_card_fields(settings):
+    stored = settings.value('playerCardFields', ','.join(PLAYER_CARD_FIELDS), type=str).split(',')
+    return tuple(key for key in PLAYER_CARD_FIELDS if key in stored)
 
 
 def lan_interfaces():
@@ -48,6 +54,24 @@ class LiveStatsPanel(QGroupBox):
             button = QPushButton(f'{title} · {shortcut}')
             button.clicked.connect(lambda _checked=False, route=path: self.graphics.handle(route))
             layout.addWidget(button)
+        section = QWidget()
+        fields = QVBoxLayout(section)
+        fields.setContentsMargins(12, 0, 0, 0)
+        self.card_fields = {}
+        selected = saved_player_card_fields(settings)
+        for key, title in PLAYER_CARD_FIELDS.items():
+            option = QCheckBox(title)
+            option.setChecked(key in selected)
+            option.toggled.connect(self._save_card_fields)
+            self.card_fields[key] = option
+            fields.addWidget(option)
+        disclosure = QToolButton()
+        disclosure.setText('Поля карточки игрока')
+        disclosure.setCheckable(True)
+        disclosure.toggled.connect(section.setVisible)
+        section.hide()
+        layout.addWidget(disclosure)
+        layout.addWidget(section)
         refresh = QPushButton('Обновить графику · Alt+R')
         refresh.clicked.connect(lambda: self.graphics.handle('refresh'))
         layout.addWidget(refresh)
@@ -119,6 +143,14 @@ class LiveStatsPanel(QGroupBox):
             self._status(f'Таблица недоступна. {exc}')
             return None
 
+    def _save_card_fields(self):
+        fields = [key for key, option in self.card_fields.items() if option.isChecked()]
+        self.settings.setValue('playerCardFields', ','.join(fields))
+        try:
+            self.start_server().set_player_card_fields(fields)
+        except (OSError, ValueError) as error:
+            self._status(f'Графика недоступна. {error}')
+
     def _set_graphics_enabled(self, enabled):
         try:
             if enabled:
@@ -148,7 +180,7 @@ class LiveStatsPanel(QGroupBox):
         self.settings.setValue('heroHistoryEnabled', enabled)
 
     def _configure_export(self):
-        self.stop()
+        self._stop_export()
         enabled = self.share.isChecked()
         self.network.setVisible(enabled)
         self._enable_network_links(False)
@@ -168,7 +200,8 @@ class LiveStatsPanel(QGroupBox):
             bridge = self.start_server()
             self._export = StatsLanServer(address, token, bridge.stats, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
                                           assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats,
-                                          all_snapshot=bridge.all_stats, pov_snapshot=bridge.pov_match)
+                                          all_snapshot=bridge.all_stats, pov_snapshot=bridge.pov_match,
+                                          player_card_snapshot=bridge.player_card)
         except (OSError, ValueError) as exc:
             self._status(f'Сетевой доступ недоступен. {exc}')
             return
@@ -207,6 +240,9 @@ class LiveStatsPanel(QGroupBox):
     def stop(self):
         self._graphics_timer.stop()
         self.graphics.stop()
+        self._stop_export()
+
+    def _stop_export(self):
         if self._export is not None:
             self._export.close()
             self._export = None

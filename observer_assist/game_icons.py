@@ -165,7 +165,7 @@ def read_localization(citadel, keys):
 
 
 def item_tier(body):
-    match = re.search(r'^\t\tm_iItemTier\s*=\s*"?([1-4])"?(?=\s*$)', body, re.MULTILINE)
+    match = re.search(r'^\t\tm_iItemTier\s*=\s*"?(?:EModTier_)?([1-5])"?(?=\s*$)', body, re.MULTILINE)
     return int(match[1]) if match else None
 
 

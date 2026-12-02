@@ -3,12 +3,13 @@
 import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from tempfile import mkdtemp
 
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
-    QLabel, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import steam
@@ -19,10 +20,12 @@ from .hud_kda import BroadcastKda
 from .hud_library import HudLibrary
 from .hud_packages import HudPackages
 from .hud_theme import hud_palette, hud_stylesheet, theme_icon
-from .live_stats_panel import LiveStatsPanel
+from .live_stats_panel import LiveStatsPanel, saved_player_card_fields
+from .numeric_input import install_numeric_wheel_filter
 from .minimap_local import LocalMinimapOverlay
 from .native_hud_config import NATIVE_HUD_ELEMENTS, normalize_native_hud_options
 from .panorama_health import PanoramaHealthLog
+from .panorama_mount import PanoramaConflict
 from .panorama_hud_mode import PanoramaTelemetryServer
 from .source_tv_panel import SourceTvPanel
 from .win32 import set_dpi_awareness
@@ -101,6 +104,7 @@ class HudManager(QWidget):
         series_layout = QVBoxLayout(series)
         controls = QHBoxLayout()
         self.series_best_of = QComboBox()
+        self.series_best_of.setProperty("numericSetting", True)
         for games in range(1, 10):
             self.series_best_of.addItem(f'BO{games}', games)
         self.series_best_of.setCurrentIndex(self.series_best_of.findData(
@@ -306,9 +310,9 @@ class HudManager(QWidget):
             overlay.setChecked(self.settings.value('desktopHudEnabled', False, type=bool))
 
     def _statistics_panel(self):
-        sources = QGroupBox('Источник данных')
+        sources = QGroupBox('Данные матча')
         source_layout = QVBoxLayout(sources)
-        self.panorama_enabled = QCheckBox('Данные Panorama')
+        self.panorama_enabled = QCheckBox('Читать данные из Deadlock (Panorama)')
         self.panorama_enabled.toggled.connect(self._toggle_panorama_health)
         source_layout.addWidget(self.panorama_enabled)
         self.panorama_status = QLabel()
@@ -318,11 +322,8 @@ class HudManager(QWidget):
         source_layout.addWidget(self.panorama_status)
 
         self.source_tv = SourceTvPanel(self)
-        self.source_tv_enabled = QCheckBox('Данные SourceTV')
-        self.source_tv_enabled.toggled.connect(self._toggle_source_tv)
-        self.source_tv.connection_requested.connect(self.source_tv_enabled.setChecked)
-        source_layout.addWidget(self.source_tv_enabled)
-        source_label = QLabel('ID матча или URL SourceTV')
+        self.source_tv.connection_requested.connect(self.source_tv.setVisible)
+        source_label = QLabel('Трансляция SourceTV')
         source_label.setBuddy(self.source_tv.url)
         source_layout.addWidget(source_label)
         source_layout.addWidget(self.source_tv.connection)
@@ -344,6 +345,7 @@ class HudManager(QWidget):
         if self._telemetry is None:
             self._telemetry = PanoramaTelemetryServer(packages=self.hud_packages)
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
+            self._telemetry.set_player_card_fields(saved_player_card_fields(self.settings))
             self._telemetry.set_series(*self._series)
         return self._telemetry
 
@@ -521,15 +523,69 @@ class HudManager(QWidget):
             native_options = normalize_native_hud_options(native)
             if native_options is not None:
                 options['native_hud'] = native_options
-            steam.launch_deadlock(selective, **options)
+            try:
+                steam.launch_deadlock(selective, **options)
+            except PanoramaConflict as conflict:
+                if not self._launch_with_conflict(conflict.path, selective, options):
+                    self.status.setText('Запуск отменён.')
+                    return
+                self.status.setText('Команда запуска передана Steam.')
+                return
         except (OSError, RuntimeError, ValueError) as exc:
             self.status.setText(f'Ошибка запуска: {exc}')
+            self._launch_warning(str(exc))
             return
 
         if selective:
             self.status.setText('Запуск передан Steam. Фильтр Panorama ждёт миникарту в режиме наблюдателя.')
         else:
             self.status.setText('Команда обычного запуска отправлена в Steam.')
+
+    def _center_box(self, box):
+        screen = QApplication.screenAt(self.frameGeometry().center()) or self.screen()
+        if screen is not None:
+            frame = box.frameGeometry()
+            frame.moveCenter(screen.availableGeometry().center())
+            box.move(frame.topLeft())
+
+    def _launch_warning(self, text):
+        box = QMessageBox(QMessageBox.Icon.Warning, 'Запуск Deadlock', text,
+                          QMessageBox.StandardButton.Ok, self)
+        QTimer.singleShot(0, lambda: self._center_box(box))
+        box.exec()
+
+    def _launch_with_conflict(self, pack, selective, options):
+        box = QMessageBox(QMessageBox.Icon.Warning, 'Пакет Panorama',
+                          'Игровой пакет отличается от установленных пакетов HUD Manager.', parent=self)
+        box.setInformativeText('Можно сохранить копию и применить выбранный режим HUD '
+                               'или запустить игру с текущим пакетом.')
+        box.setDetailedText(str(pack))
+        apply = box.addButton('Сохранить копию и применить режим', QMessageBox.ButtonRole.ActionRole)
+        keep = box.addButton('Запустить с текущим пакетом', QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(cancel)
+        QTimer.singleShot(0, lambda: self._center_box(box))
+        box.exec()
+        if box.clickedButton() is keep:
+            steam.launch_deadlock(False)
+            return True
+        if box.clickedButton() is not apply:
+            return False
+        if steam.is_deadlock_running() or not pack.is_file() or pack.is_symlink():
+            raise RuntimeError('Закройте игру и проверьте файл Panorama перед заменой.')
+        archive = pack.parent.parent / 'hud-panorama-backups'
+        archive.mkdir(exist_ok=True)
+        backup = Path(mkdtemp(prefix='pack-', dir=archive)) / pack.name
+        pack.rename(backup)
+        try:
+            steam.launch_deadlock(selective, **options)
+        except (OSError, RuntimeError, ValueError) as error:
+            if not pack.exists():
+                backup.rename(pack)
+                raise
+            raise RuntimeError(f'{error}\nПредыдущий пакет сохранён: {backup}') from error
+        return True
 
     def _toggle_observer(self, enabled):
         if enabled:
@@ -557,14 +613,6 @@ class HudManager(QWidget):
         if self._restore_after_capture:
             self._restore_after_capture = False
             self.show()
-
-    def _toggle_source_tv(self, enabled):
-        self.source_tv.setVisible(enabled)
-        if enabled:
-            if self.source_tv.url.isVisible():
-                self.source_tv.url.setFocus()
-        else:
-            self.source_tv.stop()
 
     def _toggle_panorama_health(self, enabled):
         self.settings.setValue('panoramaEnabled', enabled)
@@ -645,7 +693,7 @@ class HudManager(QWidget):
             self._help_dialog.close()
         self._restore_after_capture = False
         self.observer_enabled.setChecked(False)
-        self.source_tv_enabled.setChecked(False)
+        self.source_tv.stop()
         self._close_desktop_hud()
         if self._local_minimap is not None:
             self._local_minimap.close()
@@ -665,6 +713,7 @@ def main():
 
     set_dpi_awareness()
     app = QApplication(sys.argv[:1])
+    install_numeric_wheel_filter(app)
     install_windows_paste(app)
     app.setWindowIcon(QIcon(str(APP_ICON)))
     settings = QSettings('DeadlockHUDManager', 'DeadlockHUDManager')

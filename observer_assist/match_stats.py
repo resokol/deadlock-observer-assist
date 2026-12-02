@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .broadcast_tables import BROADCAST_ROUTES
 from .fight_recap import FIGHT_RECAP_ROUTE
-from .hero_stats import HERO_STATS_ROUTE
+from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_ROUTE
 from .pov_match_data import POV_MATCH_ROUTE
 
 
@@ -92,7 +92,7 @@ def match_stats(telemetry, broadcast_url=None):
 class StatsLanServer:
     def __init__(self, address, token, snapshot, port=STATS_PORT, *, hero_snapshot=None,
                  fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None,
-                 allow_all_trailing_slash=False, players_snapshot=None):
+                 allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -104,6 +104,8 @@ class StatsLanServer:
             routes[HERO_STATS_ROUTE] = hero_snapshot
         if fight_snapshot is not None:
             routes[FIGHT_RECAP_ROUTE] = fight_snapshot
+        if player_card_snapshot is not None:
+            routes[PLAYER_CARD_ROUTE] = player_card_snapshot
         streams = {path + '/events': read for path, read in routes.items()} if stream else {}
         if all_snapshot is not None:
             routes[ALL_STATS_ROUTE] = all_snapshot

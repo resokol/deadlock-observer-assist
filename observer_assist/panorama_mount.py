@@ -18,6 +18,12 @@ from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
 NUMBER_MODES = ('overlay', 'replace', 'local')
 
 
+class PanoramaConflict(RuntimeError):
+    def __init__(self, path):
+        super().__init__('Пакет Panorama в папке игры изменён. Новый режим не применён.')
+        self.path = Path(path)
+
+
 def _cached_packs():
     directory = Path(os.environ['LOCALAPPDATA']) / 'DeadlockHUDManager' / 'Panorama'
     return directory / 'normal.vpk', directory / 'minimap.vpk'
@@ -186,7 +192,7 @@ def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
     installed_digest = _digest(installed)
     if not any(path.is_file() and _digest(path) == installed_digest
                for path in _known_packs((normal, minimap))):
-        raise RuntimeError('Пакет Panorama в папке игры изменён. Новый режим не применён.')
+        raise PanoramaConflict(installed)
     _replace(installed, selected)
     argv = [sys.executable]
     if getattr(sys, 'frozen', False):

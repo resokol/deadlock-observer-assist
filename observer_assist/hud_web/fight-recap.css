@@ -28,7 +28,6 @@ main {
     overflow: hidden;
     border-radius: 7px;
     background: var(--bg);
-    box-shadow: 0 .65rem 1.65rem #080e17a6;
 }
 .top, .team-head {
     display: flex;

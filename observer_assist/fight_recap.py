@@ -52,6 +52,10 @@ class _Kill:
     native: bool
     matched: bool = False
 
+    @property
+    def participants(self):
+        return (self.actor, self.target, *self.assists)
+
 
 def _parse_kill(event, snapshot, people, current, *, native):
     identifier = event.get('id')
@@ -80,16 +84,22 @@ def _parse_kill(event, snapshot, people, current, *, native):
 
 
 def _latest_finished(kills, current):
-    group = []
-    for kill in reversed(sorted(kills, key=lambda entry: entry.seconds)):
-        if group and group[-1].seconds - kill.seconds > QUIET_SECONDS:
-            if len(group) >= 2 and current - group[0].seconds >= QUIET_SECONDS:
-                return group[::-1]
-            group = []
-        group.append(kill)
-    if len(group) >= 2 and current - group[0].seconds >= QUIET_SECONDS:
-        return group[::-1]
-    return []
+    groups = []
+    for kill in sorted(kills, key=lambda entry: entry.seconds):
+        participants = set(kill.participants)
+        linked, separate = [], []
+        for group in groups:
+            if (kill.seconds - group[-1].seconds <= QUIET_SECONDS and
+                    any(kill.seconds - entry.seconds <= QUIET_SECONDS and
+                        not participants.isdisjoint(entry.participants) for entry in group)):
+                linked.extend(group)
+            else:
+                separate.append(group)
+        linked.sort(key=lambda entry: entry.seconds)
+        linked.append(kill)
+        groups = [*separate, linked]
+    return next((group for group in reversed(groups)
+                 if len(group) >= 2 and current - group[-1].seconds >= QUIET_SECONDS), [])
 
 
 class FightRecap:
@@ -201,7 +211,7 @@ class FightRecap:
 
         events = [{'id': kill.id, 'gameSeconds': kill.seconds, 'actor': player(kill.actor),
                    'target': player(kill.target), 'souls': kill.souls} for kill in group]
-        identities = {identity for kill in group for identity in (kill.actor, kill.target, *kill.assists)}
+        identities = {identity for kill in group for identity in kill.participants}
         missing_assists = {kill.actor[0] for kill in group if kill.native and not kill.matched}
         rows = []
         for identity in identities:

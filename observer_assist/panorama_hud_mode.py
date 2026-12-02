@@ -16,14 +16,14 @@ from .fight_recap import FIGHT_RECAP_ROUTE, FightRecap, example_recap
 from .hud_nicknames import clean_aliases, with_display_names
 from .hud_packages import WEB_ROOT
 from .game_icons import icon_root, refresh
-from .hero_stats import HERO_STATS_ROUTE, HeroStatistics, public_telemetry
+from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry
 from .match_stats import ALL_STATS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
 
 
 PORT = 53557
-STATS_READERS = {STATS_ROUTE: 'stats', HERO_STATS_ROUTE: 'hero_stats', FIGHT_RECAP_ROUTE: 'fight_recap'}
+STATS_READERS = {STATS_ROUTE: 'stats', HERO_STATS_ROUTE: 'hero_stats', FIGHT_RECAP_ROUTE: 'fight_recap', PLAYER_CARD_ROUTE: 'player_card'}
 WEB_FILES = {
     '/hud/': ('active.html', 'text/html; charset=utf-8'),
     '/hud-active.js': ('active.js', 'text/javascript; charset=utf-8'),
@@ -114,6 +114,7 @@ class PanoramaTelemetryServer:
         self._telemetry = None
         self._hud_telemetry = None
         self._player_aliases = {}
+        self._player_card_fields = tuple(PLAYER_CARD_FIELDS)
         self._hero_source = None
         self._hero_statistics = HeroStatistics()
         self._fight_recap = FightRecap()
@@ -242,6 +243,14 @@ class PanoramaTelemetryServer:
                 self._revision += 1
                 self._updates.notify_all()
 
+    def set_player_card_fields(self, fields):
+        selected = tuple(key for key in PLAYER_CARD_FIELDS if key in fields)
+        with self._updates:
+            if selected != self._player_card_fields:
+                self._player_card_fields = selected
+                self._revision += 1
+                self._updates.notify_all()
+
     def set_series(self, best_of, left_wins, right_wins):
         if (any(type(value) is not int for value in (best_of, left_wins, right_wins)) or
                 not 1 <= best_of <= 9 or not 0 <= left_wins <= best_of // 2 + 1 or
@@ -282,6 +291,13 @@ class PanoramaTelemetryServer:
         with self._updates:
             stats = match_stats(self._preview) if preview else match_stats(self._hero_source, self._broadcast_url)
         return self._hero_statistics.state(stats, preview)
+
+    def player_card(self, preview=False):
+        with self._updates:
+            source = self._preview if preview else self._hero_source
+            stats = match_stats(with_display_names(source, self._player_aliases), self._broadcast_url)
+            fields = self._player_card_fields
+        return {**self._hero_statistics.player_card(stats, preview), 'fields': fields}
 
     def fight_recap(self, preview=False):
         with self._updates:
@@ -387,18 +403,28 @@ class PanoramaTelemetryServer:
             settings = self.packages.settings('battle-report')
             if settings is None:
                 return None
-            colors = (settings.get('leftColor', '#efad45'), settings.get('rightColor', '#94b8ff'))
             if parse_qs(address.query).get('preview') == ['1']:
-                data = minimap_preview(colors)
+                data = minimap_preview()
             elif self._minimap is not None and self._hud_telemetry and self._hud_telemetry.get('teams'):
-                data = self._minimap.frame(self._fight_match or 'spectator', colors)
+                selected = (self._hud_telemetry.get('selected') or {}).get('player')
+                sides = [team['side'] for team in self._hud_telemetry['teams']
+                         if selected and any(player.get('name') == selected for player in team.get('players', ()))]
+                perspective = sides[0] if len(sides) == 1 else None
+                data = self._minimap.frame(self._fight_match or 'spectator', perspective)
             else:
                 data = None
             return (data, 'image/png') if data else None
         if path.startswith('/game-icons/'):
             name = path.removeprefix('/game-icons/')
             if name == 'catalog.json':
-                return (self._game_icons / name).read_bytes(), 'application/json; charset=utf-8'
+                catalog = json.loads((self._game_icons / name).read_text(encoding='utf-8'))
+                if isinstance(catalog.get('items'), list):
+                    fallback = json.loads((WEB_ROOT / 'item-tiers.json').read_text(encoding='utf-8'))['tiers']
+                    catalog['itemTiers'] = {
+                        **{str(item): fallback[str(item)] for item in catalog['items'] if str(item) in fallback},
+                        **catalog.get('itemTiers', {}),
+                    }
+                return self._json(catalog)
             if re.fullmatch(r'icons-[0-9a-f]{16}\.webp', name):
                 return (self._game_icons / name).read_bytes(), 'image/webp'
             return None

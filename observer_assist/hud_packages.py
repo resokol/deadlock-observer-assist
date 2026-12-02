@@ -3,6 +3,7 @@
 from copy import copy
 from dataclasses import dataclass, replace
 import json
+from hashlib import sha256
 from pathlib import Path
 import re
 import shutil
@@ -337,6 +338,17 @@ class HudPackages:
                 return (package.path / name).read_bytes()
             try:
                 with ZipFile(package.path) as archive:
-                    return archive.read(name)
+                    payload = archive.read(name)
+                    # Existing official Battle Report 1.8.0 archives are shipped
+                    # with the same shared renderer. Refresh only unedited stock
+                    # files so local customizations and settings stay intact.
+                    if package_id == 'battle-report':
+                        shared = {
+                            'overlay.js': ('706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca', 'overlay.js'),
+                            'broadcast.css': ('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885', 'overlay.css'),
+                        }.get(name)
+                        if shared and sha256(payload.replace(b'\r\n', b'\n')).hexdigest() == shared[0]:
+                            return (WEB_ROOT / 'default' / shared[1]).read_bytes()
+                    return payload
             except (BadZipFile, CompressionError, EOFError, KeyError, RuntimeError):
                 return None
