@@ -1,0 +1,2 @@
+9cedf60390230d004893d590cd5965f1c8e0d3e733219da9ea686a44caf12758  Esports-Tools-Constellation-Setup-0.3.2.exe
+ad5e060f9b1dd159fb0cb4092d6e16a7b40d6782ff748e573ce33bab6dd7e9b3  Esports-Tools-Constellation-0.3.2-source.zip
