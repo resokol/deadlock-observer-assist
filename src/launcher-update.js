@@ -1,7 +1,7 @@
 'use strict';
 
 const repo = 'https://github.com/resokol/deadlock-observer-assist';
-const channel = repo + '/raw/refs/heads/constellation-downloads/latest.json';
+const channel = 'https://raw.githubusercontent.com/resokol/deadlock-observer-assist/refs/heads/constellation-downloads/latest.json';
 const versionPattern = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 
 function compareVersions(a, b) {
@@ -11,10 +11,9 @@ function compareVersions(a, b) {
 }
 
 async function check(current, request) {
-  const response = await request(channel, {credentials:'include', cache:'no-store', signal:AbortSignal.timeout(15000)});
-  if ([401,403,404].includes(response.status) || response.url?.startsWith('https://github.com/login')) {
-    return {current, state:'access'};
-  }
+  const url = new URL(channel);
+  url.searchParams.set('check', require('node:crypto').randomUUID());
+  const response = await request(url.href, {credentials:'omit', cache:'no-store', signal:AbortSignal.timeout(15000)});
   if (!response.ok) throw Error('Канал обновлений: HTTP ' + response.status);
   const {version} = await response.json();
   if (typeof version !== 'string') throw Error('Отсутствует версия в канале обновлений');
