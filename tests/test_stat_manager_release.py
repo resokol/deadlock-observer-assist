@@ -234,3 +234,23 @@ def test_dsm_vmix_endpoint_exposes_flat_live_rows_without_changing_combined_json
     finally:
         dsm.close()
         hud.close()
+
+
+def test_stat_gold_modules_are_available_in_isolated_companion_stage(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from observer_assist.release_security import encode
+    from release.windows.stage_companion import stage
+
+    destination = tmp_path / 'stage'
+    stage('dsm', destination, encode(bytes(32)), 'https://example.test/channel.json',
+          encode(bytes([1]) * 32), 'https://activate.example.test', without_activation=True)
+    result = subprocess.run([sys.executable, '-c',
+                             'import stat_manager.hud_import; import stat_manager.qt_gold_analytics; '
+                             'import stat_manager.stat_manager_ui; '
+                             'from pathlib import Path; import observer_assist.hud_export as m; '
+                             'assert Path(m.__file__).resolve().is_relative_to(Path.cwd())'],
+                            cwd=destination, env={**os.environ, 'PYTHONPATH': str(destination)},
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
