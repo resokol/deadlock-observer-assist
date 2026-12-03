@@ -286,6 +286,36 @@ class MatchBackup:
                 cursor = revision
             return {'version': 1, 'archiveId': archive_id, 'nextCursor': cursor, 'records': records}
 
+    def game_final_record(self, match_id):
+        """Fetch exactly one native-game final; operator results are not eligible."""
+        ident = _match_id(match_id)
+        if ident is None:
+            return None
+        with closing(sqlite3.connect(self.path, timeout=2)) as db:
+            db.execute('BEGIN')
+            archive_id = db.execute('SELECT archive_id FROM hud_game_final_meta WHERE id=1').fetchone()[0]
+            row = db.execute('SELECT revision, observed_at, payload FROM hud_game_finals WHERE match_id=?',
+                             (ident,)).fetchone()
+        if row is None:
+            return None
+        revision, stamp, raw = row
+        return {'version': 1, 'archiveId': archive_id, 'nextCursor': revision,
+                'records': [{'revision': revision, 'observedAt': stamp, 'snapshot': json.loads(raw)}]}
+
+    def game_final_index(self):
+        """Native end archive summary for the explicit final-only export chooser."""
+        with closing(sqlite3.connect(self.path, timeout=2)) as db:
+            rows = db.execute('SELECT match_id, observed_at, payload FROM hud_game_finals '
+                              'ORDER BY observed_at DESC, match_id DESC')
+            return [{'match_id': ident, 'last_observed': stamp, 'duration_seconds': _seconds(snapshot.get('gameClock')),
+                     'players': sum(p is not None for t in snapshot.get('teams', []) for p in t.get('players', [])),
+                     'final': True, 'winning_side': snapshot.get('winningSide')}
+                    for ident, stamp, raw in rows for snapshot in [json.loads(raw)]]
+
+    def game_final_ids(self):
+        with closing(sqlite3.connect(self.path, timeout=2)) as db:
+            return {row[0] for row in db.execute('SELECT match_id FROM hud_game_finals')}
+
     def _confirm(self, ident, winner):
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
             row = db.execute('SELECT final, winning_side, result_source FROM matches WHERE match_id=?',

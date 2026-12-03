@@ -249,3 +249,30 @@ def test_account_only_hud_roster_uses_one_stat_identity_after_nickname_changes(t
             assert data['teams'][0]['players'][0]['accountOnly'] is True
         finally:
             store.close()
+
+
+def test_invalid_metric_does_not_replace_saved_matches_and_retry_imports_full_tournament(tmp_path):
+    store = HistoryStore(tmp_path / 'dsm.sqlite')
+    try:
+        initial = tournament()
+        first = full_export(None, tournaments=[initial])
+        assert apply_hud_import(store, first)['applied']
+        updated = deepcopy(initial)
+        second = deepcopy(initial['matches'][0])
+        second['id'], second['winner'] = '456', 3
+        second['teamMetrics'] = {'2': {'structures': {'titan': False}},
+                                 '3': {'structures': {'titan': True}}}
+        updated['matches'].append(second)
+        damaged = deepcopy(updated)
+        damaged['matches'][1]['teamMetrics']['2']['structures']['titan'] = 99
+        with pytest.raises(ValueError, match=r'456: teamMetrics\.2\.structures\.titan'):
+            apply_hud_import(store, full_export(None, tournaments=[damaged]))
+        # No invalid match is silently dropped and no prior confirmed result replaced.
+        assert store.hud_tournament_data()[0] == initial
+        assert len(store.matches()) == 1 and store.matches()[0]['winning_side'] == 2
+        assert apply_hud_import(store, full_export(None, tournaments=[updated]))['new_matches'] == 1
+        assert store.hud_tournament_data()[0] == updated
+        winners = {row['match_id']: row['winning_side'] for row in store.matches()}
+        assert winners == {'123': 2, '456': 3}
+    finally:
+        store.close()

@@ -28,6 +28,9 @@ LOGO_PREFIX = 'data:image/png;base64,'
 _MAX_GAME_NAMES = 16
 MIN_NICKNAME_SCALE, MAX_NICKNAME_SCALE = 60, 150
 DEFAULT_NICKNAME_SCALE = 100
+# Gold v1 optional team objective fields. Keep producer and validator on the
+# same fixed list; Titan was introduced by HUD 0.4.35.
+STRUCTURE_METRIC_FIELDS = ('guardians', 'walkers', 'base', 'titan', 'shrines', 'patron')
 
 
 def validate_nickname_scale(value):
@@ -131,7 +134,7 @@ def _seconds(clock):
 
 
 def _metric(value):
-    if type(value) in (int, float) and isfinite(value) and 0 <= value <= 1_000_000_000:
+    if type(value) in (int, float) and 0 <= value <= 1_000_000_000 and isfinite(value):
         return value
     if isinstance(value, str):
         value = value.strip().lower().replace(',', '.').replace(' ', '')
@@ -199,7 +202,7 @@ def confirmed_team_extras(team):
     if isinstance(structures, dict):
         observed = {}
         for key, value in structures.items():
-            if key not in ('guardians', 'walkers', 'base', 'titan', 'shrines', 'patron'):
+            if key not in STRUCTURE_METRIC_FIELDS:
                 continue
             if isinstance(value, list) and len(value) <= 12 and all(v is None or type(v) is bool for v in value):
                 observed[key] = value
@@ -970,6 +973,44 @@ class TournamentStore:
             return match_id
 
 
+
+def _match_metric_error(match, field):
+    # Only a canonical numeric ID and fixed schema paths reach UI diagnostics;
+    # do not include names, Steam IDs, arbitrary keys or incoming metric values.
+    ident = match.get('id')
+    if not isinstance(ident, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', ident):
+        ident = '—'
+    return ValueError(f'Некорректный показатель матча {ident}: {field}.')
+
+
+def _team_metric_field(metrics):
+    """Find the exact invalid Gold field without exposing untrusted content."""
+    if not isinstance(metrics, dict):
+        return 'teamMetrics'
+    for side, values in metrics.items():
+        if side not in ('2', '3'):
+            return 'teamMetrics.side'
+        path = f'teamMetrics.{side}'
+        if not isinstance(values, dict):
+            return path
+        normalized = confirmed_team_extras(values)
+        if normalized == values:
+            continue
+        for field, value in values.items():
+            if field not in ('kills', 'netWorth', 'structures'):
+                return path + '.[unknown]'
+            if field == 'structures' and isinstance(value, dict):
+                known = normalized.get('structures', {})
+                for name, state in value.items():
+                    if name not in STRUCTURE_METRIC_FIELDS:
+                        return path + '.structures.[unknown]'
+                    if name not in known or known[name] != state:
+                        return path + '.structures.' + name
+            if field not in normalized or normalized[field] != value:
+                return path + '.' + field
+        return path
+    return None
+
 def validate_tournament(data):
     """Reject malformed peer snapshots before replacing the in-memory read-only view."""
     if data is None:
@@ -1037,14 +1078,13 @@ def validate_tournament(data):
         if duration is not None and (type(duration) is not int or not 0 < duration <= 86400):
             raise ValueError('Некорректная длительность матча.')
         metrics = match.get('teamMetrics')
-        if metrics is not None and (not isinstance(metrics, dict) or any(side not in ('2', '3') or
-                not isinstance(values, dict) or confirmed_team_extras(values) != values for side, values in metrics.items())):
-            raise ValueError('Некорректный показатель матча.')
+        if metrics is not None and (field := _team_metric_field(metrics)) is not None:
+            raise _match_metric_error(match, field)
         entries = match.get('players')
         if not isinstance(entries, list) or len(entries) > 12:
             raise ValueError('Некорректная статистика матча.')
         match_players = set()
-        for p in entries:
+        for row_number, p in enumerate(entries, 1):
             if (not isinstance(p, dict) or p.get('side') not in (2, 3) or p.get('playerId') not in players or
                     p['playerId'] in match_players or player_teams[p['playerId']] != match['left' if p['side'] == 2 else 'right'] or
                     (p.get('hero') is not None and type(p['hero']) not in (str, int))):
@@ -1054,10 +1094,10 @@ def validate_tournament(data):
             for key in ('heroName', 'heroHealing', 'selfHealing', 'healing', 'objectiveDamage', 'netWorth',
                         'killParticipation', 'ownedItems', 'purchaseHistory', 'loadout'):
                 if key in p and (key not in extras or extras[key] != p[key]):
-                    raise ValueError('Некорректный показатель матча.')
+                    raise _match_metric_error(match, f'players[{row_number}].{key}')
             for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate'):
                 if p.get(k) is not None and (type(p[k]) not in (int, float) or _metric(p[k]) is None):
-                    raise ValueError('Некорректный показатель матча.')
+                    raise _match_metric_error(match, f'players[{row_number}].{k}')
     return deepcopy(data)
 
 

@@ -1377,6 +1377,7 @@ K / D / A игроков	Player K / D / A
 CATALOG = dict(line.split('\t', 1) for block in (_ROWS, _HUD_ROWS, _POV_ROWS, _STAT_ROWS, _TOURNAMENT_ROWS, _OBSERVER_ROWS, _HUD_LAYOUT_ROWS)
                for line in block.splitlines())
 TEMPLATES = {
+    'Некорректный показатель матча {match_id}: {field}.': 'Invalid metric in match {match_id}: {field}.',
     'Финальных снимков: {count}': 'Final snapshots: {count}',
     'Новые матчи: {name}': 'New matches: {name}',
     'Матч {match_id}': 'Match {match_id}',
@@ -1570,12 +1571,38 @@ CATALOG.update({
     'Обновить историю': 'Refresh history',
     'Сохранить матч в JSON…': 'Export match as JSON…',
     'Сохранить матч в CSV…': 'Export match as CSV…',
+    'Экспорт финала матча для Stat Manager…': 'Export final match for Stat Manager…',
+    'Импорт финала матча из файла…': 'Import final match from file…',
+    'Выберите завершённый матч и сохраните один JSON-файл для Stat Manager. Только подтверждённые игрой финалы.':
+        'Choose an ended match and save one JSON file for Stat Manager. Only game-confirmed finals are available.',
+    'Доступно только после подтверждённого игрой завершения матча. Результаты турнира не меняются.':
+        'Available only after the game confirms the match has ended. Tournament results are not changed.',
+    'Нет завершённых матчей, подтверждённых игрой. Нажмите «Обновить историю».':
+        'No game-confirmed ended matches. Choose Refresh history.',
+    'Файл финала сохранён. В Stat Manager выберите «Импорт финала матча из файла…».':
+        'Final match file saved. In Stat Manager, choose Import final match from file…',
+    'Игра ещё не подтвердила завершение этого матча.': 'The game has not confirmed that this match has ended.',
+    'Некорректный файл финала матча.': 'Invalid final match file.',
+    'Слишком большой пакет финальных матчей.': 'Final match data is too large.',
+    'Некорректный пакет финальных матчей.': 'Invalid final match data.',
+    'Некорректная запись финального матча.': 'Invalid final match record.',
+    'Некорректный состав финального матча.': 'Invalid final match roster.',
+    'Некорректный курсор финальных матчей.': 'Invalid final match cursor.',
+    'Финал проверен. Для сохранения нажмите «Импортировать».':
+        'Final match checked. Choose Import to save it.',
+    'Этот финальный снимок уже сохранён. Дубликат не добавлен.':
+        'This final snapshot is already saved. No duplicate was added.',
+    'Финальный снимок с таким ID уже содержит другие данные. Сохранённый снимок не изменён.':
+        'A final snapshot with this ID has different data. The saved snapshot was not changed.',
+    'Финал матча сохранён. Откройте «История» → «HUD» → «Финальные снимки HUD…».':
+        'Final match saved. Open History → HUD → Final HUD snapshots…',
     'Открыть папку базы': 'Open database folder',
     'Матч не найден.': 'Match not found.',
     'Резервная копия матча сохранена.': 'Match backup exported.',
     'Не удалось открыть папку.': 'Could not open the folder.',
 })
 TEMPLATES['Не удалось сохранить резервную историю: {error}'] = 'Could not save the match backup: {error}'
+TEMPLATES['Матч #{match_id} · {clock} · {date}'] = 'Match #{match_id} · {clock} · {date}'
 CATALOG.update({
     'Восстановить данные матча': 'Recover match data',
     'Вернуться к текущему матчу': 'Return to live match',
@@ -1705,6 +1732,24 @@ TEMPLATES.update({
     'Матч или турнир изменился. Повторите импорт.': 'The match or tournament changed. Retry the import.',
     'Восстановлены составы: {left} — {right}. Добавлено или восстановлено игроков: {count}.':
         'Rosters restored: {left} — {right}. Players added or restored: {count}.',
+})
+CATALOG.update({
+    'Копировать': 'Copy',
+    'Обновить код': 'Update code',
+    'Код подключения: чтение HUD для Slave. Код DSM: запись результатов турнира. Оба сохраняются; «Обновить код» аннулирует старый код. Перед обновлением отключите соответствующий доступ.':
+        'Connection code: HUD read access for the secondary observer. DSM code: tournament result submission. Both are saved; Update code invalidates the old code. Disable the corresponding access before updating.',
+    'Не удалось сохранить код подключения.': 'Could not save the connection code.',
+    'Код обновлён. Старый код больше не действует.': 'Code updated. The old code is no longer valid.',
+    'Код DSM недействителен. Обновите код.': 'DSM code is invalid. Update the code.',
+    'Ключ статистики HUD → DSM (чтение JSON)': 'HUD → DSM statistics key (read JSON)',
+    'Ключ создаётся при первом открытии доступа.': 'The key is created the first time access is opened.',
+    'Перед обновлением отключите соответствующий доступ.': 'Disable the corresponding access before updating.',
+    'Показать код': 'Show code',
+    'Запись результатов в Main': 'Submit results to Main',
+    'Настроить код DSM…': 'Configure DSM code…',
+    'Код DSM берётся в HUD Manager → Синхронизация наблюдателей по LAN. Это код записи результатов, не ключ выдачи JSON.':
+        'Get the DSM code in HUD Manager → Observer LAN synchronization. This is the result submission code, not the JSON export key.',
+    'Ключ выдачи DSM (чтение JSON)': 'DSM export key (read JSON)',
 })
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}

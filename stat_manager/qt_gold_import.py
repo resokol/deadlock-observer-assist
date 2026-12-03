@@ -30,6 +30,9 @@ class GoldImportPanel(QWidget):
         description = self.texts.bind(label('', subtle=True),
             'Импорт архива HUD Manager (.json или .csv). Проверка не изменяет историю. Совпадающие матчи не дублируются, конфликты не перезаписываются.')
         layout.addWidget(description)
+        self.import_final_button = self.texts.bind(QPushButton(), 'Импорт финала матча из файла…')
+        self.import_final_button.clicked.connect(self.choose_final_file)
+        layout.addWidget(self.import_final_button)
         file_row = QHBoxLayout()
         self.path = QLineEdit()
         self.path.setReadOnly(True)
@@ -92,6 +95,18 @@ class GoldImportPanel(QWidget):
         selected, _ = QFileDialog.getOpenFileName(self, self.t('Выбрать файл'), '', 'Gold (*.json *.csv)')
         if selected:
             self.select_file(selected)
+
+    def choose_final_file(self):
+        if self.busy or self.store is None:
+            return
+        from .qt_final_match_import import FinalMatchImportDialog
+        filename, _ = QFileDialog.getOpenFileName(self.window(), self.t('Импорт финала матча из файла…'), '', 'JSON (*.json)')
+        if filename:
+            dialog = FinalMatchImportDialog(self.store, filename, self.t, self.window())
+            dialog.exec()
+            if dialog.imported:
+                self.imported.emit()
+            dialog.deleteLater()
 
     def select_file(self, filename):
         self.path.setText(str(filename))
@@ -166,6 +181,7 @@ class GoldImportPanel(QWidget):
         self.conflicts.setVisible(bool(conflicts))
         self.status.setText(self.t(self.message[0], **self.message[1]))
         self.choose_button.setEnabled(not self.busy and self.store is not None)
+        self.import_final_button.setEnabled(not self.busy and self.store is not None)
         self.preview_button.setEnabled(not self.busy and bool(self.path.text()) and self.store is not None)
         self.apply_button.setEnabled(not self.busy and self.document is not None and self.report is not None and not conflicts)
 

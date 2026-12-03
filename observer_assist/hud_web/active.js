@@ -11,11 +11,15 @@ const desktop = params.get('desktop') === '1';
 const observer = document.getElementById('observer-layer');
 const prepareObserver = observer?.id === 'observer-layer' && !desktop && !preview &&
         variant !== 'telemetry' && params.get('graphics') !== '0';
-let observerStarted = false;
+let observerUrl, observerRevision;
 function startObserver() {
-    if (!prepareObserver || observerStarted) return;
-    observerStarted = true;
-    observer.src = '/hud/graphics/';
+    if (!prepareObserver) return;
+    const url = '/hud/graphics/' + (observerRevision ? '?v=' + encodeURIComponent(observerRevision) : '');
+    // OBS may keep this page open across manager upgrades. A reconnect or
+    // hotkey alone never reloads graphics; a changed shipped renderer does.
+    if (url === observerUrl) return;
+    observerUrl = url;
+    observer.src = url;
     observer.hidden = false;
 }
 const endpoint = '/api/v1/huds/active' + (packageId ? '?package=' + encodeURIComponent(packageId) : '');
@@ -48,6 +52,7 @@ async function update() {
                 (!active.studio && (typeof active.revision !== 'string' || !active.revision)))
             throw new Error('Invalid HUD state');
         failedSince = null;
+        observerRevision = typeof active.observerRevision === 'string' && active.observerRevision ? active.observerRevision : null;
         const opacity = Number.isFinite(active.opacity) ? active.opacity / 100 : 1;
         const query = new URLSearchParams(active.studio ? { package: active.id } : { v: active.revision });
         if (preview) query.set('preview', '1');

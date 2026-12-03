@@ -403,9 +403,15 @@ def test_gold_sync_wire_to_stat_history_uses_confirmed_tournament_only(tmp_path)
 
     with TournamentStore(tmp_path / 'hud.sqlite3') as store:
         tid = store.create('Sync Cup')
-        frame = {'matchId': '123456', 'gameClock': '12:00', 'teams': [
-            {'side': 2, 'players': [{'name': 'A', '_accountId': 11, 'heroId': 1, 'souls': 7000}]},
-            {'side': 3, 'players': [{'name': 'B', '_accountId': 12, 'heroId': 2, 'souls': 5000}]},
+        frame = {'matchId': '148037787', 'gameClock': '12:00', 'teams': [
+            {'side': side, 'netWorth': '42k', 'kills': 6,
+             'structures': {'guardians': [True, False, None], 'walkers': [True, True, False],
+                            'base': True, 'titan': side == 3, 'shrines': [True, None], 'patron': True},
+             'players': [{'name': f'Player {side}-{slot}', '_accountId': side * 100 + slot + 1,
+                          'heroId': slot + 1, 'souls': '7k', 'heroDamage': 3100,
+                          'kills': 1, 'deaths': 2, 'assists': 3, 'ownedItems': [10, 20]}
+                         for slot in range(6)]}
+            for side in (2, 3)
         ]}
         left, right, _ = store.import_match(tid, frame)
         from PySide6.QtGui import QImage
@@ -424,7 +430,7 @@ def test_gold_sync_wire_to_stat_history_uses_confirmed_tournament_only(tmp_path)
                               tournament_snapshot=bridge.tournament_sync_snapshot)
         try:
             bridge.set_tournament_history(TournamentHistory(store.get(tid), left, right))
-            bridge.publish(frame, match_id='123456')
+            bridge.publish(frame, match_id='148037787')
             endpoint = tournament_sync_endpoint(lane.url)
             exported = get_tournament_sync(endpoint)
             assert exported['current'] is None and exported['history'] == []
@@ -436,6 +442,11 @@ def test_gold_sync_wire_to_stat_history_uses_confirmed_tournament_only(tmp_path)
                 assert initial['applied'] and initial['new_matches'] == 1
                 assert repeated['applied'] and repeated['new_matches'] == 0
                 assert len(stat.matches()) == 1 and stat.matches()[0]['winning_side'] == 2
+                assert stat.matches()[0]['match_id'] == '148037787' and len(stat.matches()[0]['players']) == 12
+                saved = stat.hud_tournament_data()[0]['matches'][0]
+                assert saved['teamMetrics'] == exported['tournaments'][0]['matches'][0]['teamMetrics']
+                assert saved['teamMetrics']['2']['structures']['titan'] is False
+                assert saved['teamMetrics']['3']['structures']['titan'] is True
                 assert stat.hud_tournament_data()[0]['teams'][0]['logo'] == logo
             finally:
                 stat.close()

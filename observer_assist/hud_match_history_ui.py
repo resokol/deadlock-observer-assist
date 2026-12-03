@@ -13,16 +13,22 @@ from PySide6.QtWidgets import (
 
 from .i18n_qt import ui_text
 from .hud_export import SCHEMA, VERSION, full_export, encode_export
+from stat_manager.final_match_file import encode_final_match_file
 
 
 class MatchHistoryDialog(QDialog):
-    def __init__(self, backup, parent=None):
+    def __init__(self, backup, parent=None, *, final_only=False):
         super().__init__(parent)
-        self.backup = backup
-        self.setWindowTitle(ui_text(self, 'Резервная история матчей'))
+        self.backup, self.final_only = backup, final_only
+        self._game_final_ids = set()
+        self.setWindowTitle(ui_text(self, 'Экспорт финала матча для Stat Manager…' if final_only
+                                    else 'Резервная история матчей'))
         self.resize(750, 410)
         layout = QVBoxLayout(self)
-        description = QLabel(ui_text(self, 'Резервная копия хранится локально без автоудаления. История не подменяет текущий матч.'))
+        description = QLabel(ui_text(self,
+            'Выберите завершённый матч и сохраните один JSON-файл для Stat Manager. Только подтверждённые игрой финалы.'
+            if final_only else
+            'Резервная копия хранится локально без автоудаления. История не подменяет текущий матч.'))
         description.setWordWrap(True)
         layout.addWidget(description)
         path = QLabel(str(backup.path))
@@ -39,6 +45,12 @@ class MatchHistoryDialog(QDialog):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().setVisible(False)
         layout.addWidget(self.table, 1)
+        self.export_final = QPushButton(ui_text(self, 'Экспорт финала матча для Stat Manager…'))
+        self.export_final.setObjectName('primary')
+        self.export_final.setToolTip(ui_text(self,
+            'Доступно только после подтверждённого игрой завершения матча. Результаты турнира не меняются.'))
+        self.export_final.clicked.connect(self.save_final_match)
+        layout.addWidget(self.export_final)
         controls = QHBoxLayout()
         refresh = QPushButton(ui_text(self, 'Обновить историю'))
         refresh.clicked.connect(self.refresh)
@@ -47,12 +59,15 @@ class MatchHistoryDialog(QDialog):
         self.export.clicked.connect(self.save_match)
         self.table.itemSelectionChanged.connect(self._selection)
         controls.addWidget(self.export)
+        self.export.setVisible(not final_only)
         self.export_csv = QPushButton(ui_text(self, 'Сохранить матч в CSV…'))
         self.export_csv.clicked.connect(self.save_match_csv)
         controls.addWidget(self.export_csv)
+        self.export_csv.setVisible(not final_only)
         folder = QPushButton(ui_text(self, 'Открыть папку базы'))
         folder.clicked.connect(self.open_folder)
         controls.addWidget(folder)
+        folder.setVisible(not final_only)
         controls.addStretch(1)
         close = QPushButton(ui_text(self, 'Закрыть'))
         close.clicked.connect(self.accept)
@@ -70,7 +85,12 @@ class MatchHistoryDialog(QDialog):
     def refresh(self):
         selected = self.selected_match_id()
         try:
-            rows = self.backup.matches()
+            if self.final_only:
+                rows = self.backup.game_final_index()
+                self._game_final_ids = {row['match_id'] for row in rows}
+            else:
+                rows = self.backup.matches()
+                self._game_final_ids = self.backup.game_final_ids()
         except (OSError, sqlite3.Error) as error:
             self._status(str(error))
             return
@@ -99,16 +119,38 @@ class MatchHistoryDialog(QDialog):
         elif rows:
             self.table.selectRow(0)
         self._selection()
-        self._status()
+        self._status(ui_text(self, 'Нет завершённых матчей, подтверждённых игрой. Нажмите «Обновить историю».')
+                     if self.final_only and not rows else '')
 
     def selected_match_id(self):
         item = self.table.item(self.table.currentRow(), 0)
         return item.text() if item else None
 
     def _selection(self):
-        enabled = self.selected_match_id() is not None
+        ident = self.selected_match_id()
+        enabled = ident is not None
         self.export.setEnabled(enabled)
         self.export_csv.setEnabled(enabled)
+        self.export_final.setEnabled(ident in self._game_final_ids)
+
+    def save_final_match(self):
+        ident = self.selected_match_id()
+        if ident is None or ident not in self._game_final_ids:
+            return
+        title = ui_text(self, 'Экспорт финала матча для Stat Manager…')
+        path, _ = QFileDialog.getSaveFileName(self, title, f'HUD-final-{ident}.json', 'JSON (*.json)')
+        if not path:
+            return
+        try:
+            payload = encode_final_match_file(self.backup.game_final_record(ident))
+            destination = QSaveFile(str(Path(path)))
+            if not destination.open(QIODevice.OpenModeFlag.WriteOnly):
+                raise OSError(destination.errorString())
+            if destination.write(payload) != len(payload) or not destination.commit():
+                raise OSError(destination.errorString())
+            self._status(ui_text(self, 'Файл финала сохранён. В Stat Manager выберите «Импорт финала матча из файла…».'))
+        except (OSError, sqlite3.Error, ValueError) as error:
+            self._status(ui_text(self, str(error)))
 
     def save_match(self):
         self._save_match('json')

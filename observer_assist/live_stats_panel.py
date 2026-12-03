@@ -6,11 +6,11 @@ from pathlib import Path
 from urllib.parse import urlencode
 import sys
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
@@ -219,6 +219,22 @@ class LiveStatsPanel(QGroupBox):
         access.addWidget(self.share)
         access.addWidget(self.network, 1)
         layout.addLayout(access)
+        layout.addWidget(QLabel('Ключ статистики HUD → DSM (чтение JSON)'))
+        key_row = QHBoxLayout()
+        self.stats_token = QLineEdit(readOnly=True)
+        self.stats_token.setAccessibleName('Ключ статистики HUD → DSM (чтение JSON)')
+        self.stats_token.setPlaceholderText('Ключ создаётся при первом открытии доступа.')
+        self.stats_token.setText(settings.value('statsExportToken', '', type=str))
+        key_row.addWidget(self.stats_token, 1)
+        self.stats_token_copy = QPushButton('Копировать')
+        self.stats_token_copy.clicked.connect(self._copy_stats_token)
+        key_row.addWidget(self.stats_token_copy)
+        self.stats_token_update = QPushButton('Обновить код')
+        self.stats_token_update.clicked.connect(self._rotate_stats_token)
+        self.stats_token_update.setToolTip('Перед обновлением отключите соответствующий доступ.')
+        key_row.addWidget(self.stats_token_update)
+        layout.addLayout(key_row)
+        self._refresh_stats_token()
 
         json_links = QHBoxLayout()
         self.copy_json = QPushButton('Копировать URL JSON матча')
@@ -438,8 +454,34 @@ class LiveStatsPanel(QGroupBox):
             enabled = False
         self.settings.setValue('heroHistoryEnabled', enabled)
 
+    def _refresh_stats_token(self):
+        self.stats_token.setText(self.settings.value('statsExportToken', '', type=str))
+        self.stats_token_copy.setEnabled(bool(self.stats_token.text()))
+        self.stats_token_update.setEnabled(self._export is None)
+
+    def _copy_stats_token(self):
+        if self.stats_token.text():
+            QApplication.clipboard().setText(self.stats_token.text())
+            self._status('Скопировано.')
+
+    def _save_stats_token(self, token):
+        previous = self.settings.value('statsExportToken', '', type=str)
+        self.settings.setValue('statsExportToken', token)
+        self.settings.sync()
+        if self.settings.status() != QSettings.Status.NoError:
+            self.settings.setValue('statsExportToken', previous)
+            self._status('Не удалось сохранить код подключения.')
+            return False
+        self._refresh_stats_token()
+        return True
+
+    def _rotate_stats_token(self):
+        if self._export is None and self._save_stats_token(token_urlsafe(24)):
+            self._status('Код обновлён. Старый код больше не действует.')
+
     def _configure_export(self):
         self._stop_export()
+        self._refresh_stats_token()
         enabled = self.share.isChecked()
         self.network.setVisible(enabled)
         self._enable_network_links(False)
@@ -454,7 +496,8 @@ class LiveStatsPanel(QGroupBox):
         token = self.settings.value('statsExportToken', '', type=str)
         if not token:
             token = token_urlsafe(24)
-            self.settings.setValue('statsExportToken', token)
+            if not self._save_stats_token(token):
+                return
         try:
             bridge = self.start_server()
             self._export = StatsLanServer(address, token, bridge.stats, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
@@ -467,6 +510,7 @@ class LiveStatsPanel(QGroupBox):
             self._status(f'Сетевой доступ недоступен. {exc}')
             return
         self.settings.setValue('statsExportAddress', address)
+        self._refresh_stats_token()
         self._enable_network_links(True)
         self._status(f'На втором ПК откройте скопированный URL · {self._export.address}:{self._export.port}')
 

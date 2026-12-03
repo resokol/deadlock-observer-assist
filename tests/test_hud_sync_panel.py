@@ -66,7 +66,7 @@ def test_panel_requires_explicit_start_and_syncs_only_on_ui_thread(app, tmp_path
         slave.stop()
         assert slave.role == 'standalone'
         assert roles == ['slave', 'standalone']
-        assert slave.token.text() == ''
+        assert slave.token.text() == main.token.text()
     finally:
         slave.stop()
         main.stop()
@@ -75,7 +75,8 @@ def test_panel_requires_explicit_start_and_syncs_only_on_ui_thread(app, tmp_path
         slave.close()
         slave.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    assert not any('token' in key.lower() for key in settings.allKeys())
+    assert settings.value('hudSync/mainToken')
+    assert settings.value('hudSync/slaveToken') == settings.value('hudSync/mainToken')
 
 
 @pytest.mark.parametrize('language', ['ru', 'en'])
@@ -156,7 +157,7 @@ def test_result_endpoint_requires_extra_main_opt_in(app, tmp_path):
             main.port.setValue(sock.getsockname()[1])
         main.start_button.click()
         assert main.role == 'main'
-        assert not main.results_enabled.isChecked() and not main.result_token.text()
+        assert not main.results_enabled.isChecked() and main.result_token.text()
         assert fetch_snapshot('127.0.0.1', main.port.value(), main.token.text()).snapshot == {'state': 'view'}
         with pytest.raises(ValueError):
             ResultClient('127.0.0.1', main.port.value(), main.token.text()).context()
@@ -167,7 +168,10 @@ def test_result_endpoint_requires_extra_main_opt_in(app, tmp_path):
         main.results_enabled.setChecked(False)
         with pytest.raises(ValueError):
             result.context()
-        assert not main.result_token.text()
+        assert main.result_token.text() == token
+        main.results_enabled.setChecked(True)
+        assert main.result_token.text() == token
+        assert result.context()['matchId'] == '123'
     finally:
         main.stop()
         main.close()
@@ -309,4 +313,69 @@ def test_primary_status_stays_in_selected_language_on_every_poll(app, tmp_path):
         main.stop()
         window.close()
         window.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+
+def test_main_pairing_codes_are_persistent_and_rotate_only_through_update(app, tmp_path):
+    from observer_assist.hud_sync import fetch_snapshot, SyncError
+
+    path = str(tmp_path / 'persistent.ini')
+    settings = QSettings(path, QSettings.Format.IniFormat)
+    settings.setValue('hudSync/mainToken', 'persist-read-test')
+    settings.setValue('hudSync/resultToken', 'persist-write-test')
+    panel = HudSyncPanel(settings, lambda: {'state': 'view'}, lambda _: None, result_service=object())
+    try:
+        panel.role_selector.setCurrentIndex(panel.role_selector.findData('main'))
+        panel.main_address.setCurrentIndex(panel.main_address.findText('127.0.0.1'))
+        assert panel.token.text() == 'persist-read-test'
+        assert panel.result_token.text() == 'persist-write-test'
+        panel.resize(600, 500)
+        panel.show()
+        app.processEvents()
+        assert panel.width() == 600
+        assert panel.token.width() >= 120 and panel.result_token.width() >= 120
+        assert panel.token_copy.isVisible() and panel.result_token_update.isVisible()
+        panel.token_copy.click()
+        assert app.clipboard().text() == panel.token.text()
+        assert panel.token.text() not in panel.status.text()
+        panel.result_token_copy.click()
+        assert app.clipboard().text() == panel.result_token.text()
+        assert panel.result_token.text() not in panel.status.text()
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        panel.port.setValue(port)
+        panel.start_button.click()
+        assert fetch_snapshot('127.0.0.1', port, 'persist-read-test').snapshot == {'state': 'view'}
+        assert not panel.token_update.isEnabled()
+        panel.stop()
+        assert panel.token.text() == 'persist-read-test'
+        panel.token_update.click()
+        new_read = panel.token.text()
+        assert new_read != 'persist-read-test'
+        assert panel.result_token.text() == 'persist-write-test'
+        assert settings.value('hudSync/mainToken') == new_read
+        panel.start_button.click()
+        with pytest.raises(SyncError):
+            fetch_snapshot('127.0.0.1', port, 'persist-read-test')
+        assert fetch_snapshot('127.0.0.1', port, new_read).snapshot == {'state': 'view'}
+        panel.stop()
+    finally:
+        panel.close()
+        panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    restored = HudSyncPanel(QSettings(path, QSettings.Format.IniFormat),
+                            lambda: {'state': 'view'}, lambda _: None, result_service=object())
+    try:
+        restored.role_selector.setCurrentIndex(restored.role_selector.findData('main'))
+        assert restored.token.text() == new_read
+        assert restored.result_token.text() == 'persist-write-test'
+        restored.result_token_update.click()
+        assert restored.token.text() == new_read
+        assert restored.result_token.text() != 'persist-write-test'
+    finally:
+        restored.close()
+        restored.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)

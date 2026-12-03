@@ -54,3 +54,41 @@ def test_existing_dsm_result_save_sends_confirmed_winner_and_local_receipt(tmp_p
         panel.close(); panel.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         server.stop(); dsm.close(); hud.close()
+
+
+def test_result_pairing_is_persisted_and_not_auto_connected(tmp_path, monkeypatch):
+    from stat_manager.qt_settings import JsonSettings
+    from stat_manager.result_sync_qt import DsmResultSync
+    from PySide6.QtWidgets import QDialog, QLineEdit
+
+    app = QApplication.instance() or QApplication([])
+    store = HistoryStore(tmp_path / 'history.db')
+    path = tmp_path / 'settings.json'
+    sync = DsmResultSync(store, lambda text, **kw: text.format(**kw))
+    try:
+        sync.set_settings(JsonSettings(path))
+        monkeypatch.setattr(sync, 'refresh_context', lambda: None)
+        sync.connect_to('127.0.0.1', 8766, 'persist-dsm-test')
+        sync.disconnect()
+    finally:
+        sync.stop()
+        sync.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    restored = DsmResultSync(store, lambda text, **kw: text.format(**kw))
+    try:
+        restored.set_settings(JsonSettings(path))
+        assert not restored.active
+
+        def inspect_dialog(dialog):
+            assert dialog.findChild(QLineEdit, 'resultSyncCode').text() == 'persist-dsm-test'
+            return QDialog.DialogCode.Rejected
+
+        monkeypatch.setattr(QDialog, 'exec', inspect_dialog)
+        restored.configure()
+        assert not restored.active
+    finally:
+        restored.stop()
+        restored.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()

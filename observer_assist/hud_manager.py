@@ -72,7 +72,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -116,6 +116,10 @@ class HudManager(QWidget):
         history_button = QPushButton('Резервная история матчей…')
         history_button.clicked.connect(self._open_match_history)
         match_layout.addWidget(history_button)
+        self.final_match_export_button = QPushButton('Экспорт финала матча для Stat Manager…')
+        self.final_match_export_button.setObjectName('primary')
+        self.final_match_export_button.clicked.connect(self._open_final_match_export)
+        match_layout.addWidget(self.final_match_export_button)
         self.match_backup_status = QLabel()
         self.match_backup_status.setTextFormat(Qt.TextFormat.PlainText)
         self.match_backup_status.setWordWrap(True)
@@ -442,12 +446,18 @@ class HudManager(QWidget):
             self._backup_failed(self._match_backup.error)
 
     def _open_match_history(self):
+        self._show_match_archive(final_only=False)
+
+    def _open_final_match_export(self):
+        self._show_match_archive(final_only=True)
+
+    def _show_match_archive(self, *, final_only):
         try:
             backup = self._ensure_match_backup()
         except (OSError, SqliteError, ValueError) as error:
             self._backup_failed(error)
             return
-        dialog = MatchHistoryDialog(backup, self)
+        dialog = MatchHistoryDialog(backup, self, final_only=final_only)
         dialog.exec()
         dialog.deleteLater()
 

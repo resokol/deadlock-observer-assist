@@ -278,11 +278,14 @@ class _SnapshotHandler(BaseHTTPRequestHandler):
 
 
 class HudSyncServer:
-    def __init__(self, address, port, store):
+    def __init__(self, address, port, store, *, token=None):
         self.address = lan_address(address)
         self.port = port
-        self.token = secrets.token_urlsafe(24)
+        self.token = secrets.token_urlsafe(24) if token is None else token
+        if not isinstance(self.token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', self.token):
+            raise ValueError('Введите действительный код подключения Main.')
         self.result_token = None
+        self._saved_result_token = None
         self._store = store
         self._server = None
         self._thread = None
@@ -297,12 +300,19 @@ class HudSyncServer:
         self._thread = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True)
         self._thread.start()
 
-    def enable_results(self, service):
+    def enable_results(self, service, *, token=None):
         if self._server is None:
             raise ValueError('Main должен быть запущен.')
         with self._server.results_lock:
-            self.result_token = secrets.token_urlsafe(24)
-            self._server.results = (service, self.result_token)
+            if token is None:
+                token = self._saved_result_token
+                if token is None:
+                    token = secrets.token_urlsafe(24)
+            if (not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', token)
+                    or secrets.compare_digest(token, self.token)):
+                raise ValueError('Введите порт и код записи результата Main.')
+            self._saved_result_token = self.result_token = token
+            self._server.results = (service, token)
 
     def disable_results(self):
         if self._server is not None:

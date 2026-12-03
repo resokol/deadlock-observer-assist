@@ -162,3 +162,21 @@ test('malformed metadata never switches to a placeholder package revision', asyn
     await hud.poll(active);
     assert.equal(hud.frame, frame);
 });
+
+test('observer renderer revision reloads only the graphic compositor, never on ordinary reconnect', async () => {
+    const active = {id: 'battle-report', revision: 'one', observerRevision: 'renderer-a', opacity: 100};
+    const hud = await viewer('', active);
+    const base = hud.frame;
+    base.finishLoad('dark');
+    assert.equal(hud.observer.src, '/hud/graphics/?v=renderer-a');
+    await hud.poll({...active, opacity: 75});
+    assert.equal(hud.observer.src, '/hud/graphics/?v=renderer-a');
+    await hud.poll(new Error('server restarting'), 4500);
+    await hud.poll(active);
+    assert.equal(hud.frame, base);
+    assert.equal(hud.observer.src, '/hud/graphics/?v=renderer-a');
+    await hud.poll({...active, observerRevision: 'renderer-b'});
+    assert.equal(hud.frame, base);
+    assert.equal(hud.observer.src, '/hud/graphics/?v=renderer-b');
+    assert.equal(hud.observer.hidden, false);
+});

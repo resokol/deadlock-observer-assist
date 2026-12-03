@@ -4,7 +4,7 @@ from sqlite3 import Error as SqliteError
 from threading import Thread
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit,
                                QPushButton, QSpinBox, QWidget)
 
 from observer_assist.hud_sync import DEFAULT_PORT
@@ -17,6 +17,8 @@ class DsmResultSync(QWidget):
         super().__init__(parent)
         self.store, self.t = store, translate
         self.context = self.client = None
+        self._settings = None
+        self._pairing = {}
         self._busy = False
         self._queue = SimpleQueue()
         self._message = 'Синхронизация результатов HUD выключена.'
@@ -39,6 +41,11 @@ class DsmResultSync(QWidget):
         self._timer.timeout.connect(self._poll)
         self._timer.start()
         self.retranslate()
+
+    def set_settings(self, settings):
+        # Restoring a pairing only prefills the dialog; networking remains opt-in.
+        self._settings = settings
+        self._pairing = settings.value('result_sync_pairing', {}, type=dict)
 
     @property
     def active(self):
@@ -85,21 +92,37 @@ class DsmResultSync(QWidget):
         self.notice.setText(text)
 
     def configure(self):
+        if self._busy:
+            return
         dialog = QDialog(self)
         dialog.setWindowTitle(self.t('Синхронизация результатов HUD…'))
         form = QFormLayout(dialog)
         pending = self._pending()
-        address = QLineEdit(self.client.address if self.active else pending[0]['address'] if pending else '')
+        saved_address = self._pairing.get('address', '')
+        address = QLineEdit(self.client.address if self.active else saved_address if isinstance(saved_address, str) and saved_address
+                            else pending[0]['address'] if pending else '')
         address.setPlaceholderText('192.168.1.10')
         port = QSpinBox()
         port.setRange(1024, 65535)
-        port.setValue(self.client.port if self.active else pending[0]['port'] if pending else DEFAULT_PORT)
-        token = QLineEdit()
+        saved_port = self._pairing.get('port')
+        port.setValue(self.client.port if self.active else saved_port if type(saved_port) is int and 1024 <= saved_port <= 65535
+                      else pending[0]['port'] if pending else DEFAULT_PORT)
+        code = self._pairing.get('token', '')
+        token = QLineEdit(code if isinstance(code, str) else '')
+        token.setObjectName('resultSyncCode')
         token.setEchoMode(QLineEdit.EchoMode.Password)
         token.setMaxLength(128)
+        token_row = QHBoxLayout()
+        token_row.addWidget(token, 1)
+        show = QCheckBox(self.t('Показать код'))
+        show.toggled.connect(lambda enabled: token.setEchoMode(QLineEdit.EchoMode.Normal if enabled else QLineEdit.EchoMode.Password))
+        token_row.addWidget(show)
+        copy = QPushButton(self.t('Копировать'))
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(token.text()) if token.text() else None)
+        token_row.addWidget(copy)
         form.addRow(self.t('IPv4 компьютера Main'), address)
         form.addRow(self.t('Порт LAN'), port)
-        form.addRow(self.t('Код DSM'), token)
+        form.addRow(self.t('Код DSM'), token_row)
         form.addRow(label(self.t('В HUD Manager запустите Main и разрешите запись результатов DSM. '
                                  'Используйте отдельный код DSM. Только доверенная LAN.'), subtle=True))
         error = label('', subtle=True)
@@ -131,7 +154,18 @@ class DsmResultSync(QWidget):
     def connect_to(self, address, port, token):
         if self._busy:
             raise ValueError('Дождитесь завершения текущего запроса.')
-        self.client = ResultClient(address, port, token)
+        client = ResultClient(address, port, token)
+        pairing = {'address': client.address, 'port': client.port, 'token': token}
+        if self._settings is not None:
+            previous = self._settings.value('result_sync_pairing', {}, type=dict)
+            self._settings.setValue('result_sync_pairing', pairing)
+            try:
+                self._settings.sync()
+            except OSError:
+                self._settings.setValue('result_sync_pairing', previous)
+                raise ValueError('Не удалось сохранить код подключения.') from None
+        self._pairing = pairing
+        self.client = client
         self.refresh_context()
 
     def disconnect(self):

@@ -233,3 +233,25 @@ def test_confirmation_date_round_trips_and_legacy_matches_stay_undated(tmp_path)
         validate_tournament(restored)
     del restored['matches'][0]['recordedAt']
     assert 'recordedAt' not in validate_tournament(restored)['matches'][0]
+
+
+@pytest.mark.parametrize('field,mutate', [
+    ('teamMetrics.2.structures.titan', lambda match: match['teamMetrics']['2']['structures'].__setitem__('titan', 1)),
+    ('teamMetrics.2.structures.[unknown]', lambda match: match['teamMetrics']['2']['structures'].__setitem__('secret-user-input', True)),
+    ('teamMetrics.2.netWorth', lambda match: match['teamMetrics']['2'].__setitem__('netWorth', '42k')),
+    ('players[1].heroDamage', lambda match: match['players'][0].__setitem__('heroDamage', 10**1000)),
+    ('players[1].heroHealing', lambda match: match['players'][0].__setitem__('heroHealing', True)),
+    ('players[1].ownedItems', lambda match: match['players'][0].__setitem__('ownedItems', [10, 10])),
+    ('players[1].purchaseHistory', lambda match: match['players'][0].__setitem__('purchaseHistory', [{'itemId': 10, 'gameSeconds': -1}])),
+])
+def test_gold_invalid_metric_reports_match_and_field_without_echoing_data(tmp_path, field, mutate):
+    with TournamentStore(tmp_path / 'hud.sqlite') as db:
+        tid, left, right = setup(db)
+        db.record(tid, left, right, 2, frame('148037787'))
+        tournament = db.get(tid)
+        mutate(tournament['matches'][0])
+        with pytest.raises(ValueError) as error:
+            validate_tournament(tournament)
+        assert '148037787' in str(error.value)
+        assert field in str(error.value)
+        assert 'secret-user-input' not in str(error.value)

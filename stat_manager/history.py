@@ -194,6 +194,44 @@ class HistoryStore:
             return [{'matchId': row['match_id'], 'observedAt': row['observed_at'],
                      'snapshot': json.loads(row['payload'])} for row in rows]
 
+    def _final_file_status(self, snapshot):
+        from .final_match_file import canonical_final_snapshot
+        existing = self._db.execute('SELECT payload FROM hud_final_matches WHERE match_id=?',
+                                    (snapshot['matchId'],)).fetchone()
+        if existing is None:
+            return 'new'
+        return ('duplicate' if canonical_final_snapshot(json.loads(existing['payload'])) ==
+                canonical_final_snapshot(snapshot) else 'conflict')
+
+    def preview_final_match_file(self, document):
+        """Read-only preview; no effects on the live, tournament or final archive."""
+        from .final_match_file import validate_final_match_file
+        record = validate_final_match_file(document)['records'][0]
+        snapshot = record['snapshot']
+        with self._lock:
+            return {'matchId': snapshot['matchId'], 'status': self._final_file_status(snapshot)}
+
+    def import_final_match_file(self, document):
+        """Insert a manually selected final once; never replace an existing different final."""
+        from .final_match_file import canonical_final_snapshot, validate_final_match_file
+        record = validate_final_match_file(document)['records'][0]
+        snapshot, stamp = record['snapshot'], record['observedAt']
+        with self._lock, self._db:
+            status = self._final_file_status(snapshot)
+            if status == 'duplicate':
+                return 0
+            if status == 'conflict':
+                raise ValueError('Финальный снимок с таким ID уже содержит другие данные. Сохранённый снимок не изменён.')
+            inserted = self._db.execute('INSERT OR IGNORE INTO hud_final_matches VALUES(?, ?, ?)',
+                                        (snapshot['matchId'], stamp, canonical_final_snapshot(snapshot)))
+            if inserted.rowcount:
+                return 1
+            # Also protect against a second process sharing the database
+            # between read-only preview and the actual insert.
+            if self._final_file_status(snapshot) == 'duplicate':
+                return 0
+            raise ValueError('Финальный снимок с таким ID уже содержит другие данные. Сохранённый снимок не изменён.')
+
     def record_match(self, snapshot, *, season='', observed_at=None, tournament_id=0, _on_record=None):
         if not isinstance(snapshot, dict) or not snapshot.get('matchId'):
             return 0

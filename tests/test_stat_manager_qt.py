@@ -561,3 +561,61 @@ def test_manual_json_uses_same_lan_server_and_local_overlay_tables(window, app, 
         assert response.read() == b'{"changed":true}'
     window.toggle_export()
     assert not manual.url.text()
+
+
+def test_saved_dsm_export_key_visible_and_only_explicit_update_rotates(app, tmp_path, monkeypatch):
+    from urllib.parse import urlsplit, parse_qs
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+    from PySide6.QtTest import QTest
+
+    path = tmp_path / 'settings.json'
+    path.write_text(json.dumps({'export_token': 'persist-export-test'}), encoding='utf-8')
+    window = ui.StatManagerWindow(path, start_workers=False)
+    real_start = ui.start_export
+    monkeypatch.setattr(ui, 'start_export', lambda *args, **kwargs: real_start(*args, port=0, **kwargs))
+
+    def activate():
+        window.toggle_export()
+        for _ in range(80):
+            if window.export is not None:
+                break
+            QTest.qWait(15)
+            app.processEvents()
+        assert window.export is not None
+        return window.lan_links['players'].text()
+
+    try:
+        assert window.export_token_field.text() == 'persist-export-test'
+        window.resize(710, 700)
+        window.show()
+        window.open_section('exports')
+        app.processEvents()
+        assert window.export_token_field.width() >= 120
+        assert window.export_token_copy.isVisible() and window.export_token_update.isVisible()
+        window.export_token_copy.click()
+        assert app.clipboard().text() == window.export_token_field.text()
+        assert window.export_token_field.text() not in window.lan_notice.text()
+        first = activate()
+        assert parse_qs(urlsplit(first).query)['token'] == ['persist-export-test']
+        assert not window.export_token_update.isEnabled()
+        window.toggle_export()
+        assert window.export_token_field.text() == 'persist-export-test'
+        window.export_token_update.click()
+        new_code = window.export_token_field.text()
+        assert new_code != 'persist-export-test'
+        second = activate()
+        assert parse_qs(urlsplit(second).query)['token'] == [new_code]
+        with pytest.raises(HTTPError) as rejected:
+            urlopen(second.replace(new_code, 'persist-export-test'), timeout=2)
+        assert rejected.value.code == 403
+        with urlopen(second, timeout=2) as response:
+            assert response.status == 200
+    finally:
+        window.close()
+
+    restored = ui.StatManagerWindow(path, start_workers=False)
+    try:
+        assert restored.export_token_field.text() == new_code
+    finally:
+        restored.close()

@@ -99,14 +99,23 @@ def test_fullscreen_overview_has_12_live_cards_and_never_invents_loadout_or_leve
     assert js(page, "document.querySelector('.player-card .progression').querySelectorAll('.progress-fill').length") == 3
     assert js(page, "document.querySelectorAll('.player-card')[1].querySelectorAll('.progress-fill').length") == 0
     for width, height in ((1280, 720), (1920, 1080), (2560, 1440), (3440, 1440), (1024, 768)):
-        view.resize(width, height)
-        from PySide6.QtTest import QTest
-        QTest.qWait(60)
+        wait_for_viewport(view, page, width, height)
         geometry = json.loads(js(page, '''JSON.stringify([...document.querySelectorAll('.player-card')].map(card => {
             const rect = card.getBoundingClientRect();
             return {left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
                     scroll: card.scrollHeight, client: card.clientHeight, width: innerWidth, height: innerHeight};
         }))'''))
+        alignment = settled_layout_measure(page, """JSON.stringify((() => {
+            const cards=[...document.querySelectorAll('.player-card')];
+            const fields=['.portrait','.player-head','.stats','.inventory','.abilities','.progression'];
+            const relative = card => fields.map(sel=>{
+                const c=card.getBoundingClientRect(),r=card.querySelector(sel).getBoundingClientRect();
+                return [r.left-c.left,r.top-c.top,r.width,r.height];
+            }).flat();
+            const first=relative(cards[0]);
+            return cards.map(card=>relative(card).map((v,i)=>v-first[i]));
+        })())""")
+        assert all(abs(offset)<=1 for card in alignment for offset in card), alignment
         assert all(0 <= item['left'] < item['right'] <= item['width'] + 1 and
                    0 <= item['top'] < item['bottom'] <= item['height'] + 1 and
                    item['scroll'] <= item['client'] + 1 for item in geometry), geometry
@@ -334,24 +343,45 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
                 horizontalTeams: (() => {
                     const teams = [...board.querySelectorAll('.team')];
                     const [a,b] = teams.map(team => team.getBoundingClientRect());
-                    return a.right <= b.left + 1 && Math.abs(a.top-b.top) <= 1;
+                    return teams[0].dataset.side === '2' && teams[1].dataset.side === '3' &&
+                        a.bottom <= b.top + 1 && Math.abs(a.left-b.left)<=1 && Math.abs(a.right-b.right)<=1;
                 })(),
                 pairedRows: (() => {
                     const [l,r]=[...board.querySelectorAll('.cards')].map(e=>[...e.children]);
-                    return l.every((row,i)=>Math.abs(row.getBoundingClientRect().top-r[i].getBoundingClientRect().top)<=1);
+                    return l.every((row,i)=>Math.abs(row.getBoundingClientRect().left-r[i].getBoundingClientRect().left)<=1 &&
+                        Math.abs(row.getBoundingClientRect().width-r[i].getBoundingClientRect().width)<=1);
                 })(),
                 summaryFits: cards.every(card => {
                     const heading=card.querySelector('.player-head').getBoundingClientRect();
                     const stats=card.querySelector('.stats').getBoundingClientRect();
                     return heading.bottom <= stats.top + 1 &&
+                        visibleInside(card.querySelector('.portrait'), heading) &&
+                        visibleInside(card.querySelector('.identity'), heading) &&
                         [...card.querySelectorAll('.stats span, .progression > div > span:not(.progress-track)')].every(
                             cell => cell.scrollWidth <= cell.clientWidth + 1);
                 }),
+                summaryOverflow: cards.flatMap(card=>{
+                    const h=card.querySelector('.player-head').getBoundingClientRect();
+                    return ['.portrait','.identity'].filter(sel=>!visibleInside(card.querySelector(sel),h)).map(sel=>{
+                        const r=card.querySelector(sel).getBoundingClientRect();
+                        return [sel,h.height,r.height,r.top-h.top,r.bottom-h.bottom];
+                    });
+                }),
                 horizontalRows: [...board.querySelectorAll('.cards')].every(group => {
                     const rows = [...group.children].map(row => row.getBoundingClientRect());
-                    return rows.length === 6 && rows.every((row,i) => row.width > 3*row.height &&
-                        (!i || row.top >= rows[i-1].bottom - 1) && Math.abs(row.left-rows[0].left)<=1);
+                    return rows.length === 6 && rows.every((row,i) =>
+                        (!i || row.left >= rows[i-1].right - 1) && Math.abs(row.top-rows[0].top)<=1 &&
+                        Math.abs(row.bottom-rows[0].bottom)<=1);
                 }),
+                alignedFields: (() => {
+                    const fields=['.portrait','.player-head','.stats','.inventory','.abilities','.progression'];
+                    const relative = card => fields.map(sel=>{
+                        const c=card.getBoundingClientRect(), r=card.querySelector(sel).getBoundingClientRect();
+                        return [r.left-c.left,r.top-c.top,r.width,r.height];
+                    }).flat();
+                    const first = relative(cards[0]);
+                    return cards.every(card => relative(card).every((v,i)=>Math.abs(v-first[i])<=1));
+                })(),
                 iconMin: Math.min(...[...board.querySelectorAll('.item-slot,.ability-slot')].map(el => el.getBoundingClientRect().width)),
                 noHorizontalOverflow: cards.every(card => card.scrollWidth <= card.clientWidth + 1),
                 logoFits: visibleInside(document.querySelector('.team-logo'), document.querySelector('.team-head').getBoundingClientRect()),
@@ -374,7 +404,7 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
         assert layout['logoFits'], layout
         assert layout['cards'] == 12 and layout['cardsFit'] and layout['allLoadoutsFit'] and layout['noVerticalOverflow'], layout
         assert layout['backdrop']
-        assert layout['horizontalTeams'] and layout['horizontalRows'] and layout['noHorizontalOverflow'] and layout['pairedRows'] and layout['summaryFits'], layout
+        assert layout['horizontalTeams'] and layout['horizontalRows'] and layout['noHorizontalOverflow'] and layout['pairedRows'] and layout['summaryFits'] and layout['alignedFields'], json.dumps(layout)
         assert layout['iconMin'] >= (36 if width >= 1920 else 26 if width >= 1280 else 18), layout
         print('overview', width, height, layout['iconMin'])
         if width in (1280, 1920):

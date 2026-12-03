@@ -192,6 +192,7 @@ class StatManagerWindow(QWidget):
         self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
                                           configure_tournaments=self.configure_tournaments,
                                           copy_tournament_url=self.copy_tournament_url)
+        self.history_panel.result_sync.set_settings(self.settings)
         self.add_page('history', scrolling=True).addWidget(self.history_panel, 1)
         from .qt_gold_analytics import GoldAnalyticsPanel
         self.analytics_panel = GoldAnalyticsPanel(
@@ -442,6 +443,16 @@ class StatManagerWindow(QWidget):
         sync_actions.addWidget(self.button('История', lambda: self.open_section('history')))
         sync_actions.addStretch()
         sync_layout.addLayout(sync_actions)
+        self.dashboard_import_final = self.button('Импорт финала матча из файла…',
+                                                  lambda: self.gold_import_panel.choose_final_file(), primary=True)
+        self.dashboard_import_final.setEnabled(self.history_store is not None)
+        final_actions = QHBoxLayout()
+        final_actions.addWidget(self.dashboard_import_final)
+        final_archive = self.button('Финальные снимки HUD…', lambda: self.history_panel.open_final_matches())
+        final_archive.setEnabled(self.history_store is not None)
+        final_actions.addWidget(final_archive)
+        final_actions.addStretch()
+        sync_layout.addLayout(final_actions)
         layout.addWidget(sync_card)
 
         export_card = QFrame()
@@ -547,6 +558,13 @@ class StatManagerWindow(QWidget):
             self.source_stack.addWidget(panel)
         source_form.addRow(self.source_stack)
         layout.addWidget(source_group)
+
+        result_group, result_form = self.group('Запись результатов в Main')
+        result_form.addRow(self.button('Настроить код DSM…', lambda: self.history_panel.result_sync.configure()))
+        result_form.addRow(self.texts.bind(label('', subtle=True),
+                                           'Код DSM берётся в HUD Manager → Синхронизация наблюдателей по LAN. '
+                                           'Это код записи результатов, не ключ выдачи JSON.'))
+        layout.addWidget(result_group)
 
         self.destination_group, destination = self.group('Запись данных')
         self.destination_mode = QComboBox()
@@ -668,6 +686,19 @@ class StatManagerWindow(QWidget):
         self.lan_button = self.button('', self.toggle_export, primary=True)
         network_controls.addWidget(self.lan_button)
         network_form.addRow(network_controls)
+        self.export_token_field = QLineEdit(readOnly=True)
+        self.texts.bind(self.export_token_field, 'Ключ выдачи DSM (чтение JSON)', 'setAccessibleName')
+        self.texts.bind(self.export_token_field, 'Ключ создаётся при первом открытии доступа.', 'setPlaceholderText')
+        key_row = QHBoxLayout()
+        key_row.addWidget(self.export_token_field, 1)
+        self.export_token_copy = self.button('Копировать', lambda: self.copy(self.export_token_field.text()))
+        key_row.addWidget(self.export_token_copy)
+        self.export_token_update = self.button('Обновить код', self.rotate_export_token)
+        self.texts.bind(self.export_token_update, 'Перед обновлением отключите соответствующий доступ.', 'setToolTip')
+        key_row.addWidget(self.export_token_update)
+        network_form.addRow(self.texts.bind(QLabel(), 'Ключ выдачи DSM (чтение JSON)'), key_row)
+        self.export_token_field.setText(self.settings.value('export_token', '', type=str))
+        self.export_token_copy.setEnabled(bool(self.export_token_field.text()))
         self.lan_notice = self.dynamic_label()
         network_form.addRow(self.lan_notice)
         page.addWidget(network)
@@ -1343,6 +1374,17 @@ class StatManagerWindow(QWidget):
     def manual_json_link(self, identifier):
         return self.export.manual_url(identifier) if self.export is not None else None
 
+    def rotate_export_token(self):
+        if self.lan_job is not None or self.export is not None:
+            return
+        previous = self.settings.value('export_token', '', type=str)
+        self.settings.setValue('export_token', token_urlsafe(24))
+        if not self.save_settings():
+            self.settings.setValue('export_token', previous)
+            return
+        self.update_lan_links()
+        self.set_lan_message('Код обновлён. Старый код больше не действует.')
+
     def toggle_export(self):
         if self.lan_job is not None:
             return
@@ -1412,6 +1454,9 @@ class StatManagerWindow(QWidget):
         self.lan_button.setEnabled(self.lan_job is None)
         self.network_selector.setEnabled(self.lan_job is None and server is None)
         self.network_refresh.setEnabled(self.lan_job is None and self.interface_job is None and server is None)
+        self.export_token_field.setText(self.settings.value('export_token', '', type=str))
+        self.export_token_copy.setEnabled(bool(self.export_token_field.text()))
+        self.export_token_update.setEnabled(self.lan_job is None and server is None)
         self.field_selection_changed()
         self.manual_panel.refresh_network()
 

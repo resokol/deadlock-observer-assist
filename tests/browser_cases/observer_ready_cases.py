@@ -308,3 +308,96 @@ def test_selected_cold_graphic_remains_hidden_until_ready(hud, monkeypatch):
         assert js(page, "cold.contentDocument.documentElement.dataset.graphicReady === '1' && cold.contentDocument.querySelectorAll('.player-card').length === 12")
     finally:
         allow_art.set()
+
+
+def test_browser_capture_and_native_graphics_share_live_fade(hud):
+    """The real capture window and composed browser use the same toggle as the
+    spectator's native prewarmed graphics surface, not independent controls."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QWidget
+    from observer_assist.hud_desktop import ObsCaptureWindow
+    from observer_assist.observer_graphics import ObserverGraphics
+
+    view, browser, _, server, _ = hud
+    server.set_observer_fade_ms(1000)
+    owner = QWidget()
+    capture = ObsCaptureWindow(server.url, owner, size=(1280, 720))
+    graphics = ObserverGraphics(owner, lambda: server, lambda: '')
+    composite = """document.querySelector('#observer-layer')?.contentDocument"""
+    setup = """(() => {
+        const host = HOST;
+        window.fadeFrame = host?.querySelector('[data-graphic="/overview/"]');
+        return fadeFrame?.contentDocument?.documentElement?.dataset.graphicReady === '1'
+    })()"""
+    base_ready = """Boolean(document.querySelector('#overlay')?.contentDocument?.querySelector('#clock')?.textContent === '12:00')"""
+    try:
+        view.setUrl(QUrl(server.url + '/hud/'))
+        wait_for(lambda: js(browser, base_ready))
+        wait_for(lambda: js(browser, setup.replace('HOST', composite)))
+        capture.show()
+        wait_for(lambda: js(capture.page, base_ready))
+        wait_for(lambda: js(capture.page, setup.replace('HOST', composite)))
+        native = graphics.prepare(server)
+        wait_for(lambda: js(native.page, setup.replace('HOST', 'document')))
+        pages = (browser, capture.page, native.page)
+
+        def alpha_test(condition):
+            return all(js(page, f"""(() => {{
+                const frame = fadeFrame;
+                const a = +frame.ownerDocument.defaultView.getComputedStyle(frame).opacity;
+                return {condition};
+            }})()""") for page in pages)
+
+        def ready():
+            return alpha_test("!frame.hidden && a > .02 && a < .98 && frame.contentDocument.querySelectorAll('.player-card').length === 12")
+
+        graphics.toggle('/overview/')
+        wait_for(ready)
+        wait_for(lambda: alpha_test("!frame.hidden && a === 1"))
+        graphics.toggle('/overview/')
+        wait_for(ready)
+        wait_for(lambda: alpha_test("frame.hidden && a === 0"))
+        server.set_observer_fade_ms(0)
+        graphics.toggle('/overview/')
+        wait_for(lambda: alpha_test("!frame.hidden && a === 1"))
+        graphics.toggle('/overview/')
+        wait_for(lambda: alpha_test("frame.hidden && a === 0"))
+    finally:
+        graphics.stop()
+        capture.close()
+        owner.close()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_composite_reloads_only_changed_shipped_graphic_revision(hud):
+    view, page, _, server, sample = hud
+    server.set_observer_fade_ms(0)
+    server.set_observer_graphic('/overview/')
+    view.setUrl(QUrl(server.url + '/hud/'))
+    wait_for(lambda: js(page, "document.querySelector('#overlay')?.contentDocument?.querySelector('#clock')?.textContent === '12:00'"))
+    wait_for(lambda: js(page, """(() => {
+        const f = document.querySelector('#observer-layer')?.contentDocument?.querySelector('[data-graphic="/overview/"]');
+        return !!f && !f.hidden && f.contentDocument.documentElement.dataset.graphicReady === '1';
+    })()"""))
+    assert js(page, """(() => {
+        window.baseDoc = document.querySelector('#overlay').contentDocument;
+        window.observerDoc = document.querySelector('#observer-layer').contentDocument;
+        return /^[0-9a-f]{16}$/.test(new URL(observerDoc.URL).searchParams.get('v'));
+    })()""")
+    updated = deepcopy(sample)
+    updated['gameClock'] = '12:01'
+    server.telemetry = updated
+    wait_for(lambda: js(page, "baseDoc.querySelector('#clock').textContent === '12:01'"))
+    server.set_observer_fade_ms(100)
+    QTest.qWait(350)
+    assert js(page, "observerDoc === document.querySelector('#observer-layer').contentDocument")
+    # Simulate the next installed release while this browser never navigates.
+    server._observer_revision = 'next-release'
+    wait_for(lambda: js(page, """(() => {
+        const doc = document.querySelector('#observer-layer').contentDocument;
+        const f = doc?.querySelector('[data-graphic="/overview/"]');
+        return doc !== observerDoc && doc.URL.includes('v=next-release') && !!f && !f.hidden &&
+            f.contentDocument.documentElement.dataset.graphicReady === '1' &&
+            f.contentDocument.querySelector('#clock').textContent === '12:01';
+    })()"""))
+    assert js(page, "baseDoc === document.querySelector('#overlay').contentDocument")

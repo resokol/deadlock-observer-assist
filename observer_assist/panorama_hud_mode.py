@@ -1,6 +1,7 @@
 """Serve local HUD web packages and their current Panorama state."""
 
 from copy import deepcopy
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 import json
@@ -127,6 +128,18 @@ class PanoramaTelemetryServer:
         self._tournament_provider = tournament_provider
         self._analytics = build_tournament_analytics(None)
         self._carousel_seconds = CAROUSEL_DEFAULT_SECONDS
+        # A Browser source can remain loaded in OBS across manager upgrades.
+        # Its existing JS must detect changed shipped graphics instead of
+        # reconnecting forever with an old compositor. Keep this content
+        # revision independent from live telemetry and operator preferences.
+        graphic_names = ('observer-', 'overlay-palette.', 'overview.', 'stats.',
+                         'hero-stats.', 'fight-recap.', 'player-card.',
+                         'tournament-analytics.', 'purchases.')
+        digest = sha256()
+        for path in sorted(WEB_ROOT.iterdir()):
+            if path.is_file() and path.name.startswith(graphic_names):
+                digest.update(path.name.encode('utf-8') + b'\0' + path.read_bytes() + b'\0')
+        self._observer_revision = digest.hexdigest()[:16]
         self._observer_fade_ms = DEFAULT_FADE_MS
         self._observer_route = None
         self._observer_mode = 'summary'
@@ -749,7 +762,7 @@ class PanoramaTelemetryServer:
         if path == '/api/v1/huds/active':
             package = parse_qs(address.query).get('package', [None])[0]
             active = self.packages.active(package)
-            return self._json(active) if active is not None else None
+            return self._json({**active, 'observerRevision': self._observer_revision}) if active is not None else None
         if path.startswith('/api/v1/huds/') and path.endswith('/state'):
             package_id = path.removeprefix('/api/v1/huds/').removesuffix('/state')
             preview = parse_qs(address.query).get('preview') == ['1']
