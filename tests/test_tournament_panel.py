@@ -198,7 +198,8 @@ def test_logo_import_keeps_512_rgba_resolution(tmp_path):
     assert decoded.width() == decoded.height() == 512
 
 
-def test_add_player_by_steam_id_without_nickname_and_disable_on_slave(tmp_path):
+def test_add_player_by_steam_id_without_nickname_and_disable_on_slave(tmp_path, monkeypatch):
+    monkeypatch.setattr('observer_assist.tournament_panel.lookup_steam_nickname', lambda _: None, raising=False)
     app = QApplication.instance() or QApplication([])
     store = TournamentStore(tmp_path / 'db.sqlite')
     tid = store.create('Cup')
@@ -225,6 +226,69 @@ def test_add_player_by_steam_id_without_nickname_and_disable_on_slave(tmp_path):
         panel.stop()
         panel.close()
         panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()
+
+
+def test_account_registration_loads_public_nickname_without_blocking(tmp_path, monkeypatch):
+    from threading import Event
+    from PySide6.QtTest import QTest
+    gate = Event()
+    requested = []
+    def lookup(account):
+        requested.append(account)
+        gate.wait(3)
+        return 'Игрок Ω'
+    monkeypatch.setattr('observer_assist.tournament_panel.lookup_steam_nickname', lookup, raising=False)
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path / 'db.sqlite')
+    tid = store.create('Cup')
+    team = store.add_team(tid, 'Alpha')
+    settings = QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active', tid)
+    panel = TournamentPanel(store, settings, lambda: None)
+    try:
+        panel.team.setCurrentIndex(panel.team.findData(team))
+        panel.player_account.setText('76561197960265829')
+        panel.add_player_by_account.click()
+        player = store.get(tid)['teams'][0]['players'][0]
+        assert player['name'] == 'Steam #101' and player['accountOnly']
+        store.set_player_nickname(tid, team, player['id'], 'Broadcast')
+        gate.set()
+        for _ in range(100):
+            QTest.qWait(20)
+            if store.get(tid)['teams'][0]['players'][0]['name'] == 'Игрок Ω':
+                break
+        result = store.get(tid)['teams'][0]['players'][0]
+        assert requested == [101]
+        assert result == {**player, 'name': 'Игрок Ω', 'displayName': 'Broadcast'}
+        assert 'Игрок Ω' in panel.players.item(0).text()
+    finally:
+        gate.set()
+        panel.stop(); panel.close(); panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()
+
+
+def test_account_registration_prefers_exact_live_match_name(tmp_path, monkeypatch):
+    requested = []
+    monkeypatch.setattr('observer_assist.tournament_panel.lookup_steam_nickname', lambda account: requested.append(account), raising=False)
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path / 'db.sqlite')
+    tid = store.create('Cup')
+    team = store.add_team(tid, 'Alpha')
+    settings = QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active', tid)
+    live = {'teams': [{'side': 2, 'players': [{'name': 'Other', '_accountId': 102}, {'name': 'Live Nick', '_accountId': 101}]}]}
+    panel = TournamentPanel(store, settings, lambda: live)
+    try:
+        panel.team.setCurrentIndex(panel.team.findData(team))
+        panel.player_account.setText('101')
+        panel.add_player_by_account.click()
+        assert store.get(tid)['teams'][0]['players'][0]['name'] == 'Live Nick'
+        assert not requested
+    finally:
+        panel.stop(); panel.close(); panel.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         store.close()
 

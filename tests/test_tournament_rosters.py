@@ -276,6 +276,21 @@ def test_account_only_registration_tracks_renamed_players_without_a_nickname(tmp
         assert db.get(tid)['teams'][0]['players'][0]['accountId'] == 101
 
 
+def test_delayed_public_nickname_never_overwrites_game_name_or_archived_player(tmp_path):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left, right = db.add_team(tid, 'Alpha'), db.add_team(tid, 'Beta')
+        player = db.add_player_by_account(tid, left, 101, nickname='Live Nick')
+        assert not db.resolve_account_nickname(tid, left, player, 101, 'Old Steam Name')
+        assert db.get(tid)['teams'][0]['players'][0]['name'] == 'Live Nick'
+        second = db.add_player_by_account(tid, right, 102)
+        assert db.add_player_by_account(tid, right, '102') == second
+        assert len(db.get(tid)['teams'][1]['players']) == 1
+        assert not db.resolve_account_nickname(tid, right, second, 101, 'Wrong')
+        db.remove_player(tid, right, second)
+        assert not db.resolve_account_nickname(tid, right, second, 102, 'Delayed')
+
+
 @pytest.mark.parametrize('invalid', ['', 'nickname', '0', '76561197960265728', '4294967296'])
 def test_account_only_registration_rejects_invalid_ids(tmp_path, invalid):
     with TournamentStore(tmp_path / 'db.sqlite') as db:

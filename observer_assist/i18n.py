@@ -1595,6 +1595,12 @@ CATALOG.update({
     'Добавить по Steam ID': 'Add by Steam ID',
     'Ник не нужен: игрок определяется по Steam ID, актуальный ник обновляется из матча.':
         'No nickname required: the Steam ID identifies the player, and the current nickname updates from the match.',
+    'Ник не нужен: загружается из текущего матча или публичного профиля Steam.':
+        'No nickname required: it is loaded from the current match or public Steam profile.',
+    'Загружаю ник Steam…': 'Loading Steam nickname…',
+    'Игрок добавлен: {name}.': 'Player added: {name}.',
+    'Ник Steam недоступен. ID сохранён; ник может обновиться из матча.':
+        'Steam nickname unavailable. The ID is saved; the nickname can update from a match.',
     'Укажите Steam Account ID или SteamID64.': 'Enter a Steam Account ID or SteamID64.',
     'Не получены Steam ID игроков. Дождитесь данных матча и повторите импорт.':
         'Player Steam IDs are unavailable. Wait for match data and try the import again.',

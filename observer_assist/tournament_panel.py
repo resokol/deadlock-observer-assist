@@ -1,5 +1,6 @@
 """Tournament operator workspace; peer snapshots never write to the local store."""
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from base64 import b64decode, b64encode
 from pathlib import Path
@@ -11,7 +12,8 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, Q
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, TournamentHistory,
-                          can_import_match, validate_team_logo, validate_tournament)
+                          can_import_match, validate_team_logo, validate_tournament, _account, _name, _observed_account)
+from .steam_profiles import lookup_steam_nickname
 from .i18n_qt import USER_TEXT_ROLE, ui_text
 from .tournament_result_sync import TournamentResultService
 
@@ -58,6 +60,7 @@ class TournamentPanel(QWidget):
     changed = Signal()
     remote_result = Signal()
     remote_failure = Signal()
+    profile_result = Signal(object)
 
     def __init__(self, store, settings, current_match, parent=None, *, recover_match=None):
         super().__init__(parent)
@@ -67,6 +70,12 @@ class TournamentPanel(QWidget):
         self._slave = False
         self._remote = None
         self._import_status_match = None
+        self._profile_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='steam-profile')
+        self._profile_generation = 0
+        self._profile_closed = False
+        self._profile_latest = None
+        self._profile_pending = set()
+        self.profile_result.connect(self._apply_profile_name, Qt.ConnectionType.QueuedConnection)
         self.history = TournamentHistory(None)
         self.result_service = TournamentResultService(store, self.remote_result.emit, self.remote_failure.emit)
         self.remote_result.connect(self._remote_result, Qt.ConnectionType.QueuedConnection)
@@ -141,9 +150,13 @@ class TournamentPanel(QWidget):
         form.addRow('Ник', self.player_name)
         form.addRow('Steam ID', self.player_account)
         self.add_player_by_account = QPushButton('Добавить по Steam ID')
-        self.add_player_by_account.setToolTip('Ник не нужен: игрок определяется по Steam ID, актуальный ник обновляется из матча.')
+        self.add_player_by_account.setToolTip('Ник не нужен: загружается из текущего матча или публичного профиля Steam.')
         self.add_player_by_account.clicked.connect(self._add_player_by_account)
         form.addRow(self.add_player, self.add_player_by_account)
+        self.profile_status = QLabel()
+        self.profile_status.setWordWrap(True)
+        self.profile_status.setTextFormat(Qt.TextFormat.PlainText)
+        form.addRow(self.profile_status)
         layout.addWidget(roster)
 
         match = QGroupBox('Результат текущего матча')
@@ -476,10 +489,71 @@ class TournamentPanel(QWidget):
             self.player_name.clear(); self.player_account.clear()
 
     def _add_player_by_account(self):
-        if self._action(lambda: self.store.add_player_by_account(
-                self.tournament.currentData(), self.team.currentData(), self.player_account.text())):
-            self.player_account.clear()
-            self.player_name.clear()
+        if self._slave or self._profile_closed:
+            return
+        tid, team = self.tournament.currentData(), self.team.currentData()
+        registration = []
+        def add():
+            account = _account(self.player_account.text().strip())
+            if not account:
+                raise ValueError('Укажите Steam Account ID или SteamID64.')
+            names = set()
+            for roster in (self.current_match() or {}).get('teams', ()):
+                for observed in roster.get('players', ()):
+                    if isinstance(observed, dict) and _observed_account(observed) == account:
+                        try:
+                            names.add(_name(observed.get('name')))
+                        except ValueError:
+                            pass
+            nickname = next(iter(names)) if len(names) == 1 else None
+            player_id = self.store.add_player_by_account(tid, team, account, nickname=nickname)
+            registration.append((player_id, account))
+        if not self._action(add):
+            self.profile_status.setText(self.status.text())
+            return
+        self.player_account.clear(); self.player_name.clear()
+        player_id, account = registration[0]
+        player = next(p for p in self._selected_team()['players'] if p['id'] == player_id)
+        key = (self._profile_generation, tid, team, player_id, account)
+        self._profile_latest = key
+        if player['name'] != f'Steam #{account}':
+            self.profile_status.setText(ui_text(self, 'Игрок добавлен: {name}.', name=player['name']))
+            return
+        self.profile_status.setText(ui_text(self, 'Загружаю ник Steam…'))
+        if key in self._profile_pending:
+            return
+        self._profile_pending.add(key)
+        future = self._profile_executor.submit(lookup_steam_nickname, account)
+        def completed(result):
+            if self._profile_closed:
+                return
+            try:
+                name = result.result()
+            except Exception:
+                name = None
+            try:
+                self.profile_result.emit((key, name))
+            except RuntimeError:
+                pass  # The operator closed the panel while the request was in flight.
+        future.add_done_callback(completed)
+
+    def _apply_profile_name(self, result):
+        key, name = result
+        self._profile_pending.discard(key)
+        generation, tid, team, player_id, account = key
+        if self._profile_closed or self._slave or generation != self._profile_generation:
+            return
+        try:
+            changed = bool(name and self.store.resolve_account_nickname(tid, team, player_id, account, name))
+        except (OSError, ValueError, sqlite3.Error):
+            changed = False
+        if changed:
+            self._refresh_local()
+        if key == self._profile_latest and tid == self.tournament.currentData() and team == self.team.currentData():
+            selected = self._selected_team()
+            saved = next((p['name'] for p in selected['players'] if p['id'] == player_id and not p.get('archived')), None) if selected else None
+            self.profile_status.setText(ui_text(self, 'Игрок добавлен: {name}.', name=saved) if saved and saved != f'Steam #{account}' else
+                ui_text(self, 'Ник Steam недоступен. ID сохранён; ник может обновиться из матча.'))
 
     def _refresh_result_controls(self, *_):
         active = not self._slave and self.history.data is not None
@@ -622,6 +696,8 @@ class TournamentPanel(QWidget):
         if self._slave == enabled:
             return
         self._slave = enabled
+        self._profile_generation += 1
+        self.profile_status.clear()
         for editor in self._editors:
             editor.setEnabled(not enabled)
         if enabled:
@@ -647,4 +723,6 @@ class TournamentPanel(QWidget):
 
     def stop(self):
         self._timer.stop()
+        self._profile_closed = True
+        self._profile_executor.shutdown(wait=False, cancel_futures=True)
         self.result_service.set_context(None, None, None, None)

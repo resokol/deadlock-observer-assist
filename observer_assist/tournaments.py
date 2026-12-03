@@ -443,12 +443,13 @@ class TournamentStore:
             self._save(data)
             return player['id']
 
-    def add_player_by_account(self, tournament_id, team_id, account_id):
+    def add_player_by_account(self, tournament_id, team_id, account_id, *, nickname=None):
         """Register an account without requiring the player's current nickname."""
         with self._lock:
             account = _account(account_id.strip() if isinstance(account_id, str) else account_id)
             if account is None:
                 raise ValueError('Укажите Steam Account ID или SteamID64.')
+            nickname = _name(nickname) if nickname is not None else None
             data = self._require(tournament_id)
             team = _team(data, team_id)
             for registered in data['teams']:
@@ -458,16 +459,40 @@ class TournamentStore:
                     if registered is team and player.get('archived'):
                         player['archived'] = False
                         player['accountOnly'] = True
+                        if nickname is not None:
+                            player['name'] = nickname
                         self._save(data)
+                        return player['id']
+                    if registered is team and player.get('accountOnly') and player['name'] == f'Steam #{account}':
+                        # Retry a previous unresolved registration in place.
+                        if nickname is not None:
+                            player['name'] = nickname
+                            self._save(data)
                         return player['id']
                     raise ValueError('Такой Steam Account ID уже зарегистрирован в турнире.')
             if len(team['players']) >= 64:
                 raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
-            player = {'id': uuid4().hex, 'name': f'Steam #{account}',
+            player = {'id': uuid4().hex, 'name': nickname or f'Steam #{account}',
                       'accountId': account, 'accountOnly': True}
             team['players'].append(player)
             self._save(data)
             return player['id']
+
+    def resolve_account_nickname(self, tournament_id, team_id, player_id, account, nickname):
+        """Fill a placeholder only; a delayed lookup must not overwrite newer game data."""
+        with self._lock:
+            data = self._require(tournament_id)
+            team = next((t for t in data['teams'] if t['id'] == team_id and not t.get('archived')), None)
+            player = next((p for p in team['players'] if p['id'] == player_id), None) if team else None
+            if (not player or player.get('archived') or not player.get('accountOnly') or
+                    player['accountId'] != account or player['name'] != f'Steam #{account}'):
+                return False
+            name = _name(nickname)
+            if name == player['name']:
+                return False
+            player['name'] = name
+            self._save(data)
+            return True
 
     def remove_team(self, tournament_id, team_id):
         """Retire the team from future selections without changing history."""
