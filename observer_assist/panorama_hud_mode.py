@@ -155,6 +155,7 @@ class PanoramaTelemetryServer:
         self._hero_statistics = HeroStatistics()
         self._tournament_history = None
         self._tournament_match = None
+        self._last_tournament_observation = None
         self._prediction = None
         self._prediction_at = float('-inf')
         self._purchase_visibility = {}
@@ -273,6 +274,17 @@ class PanoramaTelemetryServer:
                     self._fight_recap.observe(value, match_id)
                 if match_id != self._fight_match:
                     self._tournament_match = None
+                    if match_id:
+                        previous = self._last_tournament_observation
+                        if previous and previous.get('matchId') == str(match_id):
+                            self._tournament_match = previous
+                        elif self._match_backup is not None:
+                            # One bounded local read per identified match change,
+                            # not on each telemetry or rendering update.
+                            try:
+                                self._tournament_match = self._match_backup.recover_observation(match_id)
+                            except (OSError, ValueError, SqliteError):
+                                pass  # current telemetry remains usable
                 if match_id and value:
                     # Preserve raw game fields (including a rosterless native
                     # end clock), with the version/status envelope from match_stats.
@@ -280,6 +292,8 @@ class PanoramaTelemetryServer:
                     if not value.get('matchId'):
                         observation['matchId'] = str(match_id)
                     self._tournament_match = merge_tournament_observation(self._tournament_match, observation, match_id)
+                    if self._tournament_match is not None:
+                        self._last_tournament_observation = self._tournament_match
                 self._fight_match = match_id
                 self._hero_source = value
                 self._telemetry = public
@@ -381,7 +395,7 @@ class PanoramaTelemetryServer:
         stats = self._rates(match_stats(source, self._broadcast_url))
         if self._prediction is not None:
             stats['winEstimate'] = self._prediction
-        if stats['status'] == 'live' and self._fight_match:
+        if (stats['status'] == 'live' or stats.get('final') is True) and self._fight_match:
             stats['matchId'] = str(self._fight_match)
         if self._tournament_history is not None and self._tournament_history.name:
             stats['tournamentName'] = self._tournament_history.name

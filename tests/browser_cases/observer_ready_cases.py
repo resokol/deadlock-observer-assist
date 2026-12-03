@@ -201,53 +201,56 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
         from time import time
         selected_side = next(team['side'] for team in sample['teams']
                              if any(p['name']==sample['selected']['player'] for p in team['players']))
-        sample.update(midBossAvailable=True, midBossHealth={'current': 6300, 'maximum': 13000},
-                      midBossSpawnedAt=int(time() * 1000),
-                      patronHealth={'2':{'phase':1,'current':6300,'maximum':12000},
-                                    '3':{'phase':0,'percent':40}})
-        server.telemetry = sample
+        target_side=5-selected_side
+        marker={'player':sample['selected']['player'],'side':selected_side}
+        sample.update(midBossAvailable=True,midBossHealth={'current':6300,'maximum':13000},
+                      midBossSpawnedAt=int(time()*1000),
+                      patronHealth={str(target_side):{'phase':1,'current':5100,'maximum':12000}})
+        server.telemetry=sample
         for surface in (capture.page,desktop_page):
             wait_for(lambda:js(surface,"""(() => {
-                const d = document.querySelector('#overlay').contentDocument;
+                const d=document.querySelector('#overlay').contentDocument;
                 return !d.querySelector('.hud-spawn-notice')?.hidden && d.querySelector('.hud-boss-hp')?.hidden &&
-                    Boolean(d.querySelector('.hud-patron-hp [role=meter]'));
+                    !d.querySelector('.hud-patron-pair');
             })()"""))
-        sample['midBossEngagement']={'player':sample['selected']['player'],'side':selected_side,
-                                     'expiresAt':int(time()*1000)+3000}
-        server.telemetry = sample
-        for surface in (capture.page, desktop_page):
-            wait_for(lambda: js(surface, """(() => {
-                const doc = document.querySelector('#overlay').contentDocument;
-                return !doc.querySelector('.hud-spawn-notice')?.hidden &&
-                    !doc.querySelector('.hud-boss-hp')?.hidden &&
-                    doc.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow') === '6300' &&
-                    doc.querySelector('.hud-patron-hp [data-side="2"] [role=meter]')?.getAttribute('aria-valuenow') === '6300' &&
-                    doc.querySelector('.hud-patron-hp [data-side="3"] [role=meter]')?.getAttribute('aria-valuenow') === '40';
+        sample=deepcopy(sample)
+        sample['midBossEngagement']={**marker,'expiresAt':int(time()*1000)+3000}
+        server.telemetry=sample
+        for surface in (capture.page,desktop_page):
+            wait_for(lambda:js(surface,"""(() => {
+                const d=document.querySelector('#overlay').contentDocument;
+                const box=d.querySelector('.hud-boss-hp');
+                return !box?.hidden && box.dataset.objective==='midboss' &&
+                    d.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow')==='6300';
             })()"""))
-        patron_metrics = """JSON.stringify((() => {
+        objective_metrics = """JSON.stringify((() => {
             const d=document.querySelector('#overlay').contentDocument;
-            const board=d.querySelector('.hud-patron-hp'),r=board.getBoundingClientRect();
-            return {geometry:[r.left,r.top,r.width,r.height].map(Math.round),
-                bars:[...board.querySelectorAll('[role=meter]')].map(m=>[m.getAttribute('aria-valuenow'),
-                    m.getAttribute('aria-valuemax'),m.firstElementChild.style.width,
-                    d.defaultView.getComputedStyle(m.firstElementChild).backgroundColor])};
-        })())"""
-        assert js(capture.page,patron_metrics)==js(desktop_page,patron_metrics)
-        boss_metrics = """JSON.stringify((() => {
-            const d=document.querySelector('#overlay').contentDocument;
-            const box=d.querySelector('.hud-boss-hp'),r=box.getBoundingClientRect();
-            const meter=box.querySelector('[role=meter]');
-            return {hidden:box.hidden,geometry:[r.left,r.top,r.width,r.height].map(Math.round),
+            const box=d.querySelector('.hud-boss-hp'),r=box.getBoundingClientRect(),meter=box.querySelector('[role=meter]');
+            return {hidden:box.hidden,kind:box.dataset.objective,target:box.dataset.targetSide,
+                geometry:[r.left,r.top,r.width,r.height].map(Math.round),
                 color:d.defaultView.getComputedStyle(meter.firstElementChild).backgroundColor,
-                hp:meter.getAttribute('aria-valuenow')};
+                hp:meter.getAttribute('aria-valuenow'),max:meter.getAttribute('aria-valuemax')};
         })())"""
-        assert js(capture.page,boss_metrics)==js(desktop_page,boss_metrics)
+        assert js(capture.page,objective_metrics)==js(desktop_page,objective_metrics)
+        sample=deepcopy(sample)
+        sample.pop('midBossEngagement',None)
+        sample['patronEngagement']={**marker,'targetSide':target_side,'phase':1,'expiresAt':int(time()*1000)+3000}
+        server.telemetry=sample
+        for surface in (capture.page,desktop_page):
+            wait_for(lambda:js(surface,f"""(() => {{
+                const d=document.querySelector('#overlay').contentDocument;
+                const box=d.querySelector('.hud-boss-hp');
+                return !box?.hidden && box.dataset.objective==='patron' && box.dataset.targetSide==='{target_side}' &&
+                    d.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow')==='5100';
+            }})()"""))
+        assert js(capture.page,objective_metrics)==js(desktop_page,objective_metrics)
         # End the encounter before measuring the unrelated Alt+6 composite.
         # This separately proves both surfaces hide the large bar as soon as
         # engagement ceases, without an unrelated expiration changing layers
         # during the exact top-strip pixel comparison.
         sample=deepcopy(sample)
         sample.pop('midBossEngagement',None)
+        sample.pop('patronEngagement',None)
         sample.pop('midBossSpawnedAt',None)
         server.telemetry=sample
         for surface in (capture.page,desktop_page):
@@ -290,12 +293,12 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
         gap['gameClock'] = '12:01'
         gap.pop('patronHealth',None)
         gap.pop('midBossEngagement',None)
+        gap.pop('patronEngagement',None)
         for team in gap['teams']:
             team.pop('structures')
         server.telemetry = gap
         wait_for(lambda: js(capture.page, "document.querySelector('#overlay')?.contentDocument?.querySelector('#clock')?.textContent === '12:01'"))
         assert js(capture.page, ready)
-        assert js(capture.page,"document.querySelector('#overlay').contentDocument.querySelector('.hud-patron-hp').hidden")
         assert js(capture.page,"document.querySelector('#overlay').contentDocument.querySelector('.hud-boss-hp').hidden")
         capture.set_size((1920, 1080))
         desktop_view.resize(1920, 1080)

@@ -303,16 +303,46 @@ class MatchState:
     sampled_at: int | None = None
     retired_match_ids: set[str] = field(default_factory=set, init=False, repr=False)
 
-    def update(self, snapshot, *, supplement=False):
+    @staticmethod
+    def observation_seconds(snapshot):
+        clock = re.fullmatch(r'(\d+):([0-5]\d)', str(snapshot.get('gameClock')))
+        return int(clock[1])*60+int(clock[2]) if clock else None
+
+    def older_same_match(self, snapshot):
+        """A rejoined spectator can see an earlier scoreboard for this ID."""
+        match_id=str(snapshot['matchId']) if snapshot.get('matchId') else None
+        if not match_id or match_id!=self.match_id:
+            return False
+        seconds=self.observation_seconds(snapshot)
+        stamp=snapshot.get('sampledAt')
+        return ((seconds is not None and self.clock is not None and seconds<self.clock) or
+                (type(stamp) is int and self.sampled_at is not None and stamp<self.sampled_at))
+
+    def _finish(self, snapshot):
+        self.final=True
+        winner=snapshot.get('winningSide')
+        if self.winner is None and type(winner) is int and winner in (2,3):
+            self.winner=winner
+
+    def update(self, snapshot, *, supplement=False, allow_new_final=False):
         """Merge a current frame and report whether it was accepted."""
         match_id = str(snapshot['matchId']) if snapshot.get('matchId') else None
         teams = snapshot.get('teams') or []
-        final = snapshot.get('final')
-        clock = re.fullmatch(r'(\d+):([0-5]\d)', str(snapshot.get('gameClock')))
-        seconds = int(clock[1]) * 60 + int(clock[2]) if clock else None
+        native_final = bool(match_id and snapshot.get('matchEnded') is True)
+        final = snapshot.get('final') is True or native_final
+        seconds = self.observation_seconds(snapshot)
         stamp = snapshot.get('sampledAt')
         has_players = any(team.get('players') for team in teams)
         changed_id = bool(match_id and self.match_id and match_id != self.match_id)
+        if self.match_id and match_id is None:
+            # A disconnect/unidentified packet does not prove a new match or
+            # final result. It can only enrich already corroborated identities.
+            if final:
+                return False
+            if has_players:
+                if self.final or (seconds is not None and self.clock is not None and seconds<self.clock):
+                    return False
+                supplement=True
         if supplement:
             if not self.players or match_id not in (None, self.match_id):
                 return False
@@ -320,13 +350,24 @@ class MatchState:
             if match_id in self.retired_match_ids:
                 return False
             comparable_stamp = type(stamp) is int and self.sampled_at is not None
-            if comparable_stamp and stamp < self.sampled_at:
+            older_stamp = comparable_stamp and stamp < self.sampled_at
+            older_clock = (match_id and match_id==self.match_id and seconds is not None and
+                           self.clock is not None and seconds<self.clock and (has_players or final))
+            if older_stamp or older_clock:
+                # The native, verified end marker can arrive with a reset/
+                # held clock on the MVP screen. Freeze all earlier metrics.
+                if native_final and match_id==self.match_id:
+                    self._finish(snapshot)
+                    return True
                 return False
-            if changed_id and final and not (comparable_stamp and stamp > self.sampled_at):
+            if changed_id and final and not allow_new_final and not (comparable_stamp and stamp > self.sampled_at):
                 return False
 
-        restarted = (not supplement and not final and has_players and seconds is not None and
-                     self.clock is not None and self.clock - seconds >= 15)
+        # Only legacy, unidentified streams may signal a restart by clock.
+        # Once a concrete Match ID is known, only another concrete ID starts
+        # a new game; a rewind/disconnect cannot erase the current record.
+        restarted = (not supplement and not final and has_players and not match_id and
+                     not self.match_id and seconds is not None and self.clock is not None and self.clock-seconds>=15)
         if self.final and not final and not (restarted or changed_id):
             return False
         if changed_id:
@@ -342,7 +383,7 @@ class MatchState:
                 self.match_id = match_id
             if seconds is not None and (has_players or final):
                 self.clock = seconds
-            if type(stamp) is int:
+            if type(stamp) is int and (has_players or final):
                 self.sampled_at = stamp
         if not final and not has_players:
             return not supplement
@@ -353,7 +394,8 @@ class MatchState:
             slots = self.players.setdefault(side, {})
             for index, incoming, current in roster_assignments(slots, team.get('players') or [], supplement=supplement):
                 updates = {key: value for key, value in incoming.items()
-                           if value is not None and value != ''}
+                           if value is not None and value != '' and not
+                           (key in ('accountId','_accountId') and type(value) in (str,int) and str(value)=='0')}
                 if 'healing' not in updates and 'heroHealing' in updates:
                     updates['healing'] = updates['heroHealing']
                 if not final and all(number(updates.get(key)) == 0 for key in KDA):
@@ -361,10 +403,8 @@ class MatchState:
                         for key in KDA:
                             updates.pop(key)
                 slots[index] = {**current, **updates}
-        if snapshot.get('final'):
-            self.final = True
-            if snapshot.get('winningSide') in (2, 3):
-                self.winner = snapshot['winningSide']
+        if final and not supplement:
+            self._finish(snapshot)
         return True
 
     def mvp(self):
@@ -519,6 +559,22 @@ def poll_endpoint(url, receive, stopped, *, skip=lambda: False):
         stopped.wait(2)
 
 
+def follow_source_tv(match_id, receive, stopped, *, retry_delay=3):
+    """Retry a broken decoder for the same ID, never infer an outcome from EOF."""
+    while not stopped.is_set():
+        failed = False
+        def relay(record):
+            nonlocal failed
+            if record.get('type')=='error':
+                failed=True
+            elif record.get('type')=='end':
+                failed=False
+            receive(record)
+        read_records(match_id, relay, stopped)
+        if not failed or stopped.wait(retry_delay):
+            return
+
+
 @dataclass
 class ExportTable:
     rows: list
@@ -664,6 +720,7 @@ def run(args, *, stop=None, observe=None):
     def receive_tournament(snapshot):
         nonlocal tournament_status, tournament_document
         if isinstance(snapshot, Exception):
+            tournament_document = None
             status = ('HUD не поддерживает синхронизацию турнира. Обновите HUD Manager.'
                       if isinstance(snapshot, HTTPError) and snapshot.code == 404 else
                       'HUD отклонил синхронизацию турнира. Проверьте URL и ключ.'
@@ -674,12 +731,17 @@ def run(args, *, stop=None, observe=None):
             try:
                 snapshot = validate_tournament_sync(snapshot)
             except ValueError:
+                tournament_document = None
                 status = 'Некорректный пакет синхронизации турнира.'
             else:
                 status = 'Турнир HUD подключён.' if snapshot['tournaments'] else 'На HUD не выбран турнир.'
                 if snapshot['tournaments'] and snapshot != tournament_document:
-                    observe('tournament_sync', snapshot)
-                tournament_document = snapshot
+                    # A document is deduplicated only after durable import
+                    # succeeds. An unchanged failed package must be retried.
+                    if observe('tournament_sync', snapshot) is not False:
+                        tournament_document = snapshot
+                elif not snapshot['tournaments']:
+                    tournament_document = None
         if status != tournament_status:
             observe('tournament_sync_status', status)
             tournament_status = status
@@ -719,7 +781,24 @@ def run(args, *, stop=None, observe=None):
             else:
                 report(snapshot)
             return
+        raw_snapshot = snapshot
+        stale_native_end = (kind=='match' and isinstance(snapshot,dict) and
+                            snapshot.get('matchEnded') is True and state.older_same_match(snapshot))
         rejected_match = kind == 'match' and (not isinstance(snapshot, dict) or not state.update(snapshot))
+        if stale_native_end and not rejected_match:
+            # The raw marker still goes to the JSONL archive below. Export
+            # the retained match clock and roster rather than MVP reset data.
+            previous_match = snapshots.get('match') or {}
+            teams = {}
+            for side, slot, player in state.player_slots():
+                teams.setdefault(side, [None]*6)[slot] = player
+            metadata = {team['side']:team for team in previous_match.get('teams',[])
+                        if isinstance(team,dict) and team.get('side') in (2,3)}
+            snapshot = {**previous_match, **snapshot,
+                        'gameClock': f'{state.clock//60:02d}:{state.clock%60:02d}' if state.clock is not None else None,
+                        'sampledAt': state.sampled_at, 'final':True,'winningSide':state.winner,
+                        'teams':[{**metadata.get(side,{}),'side':side,'players':players}
+                                 for side,players in teams.items()]}
         if kind == 'heroes' and isinstance(snapshot, dict):
             state.update(snapshot, supplement=True)
         if not rejected_match:
@@ -740,11 +819,11 @@ def run(args, *, stop=None, observe=None):
                     observe('panorama', snapshot['telemetry'])
             return  # This snapshot includes the per-source frames already archived below.
         now = monotonic()
-        final = isinstance(snapshot, dict) and snapshot.get('final')
-        if snapshot != previous.get(kind) and (final or rejected_match or now - last_saved.get(kind, -2) >= 2):
+        final = isinstance(raw_snapshot, dict) and raw_snapshot.get('final')
+        if raw_snapshot != previous.get(kind) and (final or rejected_match or now - last_saved.get(kind, -2) >= 2):
             with args.archive.open('a', encoding='utf-8') as archive:
-                archive.write(json.dumps({'source': kind, 'data': snapshot}, ensure_ascii=False) + '\n')
-            previous[kind], last_saved[kind] = snapshot, now
+                archive.write(json.dumps({'source': kind, 'data': raw_snapshot}, ensure_ascii=False) + '\n')
+            previous[kind], last_saved[kind] = raw_snapshot, now
 
     def from_source_tv(record):
         kind = record.get('type')
@@ -758,7 +837,7 @@ def run(args, *, stop=None, observe=None):
 
     sources = []
     if match_id:
-        sources.append(Thread(target=read_records, args=(match_id, from_source_tv, stopped), daemon=True))
+        sources.append(Thread(target=follow_source_tv, args=(match_id, from_source_tv, stopped), daemon=True))
     else:
         sources.append(Thread(target=match_events, args=(endpoints['match'], from_stream, stopped), daemon=True))
     for kind, url in endpoints.items():

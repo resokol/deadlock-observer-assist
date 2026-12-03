@@ -107,6 +107,10 @@ def tournament_analytics(data):
 
         for p in rows:
             person = people[p['playerId']]
+            # DSM can display an explicitly corrected local projection
+            # without changing the HUD's canonical roster or raw history.
+            if match.get('localCorrection') and isinstance(p.get('localName'), str):
+                person = {**person, 'name': p['localName']}
             player_id, hero = person['id'], p.get('hero')
             won = match['winner'] == p['side']
             values = player_stats[player_id]
@@ -122,7 +126,8 @@ def tournament_analytics(data):
             total_kills = team_kills[p['side']]
             kp = ((kills + assists) / total_kills
                   if kills is not None and assists is not None and total_kills and kills + assists <= total_kills else None)
-            measurements = {'soulsPerMinute': souls * 60 / duration if souls is not None and duration else None,
+            measurements = {'soulsPerMinute': (_metric(p.get('soulsPerMinute')) if match.get('localCorrection') else
+                                                souls * 60 / duration if souls is not None and duration else None),
                             'heroDamage': _metric(p.get('heroDamage')), 'heroHealing': _metric(p.get('heroHealing')),
                             'objectiveDamage': _metric(p.get('objectiveDamage')),
                             'killParticipation': kp, 'kills': kills, 'kda': kda, 'winRate': int(won)}

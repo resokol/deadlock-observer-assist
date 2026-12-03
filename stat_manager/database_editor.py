@@ -13,7 +13,9 @@ import json
 
 _UNSET = object()
 _GOLD = 'Данные получены из HUD Gold. Измените их в исходном HUD и повторите импорт.'
+_LOCAL_GOLD = 'Локальная правка DSM. Исходные данные HUD Gold не изменяются и не перезаписывают эту правку.'
 _SYNCED = 'Результат отправлен или ожидает отправки в Main. Измените его в исходном HUD.'
+_RECEIPTED = 'Локальная правка DSM. Отправленный результат и подтверждение Main не изменяются; повторной отправки не будет.'
 _READONLY = 'Архив исходного наблюдения. Для изменения используйте подтверждённую запись матча.'
 
 
@@ -48,8 +50,9 @@ class DatabaseEditor:
             'SELECT 1 FROM tournament_result_outbox WHERE match_id=? AND receipt IS NOT NULL', (match_id,)).fetchone())
 
     def _match_source_lock(self, match_id):
-        if self._db.execute('SELECT 1 FROM tournament_result_outbox WHERE match_id=?', (match_id,)).fetchone():
-            return _SYNCED
+        outbox = self._db.execute('SELECT receipt FROM tournament_result_outbox WHERE match_id=?', (match_id,)).fetchone()
+        if outbox:
+            return _RECEIPTED if outbox['receipt'] is not None else _SYNCED
         return _GOLD if self._gold_match_owned(match_id) else ''
 
     def match_edit_status(self, match_id):
@@ -57,19 +60,26 @@ class DatabaseEditor:
             match_id = str(match_id)
             row = self._db.execute('SELECT final FROM matches WHERE match_id=?', (match_id,)).fetchone()
             reason = self._match_source_lock(match_id) if row else 'Матч не найден.'
+            local_gold = reason in (_GOLD, _RECEIPTED)
+            corrected = bool(self._db.execute('SELECT 1 FROM history_gold_corrections WHERE match_id=?',
+                                              (match_id,)).fetchone())
             hidden = self._db.execute("SELECT 1 FROM history_local_changes WHERE match_id=? AND action='hidden'",
                                       (match_id,)).fetchone()
             if hidden:
                 return {'editable': False, 'deletable': False, 'deleteMode': None, 'hidden': True,
-                        'restorable': True, 'reason': 'Матч скрыт из локальной статистики.'}
+                        'restorable': True, 'localCorrection': local_gold, 'corrected': corrected,
+                        'reason': 'Матч скрыт из локальной статистики.'}
             deletable = bool(row) and reason != _SYNCED
-            mode = ('hide' if reason == _GOLD else 'delete') if deletable else None
+            mode = ('hide' if local_gold else 'delete') if deletable else None
             # Do not freeze a running match mid-game. Completion can be marked
             # through the existing explicit result workflow (or source).
-            if not reason and not row['final']:
+            if row and reason != _SYNCED and not row['final']:
                 reason = 'Матч ещё не завершён. Подтвердите результат после окончания.'
-            return {'editable': not reason, 'deletable': deletable, 'deleteMode': mode,
-                    'hidden': False, 'restorable': False, 'reason': reason}
+            elif reason == _GOLD:
+                reason = _LOCAL_GOLD
+            return {'editable': bool(row and row['final'] and reason != _SYNCED),
+                    'deletable': deletable, 'deleteMode': mode, 'localCorrection': local_gold,
+                    'corrected': corrected, 'hidden': False, 'restorable': False, 'reason': reason}
 
     def tournament_edit_status(self, tournament_id):
         with self._lock:
@@ -168,6 +178,28 @@ class DatabaseEditor:
             ON CONFLICT(match_id) DO UPDATE SET action=excluded.action, changed_at=excluded.changed_at''',
             (str(match_id), action, datetime.now(timezone.utc).timestamp()))
 
+    def _remember_gold_projection(self, match_id):
+        """Retain the pre-correction row and registered source links once.
+
+        A later explicit account resolution changes only the local match row,
+        not the HUD roster identity or original measurements. Slots are
+        immutable during local edits and anchor the source-player link.
+        """
+        if not self._authoritative_match(match_id) or self._db.execute(
+                'SELECT 1 FROM history_gold_corrections WHERE match_id=?', (match_id,)).fetchone():
+            return
+        original = dict(self._db.execute('SELECT * FROM matches WHERE match_id=?', (match_id,)).fetchone())
+        rows = self._db.execute('''SELECT r.*,p.account_id FROM player_results r
+            JOIN players p USING(identity) WHERE match_id=? ORDER BY side,slot''', (match_id,)).fetchall()
+        source_ids = {row['identity']: row['source_id'] for row in self._db.execute('''
+            SELECT gp.identity,gp.source_id FROM tournament_matches tm
+            JOIN hud_gold_tournaments gt ON gt.local_id=tm.tournament_id
+            JOIN hud_gold_players gp ON gp.tournament_id=gt.source_id WHERE tm.match_id=?''', (match_id,))}
+        payload = {'match': original, 'players': [
+            {**dict(row), 'sourcePlayerId': source_ids.get(row['identity'])} for row in rows]}
+        self._db.execute('INSERT INTO history_gold_corrections VALUES (?,?)',
+                         (match_id, json.dumps(payload, ensure_ascii=False, allow_nan=False)))
+
     def edit_match(self, match_id, *, season=_UNSET, duration_seconds=_UNSET,
                    winning_side=_UNSET, confirmed=False):
         match_id = str(match_id)
@@ -186,6 +218,7 @@ class DatabaseEditor:
             if 'winning_side' in updates and before['winning_side'] != winning_side:
                 updates['result_source'] = 'operator'
             backup = self._edit_backup()
+            self._remember_gold_projection(match_id)
             if updates:
                 fields = ', '.join(f'{field}=?' for field in updates)
                 self._db.execute(f'UPDATE matches SET {fields} WHERE match_id=?', (*updates.values(), match_id))
@@ -238,6 +271,7 @@ class DatabaseEditor:
             else:
                 account, target = before['account_id'], identity
             backup = self._edit_backup()
+            self._remember_gold_projection(match_id)
             corrected_name = updates.get('name', before['name'])
             if target != identity:
                 # Explicit account resolution never joins by nickname; an
@@ -275,6 +309,7 @@ class DatabaseEditor:
             if self._db.execute('SELECT COUNT(*) FROM player_results WHERE match_id=?', (match_id,)).fetchone()[0] <= 1:
                 raise ValueError('Последнего игрока нельзя убрать отдельно. Удалите весь матч.')
             backup = self._edit_backup()
+            self._remember_gold_projection(match_id)
             self._db.execute('DELETE FROM player_results WHERE match_id=? AND identity=?', (match_id, identity))
             self._mark_local_change(match_id)
             self._detect_match_teams(match_id)
@@ -306,7 +341,10 @@ class DatabaseEditor:
             if not self.match_edit_status(match_id).get('restorable'):
                 raise ValueError('Матч не скрыт из локальной статистики.')
             backup = self._edit_backup()
-            self._db.execute("DELETE FROM history_local_changes WHERE match_id=? AND action='hidden'", (match_id,))
+            if self._db.execute('SELECT 1 FROM history_gold_corrections WHERE match_id=?', (match_id,)).fetchone():
+                self._mark_local_change(match_id)
+            else:
+                self._db.execute("DELETE FROM history_local_changes WHERE match_id=? AND action='hidden'", (match_id,))
         return {'backupPath': backup, 'affected': 1}
 
     def edit_tournament(self, tournament_id, name, *, confirmed=False):

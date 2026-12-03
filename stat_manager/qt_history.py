@@ -160,7 +160,7 @@ def export_value(value):
 
 class HistoryPanel(QWidget):
     def __init__(self, store, translate, parent=None, *, open_error='', configure_tournaments=None,
-                 copy_tournament_url=None):
+                 copy_tournament_url=None, show_result_config=True):
         super().__init__(parent)
         self.store = store
         self.open_error = open_error
@@ -285,6 +285,8 @@ class HistoryPanel(QWidget):
                 ('Обновить контекст Main', self.result_sync.refresh_button),
                 ('Повторить отправку', self.result_sync.retry_button)):
             button.hide()
+            if button is self.result_sync.configure_button and not show_result_config:
+                continue
             sync_actions.append((self._menu_action(self.sync_menu, caption, button.click), button))
         self.sync_menu.aboutToShow.connect(lambda: self._sync_action_states(sync_actions))
         self._sync_action_states(sync_actions)

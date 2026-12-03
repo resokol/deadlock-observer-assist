@@ -208,7 +208,7 @@ def test_two_connections_do_not_let_older_write_overwrite_newer_stats(tmp_path):
 
         def execute(self, sql, params=()):
             cursor = original.execute(sql, params)
-            return Cursor(cursor) if sql.startswith('SELECT final, sampled_at') else cursor
+            return Cursor(cursor) if sql.startswith('SELECT final, winning_side, result_source, duration_seconds, sampled_at') else cursor
 
     db._db = Connection()
     errors = []
@@ -313,4 +313,53 @@ def test_invalid_match_and_unbounded_numeric_values_are_not_recorded_as_real_sta
                                    'healing': True, 'kills': -1}]))
     row = db.summary()[0]
     assert row['avg_hero_damage'] is row['avg_healing'] is row['avg_kills'] is None
+    db.close()
+
+
+def test_same_match_reconnect_does_not_regress_after_dsm_restart(tmp_path):
+    path=tmp_path/'history.db'
+    db=store(path)
+    active=frame(final=False);active['sampledAt']=1000
+    db.record_match(active)
+    db.close()
+    db=store(path)
+    stale=frame(final=False,players=[{'accountId':100,'name':'Player','heroId':7,'kills':0,'souls':0}])
+    stale.update(gameClock='00:30',sampledAt=2000)
+    assert db.record_match(stale)==0
+    saved=db.matches(include_incomplete=True)[0]
+    assert saved['duration_seconds']==1200 and saved['players'][0]['kills']==6
+    # Actual native terminal flag marks completion but reset labels must not
+    # overwrite the previous meaningful match clock/metrics or invent winner.
+    db.record_match({'matchId':'10','matchEnded':True,'final':True,'gameClock':'00:00','sampledAt':3000,'teams':[]})
+    saved=db.matches()[0]
+    assert saved['winning_side'] is None and saved['duration_seconds']==1200
+    assert saved['players'][0]['kills']==6
+    db.close()
+
+
+def test_durable_game_final_ingest_recovers_offline_match_without_touching_current_or_local_changes(tmp_path):
+    from stat_manager.history_capture import HistoryCapture
+    db=store(tmp_path/'history.db')
+    capture=HistoryCapture(db,season='Cup')
+    capture.observe('match',{**frame('10',final=False),'sampledAt':1000})
+    capture.observe('match',{**frame('20',final=False),'sampledAt':2000})
+    assert capture.state.match_id=='20' and not db.matches()
+    # The collector missed the native end of match 10. No need to switch the
+    # active stream away from 20 to ingest an exact-ID archived final.
+    terminal={**frame('10',winner=None,players=[{'accountId':100,'name':'Player','heroId':7,'kills':12}]),
+              'matchEnded':True,'gameClock':'24:00','sampledAt':1500}
+    from time import time
+    record={'revision':1,'observedAt':time()+1,'snapshot':terminal}
+    assert db.ingest_game_final_matches([record])
+    assert capture.state.match_id=='20' and capture.state.final is False
+    assert db.matches()[0]['match_id']=='10' and db.matches()[0]['winning_side'] is None
+    assert db.matches()[0]['duration_seconds']==1440 and db.matches()[0]['players'][0]['kills']==12
+    assert db.matches()[0]['players'][0]['souls']==24000  # omitted metrics preserved
+    # Repeated durable archive page is harmless; confirmed report remains once.
+    db.ingest_game_final_matches([record])
+    assert len(db.matches())==len(db.final_matches())==1
+    db.set_result('10',winning_side=3)
+    db.ingest_game_final_matches([{**record,'revision':2,'observedAt':record['observedAt']+1,
+                                  'snapshot':{**terminal,'winningSide':2}}])
+    assert db.matches()[0]['winning_side']==3 and db.final_matches()[0]['snapshot']['winningSide']==2
     db.close()

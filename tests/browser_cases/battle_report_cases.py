@@ -1838,10 +1838,10 @@ def test_mid_boss_hp_is_large_red_centered_and_bound_to_current_verified_camera_
     send()
     url=server.url+f'/hud/packages/{profile}/?engaged-boss=1'
     view.setUrl(QUrl(url))
-    wait_for(lambda:js(page,f"location.href === {json.dumps(url)} && Boolean(document.querySelector('.hud-patron-hp:not([hidden])')) && Boolean(document.querySelector('.hud-boss-hp'))"))
+    wait_for(lambda:js(page,f"location.href === {json.dumps(url)} && Boolean(document.querySelector('.hud-structures:not([hidden])')) && Boolean(document.querySelector('.hud-boss-hp'))"))
     hidden=lambda:js(page,"document.querySelector('.hud-boss-hp').hidden")
     assert hidden()
-    old_layout="""JSON.stringify([...document.querySelectorAll('.match-seal,.hud-outlook,.hud-structures,.hud-patron-hp')].map(el=>{
+    old_layout="""JSON.stringify([...document.querySelectorAll('.match-seal,.hud-outlook,.hud-structures')].map(el=>{
         const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
     }))"""
     for width,height in ((1280,720),(1920,1080),(3440,1440)):
@@ -1897,7 +1897,7 @@ def test_mid_boss_hp_is_large_red_centered_and_bound_to_current_verified_camera_
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
-def test_confirmed_patron_health_is_readable_for_both_sides_without_moving_structure_map(hud, tmp_path, profile):
+def test_patron_hp_only_for_current_verified_target_and_shared_red_center_bar(hud,tmp_path,profile):
     from copy import deepcopy
     view,page,packages,server,sample=hud
     if profile=='battle-report-emd':
@@ -1905,53 +1905,105 @@ def test_confirmed_patron_health_is_readable_for_both_sides_without_moving_struc
         run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile,archive)
         packages.install(archive)
         packages.activate(profile)
+    settings=packages.settings(profile)
+    packages.set_settings(profile,{**settings,'leftName':'LEFT TARGET','rightName':'RIGHT TARGET'})
     sample=deepcopy(sample)
-    sample.update(matchId='patron-test',gameClock='24:30')
+    sample.update(matchId='patron-test',gameClock='24:30',midBossAvailable=False,patronHealth={
+        '2':{'phase':1,'current':6100,'maximum':10000},
+        '3':{'phase':0,'percent':42}})
     for team in sample['teams']:
         team['structures']={'base':True,'titan':True,'guardians':[False,False,False],'walkers':[False,False,False]}
-    server.telemetry=sample
-    url=server.url+f'/hud/packages/{profile}/?patron-test=1'
+        team['players'][0]['heroId']=100+team['side']
+    def camera(target):
+        side=5-target
+        hero=next(t['players'][0] for t in sample['teams'] if t['side']==side)
+        selected={**sample['selected'],'player':hero['name'],'side':side,'heroId':hero['heroId']}
+        marker={'player':hero['name'],'side':side,'heroId':hero['heroId'],'selection':target+30}
+        return {'selected':selected,'selection':target+30},marker
+    def send(target=2,*,engaged=False,marker_extra=None,**extra):
+        state,marker=camera(target)
+        phase=1 if target==2 else 0
+        engagement={**marker,'targetSide':target,'phase':phase,'expiresAt':int(time()*1000)+3000,**(marker_extra or {})}
+        server.telemetry={**sample,**state,**({'patronEngagement':engagement} if engaged else {}),**extra}
+        return marker
+    send()
+    url=server.url+f'/hud/packages/{profile}/?patron-engaged-test=1'
     view.setUrl(QUrl(url))
     wait_for(lambda:js(page,f"location.href === {json.dumps(url)} && document.querySelectorAll('.hud-tower').length===16"))
-    diagram="""JSON.stringify((() => {
-        const r=document.querySelector('.hud-structures').getBoundingClientRect();
-        return [r.x,r.y,r.width,r.height];
-    })())"""
+    hidden=lambda:js(page,"document.querySelector('.hud-boss-hp')?.hidden")
+    assert hidden()
+    assert not js(page,"Boolean(document.querySelector('.hud-patron-pair'))")
+    layout="""JSON.stringify([...document.querySelectorAll('.match-seal,.hud-outlook,.hud-structures')].map(el=>{
+        const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
+    }))"""
+    def measure():
+        return settled_layout_measure(page,"""JSON.stringify((() => {
+            const box=document.querySelector('.hud-boss-hp'),meter=box.querySelector('[role=meter]'),
+                r=box.getBoundingClientRect(),m=meter.getBoundingClientRect(),seal=document.querySelector('.match-seal').getBoundingClientRect();
+            const fill=getComputedStyle(meter.firstElementChild).backgroundColor.match(/\\d+/g).map(Number);
+            return {width:r.width/innerWidth,center:(r.left+r.right)/(2*innerWidth),top:r.top/innerHeight,
+                bottom:r.bottom/innerHeight,thickness:m.height,clearSeal:r.top>seal.bottom,
+                red:fill[0]>=180&&fill[0]>fill[1]*1.5&&fill[0]>fill[2]*1.5,
+                kind:box.dataset.objective,side:box.dataset.targetSide,title:box.querySelector('b').textContent,
+                single:document.querySelectorAll('.hud-boss-hp:not([hidden]) [role=meter]').length===1,
+                value:meter.getAttribute('aria-valuenow'),max:meter.getAttribute('aria-valuemax'),
+                fill:meter.firstElementChild.style.width, noBlur:getComputedStyle(box).backdropFilter==='none'};
+        })())""")
+    def visible_target(target):
+        return js(page,f"!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-hp').dataset.objective==='patron' && document.querySelector('.hud-boss-hp').dataset.targetSide==='{target}'")
     for width,height in ((1280,720),(1920,1080),(3440,1440)):
         wait_for_viewport(view,page,width,height)
-        server.telemetry=sample
-        wait_for(lambda:js(page,"document.querySelector('.hud-patron-hp')?.hidden"))
-        original=settled_layout_measure(page,diagram)
-        server.telemetry={**sample,'patronHealth':{'2':{'phase':1,'current':6100,'maximum':10000},'3':{'phase':0,'percent':42}}}
-        wait_for(lambda:js(page,"document.querySelectorAll('.hud-patron-hp [role=meter]').length===2"))
-        assert settled_layout_measure(page,diagram)==original
-        measure=settled_layout_measure(page,"""JSON.stringify((() => {
-            const group=document.querySelector('.hud-patron-hp'),rect=group.getBoundingClientRect(),
-                circle=document.querySelector('.hud-structures').getBoundingClientRect(),
-                seal=document.querySelector('.match-seal').getBoundingClientRect();
-            return {visible:!group.hidden, below:rect.top>=circle.bottom-1,
-                fits:rect.left>=seal.left-1 && rect.right<=seal.right+1,
-                values:[...group.querySelectorAll('[role=meter]')].map(m=>({
-                    side:m.closest('[data-side]').dataset.side,now:m.getAttribute('aria-valuenow'),
-                    max:m.getAttribute('aria-valuemax'),fill:m.firstElementChild.style.width,
-                    width:m.getBoundingClientRect().width,height:m.getBoundingClientRect().height,
-                    color:getComputedStyle(m.firstElementChild).backgroundColor
-                })),
-                textFits:[...group.querySelectorAll('.hud-patron-value')].every(el=>el.scrollWidth<=el.clientWidth+1),
-                noBlur:getComputedStyle(group).backdropFilter==='none'};
-        })())""")
-        assert measure['visible'] and measure['below'] and measure['fits'] and measure['textFits'] and measure['noBlur'],measure
-        left,right=measure['values']
-        assert (left['side'],left['now'],left['max'],left['fill'])==('2','6100','10000','61%')
-        assert (right['side'],right['now'],right['max'],right['fill'])==('3','42','100','42%')
-        assert min(left['width'],right['width'])>=35 and min(left['height'],right['height'])>=5 and left['color']!=right['color'],measure
+        send()
+        wait_for(hidden)
+        original=settled_layout_measure(page,layout)
+        send(2,engaged=True)
+        wait_for(lambda:visible_target(2))
+        left=measure()
+        assert settled_layout_measure(page,layout)==original
+        assert .42<=left['width']<=.53 and abs(left['center']-.5)<.002 and left['top']>=.3 and left['bottom']<.48, left
+        assert left['thickness']>=16 and left['red'] and left['clearSeal'] and left['single'] and left['noBlur'],left
+        assert (left['value'],left['max'],left['fill'])==('6100','10000','61%') and 'LEFT TARGET' in left['title'],left
         if width in (1280,1920):
-            assert view.grab().save(str(tmp_path/f'patron-{profile}-{width}.png'))
-    server.telemetry={**sample,'patronHealth':{'2':{'phase':2,'unavailable':True},'3':{'phase':1,'current':20000,'maximum':10000}}}
-    wait_for(lambda:js(page,"document.querySelector('.hud-patron-hp').hidden"))
+            assert view.grab().save(str(tmp_path/f'engaged-patron-{profile}-{width}.png'))
+        send(3,engaged=True)
+        wait_for(lambda:visible_target(3))
+        right=measure()
+        assert (right['value'],right['max'],right['fill'])==('42','100','42%') and 'RIGHT TARGET' in right['title'],right
+        assert right['single'] and right['red'] and right['thickness']==left['thickness']
+        send()
+        wait_for(hidden)
+    for index,(marker_extra,extra) in enumerate((
+        ({'phase':0},{}),({'targetSide':4},{}),({'player':'another hero'},{}),
+        ({'heroId':999},{}),({'selection':999},{}),
+        ({},{'paused':True}),({},{'frameHeld':True}),({},{'cameraSwitching':True}),
+        ({},{'patronHealth':{'2':{'phase':2,'unavailable':True}}}),
+        ({},{'patronHealth':{'2':{'phase':1,'current':20000,'maximum':10000}}}),
+        ({},{'matchEnded':True}),
+    )):
+        send(2,engaged=True)
+        wait_for(lambda:visible_target(2))
+        send(2,engaged=True,marker_extra=marker_extra,gameClock=f'25:{index:02}',**extra)
+        wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='25:{index:02}'"))
+        assert hidden(),(marker_extra,extra)
+    send(2,engaged=True,marker_extra={'expiresAt':int(time()*1000)+700})
+    wait_for(lambda:visible_target(2))
+    wait_for(hidden)
+    # When both direct engagements exist, the latest one wins this single
+    # shared card. No overlapping duplicate bar or incorrect HP.
+    state,marker=camera(2)
+    now=int(time()*1000)
+    send(2,engaged=True,marker_extra={'expiresAt':now+2500},midBossAvailable=True,
+         midBossHealth={'current':8000,'maximum':13000},
+         midBossEngagement={**marker,'expiresAt':now+1000})
+    wait_for(lambda:visible_target(2))
+    now=int(time()*1000)
+    send(2,engaged=True,marker_extra={'expiresAt':now+1000},midBossAvailable=True,
+         midBossHealth={'current':8000,'maximum':13000},
+         midBossEngagement={**marker,'expiresAt':now+2500})
+    wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-hp').dataset.objective==='midboss'"))
+    assert js(page,"document.querySelectorAll('.hud-boss-hp:not([hidden]) [role=meter]').length===1")
+    assert js(page,"document.querySelector('.hud-boss-meter').getAttribute('aria-valuenow')")=='8000'
     sample['teams'][0]['structures']['base']=False
-    server.telemetry={**sample,'patronHealth':{'2':{'phase':1,'current':6000,'maximum':10000},'3':{'phase':1,'percent':20}}}
-    wait_for(lambda:js(page,"document.querySelectorAll('.hud-patron-hp [role=meter]').length===1"))
-    assert js(page,"document.querySelector('.hud-patron-hp [data-side=\"3\"] [role=meter]').getAttribute('aria-valuenow')")=='20'
-    server.telemetry={**sample,'matchEnded':True,'patronHealth':{'3':{'phase':1,'percent':20}}}
-    wait_for(lambda:js(page,"document.querySelector('.hud-patron-hp').hidden"))
+    send(2,engaged=True,gameClock='26:00')
+    wait_for(lambda:js(page,"document.querySelector('#clock').textContent==='26:00'"))
+    assert hidden()

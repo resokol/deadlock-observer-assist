@@ -298,6 +298,27 @@ class MatchBackup:
                     self._error = 'Conflicting confirmed tournament result for match ' + ident
             self._condition.notify()
 
+    def recover_observation(self, match_id):
+        """Read one previously verified Match ID when the spectator reconnects.
+
+        Never wait for a disk flush from a live UI frame. Include the pending
+        coalesced observation when available; committed history survives a
+        HUD restart as a separate fallback.
+        """
+        ident = _match_id(match_id)
+        if ident is None:
+            return None
+        with self._condition:
+            pending = self._pending.get(ident)
+            candidate = deepcopy(pending[0]) if pending else None
+        final = self.game_final_record(ident)
+        saved = final['records'][0]['snapshot'] if final else self._read_snapshot(ident)
+        if candidate is None:
+            return saved
+        if saved is None:
+            return candidate
+        return merge_tournament_observation(saved, candidate, ident)
+
     def _read_snapshot(self, ident):
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
             row = db.execute('SELECT payload FROM hud_snapshots WHERE match_id=?', (ident,)).fetchone()

@@ -136,7 +136,7 @@ def test_manual_final_preview_rejects_provisional_and_rechecks_concurrent_import
         store.close()
 
 
-def test_final_match_import_is_visible_on_dashboard_and_gold_and_requires_confirmation(app, tmp_path, monkeypatch):
+def test_final_match_import_is_in_database_import_and_requires_confirmation(app, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QFileDialog, QPushButton
     from stat_manager.final_match_file import encode_final_match_file
     from stat_manager.qt_final_match_import import FinalMatchImportDialog
@@ -150,9 +150,12 @@ def test_final_match_import_is_visible_on_dashboard_and_gold_and_requires_confir
     window = StatManagerWindow(tmp_path / 'dsm' / 'settings.json', start_workers=False)
     try:
         title = window.t('Импорт финала матча из файла…')
-        assert window.gold_import_panel.import_final_button.text() == title
-        button = next(button for button in window.findChildren(QPushButton)
-                      if button is not window.gold_import_panel.import_final_button and button.text() == title)
+        window.open_section('database', tab='import_gold')
+        assert window.sections.currentIndex() == window.page_indexes['database']
+        assert window.database_tabs.currentIndex() == window.database_tab_indexes['import_gold']
+        button = window.gold_import_panel.import_final_button
+        assert button.text() == title
+        assert [candidate for candidate in window.findChildren(QPushButton) if candidate.text() == title] == [button]
 
         def confirm(dialog):
             assert dialog.report['status'] == 'new'

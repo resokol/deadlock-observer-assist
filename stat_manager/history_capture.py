@@ -70,6 +70,11 @@ class HistoryCapture:
         if not match_id:
             if not self.state.match_id or self.state.final:
                 return False
+            seconds = self.state.observation_seconds(frame)
+            stamp = frame.get('sampledAt')
+            if ((seconds is not None and self.state.clock is not None and seconds<self.state.clock) or
+                (type(stamp) is int and self.state.sampled_at is not None and stamp<self.state.sampled_at)):
+                return False
             slots = {position: player for position, player in slots.items()
                      if (known := self.state.players.get(position[0], {}).get(position[1])) and
                      same_player(known, player, require_hero=True)}
@@ -78,22 +83,27 @@ class HistoryCapture:
             # Idless frames cannot supply the outcome or replace known roster slots.
             return self.state.update({'teams': self.teams(slots)}, supplement=True)
         match_id = str(match_id)
-        if match_id != self.state.match_id:
-            if not slots:
-                return False
-            if self.state.match_id:
-                self.sources = {kind: value for kind, value in self.sources.items()
-                                if any(str(source.get('matchId')) == match_id
-                                       for source in roster_frames(value))}
-            self.state = MatchState()
-            self.metadata = {}
-        if not any((slots, frame.get('final'), frame.get('startedAt'), frame.get('startTime'))):
+        old_id = self.state.match_id
+        if match_id != old_id and not slots:
             return False
-        if not self.state.update({**frame, 'matchId': match_id, 'teams': self.teams(slots)}):
+        if not any((slots, frame.get('final'), frame.get('matchEnded'),frame.get('startedAt'), frame.get('startTime'))):
             return False
-        self.metadata.update({key: frame[key] for key in
-                              ('startedAt', 'startTime', 'sampledAt', 'durationSeconds', 'gameClock')
-                              if frame.get(key) is not None})
+        older = self.state.older_same_match(frame)
+        if not self.state.update({**frame, 'matchId': match_id, 'teams': self.teams(slots)}, allow_new_final=True):
+            return False
+        if match_id!=old_id:
+            # Retain the same MatchState to keep its retired-ID protection;
+            # reset only the per-match auxiliary metadata after an accepted ID.
+            if old_id is not None:
+                self.sources = {kind: value for kind,value in self.sources.items()
+                                if any(str(source.get('matchId'))==match_id for source in roster_frames(value))}
+            self.metadata={}
+        if not older:
+            self.metadata.update({key: frame[key] for key in
+                                  ('startedAt','startTime','sampledAt','durationSeconds','gameClock')
+                                  if frame.get(key) is not None})
+        if frame.get('matchEnded') is True:
+            self.metadata['matchEnded']=True
         return True
 
     @staticmethod

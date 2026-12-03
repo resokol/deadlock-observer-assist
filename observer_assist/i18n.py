@@ -1795,6 +1795,30 @@ CATALOG.update({
     'Код DSM берётся в HUD Manager → Синхронизация наблюдателей по LAN. Это код записи результатов, не ключ выдачи JSON.':
         'Get the DSM code in HUD Manager → Observer LAN synchronization. This is the result submission code, not the JSON export key.',
     'Ключ выдачи DSM (чтение JSON)': 'DSM export key (read JSON)',
+    'Для vMix и CharacterWorks скопируйте полный URL — отдельный код не нужен. Для другого ПК выберите IPv4 локальной сети, не Loopback.':
+        'For vMix and CharacterWorks, copy the complete URL; no separate code is needed. For another PC, choose a LAN IPv4 address instead of Loopback.',
+    'Обновить ссылки доступа': 'Refresh access links',
+    'Прежние URL перестанут работать. Сначала закройте LAN-доступ.':
+        'Existing URLs will stop working. Close LAN access first.',
+    'Все прежние URL перестанут работать. Обновить ссылки и заменить их во внешних программах?':
+        'All existing URLs will stop working. Refresh the links and replace them in external applications?',
+    'Ссылки доступа обновлены. Откройте LAN-доступ и скопируйте новые URL.':
+        'Access links refreshed. Open LAN access and copy the new URLs.',
+    'Готовые ссылки для графики': 'Ready-to-use graphics links',
+    'Игроки · JSON для vMix': 'Players · JSON for vMix',
+    'Фиксированная таблица игроков для vMix и другой графики.':
+        'Fixed player table for vMix and other graphics applications.',
+    'Активный профиль · JSON': 'Active profile · JSON',
+    'Активный профиль · CSV': 'Active profile · CSV',
+    'Таблица JSON с колонками, псевдонимами и раскладкой активного профиля.':
+        'JSON table with columns, aliases and layout of the active profile.',
+    'Таблица CSV с колонками, псевдонимами и раскладкой активного профиля.':
+        'CSV table with columns, aliases and layout of the active profile.',
+    'Откройте LAN-доступ для получения URL': 'Open LAN access to get the URL',
+    'Скопируйте URL целиком. Ссылки дают доступ только к чтению данных; не публикуйте их вне доверенной локальной сети.':
+        'Copy the complete URL. Links are read-only; do not share them outside your trusted LAN.',
+    'Профили': 'Profiles',
+
 })
 CATALOG.update({
     'Управление базой': 'Database management',
@@ -1846,6 +1870,7 @@ CATALOG.update({
     'Будет удалена только привязка аккаунта к составу команды.': 'Only the account’s team roster membership will be deleted.',
     'Данные получены из HUD Gold. Измените их в исходном HUD и повторите импорт.': 'These records came from HUD Gold. Edit them in the original HUD and import again.',
     'Результат отправлен или ожидает отправки в Main. Измените его в исходном HUD.': 'The result has been submitted or is queued for Main. Edit it in the original HUD.',
+    'Локальная правка DSM. Отправленный результат и подтверждение Main не изменяются; повторной отправки не будет.': 'Local DSM correction. The submitted result and Main receipt remain unchanged; it will not be resubmitted.',
     'Архив исходного наблюдения. Для изменения используйте подтверждённую запись матча.': 'Original archived observation. Use the confirmed match record to make corrections.',
     'Матч ещё не завершён. Подтвердите результат после окончания.': 'This match is not finished. Confirm the result after it ends.',
     'Неизвестный раздел базы данных.': 'Unknown database record type.',
@@ -1886,6 +1911,51 @@ CATALOG.update({
     'Gold сохранён · новые: {new} · существующие: {existing} · локально пропущено: {skipped}':
         'Gold saved · new: {new} · existing: {existing} · skipped locally: {skipped}',
     'Локальные решения сохранены · пропущено матчей: {count}': 'Local decisions preserved · matches skipped: {count}',
+})
+CATALOG.update({
+    'Конфликт Gold · открыть подключение': 'Gold conflict · open connection',
+    'Записи': 'Records',
+    'Импорт': 'Import',
+    'Запись в файл': 'File output',
+    'Настройка турниров…': 'Tournament setup…',
+    'Настроить запись результатов в Main…': 'Configure results submission to Main…',
+})
+CATALOG.update({
+    'Локально исправлено': 'Corrected locally',
+    'Локальная правка HUD': 'Local HUD correction',
+    'Локальная правка DSM. Исходные данные HUD Gold не изменяются и не перезаписывают эту правку.':
+        'Local DSM correction. Original HUD Gold data is preserved and will not overwrite this correction.',
+    'Локальная статистика матча снова будет видна в отчётах. Исходные данные Gold сохранятся.':
+        'Local match statistics will be visible in reports again. Original Gold data is preserved.',
+    'Исходные данные HUD Gold сохранятся.': 'Original HUD Gold data is preserved.',
+    'Изменения коснутся только локальной статистики DSM. Исходные данные HUD Gold сохранятся.':
+        'Corrections affect only local DSM statistics. Original HUD Gold data is preserved.',
+})
+CATALOG.update({
+    'Добавить готовый блок…': 'Add ready data block…',
+    'Добавить готовый блок JSON': 'Add ready JSON block',
+    'Соберите JSON из готовых блоков или отредактируйте вручную. В сети остаётся только опубликованный документ.':
+        'Build JSON from ready data blocks or edit it manually. Only the published document is served.',
+    'Выберите готовый блок или раскройте его до нужного поля. В черновик попадёт выбранное значение.':
+        'Choose a ready block or expand it to the required field. The selected value will be added to the draft.',
+    'Блок / поле': 'Block / field',
+    'Готовые блоки данных': 'Ready data blocks',
+    'Эфирные таблицы': 'Broadcast tables',
+    'Локальная история': 'Local history',
+    'Имя поля в вашем JSON': 'Field name in your JSON',
+    'Предпросмотр блока': 'Block preview',
+    'Добавить блок': 'Add block',
+    'Текущие входящие данные': 'Current incoming data',
+    'Готовые оверлеи (Alt+1–7)': 'Ready overlays (Alt+1–7)',
+    'шаблон': 'template',
+    'Введите имя поля для нового блока.': 'Enter a field name for the new block.',
+    'Для добавления блока используйте JSON-объект или массив.': 'Use a JSON object or array to add a block.',
+    'Блок добавлен. Для передачи в сеть нажмите «Опубликовать JSON».': 'Block added. Publish JSON to serve the new document.',
+})
+TEMPLATES.update({
+    'Полей: {count}': 'Fields: {count}',
+    'Элементов: {count}': 'Items: {count}',
+    'Поле «{key}» уже существует. Выберите новое имя.': 'Field “{key}” already exists. Choose a new name.',
 })
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}

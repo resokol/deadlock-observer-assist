@@ -606,3 +606,36 @@ def test_profile_json_and_csv_urls_use_existing_token_and_live_values():
             server.profile_url('../desk-1')
     finally:
         server.close()
+
+
+def test_same_id_reconnect_waits_for_monotonic_clock_and_preserves_native_final():
+    state=stat_manager.MatchState()
+    live={'matchId':'43','gameClock':'20:00','sampledAt':1000,'teams':[{'side':2,'players':[
+        {'name':'A','heroId':1,'accountId':101,'kills':8},{'name':'B','heroId':2,'kills':3}]}]}
+    assert state.update(live)
+    assert state.update({'status':'waiting','teams':[]})
+    rewound={'matchId':'43','gameClock':'00:10','sampledAt':2000,'teams':[{'side':2,'players':[{'name':'A','heroId':1,'kills':0}]}]}
+    assert not state.update(rewound)
+    assert state.match_id=='43' and state.clock==1200 and len(state.player_slots())==2
+    assert state.update({**rewound,'gameClock':'21:00','sampledAt':3000,'teams':[{'side':2,'players':[{'name':'A','heroId':1,'kills':9}]}]})
+    assert state.player_slots()[0][2]['accountId']==101
+    assert state.update({'matchId':'43','matchEnded':True,'final':True,'gameClock':'00:00','sampledAt':4000,'teams':[]})
+    assert state.final and state.winner is None and state.clock==1260
+    assert state.player_slots()[0][2]['kills']==9
+
+
+def test_source_tv_retries_transport_failure_same_id_without_fabricating_end(monkeypatch):
+    from threading import Event
+    calls=[];events=[];stopped=Event()
+    def reader(ident,receive,_stop):
+        calls.append(ident)
+        if len(calls)==1:
+            receive({'type':'error','message':'connection lost'})
+        else:
+            receive({'type':'snapshot','gameSeconds':300,'players':[]})
+            receive({'type':'end'})
+    monkeypatch.setattr(stat_manager,'read_records',reader)
+    stat_manager.follow_source_tv('42',events.append,stopped,retry_delay=.01)
+    assert calls==['42','42']
+    assert [event['type'] for event in events]==['error','snapshot','end']
+    assert all('final' not in event and 'winningSide' not in event for event in events)

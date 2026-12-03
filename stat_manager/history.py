@@ -72,14 +72,14 @@ class HistoryStore(DatabaseEditor):
         self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
         self._db.row_factory = sqlite3.Row
         version = self._db.execute('PRAGMA user_version').fetchone()[0]
-        if version > 4:
+        if version > 5:
             self._db.close()
             raise ValueError('This history database requires a newer application version.')
         self._db.execute('PRAGMA foreign_keys=ON')
         self._db.execute('PRAGMA journal_mode=WAL')
-        # Additive v4 protects local tombstones from older DSM writers. Copy
+        # Additive v5 protects local corrections from older DSM writers. Copy
         # the pre-migration database, including WAL, before changing schema.
-        if version < 4 and self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
+        if version < 5 and self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
             try:
                 with self._db:
                     self._db.execute('BEGIN IMMEDIATE')
@@ -158,6 +158,10 @@ class HistoryStore(DatabaseEditor):
                 CREATE TABLE IF NOT EXISTS history_local_changes (
                     match_id TEXT PRIMARY KEY, action TEXT NOT NULL CHECK(action IN ('edited','deleted','hidden')), changed_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS history_gold_corrections (
+                    match_id TEXT PRIMARY KEY REFERENCES matches(match_id) ON DELETE CASCADE,
+                    original TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS hud_unidentified_results (
                     match_id TEXT NOT NULL REFERENCES matches(match_id) ON DELETE CASCADE,
                     identity TEXT NOT NULL, payload TEXT NOT NULL, confirmed_identity TEXT,
@@ -172,7 +176,7 @@ class HistoryStore(DatabaseEditor):
             if 'result_source' not in columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
-            self._db.execute('PRAGMA user_version=4')
+            self._db.execute('PRAGMA user_version=5')
 
     def save_final_matches(self, records):
         """Save game-confirmed snapshots independently of history/tournament results."""
@@ -205,6 +209,26 @@ class HistoryStore(DatabaseEditor):
                     ON CONFLICT(match_id) DO UPDATE SET observed_at=excluded.observed_at,
                     payload=excluded.payload""", (ident, stamp, raw))
                 changed += 1
+        return changed
+
+    def ingest_game_final_matches(self, records):
+        """Automatic HUD archive catch-up, without altering the current live stream.
+
+        Save the original independently first. Recover ordinary history using
+        the durable native end (not an operator/tournament result). Use the
+        winning stored revision so a replay of an older page cannot regress
+        a completed match. Retrying after a history write failure is safe.
+        """
+        changed = self.save_final_matches(records)
+        for match_id in dict.fromkeys(record['snapshot']['matchId'] for record in records):
+            with self._lock:
+                row = self._db.execute('SELECT observed_at, payload FROM hud_final_matches WHERE match_id=?',
+                                       (match_id,)).fetchone()
+            if row is not None:
+                # Existing local corrections and authoritative Gold results
+                # are protected by record_match's transaction. Do not assign
+                # offline matches to the currently selected tournament.
+                changed += self.record_match(json.loads(row['payload']), observed_at=row['observed_at'])
         return changed
 
     def final_matches(self):
@@ -272,16 +296,17 @@ class HistoryStore(DatabaseEditor):
             started = _timestamp(started) if started is not None else None
         except (ValueError, OverflowError, OSError):
             started = None
-        final = snapshot.get('final') is True
+        native_end = snapshot.get('matchEnded') is True
+        final = snapshot.get('final') is True or native_end
         winner = snapshot.get('winningSide')
-        winner = winner if final and winner in (2, 3) else None
+        winner = winner if final and type(winner) is int and winner in (2,3) else None
         duration = _duration(snapshot)
         sampled = _numeric(snapshot.get('sampledAt'))
         with self._lock, self._db:
             self._db.execute('BEGIN IMMEDIATE')
             if self._db.execute('SELECT 1 FROM history_local_changes WHERE match_id=?', (match_id,)).fetchone():
                 return 0
-            existing = self._db.execute('SELECT final, sampled_at, last_observed FROM matches WHERE match_id=?',
+            existing = self._db.execute('SELECT final, winning_side, result_source, duration_seconds, sampled_at, last_observed FROM matches WHERE match_id=?',
                                         (match_id,)).fetchone()
             if existing and existing['final'] and self._authoritative_match(match_id):
                 return 0
@@ -289,10 +314,22 @@ class HistoryStore(DatabaseEditor):
                 return 0
             if existing and existing['final'] and not final:
                 return 0
-            if existing and (stamp < existing['last_observed'] or
-                             sampled is not None and existing['sampled_at'] is not None
-                             and sampled < existing['sampled_at']):
-                if final and winner is not None and not records and not existing['final']:
+            older_clock = (existing and duration is not None and existing['duration_seconds'] is not None and
+                           duration<existing['duration_seconds'])
+            older_sample = (existing and (stamp<existing['last_observed'] or
+                            sampled is not None and existing['sampled_at'] is not None and sampled<existing['sampled_at']))
+            if existing and (older_clock or older_sample):
+                # A spectator rejoining the same ID may first see old/zero
+                # clock and stale counters. Only an actual native end marker
+                # can finalize this observation without replacing its stats.
+                if native_end and (not existing['final'] or existing['winning_side'] is None and winner is not None):
+                    self._db.execute("""UPDATE matches SET final=1,
+                        winning_side=COALESCE(winning_side,?),
+                        result_source=CASE WHEN result_source='operator' THEN 'operator' ELSE 'source' END,
+                        last_observed=MAX(last_observed,?) WHERE match_id=?""",
+                        (winner,stamp,match_id))
+                    return 1
+                if final and winner is not None and not records and not existing['final'] and older_sample and not older_clock:
                     self._db.execute("UPDATE matches SET final=1, winning_side=?, result_source='source' WHERE match_id=?",
                                      (winner, match_id))
                 return 0
@@ -374,7 +411,7 @@ class HistoryStore(DatabaseEditor):
             self._detect_match_teams(match_id)
             if _on_record is not None:
                 _on_record(self._db)
-        return len(records)
+        return len(records) or int(bool(final and existing and not existing['final']))
 
     def unidentified_results(self, match_id=None):
         """Detached original unidentified observations superseded by Gold."""
@@ -407,7 +444,7 @@ class HistoryStore(DatabaseEditor):
             return json.loads(row['payload']) if row else None
 
     def tournament_analytics_data(self, tournament_id=None):
-        """Canonical Gold tournaments plus native DSM tournaments, for Alt7 analytics."""
+        """Local reporting projection of Gold and native DSM tournaments."""
         with self._lock:
             result = []
             for tournament in self.tournaments():
@@ -418,7 +455,20 @@ class HistoryStore(DatabaseEditor):
                 if gold is not None:
                     hidden = {row['match_id'] for row in self._db.execute(
                         "SELECT match_id FROM history_local_changes WHERE action='hidden'")}
-                    matches = [match for match in gold['matches'] if str(match['id']) not in hidden]
+                    originals = {row['match_id']: json.loads(row['original']) for row in self._db.execute(
+                        'SELECT match_id,original FROM history_gold_corrections')}
+                    local = {row['match_id']: row for row in self.matches(tournament_id=local_id)}
+                    matches = []
+                    for match in gold['matches']:
+                        ident = str(match['id'])
+                        if ident in hidden:
+                            continue
+                        if ident in originals:
+                            current = local.get(ident)
+                            if current is None or current['winning_side'] not in (2, 3):
+                                continue
+                            match = self._corrected_gold_match(match, current, originals[ident], gold['teams'])
+                        matches.append(match)
                     result.append({**gold, 'matches': matches, 'localId': local_id})
                     continue
                 teams = {t['id']: {'id': str(t['id']), 'name': t['name'], 'players': {}}
@@ -447,6 +497,83 @@ class HistoryStore(DatabaseEditor):
                                'teams':[{**t,'players':list(t['players'].values())} for t in teams.values()],
                                'matches':matches})
             return result
+
+    @staticmethod
+    def _corrected_gold_match(match, current, original, teams):
+        """Overlay corrected relational measurements, retaining Gold extras.
+
+        The source player UUID survives explicit local account resolution.
+        Never reconstruct an identity by nickname, current team, or changed
+        account ID. The pre-edit slot is retained even after later sync.
+        """
+        source_rows = {p['playerId']: p for p in match['players']}
+        before = {(p['side'], p['slot']): p for p in original['players']}
+        registered = {p['id']: p for t in teams for p in t['players']}
+        projected = []
+        changed_kills = set()
+        for row in current['players']:
+            prior = before.get((row['side'], row['slot']), {})
+            source_id = prior.get('sourcePlayerId')
+            if not source_id and prior.get('account_id'):
+                # A local correction to a receipted DSM result may precede
+                # the first Gold registration import. Link only a unique
+                # exact original Steam account on this same source side.
+                candidates = [p['playerId'] for p in match['players']
+                              if p['side'] == row['side'] and
+                              str(registered[p['playerId']].get('accountId')) == str(prior['account_id'])]
+                if len(candidates) == 1:
+                    source_id = candidates[0]
+            source = source_rows.get(source_id)
+            if source and row['account_id'] and row['identity'] != prior.get('identity'):
+                registered_account = registered[source_id].get('accountId')
+                if str(registered_account) != str(row['account_id']):
+                    # The local correction explicitly resolved another Steam
+                    # identity. Keep it separate from an unidentified or
+                    # differently resolved canonical registration in reports.
+                    source_id = f"dsm-local-account:{row['account_id']}"
+                    team = next(t for t in teams if t['id'] == match['left' if row['side'] == 2 else 'right'])
+                    if source_id not in registered:
+                        person = {'id': source_id, 'name': row['name'], 'accountId': row['account_id']}
+                        team['players'].append(person)
+                        registered[source_id] = person
+                    source = {**source, 'playerId': source_id}
+            if source is None:
+                # Extra local participant retained in history. Keep it
+                # match-scoped rather than joining to an unrelated HUD UUID.
+                source_id = f"dsm-local:{current['match_id']}:{row['identity']}:{row['side']}"
+                team = next(t for t in teams if t['id'] == match['left' if row['side'] == 2 else 'right'])
+                if source_id not in registered:
+                    person = {'id': source_id, 'name': row['name'], 'accountId': row['account_id']}
+                    team['players'].append(person)
+                    registered[source_id] = person
+                source = {'playerId': source_id, 'side': row['side']}
+            p = dict(source)
+            hero = row['hero_id']
+            p['hero'] = int(hero) if hero and hero.isdecimal() else hero
+            if str(p['hero']) != str(source.get('hero')):
+                p.pop('heroName', None)
+            for field in METRICS:
+                p[PLAYER_FIELDS.get(field, field)] = row[field]
+            p['heroHealing'] = row['healing']
+            # Clear legacy aliases so a deliberately empty metric remains
+            # unknown instead of inheriting an old canonical estimate.
+            p.pop('netWorth', None)
+            if row['kills'] != prior.get('kills'):
+                changed_kills.add(row['side'])
+            if row['name'] != prior.get('name'):
+                p['localName'] = row['name']
+                registered[source_id]['displayName'] = row['name']
+            projected.append(p)
+        surviving_slots = {(p['side'], p['slot']) for p in current['players']}
+        changed_kills.update(side for side, slot in before if (side, slot) not in surviving_slots)
+        corrected = {**match, 'winner': current['winning_side'], 'durationSeconds': current['duration_seconds'],
+                     'players': projected, 'localCorrection': True}
+        if changed_kills and corrected.get('teamMetrics'):
+            corrected['teamMetrics'] = {side: dict(values) for side, values in corrected['teamMetrics'].items()}
+            for side in changed_kills:
+                if str(side) in corrected['teamMetrics']:
+                    corrected['teamMetrics'][str(side)].pop('kills', None)
+        return corrected
 
     def tournaments(self):
         with self._lock:
@@ -779,6 +906,8 @@ class HistoryStore(DatabaseEditor):
             raise ValueError('The final flag must be boolean.')
         match_id = str(match_id)
         with self._lock, self._db:
+            if self._db.execute('SELECT 1 FROM history_gold_corrections WHERE match_id=?', (match_id,)).fetchone():
+                raise ValueError('Локальная правка DSM: изменяйте результат через управление базой данных; отправка в HUD недоступна.')
             existing = self._db.execute('SELECT request,address,port FROM tournament_result_outbox WHERE match_id=?', (match_id,)).fetchone()
             if existing:
                 request = json.loads(existing['request'])

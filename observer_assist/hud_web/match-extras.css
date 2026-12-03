@@ -206,29 +206,6 @@
 .hud-outlook-left { background: var(--hud-side-2); }
 .hud-outlook-right { background: var(--hud-side-3); }
 
-/* Confirmed current-stage throne health. This separate strip is placed
-   below the approved structure diagram; no dimensions of the diagram change. */
-.hud-patron-hp {
-    box-sizing: border-box;
-    width: 85%;
-    min-width: 0;
-    padding: .2em .35em .3em;
-    background: var(--surface, #192427f5);
-    border: 1px solid var(--rule, #45565b);
-    border-radius: 3px;
-    font-size: clamp(10px, .83vw, 15px);
-    line-height: 1.08;
-    color: var(--paper, #f9f1e2);
-}
-.hud-patron-label { display: block; text-align: center; font-size: .9em; color: var(--muted, #b8c5cd); }
-.hud-patron-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .35em; }
-.hud-patron-side { min-width: 0; display: grid; gap: 2px; text-align: center; }
-.hud-patron-value { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.hud-patron-meter { display: block; height: clamp(5px, .5vw, 9px); overflow: hidden; background: #11171b; }
-.hud-patron-meter > i { display: block; height: 100%; background: currentColor; }
-.hud-patron-side[data-unknown] { color: #b8c5cd; }
-.hud-patron-side[data-unknown] .hud-patron-meter { border: 1px dotted currentColor; background: transparent; opacity: .5; }
-
 /* Two mirrored halves of the compact circular objective diagram. Keep
    the user's approved readable overall diameter, but use the original
    tighter topology: base bars, tiny squares, angled outside lanes and
@@ -514,6 +491,7 @@ html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-lega
     pointer-events: none;
     z-index: 4;
 }
+.hud-boss-hp > b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-boss-hp > span:not(.hud-boss-meter) { text-align: right; white-space: nowrap; }
 .hud-boss-meter {
     display: block;

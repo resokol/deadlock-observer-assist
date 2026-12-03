@@ -134,3 +134,109 @@ def test_sync_get_never_follows_http_redirect():
         server.server_close()
         thread.join(2)
 
+
+
+def test_unchanged_gold_retries_failed_import_and_reconnect_without_manual_action(tmp_path,monkeypatch):
+    data=document(tmp_path)
+    stop=Event(); imported=[]; statuses=[]
+    monkeypatch.setattr(worker,'match_events',lambda *_:None)
+    monkeypatch.setattr(worker,'poll_endpoint',lambda *a,**k:None)
+    def feed(_url,receive,_stopped):
+        receive(data);receive(data);receive(data)
+        receive(OSError('disconnected'));receive(data);receive(data)
+        receive(full_export(None))
+    monkeypatch.setattr(worker,'poll_tournament_sync',feed)
+    def observe(kind,payload):
+        if kind=='tournament_sync':
+            imported.append(payload)
+            return len(imported)>1  # temporary failed local import, then success
+        if kind=='tournament_sync_status':
+            statuses.append(payload)
+            if payload=='На HUD не выбран турнир.':
+                stop.set()
+    args=Namespace(source='http://127.0.0.1:53557/api/v1/stats',tournament_sync=True,match_id=None,
+                   template=None,csv=None,sheet=None,archive=tmp_path/'frames.jsonl',hidden_king_side=3)
+    thread=Thread(target=worker.run,args=(args,),kwargs={'stop':stop,'observe':observe},daemon=True)
+    thread.start()
+    try:
+        assert stop.wait(3)
+    finally:
+        stop.set();thread.join(3)
+    assert imported==[data,data,data]
+    assert 'Синхронизация турнира временно недоступна.' in statuses
+
+
+def test_real_lan_collector_rejoins_same_spectator_match_and_syncs_final_and_gold(tmp_path):
+    from copy import deepcopy
+    from time import monotonic
+    from observer_assist.hud_match_backup import MatchBackup
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    from observer_assist.tournaments import TournamentHistory
+    from stat_manager.history import HistoryStore
+    from stat_manager.history_capture import HistoryCapture
+    from stat_manager.hud_import import apply_hud_import
+    match_id='148037787'
+    first={'gameClock':'20:00','sampledAt':1000,'teams':[
+        {'side':2,'players':[{'name':'Ada','_accountId':11,'heroId':1,'kills':6,'souls':14000}]},
+        {'side':3,'players':[{'name':'Ben','_accountId':22,'heroId':2,'kills':4,'souls':10000}]}
+    ]}
+    with TournamentStore(tmp_path/'hud-tournament.sqlite') as tournament:
+        tid=tournament.create('Cup')
+        left,right,_=tournament.import_match(tid,{**first,'matchId':match_id})
+        backup=MatchBackup(tmp_path/'hud-history.sqlite')
+        bridge=PanoramaTelemetryServer(port=0,match_backup=backup)
+        lane=StatsLanServer('127.0.0.1/8','secret',bridge.stats,port=0,
+                            tournament_snapshot=bridge.tournament_sync_snapshot,
+                            final_match_page=bridge.final_match_page)
+        dsm=HistoryStore(tmp_path/'dsm.sqlite')
+        capture=HistoryCapture(dsm,season='Cup')
+        stop=Event();seen=[]
+        def observe(kind,value):
+            seen.append((kind,value))
+            if kind=='tournament_sync':
+                return bool(apply_hud_import(dsm,value)['applied'])
+            capture.observe(kind,value)
+        args=Namespace(source=lane.url,tournament_sync=True,match_id=None,template=None,csv=None,sheet=None,
+                       archive=tmp_path/'frames.jsonl',hidden_king_side=3,
+                       final_match_sink=dsm.ingest_game_final_matches)
+        thread=Thread(target=worker.run,args=(args,),kwargs={'stop':stop,'observe':observe},daemon=True)
+        def wait_for(check):
+            deadline=monotonic()+10
+            while monotonic()<deadline:
+                if check():return
+                stop.wait(.025)
+            pytest.fail('Automatic collector did not recover same-match data')
+        try:
+            bridge.set_tournament_history(TournamentHistory(tournament.get(tid),left,right))
+            bridge.publish(first,match_id=match_id)
+            thread.start()
+            wait_for(lambda: len(dsm.matches(include_incomplete=True))==1)
+            bridge.publish(None,match_id=None)
+            wait_for(lambda: any(k=='match' and isinstance(v,dict) and v.get('status')=='waiting' for k,v in seen))
+            assert not dsm.matches() and dsm.final_matches()==[]
+            resumed=deepcopy(first);resumed.update(gameClock='24:00',sampledAt=3000)
+            resumed['teams'][0]['players'][0].update(kills=10,souls=18000)
+            for team in resumed['teams']:
+                for player in team['players']:player.pop('_accountId')
+            bridge.publish(resumed,match_id=match_id)
+            wait_for(lambda: dsm.matches(include_incomplete=True)[0]['duration_seconds']==1440)
+            bridge.publish({'matchEnded':True,'gameClock':'00:00','sampledAt':4000,'teams':[]},match_id=match_id)
+            backup.flush()
+            wait_for(lambda: len(dsm.final_matches())==1 and len(dsm.matches())==1)
+            final=dsm.final_matches()[0]['snapshot']
+            assert final['winningSide'] is None and final['gameClock']=='24:00'
+            assert final['teams'][0]['players'][0]['kills']==10
+            assert dsm.matches()[0]['winning_side'] is None
+            # Explicit confirmed winner is a separate Gold operation, re-polled
+            # automatically even though the spectator had disconnected earlier.
+            tournament.record(tid,left,right,2,bridge.tournament_match())
+            bridge.set_tournament_history(TournamentHistory(tournament.get(tid),left,right))
+            wait_for(lambda: dsm.matches()[0]['winning_side']==2)
+            assert len(dsm.matches())==1 and len(dsm.matches()[0]['players'])==2
+            assert dsm.matches()[0]['players'][0]['kills']==10
+            assert len(dsm.final_matches())==1 and dsm.final_matches()[0]['snapshot']['winningSide'] is None
+        finally:
+            stop.set()
+            if thread.ident:thread.join(8)
+            lane.close();bridge.close();backup.close();dsm.close()
+        assert not thread.is_alive()

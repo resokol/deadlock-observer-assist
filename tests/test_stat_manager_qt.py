@@ -42,7 +42,7 @@ def test_qt_shell_restores_legacy_settings(app, tmp_path):
     window = ui.StatManagerWindow(path, start_workers=False)
     try:
         assert isinstance(window, QWidget)
-        assert {'connection', 'players', 'incoming', 'exports', 'history'} <= set(window.page_indexes)
+        assert tuple(window.page_indexes) == ('connection','incoming','players','exports','manual_json','database')
         assert window.source_kind.currentData() == 'source_tv'
         assert window.destination_mode.currentData() == 'csv'
         assert window.inputs['match_id'].text() == '1890'
@@ -276,7 +276,8 @@ def test_language_switch_preserves_user_data_and_export_headers(window):
                         'Включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.')
     assert window.preview[0][0] == 'amber_1_Ник'
     window.language.set_language('en')
-    assert window.section_buttons.button(window.page_indexes['history']).text() == 'History'
+    assert window.section_buttons.button(window.page_indexes['database']).text() == 'Database'
+    assert window.database_tabs.tabText(window.database_tab_indexes['history']) == 'History'
     assert window.section_buttons.button(window.page_indexes['manual_json']).text() == 'Manual JSON'
     assert window.manual_panel.preset_selector.itemText(1) == 'All overlays (Alt+1–7)'
     assert window.export_tabs.tabText(0) == 'Overlay tables'
@@ -292,7 +293,8 @@ def test_language_switch_preserves_user_data_and_export_headers(window):
     assert window.connection_notice.text() == (
         'Match source unavailable (no response). Enable LAN access in HUD Manager and copy the match JSON URL.')
     window.language.set_language('ru')
-    assert window.section_buttons.button(window.page_indexes['history']).text() == 'История'
+    assert window.section_buttons.button(window.page_indexes['database']).text() == 'База данных'
+    assert window.database_tabs.tabText(window.database_tab_indexes['history']) == 'История'
 
 
 def test_running_collection_writes_active_profile_and_records_local_history(window, app, tmp_path, monkeypatch):
@@ -548,7 +550,13 @@ def test_manual_json_uses_same_lan_server_and_local_overlay_tables(window, app, 
     window.open_section('manual_json')
     link = manual.url.text()
     assert link == server.manual_url('overview')
-    with urlopen(link, timeout=2) as response:
+    manual.copy_button.click()
+    assert app.clipboard().text() == link
+    from urllib.error import HTTPError
+    with pytest.raises(HTTPError) as rejected:
+        urlopen(link.split('?')[0], timeout=2)
+    assert rejected.value.code == 403
+    with urlopen(app.clipboard().text(), timeout=2) as response:
         assert response.read() == window.manual_documents['overview']
     manual.editor.setPlainText('{"changed":true}')
     manual.publish_document()
@@ -563,14 +571,16 @@ def test_manual_json_uses_same_lan_server_and_local_overlay_tables(window, app, 
     assert not manual.url.text()
 
 
-def test_saved_dsm_export_key_visible_and_only_explicit_update_rotates(app, tmp_path, monkeypatch):
+def test_saved_dsm_export_urls_require_no_separate_code_and_only_explicit_update_rotates(app, tmp_path, monkeypatch):
     from urllib.parse import urlsplit, parse_qs
     from urllib.error import HTTPError
     from urllib.request import urlopen
     from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
 
     path = tmp_path / 'settings.json'
-    path.write_text(json.dumps({'export_token': 'persist-export-test'}), encoding='utf-8')
+    old_token = 'persist-export-test'
+    path.write_text(json.dumps({'export_token': old_token}), encoding='utf-8')
     window = ui.StatManagerWindow(path, start_workers=False)
     real_start = ui.start_export
     monkeypatch.setattr(ui, 'start_export', lambda *args, **kwargs: real_start(*args, port=0, **kwargs))
@@ -586,32 +596,46 @@ def test_saved_dsm_export_key_visible_and_only_explicit_update_rotates(app, tmp_
         return window.lan_links['players'].text()
 
     try:
-        assert window.export_token_field.text() == 'persist-export-test'
         window.resize(710, 700)
         window.show()
         window.open_section('exports')
         app.processEvents()
-        assert window.export_token_field.width() >= 120
-        assert window.export_token_copy.isVisible() and window.export_token_update.isVisible()
+        assert not hasattr(window, 'export_token_field') and not hasattr(window, 'export_token_copy')
+        assert window.settings.value('export_token') == old_token
+        assert window.export_links_update.isVisible()
+        assert all(field.isVisible() and field.width() >= 120 for field in window.lan_links.values())
+        # Full-width rows remain usable on a narrow operator display.
         viewport = window.sections.currentWidget().viewport()
-        for control in (window.export_token_field, window.export_token_copy, window.export_token_update):
+        for control in (*window.lan_links.values(), *window.lan_copy.values(), window.export_links_update):
             left = control.mapTo(viewport, control.rect().topLeft()).x()
             assert 0 <= left and left + control.width() <= viewport.width()
-        window.export_token_copy.click()
-        assert app.clipboard().text() == window.export_token_field.text()
-        assert window.export_token_field.text() not in window.lan_notice.text()
+        assert all(not button.isEnabled() for button in window.lan_copy.values())
+        assert old_token not in window.lan_notice.text()
         first = activate()
-        assert parse_qs(urlsplit(first).query)['token'] == ['persist-export-test']
-        assert not window.export_token_update.isEnabled()
-        window.toggle_export()
-        assert window.export_token_field.text() == 'persist-export-test'
-        window.export_token_update.click()
-        new_code = window.export_token_field.text()
-        assert new_code != 'persist-export-test'
-        second = activate()
-        assert parse_qs(urlsplit(second).query)['token'] == [new_code]
+        assert parse_qs(urlsplit(first).query)['token'] == [old_token]
+        assert not window.export_links_update.isEnabled()
+        window.lan_copy['players'].click()
+        assert app.clipboard().text() == first
+        assert old_token not in window.lan_notice.text()
+        with urlopen(app.clipboard().text(), timeout=2) as response:
+            assert response.status == 200
         with pytest.raises(HTTPError) as rejected:
-            urlopen(second.replace(new_code, 'persist-export-test'), timeout=2)
+            urlopen(first.split('?')[0], timeout=2)
+        assert rejected.value.code == 403
+        window.toggle_export()
+        assert all(not field.text() for field in window.lan_links.values())
+        assert window.settings.value('export_token') == old_token
+        monkeypatch.setattr(QMessageBox, 'question', lambda *a, **kw: QMessageBox.StandardButton.No)
+        window.export_links_update.click()
+        assert window.settings.value('export_token') == old_token
+        monkeypatch.setattr(QMessageBox, 'question', lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        window.export_links_update.click()
+        new_key = window.settings.value('export_token')
+        assert new_key != old_token and len(new_key) >= 24
+        second = activate()
+        assert parse_qs(urlsplit(second).query)['token'] == [new_key]
+        with pytest.raises(HTTPError) as rejected:
+            urlopen(second.replace(new_key, old_token), timeout=2)
         assert rejected.value.code == 403
         with urlopen(second, timeout=2) as response:
             assert response.status == 200
@@ -620,6 +644,18 @@ def test_saved_dsm_export_key_visible_and_only_explicit_update_rotates(app, tmp_
 
     restored = ui.StatManagerWindow(path, start_workers=False)
     try:
-        assert restored.export_token_field.text() == new_code
+        assert restored.settings.value('export_token') == new_key
     finally:
         restored.close()
+
+
+def test_manual_block_source_includes_published_tables_and_local_history(window):
+    window.history_store.record_match({'matchId':'42', 'gameClock':'10:00', 'final':True,
+        'winningSide':2, 'teams':[{'side':2,'players':[{'name':'Ada','accountId':11,'kills':4}]},
+                                {'side':3,'players':[{'name':'Ben','accountId':12,'kills':2}]}]})
+    blocks = window.manual_panel.source()
+    assert 'sources' in blocks and 'table' in blocks
+    assert 'players' in blocks['broadcast_tables'] and 'profiles' in blocks['broadcast_tables']
+    assert blocks['local_history']['matches'][0]['match_id'] == '42'
+    assert any(row['name'] == 'Ada' for row in blocks['local_history']['players'])
+    assert 'token' not in blocks and 'export_token' not in blocks

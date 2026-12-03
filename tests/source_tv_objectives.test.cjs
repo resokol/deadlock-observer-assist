@@ -38,7 +38,7 @@ test('uses active pawn handles and recorded expiry, filtering removal, unknown c
 });
 
 test('only direct positive damage between a controller pawn and this living Mid Boss opens a three-second window', async () => {
-    const {MidBossCombat} = await import('../observer_assist/source_tv/objectives.mjs');
+    const {ObjectiveCombat} = await import('../observer_assist/source_tv/objectives.mjs');
     const entity = (handle, name) => ({handle, class:{name}, getField:key=>({m_iHealth:800,m_iMaxHealth:1000})[key]});
     // SourceTV match 108575009, ticks 121126 and 151540: the same pawn takes 12 and deals 53.
     const boss = entity(8719526,'CNPC_MidBoss'), hero = entity(11599949,'CCitadelPlayerPawn');
@@ -47,7 +47,7 @@ test('only direct positive damage between a controller pawn and this living Mid 
     let controllerHandle = 201;
     const demo = {getEntity:i=>entities[i], getEntitiesByClassName:name=>name === 'CNPC_MidBoss' ? [entities[4]] :
         [{handle:controllerHandle,getField:key=>({m_iTeamNum:2,m_hHeroPawn:hero.handle})[key]}]};
-    const combat = new MidBossCombat();
+    const combat = new ObjectiveCombat('CNPC_MidBoss');
     const hit = (attacker,victim,damage,seconds) => combat.hit(demo,{entindexAttacker:attacker,entindexVictim:victim,damage},seconds);
     assert.equal(hit(2,3,33,10),false);
     assert.equal(hit(3,4,33,10),false);

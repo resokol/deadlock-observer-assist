@@ -12,14 +12,21 @@ def test_operator_sections_and_narrow_navigation(tmp_path):
     path = tmp_path / 'settings.json'
     window = StatManagerWindow(path, start_workers=False)
     try:
-        assert window.sections.currentIndex() == window.page_indexes['dashboard']
-        assert set(window.page_indexes) == {
-            'dashboard', 'connection', 'players', 'incoming', 'exports', 'manual_json', 'history', 'database', 'analytics', 'import_gold'}
+        assert window.sections.currentIndex() == window.page_indexes['connection']
+        assert tuple(window.page_indexes) == ('connection', 'incoming', 'players', 'exports', 'manual_json', 'database')
+        assert window.sections.count() == 6
+        assert len(window.section_buttons.buttons()) == 6
+        assert tuple(window.database_tab_indexes) == ('records','history','import_gold','analytics')
         for width in (710, 1120):
             window.resize(width, 760)
             window.show()
             app.processEvents()
             assert window.width() == width
+            for key in window.page_indexes:
+                window.open_section(key)
+                app.processEvents()
+                assert window.width() == width
+                assert window.sections.currentWidget().isVisible()
             for button in window.section_buttons.buttons():
                 assert button.isVisible()
                 assert window.rail.rect().contains(button.geometry())
@@ -29,7 +36,8 @@ def test_operator_sections_and_narrow_navigation(tmp_path):
         window.close()
     window = StatManagerWindow(path, start_workers=False)
     try:
-        assert window.sections.currentIndex() == window.page_indexes['analytics']
+        assert window.sections.currentIndex() == window.page_indexes['database']
+        assert window.database_tabs.currentIndex() == window.database_tab_indexes['analytics']
     finally:
         window.close()
 
@@ -116,5 +124,42 @@ def test_sync_import_uses_same_store_and_reports_conflict(tmp_path):
         window.receive('tournament_sync_result', window.import_sync_gold(full_export(None, tournaments=[changed])))
         assert not window.gold_sync_notice.isHidden()
         assert window.history_store.matches()[0]['winning_side'] == 2
+    finally:
+        window.close()
+
+
+def test_legacy_navigation_migrates_and_database_actions_are_contextual(tmp_path):
+    import json
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / 'settings.json'
+    path.write_text(json.dumps({'section':'import_gold'}),encoding='utf8')
+    window = StatManagerWindow(path,start_workers=False)
+    try:
+        assert window.sections.currentIndex() == window.page_indexes['database']
+        assert window.database_tabs.currentIndex() == window.database_tab_indexes['import_gold']
+        assert window.settings.value('section') == 'database'
+        assert window.settings.value('database_tab') == 'import_gold'
+        window.resize(710,590)
+        window.show()
+        for key in ('records','history','import_gold','analytics'):
+            window.open_section('database',tab=key)
+            app.processEvents()
+            assert window.width()==710
+            assert window.database_tabs.currentIndex()==window.database_tab_indexes[key]
+        window.open_section('connection')
+        app.processEvents()
+        assert window.dashboard_match.isVisible() and window.source_kind.isVisible()
+        # File-writing controls are not a second connection setup.
+        assert not window.destination_mode.isVisible()
+        window.open_section('exports')
+        window.export_tabs.setCurrentIndex(window.write_export_tab)
+        app.processEvents()
+        assert window.destination_mode.isVisible()
+        window.open_section('connection')
+        window.destination_mode.setCurrentIndex(window.destination_mode.findData('csv'))
+        window.inputs['csv'].clear()
+        window.start()
+        assert window.sections.currentIndex()==window.page_indexes['exports']
+        assert window.export_tabs.currentIndex()==window.write_export_tab
     finally:
         window.close()

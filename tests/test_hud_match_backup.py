@@ -122,7 +122,7 @@ def test_backup_adds_raw_table_to_existing_history_without_losing_results(tmp_pa
         store.close()
     from contextlib import closing
     with closing(connect(path)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 4
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 5
 
 
 def test_raw_and_normalized_backup_commit_together(tmp_path):
@@ -377,3 +377,40 @@ def test_same_match_unique_hero_and_observed_slot_retains_renamed_player_not_amb
     unmatched=merge_tournament_observation(merge_tournament_observation(None,before,'123'),current,'123')
     assert all(p.get('_accountId')!=11 for t in unmatched['teams'] for p in t['players']
                if p and p['name']=='Renamed')
+
+
+def test_spectator_disconnect_reentry_same_match_retains_roster_and_actual_native_final(tmp_path):
+    from copy import deepcopy
+    path=tmp_path/'history.sqlite'
+    backup=MatchBackup(path)
+    bridge=PanoramaTelemetryServer(port=0,match_backup=backup)
+    try:
+        initial=frame('20:00',1000)
+        bridge.publish(initial,match_id='12345')
+        bridge.publish(None,match_id=None)
+        assert bridge.tournament_match() is None
+        assert bridge.stats()['status']=='waiting' and not bridge.stats().get('final')
+        backup.flush()
+        assert backup.game_final_index()==[]
+        # Re-entry may first produce a rewound clock and a partial native
+        # scoreboard without account identity; same Match ID is not a new game.
+        partial=frame('00:15',2000,[{'side':2,'players':[{'name':'Игра','heroId':9,'kills':0}]}])
+        bridge.publish(partial,match_id='12345')
+        recovered=bridge.tournament_match()
+        assert recovered['gameClock']=='20:00'
+        assert recovered['teams'][0]['players'][0]['_accountId']==11
+        assert len(recovered['teams'])==2
+        resumed=frame('23:00',3000,[{'side':2,'players':[{'name':'Игра','heroId':9,'kills':9}]}])
+        bridge.publish(resumed,match_id='12345')
+        bridge.publish({'matchEnded':True,'gameClock':'00:00','sampledAt':4000,'teams':[]},match_id='12345')
+        assert bridge.stats()['matchId']=='12345' and bridge.stats()['matchEnded'] is True
+        assert bridge.stats()['final'] is True and bridge.stats().get('winningSide') is None
+        backup.flush()
+        records=backup.game_final_page()['records']
+        assert len(records)==1
+        snap=records[0]['snapshot']
+        assert snap['gameClock']=='23:00' and snap['winningSide'] is None
+        assert snap['teams'][0]['players'][0]['kills']==9
+        assert snap['teams'][0]['players'][0]['_accountId']==11
+    finally:
+        bridge.close();backup.close()

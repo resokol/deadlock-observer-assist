@@ -329,3 +329,27 @@ def test_patron_health_requires_fresh_relay_and_never_overrides_native_stage_or_
         assert fill_kda({**state,**change},[source]).get('patronHealth')==state['patronHealth']
     destroyed = [{**team,'structures':{'base':False}} for team in teams]
     assert 'patronHealth' not in fill_kda({'teams':destroyed,'gameClock':'3:51'},[source])
+
+
+def test_patron_engagement_requires_selected_opponent_and_same_live_target_phase():
+    teams = [{'side':side,'players':[{'name':f'{side}-{i}'} for i in range(6)]} for side in (2,3)]
+    rows = [dict(team=t['side'],name=p['name'],kills=0,deaths=0,assists=0) for t in teams for p in t['players']]
+    rows[0].update(heroId=17, patronHit={'seconds':229.5, 'targetSide':3, 'phase':1})
+    source = {'gameSeconds':230,'players':rows,'matchId':'1','patronHealth':{'3':{'phase':1,'current':480,'maximum':600}}}
+    state = {'teams':teams, 'gameClock':'3:51', 'sampledAt':100000, 'selection':5, 'matchId':'1',
+             'selected':{'player':'2-0','heroId':17}}
+    assert fill_kda(state,[source])['patronEngagement'] == {
+        'player':'2-0','side':2,'heroId':17,'selection':5,'expiresAt':101500,'targetSide':3,'phase':1}
+    for change in ({'selected':{'player':'2-1'}}, {'paused':True}, {'frameHeld':True}, {'cameraSwitching':True},
+                   {'matchEnded':True}, {'gameClock':'3:53'}, {'matchId':'2'},
+                   {'patronHealth':{'3':{'phase':2,'unavailable':True}}},
+                   {'teams':[teams[0],{**teams[1],'structures':{'base':False}}]}):
+        assert 'patronEngagement' not in fill_kda({**state,**change},[source])
+    rows[0]['patronHit']['phase'] = 0
+    assert 'patronEngagement' not in fill_kda(state,[source])
+    source['patronHealth']['3']['phase'] = 0
+    first_phase = fill_kda(state, [source])
+    assert first_phase['patronEngagement']['phase'] == 0
+    assert first_phase['patronHealth']['3'] == source['patronHealth']['3']
+    rows[0]['patronHit']['targetSide'] = 2
+    assert 'patronEngagement' not in fill_kda(state,[source])

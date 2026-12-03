@@ -249,7 +249,7 @@ def _native_feed(snapshot, memory):
 
 
 
-def _patron_readings(snapshot, source):
+def _patron_readings(snapshot, source, combat_side=None):
     relay = source.get('patronHealth')
     if not isinstance(relay, dict):
         return None
@@ -276,25 +276,14 @@ def _patron_readings(snapshot, source):
                 # Native current-phase bar is more timely than a replay
                 # snapshot; display its real percent instead of stale HP.
                 continue
-        elif phase == 0:
+        elif phase == 0 and team['side'] != combat_side:
             # Normal Patron can exist shielded at full HP from match start.
-            # Only a native active reading corroborates this phase.
+            # A native active reading or direct participant damage corroborates this phase.
             continue
         result[side] = {'current':hp,'maximum':maximum,'phase':phase}
     return result or None
 
-def _selected_boss_combat(snapshot, source, replay, native_player, current, last_relay_ms):
-    if (snapshot.get('midBossAvailable') is not True
-            or any(snapshot.get(flag) for flag in ('cameraSwitching', 'frameHeld', 'paused'))
-            or (snapshot.get('matchId') and str(snapshot['matchId']) != str(source.get('matchId')))):
-        return {}
-    selected = snapshot['selected']
-    if selected.get('side', selected.get('team')) not in (None, replay['team']):
-        return {}
-    fields = (('heroId', 'heroId'), ('_accountId', 'accountId'), ('accountId', 'accountId'))
-    if any(native_player.get(field) not in (None, 0, replay.get(relay_field)) for field, relay_field in fields):
-        return {}
-    hit = replay.get('midBossHitAt')
+def _engagement(snapshot, source, replay, current, last_relay_ms, hit):
     stamp = snapshot.get('sampledAt')
     if not (type(hit) in (float, int) and 0 <= hit <= source['gameSeconds'] and current - hit < 3
             and type(stamp) is int and stamp > 0):
@@ -306,16 +295,60 @@ def _selected_boss_combat(snapshot, source, replay, native_player, current, last
         expiry = min(expiry, last_relay_ms + 3000)
     if expiry <= stamp:
         return {}
-    engagement = {'player': selected['player'], 'side': replay['team'], 'expiresAt': expiry}
+    engagement = {'player': snapshot['selected']['player'], 'side': replay['team'], 'expiresAt': expiry}
     if type(replay.get('heroId')) is int and replay['heroId'] > 0:
         engagement['heroId'] = replay['heroId']
     if type(snapshot.get('selection')) is int:
         engagement['selection'] = snapshot['selection']
-    result = {'midBossEngagement': engagement}
-    boss = source.get('midBossHealth')
-    if (isinstance(boss, dict) and type(boss.get('current')) is int and type(boss.get('maximum')) is int
-            and 0 < boss['current'] <= boss['maximum']):
-        result['midBossHealth'] = {'current': boss['current'], 'maximum': boss['maximum']}
+    return engagement
+
+
+def _selected_boss_combat(snapshot, source, replay, native_player, current, last_relay_ms):
+    if (any(snapshot.get(flag) for flag in ('cameraSwitching', 'frameHeld', 'paused'))
+            or (snapshot.get('matchId') and str(snapshot['matchId']) != str(source.get('matchId')))):
+        return {}
+    selected = snapshot['selected']
+    if selected.get('side', selected.get('team')) not in (None, replay['team']):
+        return {}
+    fields = (('heroId', 'heroId'), ('_accountId', 'accountId'), ('accountId', 'accountId'))
+    if any(native_player.get(field) not in (None, 0, replay.get(relay_field)) for field, relay_field in fields):
+        return {}
+    result = {}
+    if snapshot.get('midBossAvailable') is True:
+        marker = _engagement(snapshot, source, replay, current, last_relay_ms, replay.get('midBossHitAt'))
+        if marker:
+            result['midBossEngagement'] = marker
+            hp = source.get('midBossHealth')
+            if (isinstance(hp, dict) and type(hp.get('current')) is int and type(hp.get('maximum')) is int
+                    and 0 < hp['current'] <= hp['maximum']):
+                result['midBossHealth'] = {'current': hp['current'], 'maximum': hp['maximum']}
+
+    hit = replay.get('patronHit')
+    if not isinstance(hit, dict):
+        return result
+    side, phase = hit.get('targetSide'), hit.get('phase')
+    if (type(side) is not int or side not in (2, 3) or side == replay['team']
+            or type(phase) is not int or phase not in (0, 1)):
+        return result
+    marker = _engagement(snapshot, source, replay, current, last_relay_ms, hit.get('seconds'))
+    if not marker:
+        return result
+    side_key = str(side)
+    relay = source.get('patronHealth')
+    exact = relay.get(side_key) if isinstance(relay, dict) else None
+    if not isinstance(exact, dict) or exact.get('phase') != phase:
+        return result
+    team = next((t for t in snapshot['teams'] if t['side'] == side), None)
+    if team is None:
+        return result
+    structures = team.get('structures')
+    if isinstance(structures, dict) and structures.get('base' if phase == 1 else 'titan') is False:
+        return result
+    readings = _patron_readings(snapshot, source, combat_side=side)
+    reading = (readings or {}).get(side_key)
+    if isinstance(reading, dict) and reading.get('phase') == phase and not reading.get('unavailable'):
+        result['patronEngagement'] = {**marker, 'targetSide': side, 'phase': phase}
+        result['patronHealth'] = readings
     return result
 
 
@@ -520,6 +553,7 @@ class BroadcastKda(QObject):
                 for row in self.history:
                     for player in row['players']:
                         player.pop('midBossHitAt', None)
+                        player.pop('patronHit', None)
             self._feed_clock = clock
         return fill_kda(snapshot, self.history, self._item_names, self._item_economy,
                         feed_memory=self._feed_memory)
@@ -538,6 +572,7 @@ class BroadcastKda(QObject):
                     if not match.isascii() or not match.isdecimal() or str(row.get('matchId')) != match:
                         for player in row['players']:
                             player.pop('midBossHitAt', None)
+                            player.pop('patronHit', None)
                     row['_receivedMs'] = time_ns() // 1_000_000
                     self.history.append(row)
             except (TypeError, ValueError, AttributeError):

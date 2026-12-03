@@ -127,13 +127,18 @@ def match_stats(telemetry, broadcast_url=None):
     data = telemetry or {}
     teams = data.get('teams') or []
     live = any(team.get('players') for team in teams)
+    ended = data.get('matchEnded') is True
+    final = ended or data.get('final') is True
+    winner = data.get('winningSide') if type(data.get('winningSide')) is int and data['winningSide'] in (2, 3) else None
     match = broadcast_url.rsplit('/', 1)[-1].partition('_')[0] if broadcast_url else None
     return {
         'version': 1,
         'status': 'live' if live else 'waiting',
-        'matchId': match if live else None,
-        'sampledAt': data.get('sampledAt') if live else None,
-        'gameClock': data.get('gameClock') if live else None,
+        'matchId': match if live or final else None,
+        'sampledAt': data.get('sampledAt') if live or final else None,
+        'gameClock': data.get('gameClock') if live or final else None,
+        **({'final': True, 'winningSide': winner} if final else {}),
+        **({'matchEnded': True} if ended else {}),
         'midBossTimer': data.get('midBossTimer') if live else None,
         'midBossRespawnAt': data.get('midBossRespawnAt') if live else None,
         'midBoss': data.get('midBoss'),

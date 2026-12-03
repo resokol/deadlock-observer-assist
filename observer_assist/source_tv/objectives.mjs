@@ -52,7 +52,7 @@ export function midBossHealth(demo) {
 // unrecognized phases, dead entities and ambiguous duplicate owners are
 // not a stable HP reading. Phase 0 requires native visibility corroboration
 // downstream; phase 1 is the documented final, killable phase.
-export function patronHealth(demo) {
+function patronTargets(demo) {
     const result = {};
     const seen = new Set();
     for (const entity of demo.getEntitiesByClassName('CNPC_Boss_Tier3')) {
@@ -65,9 +65,14 @@ export function patronHealth(demo) {
         if (life !== 0 || ![0,1].includes(phase) ||
             !Number.isSafeInteger(current) || !Number.isSafeInteger(maximum) ||
             current <= 0 || current > maximum) continue;
-        result[side] = {current,maximum,phase};
+        result[side] = {handle:entity.handle, current,maximum,phase};
     }
     return result;
+}
+
+export function patronHealth(demo) {
+    return Object.fromEntries(Object.entries(patronTargets(demo)).map(([side, {current,maximum,phase}]) =>
+        [side,{current,maximum,phase}]));
 }
 
 // Damage messages carry entity indices. Resolve them at the event tick and keep
@@ -77,23 +82,34 @@ function combatant(controller) {
             controller.getField('m_PlayerDataGlobal.m_nHeroID'), controller.getField('m_unEconAccountID')].join(':');
 }
 
-export class MidBossCombat {
-    #boss = null;
+export class ObjectiveCombat {
     #hits = new Map();
     #clock = null;
 
-    recent(demo, seconds) {
-        const bosses = demo.getEntitiesByClassName('CNPC_MidBoss');
-        const boss = bosses.length === 1 && bosses[0].getField('m_iHealth') > 0 ? bosses[0].handle : null;
-        if (boss !== this.#boss || !Number.isFinite(seconds) || seconds < this.#clock) this.#hits.clear();
-        this.#boss = boss;
+    constructor(className) {
+        this.className = className;
+    }
+
+    targets(demo) {
+        if (this.className === 'CNPC_Boss_Tier3') return patronTargets(demo);
+        const bosses = demo.getEntitiesByClassName(this.className);
+        return bosses.length === 1 && bosses[0].getField('m_iHealth') > 0
+            ? {neutral:{handle:bosses[0].handle}} : {};
+    }
+
+    recent(demo, seconds, targets) {
+        if (!Number.isFinite(seconds) || seconds < this.#clock) this.#hits.clear();
         this.#clock = seconds;
         const active = new Map();
         if (this.#hits.size) {
+            targets ??= this.targets(demo);
             const owners = new Set(demo.getEntitiesByClassName('CCitadelPlayerController').map(combatant));
             for (const [handle, hit] of this.#hits) {
-                if (seconds - hit.seconds >= 3 || !owners.has(hit.owner)) this.#hits.delete(handle);
-                else active.set(handle, hit.seconds);
+                const target = targets[hit.side];
+                if (!target || target.handle !== hit.target || target.phase !== hit.phase ||
+                    seconds - hit.seconds >= 3 || !owners.has(hit.owner)) this.#hits.delete(handle);
+                else active.set(handle, hit.side === 'neutral' ? hit.seconds :
+                    {seconds:hit.seconds, targetSide:hit.side, phase:hit.phase});
             }
         }
         return active;
@@ -104,7 +120,7 @@ export class MidBossCombat {
             ![data.entindexAttacker, data.entindexVictim].every(i => Number.isSafeInteger(i) && i > 0)) return false;
         const attacker = demo.getEntity(data.entindexAttacker), victim = demo.getEntity(data.entindexVictim);
         if (!attacker || !victim || attacker === victim) return false;
-        const boss = attacker.class.name === 'CNPC_MidBoss' ? attacker : victim.class.name === 'CNPC_MidBoss' ? victim : null;
+        const boss = attacker.class.name === this.className ? attacker : victim.class.name === this.className ? victim : null;
         if (!boss) return false;
         const pawn = boss === attacker ? victim : attacker;
         if (pawn.class.name !== 'CCitadelPlayerPawn' || pawn.active === false) return false;
@@ -112,10 +128,13 @@ export class MidBossCombat {
             [2,3].includes(p.getField('m_iTeamNum')) && p.getField('m_hHeroPawn') === pawn.handle);
         if (owners.length !== 1) return false;
         const seconds = typeof clock === 'function' ? clock() : clock;
-        const hits = this.recent(demo, seconds);
-        if (!Number.isFinite(seconds) || seconds < 0 || this.#boss !== boss.handle) return false;
+        const side = this.className === 'CNPC_Boss_Tier3' ? boss.getField('m_iTeamNum') : 'neutral';
+        const targets = this.targets(demo), target = targets[side];
+        const hits = this.recent(demo, seconds, targets);
+        if (!Number.isFinite(seconds) || seconds < 0 || !target || target.handle !== boss.handle ||
+            side === owners[0].getField('m_iTeamNum')) return false;
         const firstHit = !hits.has(pawn.handle);
-        this.#hits.set(pawn.handle, {seconds, owner: combatant(owners[0])});
+        this.#hits.set(pawn.handle, {seconds, owner: combatant(owners[0]), target:boss.handle, phase:target.phase, side});
         return firstHit;
     }
 }

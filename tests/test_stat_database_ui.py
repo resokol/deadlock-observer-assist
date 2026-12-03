@@ -191,7 +191,15 @@ def test_real_database_edit_backup_hide_and_restore_are_auditable(tmp_path, app,
         panel.table.setCurrentIndex(panel.table.model().index(0,0))
         assert panel.selected_record()['match_id'] == '123'
         assert panel.delete_button.text() == 'Скрыть из статистики…'
-        assert not panel.edit_button.isEnabled()
+        assert panel.edit_button.isEnabled()
+        assert panel.selected_record()['localCorrection']
+        assert 'Локальная правка DSM' in panel.selection_note.text()
+        correction = DatabaseEditDialog(panel, 'matches', panel.selected_record(), window.t, panel.apply_edit)
+        correction.fields['duration_seconds'].setText('750')
+        correction.save()
+        assert panel.selected_record()['corrected']
+        assert next(row for row in store.matches() if row['match_id']=='123')['duration_seconds'] == 750
+        assert store.hud_tournament_data()[0] == source
         monkeypatch.setattr(panel,'_confirm_delete',lambda *_: True)
         panel.delete_selected()
         assert {row['match_id'] for row in store.matches()} == {'987654321'}
@@ -208,14 +216,33 @@ def test_real_database_edit_backup_hide_and_restore_are_auditable(tmp_path, app,
         report = window.import_sync_gold(full_export(None,tournaments=[with_local]))
         window.sync_gold(report)
         assert not window.gold_sync_notice.isVisible()
-        assert 'локально пропущено: 1' in window.gold_sync_report.text()
+        assert 'локально пропущено: 2' in window.gold_sync_report.text()
         assert {row['match_id'] for row in store.matches()} == {'987654321'}
         window.gold_import_panel.report = report[0]
         window.gold_import_panel.render()
-        assert 'пропущено матчей: 1' in window.gold_import_panel.skipped_local.text()
+        assert 'пропущено матчей: 2' in window.gold_import_panel.skipped_local.text()
 
         panel.delete_selected()
         assert '123' in {row['match_id'] for row in store.matches()}
+        assert next(row for row in store.matches() if row['match_id']=='123')['duration_seconds'] == 750
+        assert panel.selected_record()['corrected']
         assert panel.delete_button.text() == 'Скрыть из статистики…'
     finally:
         window.close()
+
+
+def test_gold_player_removal_confirmation_names_only_selected_player(panel, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    widget, store = panel
+    row = {**store.rows['players'][0], 'localCorrection':True, 'deleteMode':'hide'}
+    captured = []
+    def refuse(box):
+        captured.append((box.windowTitle(),box.text(),box.informativeText()))
+        return QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox,'exec',refuse)
+    assert not widget._confirm_delete('players',row)
+    title,text,detail = captured[0]
+    assert title == 'Удалить запись?'
+    assert 'Ada' in text
+    assert 'только в выбранном матче' in detail
+    assert 'Исходные данные HUD Gold сохранятся.' in detail

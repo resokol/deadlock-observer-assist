@@ -113,3 +113,66 @@ def test_overlay_tables_panel_export_current_snapshot(app, tmp_path):
         assert {row['overlay'] for row in rows} == {'overview'}
     finally:
         window.deleteLater()
+
+
+def test_ready_blocks_append_exact_nested_data_without_replacing_draft(app, tmp_path):
+    from stat_manager.qt_manual_json import ready_blocks
+    source = {'version': 1, 'sources': {'match': {'matchId': '42', 'teams': [{'side': 2, 'players': [{'name': 'Ada', 'kills': 5}]}]},
+              'overlays': {'fight-recap': {'events': [{'souls': 500}]}}}, 'table': [{'name': 'Ada'}]}
+    blocks = ready_blocks(source)
+    assert blocks[('sources', 'match', 'teams', 0, 'players', 0)] == {'name': 'Ada', 'kills': 5}
+    assert blocks[('sources', 'overlays', 'fight-recap', 'events')] == [{'souls': 500}]
+    assert blocks[('table',)] == source['table']
+    published = {}
+    panel = ManualJsonPanel(JsonSettings(tmp_path/'settings.json'), lambda: source,
+        published.__setitem__, lambda _: None, lambda: None, lambda x, **kw: x.format(**kw))
+    try:
+        panel.editor.setPlainText('{"myTitle":"Final"}')
+        assert panel.insert_block('player', blocks[('sources','match','teams',0,'players',0)])
+        assert json.loads(panel.editor.toPlainText()) == {'myTitle':'Final','player':{'name':'Ada','kills':5}}
+        assert not panel.insert_block('myTitle', 'Overwrite')
+        assert json.loads(panel.editor.toPlainText())['myTitle'] == 'Final'
+        assert not published
+        panel.publish_document()
+        assert json.loads(published['custom'])['player']['kills'] == 5
+        panel.editor.setPlainText('[1]')
+        assert panel.insert_block('', source['table'])
+        assert json.loads(panel.editor.toPlainText()) == [1, [{'name':'Ada'}]]
+        panel.editor.setPlainText('{bad')
+        assert not panel.insert_block('wrong', 42)
+        assert panel.editor.toPlainText() == '{bad'
+        source['local_history'] = {'matches': [{'id': 'old'}]}
+        panel.load_data()
+        assert 'local_history' not in json.loads(panel.editor.toPlainText())
+    finally:
+        panel.close()
+
+
+def test_ready_block_picker_contains_every_overlay_and_expands_actual_source_fields(app):
+    from stat_manager.qt_manual_json import ReadyBlocksDialog
+    source = {'version': 1, 'sources': {'match': {'teams': [{'name': 'Amber', 'players': [{'name': 'Ada', 'kills': 5}]}]}}, 'table': []}
+    picker = ReadyBlocksDialog(source, lambda text, **kw: text.format(**kw))
+    try:
+        root = picker.tree.topLevelItem(0)
+        match = root.child(0)
+        match.setExpanded(True)
+        teams = match.child(0)
+        teams.setExpanded(True)
+        team = teams.child(0)
+        team.setExpanded(True)
+        players = team.child(1)
+        players.setExpanded(True)
+        player = players.child(0)
+        picker.tree.setCurrentItem(player)
+        assert picker.accept_button.isEnabled()
+        assert picker.selected_block() == ('match_teams_1_players_1', {'name':'Ada', 'kills':5})
+        picker.key.setText('star')
+        assert picker.selected_block()[0] == 'star'
+        overlay_group = picker.tree.topLevelItem(picker.tree.topLevelItemCount()-1)
+        assert overlay_group.childCount() == len(OVERLAYS)
+        # A missing SourceTV/overlay remains a marked template, not fake live stats.
+        picker.tree.setCurrentItem(overlay_group.child(1))
+        assert 'шаблон' in overlay_group.child(1).text(0)
+        assert picker.selected_block()[1]['status'] == 'waiting'
+    finally:
+        picker.close()

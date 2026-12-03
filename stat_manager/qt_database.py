@@ -26,13 +26,13 @@ KINDS = {
     'unidentified': 'Неопознанные наблюдения',
 }
 COLUMNS = {
-    'matches': ('match_id', 'played_at', 'outcome', 'duration_seconds', 'tournament',
-                'amber_team', 'sapphire_team', 'season', 'access'),
-    'players': ('match_id', 'name', 'account_id', 'team_name', 'tournament', 'side', 'hero_id', *METRICS, 'access'),
-    'tournaments': ('name', 'id', 'access'),
-    'teams': ('name', 'tournament', 'account_count', 'id', 'access'),
-    'rosters': ('account_id', 'team_name', 'tournament', 'access'),
-    'unidentified': ('match_id', 'name', 'side', 'hero_id', *METRICS, 'confirmed_identity', 'access'),
+    'matches': ('match_id', 'played_at', 'outcome', 'access', 'duration_seconds', 'tournament',
+                'amber_team', 'sapphire_team', 'season'),
+    'players': ('match_id', 'name', 'account_id', 'access', 'team_name', 'tournament', 'side', 'hero_id', *METRICS),
+    'tournaments': ('name', 'access', 'id'),
+    'teams': ('name', 'tournament', 'access', 'account_count', 'id'),
+    'rosters': ('account_id', 'team_name', 'access', 'tournament'),
+    'unidentified': ('match_id', 'name', 'access', 'side', 'hero_id', *METRICS, 'confirmed_identity'),
 }
 HEADERS = {
     **MATCH_FIELDS, **PLAYER_DETAIL_FIELDS, 'name': 'Имя / название', 'tournament': 'Турнир',
@@ -72,6 +72,10 @@ def display_cell(kind, row, field, tr):
     if field == 'access':
         if row.get('hidden'):
             return tr('Скрыт локально')
+        if row.get('corrected'):
+            return tr('Локально исправлено')
+        if row.get('localCorrection'):
+            return tr('Локальная правка HUD')
         if kind == 'matches' and row.get('deleteMode') == 'hide':
             return tr('Можно скрыть')
         return tr('Можно изменять') if row.get('editable') else tr('Можно удалить') if row.get('deletable') else tr('Только чтение')
@@ -125,6 +129,8 @@ class DatabaseEditDialog(QDialog):
         identity.setObjectName('workspaceHeading')
         layout.addWidget(identity)
         layout.addWidget(label(self.t('Перед изменением автоматически создаётся резервная копия.'), subtle=True))
+        if record.get('localCorrection'):
+            layout.addWidget(label(self.t('Изменения коснутся только локальной статистики DSM. Исходные данные HUD Gold сохранятся.'), subtle=True))
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         layout.addLayout(form)
@@ -192,7 +198,7 @@ class DatabaseEditDialog(QDialog):
         if numeric:
             field.setPlaceholderText(self.t('Неизвестно (пусто)'))
         self.fields[key] = field
-        self.original[key] = value
+        self.original[key] = value if numeric or value is None else str(value)
         return field
 
     def _line(self, form, key, caption, **kwargs):
@@ -356,7 +362,10 @@ class DatabasePanel(QWidget):
         self.delete_button.setText(self.t(action))
         if row:
             description = display_record(self.kind.currentData(),row)
-            reason = self.t(row.get('reason') or '') if not allowed else self.t('Перед изменением автоматически создаётся резервная копия.')
+            if not allowed or row.get('localCorrection') or row.get('corrected'):
+                reason = self.t(row.get('reason') or '')
+            else:
+                reason = self.t('Перед изменением автоматически создаётся резервная копия.')
             self.selection_note.setText(f'{description} · {reason}' if reason else description)
         else:
             self.selection_note.setText(self.t('Выберите запись в таблице.'))
@@ -371,7 +380,7 @@ class DatabasePanel(QWidget):
         if changed_columns:
             self._shown_columns = tuple(columns)
             widths = {'match_id':112,'played_at':146,'outcome':135,'duration_seconds':110,
-                      'name':156,'account_id':116,'kills':90,'deaths':85,'assists':85}
+                      'name':156,'account_id':116,'access':150,'kills':90,'deaths':85,'assists':85}
             for index, field in enumerate(columns):
                 self.table.setColumnWidth(index,widths.get(field,125))
         self._restore_selection(key)
@@ -464,12 +473,12 @@ class DatabasePanel(QWidget):
         box.setIcon(QMessageBox.Icon.Warning)
         box.setTextFormat(Qt.TextFormat.PlainText)
         name = display_record(kind,row)
-        if row.get('restorable'):
+        if kind == 'matches' and row.get('restorable'):
             title = 'Восстановить матч?'
             message = self.t('Вернуть матч {record} в статистику и экспорт?', record=name)
-            effect = 'Исходные данные Gold снова будут видны в локальных отчётах.'
+            effect = 'Локальная статистика матча снова будет видна в отчётах. Исходные данные Gold сохранятся.'
             action = 'Восстановить'
-        elif row.get('deleteMode') == 'hide':
+        elif kind == 'matches' and row.get('deleteMode') == 'hide':
             title = 'Скрыть матч?'
             message = self.t('Скрыть матч {record} из локальной статистики и экспорта?', record=name)
             effect = 'Исходный HUD Gold и архив не изменятся. Повторный импорт не вернёт матч в отчёты.'
@@ -479,9 +488,12 @@ class DatabasePanel(QWidget):
             message = self.t('Удалить: {record}?', record=name)
             effect = DELETE_EFFECTS[kind]
             action = 'Удалить'
+        body = self.t(effect)
+        if action == 'Удалить' and row.get('localCorrection'):
+            body += ' ' + self.t('Исходные данные HUD Gold сохранятся.')
         box.setWindowTitle(self.t(title))
         box.setText(message)
-        box.setInformativeText(self.t(effect) + '\n' +
+        box.setInformativeText(body + '\n' +
                                self.t('Перед изменением автоматически создаётся резервная копия.'))
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.button(QMessageBox.StandardButton.Yes).setText(self.t(action))

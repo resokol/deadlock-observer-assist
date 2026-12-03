@@ -660,6 +660,10 @@ def _reconcile_local_roster(db, match, roster):
 
 def _merge_account_identity(db, source, target):
     for row in db.execute('SELECT * FROM player_results WHERE identity=?', (source,)).fetchall():
+        if _one(db, 'SELECT 1 FROM history_gold_corrections WHERE match_id=?', (row['match_id'],)):
+            # The local correction retains its pre-edit source UUID/slot;
+            # updating the global HUD registration must never alter this row.
+            continue
         existing = _one(db, 'SELECT side,hero_id FROM player_results WHERE match_id=? AND identity=?', (row['match_id'], target))
         if existing is None:
             db.execute('UPDATE player_results SET identity=? WHERE match_id=? AND identity=?',
@@ -672,13 +676,20 @@ def _merge_account_identity(db, source, target):
     db.execute('UPDATE hud_unidentified_results SET confirmed_identity=? WHERE confirmed_identity=?', (target, source))
 
 
+def _receipted_correction(db, match_id):
+    return _one(db, '''SELECT o.request FROM tournament_result_outbox o
+                       JOIN history_gold_corrections c USING(match_id)
+                       WHERE o.match_id=? AND o.receipt IS NOT NULL''', (match_id,))
+
+
 def _import_tournament(db, tournament):
     local_id, canonical = _tournament_mapping(db, tournament)
     # Previously retained canonical payloads are never a reason to undo a
     # local edit/deletion. Suppressed matches do not supply mapping evidence.
     canonical = {**canonical, 'matches': [
-        match for match in canonical['matches'] if not _one(
-            db, "SELECT 1 FROM history_local_changes WHERE match_id=? AND action IN ('edited','deleted')",
+        match for match in canonical['matches'] if _receipted_correction(db, match['id']) or not _one(
+            db, "SELECT 1 FROM history_local_changes WHERE match_id=? AND (action IN ('edited','deleted') "
+                "OR EXISTS(SELECT 1 FROM history_gold_corrections WHERE match_id=history_local_changes.match_id))",
             (match['id'],))]}
     teams = _team_mapping(db, canonical, local_id)
     roster = {}
@@ -701,8 +712,10 @@ def _import_tournament(db, tournament):
             roster[source_id] = (identity, player)
     for match in canonical['matches']:
         ident = match['id']
-        old = _match_row(db, ident, final=True, winning_side=match['winner'],
-                         duration=match.get('durationSeconds'), source='operator')
+        corrected_receipt = _receipted_correction(db, ident)
+        if not corrected_receipt:
+            old = _match_row(db, ident, final=True, winning_side=match['winner'],
+                             duration=match.get('durationSeconds'), source='operator')
         local_pair = teams[match['left']], teams[match['right']]
         prior = _one(db, 'SELECT * FROM tournament_matches WHERE match_id=?', (ident,))
         if prior and (prior['tournament_id'] != local_id or
@@ -714,9 +727,16 @@ def _import_tournament(db, tournament):
             request = _load(outbox['request'])
             if (request['tournamentId'], request['left'], request['right']) != (canonical['id'], match['left'], match['right']):
                 _conflict('DSM synchronized result belongs to another HUD context: ' + ident)
+            if corrected_receipt and request['winner'] != match['winner']:
+                _conflict('HUD result differs from the original sent DSM result: ' + ident)
         db.execute('''INSERT INTO tournament_matches VALUES(?,?,?,?,1) ON CONFLICT(match_id) DO UPDATE SET
                      amber_team_id=excluded.amber_team_id,sapphire_team_id=excluded.sapphire_team_id,manual=1''',
                    (ident, local_id, *local_pair))
+        if corrected_receipt:
+            # The first Gold sync may follow a local correction to an already
+            # sent result. Retain the true canonical source result and its
+            # assignment, but never apply its metrics/winner to local rows.
+            continue
         linked = _reconcile_local_roster(db, match, roster)
         for player in match['players']:
             identity, person = roster[player['playerId']]
@@ -797,14 +817,17 @@ def _import(store, document, *, commit):
         db.execute('BEGIN IMMEDIATE')
         try:
             for ident in sorted(matches):
-                change = _one(db, "SELECT action FROM history_local_changes WHERE match_id=? AND action IN ('edited','deleted')", (ident,))
+                change = _one(db, "SELECT action FROM history_local_changes WHERE match_id=? AND "
+                                  "(action IN ('edited','deleted') OR EXISTS(SELECT 1 FROM history_gold_corrections "
+                                  "WHERE match_id=history_local_changes.match_id))", (ident,))
                 if change:
                     report['skipped_local_matches'].append({'match_id': ident, 'action': change['action']})
             suppressed = {row['match_id'] for row in report['skipped_local_matches']}
             eligible = matches - suppressed
             report['existing_matches'] = sum(bool(_one(db, 'SELECT 1 FROM matches WHERE match_id=?', (ident,))) for ident in eligible)
             report['new_matches'] = len(eligible) - report['existing_matches']
-            tournaments = [{**t, 'matches': [m for m in t['matches'] if m['id'] not in suppressed]}
+            tournaments = [{**t, 'matches': [m for m in t['matches'] if m['id'] not in suppressed or
+                                               _receipted_correction(db, m['id'])]}
                            for t in data['tournaments']]
             history = [r for r in data['history'] if str(r['match']['match_id']) not in suppressed]
             for index, (function, value) in enumerate(

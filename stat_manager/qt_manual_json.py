@@ -4,15 +4,16 @@ Only known overlay snapshots are exported as live data. Empty templates are
 separate from recorded data, and edits never replace statistics or history.
 """
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from tempfile import mkdtemp
 
-from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, QTimer
+from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, QTimer, Qt
 from PySide6.QtGui import QFontDatabase, QTextCursor
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit,
-    QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit,
+    QPlainTextEdit, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from observer_assist.hero_stats import PLAYER_CARD_FIELDS
@@ -20,6 +21,7 @@ from observer_assist.hud_export import OVERLAYS, encode_export, overlay_export
 from observer_assist.match_stats import match_stats
 from observer_assist.tournament_analytics import tournament_analytics
 from .qt_widgets import TextBindings, label, options, table_view
+from .field_view import FIELD_CAPTIONS, SOURCE_CAPTIONS
 
 
 OVERLAY_CAPTIONS = {
@@ -125,6 +127,137 @@ def empty_template(identifier):
     if identifier == 'tournament-analytics':
         return tournament_analytics(None)
     raise ValueError('Unknown overlay.')
+
+
+def _children(value):
+    if isinstance(value, Mapping):
+        return value.items()
+    if isinstance(value, list):
+        return enumerate(value)
+    return ()
+
+
+def ready_blocks(payload):
+    """Exact available blocks, including nested objects, arrays and fields.
+
+    A path uses actual JSON keys and numeric array indices. No data is
+    fabricated or inferred; empty objects, null and zero are valid blocks.
+    """
+    if not isinstance(payload, Mapping):
+        return {}
+    result = {}
+    pending = [((), payload)]
+    while pending:
+        path, value = pending.pop()
+        if path:
+            result[path] = value
+        pending.extend(((*path, key), child) for key, child in reversed(list(_children(value))))
+    return result
+
+
+class ReadyBlocksDialog(QDialog):
+    """Pick a whole source/overlay or expand it down to an individual field."""
+    def __init__(self, payload, translate, parent=None):
+        super().__init__(parent)
+        self.t = translate
+        self.setWindowTitle(translate('Добавить готовый блок JSON'))
+        self.resize(630, 500)
+        self._values = {}
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(translate('Выберите готовый блок или раскройте его до нужного поля. В черновик попадёт выбранное значение.'), subtle=True))
+        self.tree = QTreeWidget(self)
+        self.tree.setHeaderLabels([translate('Блок / поле'), translate('Данные')])
+        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.setAccessibleName(translate('Готовые блоки данных'))
+        layout.addWidget(self.tree, 1)
+        self.key = QLineEdit(self)
+        self.key.setPlaceholderText(translate('Имя поля в вашем JSON'))
+        self.key.setAccessibleName(translate('Имя поля в вашем JSON'))
+        layout.addWidget(self.key)
+        self.preview = QPlainTextEdit(self, readOnly=True)
+        self.preview.setMaximumHeight(95)
+        self.preview.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.preview.setAccessibleName(translate('Предпросмотр блока'))
+        layout.addWidget(self.preview)
+        buttons = QDialogButtonBox(self)
+        self.accept_button = buttons.addButton(translate('Добавить блок'), QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(translate('Отмена'), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.tree.itemExpanded.connect(self._expand)
+        self.tree.currentItemChanged.connect(self._selected)
+        self.accept_button.setEnabled(False)
+        sources = payload.get('sources') if isinstance(payload, Mapping) else None
+        if isinstance(sources, Mapping):
+            incoming = self._add(self.tree, ('sources',), sources, translate('Текущие входящие данные'))
+            for key, value in sources.items():
+                caption = translate(SOURCE_CAPTIONS.get(key, key))
+                self._add(incoming, ('sources', key), value, caption)
+            incoming.setExpanded(True)
+        if isinstance(payload, Mapping):
+            for key, value in payload.items():
+                if key != 'sources':
+                    self._add(self.tree, (key,), value, translate({'table':'Таблица', 'broadcast_tables':'Эфирные таблицы', 'local_history':'Локальная история'}.get(key, str(key))))
+        overlays = QTreeWidgetItem(self.tree, [translate('Готовые оверлеи (Alt+1–7)')])
+        snapshots = overlay_data(payload)
+        for name in OVERLAYS:
+            if name in snapshots:
+                self._add(overlays, ('overlays', name), snapshots[name], overlay_caption(name, translate))
+            else:
+                self._add(overlays, ('templates', name), empty_template(name),
+                          overlay_caption(name, translate) + ' · ' + translate('шаблон'))
+        overlays.setExpanded(True)
+
+    def _add(self, parent, path, value, caption=None):
+        if isinstance(value, Mapping):
+            summary = self.t('Полей: {count}', count=len(value))
+        elif isinstance(value, list):
+            summary = self.t('Элементов: {count}', count=len(value))
+        else:
+            summary = json.dumps(value, ensure_ascii=False)[:95]
+        raw_name = str(path[-1])
+        translated = self.t(FIELD_CAPTIONS.get(raw_name, raw_name))
+        name = caption if caption is not None else (f'{translated} · {raw_name}' if translated != raw_name else raw_name)
+        if isinstance(path[-1], int):
+            label_value = value.get('displayName') or value.get('name') if isinstance(value, Mapping) else None
+            name = f'[{path[-1] + 1}]' + (f' · {label_value}' if isinstance(label_value, str) else '')
+        item = QTreeWidgetItem(parent, [name, summary])
+        identity = len(self._values) + 1
+        item.setData(0, Qt.ItemDataRole.UserRole, identity)
+        self._values[identity] = (path, value)
+        if isinstance(value, (Mapping, list)) and value:
+            item.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+        return item
+
+    def _entry(self, item):
+        return self._values.get(item.data(0, Qt.ItemDataRole.UserRole)) if item else None
+
+    def _expand(self, item):
+        entry = self._entry(item)
+        if entry and item.childCount() == 0:
+            path, value = entry
+            for key, child in _children(value):
+                self._add(item, (*path, key), child)
+
+    def _selected(self, item, _previous=None):
+        entry = self._entry(item)
+        self.accept_button.setEnabled(entry is not None)
+        if not entry:
+            self.key.clear()
+            self.preview.clear()
+            return
+        path, value = entry
+        # The top-level source/overlay is a useful default key. Nested fields
+        # get a path-based key, so adding two players does not overwrite one.
+        useful = path[1:] if len(path) > 1 and path[0] in ('sources', 'overlays', 'templates') else path
+        self.key.setText('_'.join(str(x + 1) if isinstance(x, int) else str(x) for x in useful))
+        self.preview.setPlainText(json.dumps(value, ensure_ascii=False, indent=2)[:4000])
+
+    def selected_block(self):
+        entry = self._entry(self.tree.currentItem())
+        return (self.key.text().strip(), entry[1]) if entry else None
 
 
 def _json_pairs(pairs):
@@ -242,7 +375,7 @@ class ManualJsonPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         layout.addWidget(self.texts.bind(label('', subtle=True),
-            'Редактируйте JSON вручную или загрузите текущие данные HUD. Черновики сохраняются отдельно; сеть получает только опубликованный JSON.'))
+            'Соберите JSON из готовых блоков или отредактируйте вручную. В сети остаётся только опубликованный документ.'))
 
         bar = QGridLayout()
         bar.setColumnStretch(0, 1)
@@ -258,6 +391,9 @@ class ManualJsonPanel(QWidget):
         self.template_button = self.texts.bind(QPushButton(), 'Пустой шаблон')
         self.template_button.clicked.connect(self.load_template)
         bar.addWidget(self.template_button, 0, 2)
+        self.blocks_button = self.texts.bind(QPushButton(), 'Добавить готовый блок…')
+        self.blocks_button.clicked.connect(self.choose_block)
+        bar.addWidget(self.blocks_button, 2, 0, 1, 3)
         self.format_selector = QComboBox()
         self.format_selector.setProperty('i18nUserData', True)
         self.texts.bind(self.format_selector, 'Формат JSON', 'setAccessibleName')
@@ -402,11 +538,48 @@ class ManualJsonPanel(QWidget):
             return False
         return True
 
+    def choose_block(self):
+        dialog = ReadyBlocksDialog(self.source(), self.t, self)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                block = dialog.selected_block()
+                if block is not None:
+                    self.insert_block(*block)
+        finally:
+            dialog.deleteLater()
+
+    def insert_block(self, key, value):
+        """Add one exact value to a draft, never publishing or overwriting."""
+        raw = self._validated()
+        if raw is None:
+            return False
+        document = json.loads(raw)
+        if isinstance(document, dict):
+            if not isinstance(key, str) or not key.strip():
+                self._message('Введите имя поля для нового блока.')
+                return False
+            key = key.strip()
+            if key in document:
+                self._message('Поле «{key}» уже существует. Выберите новое имя.', key=key)
+                return False
+            document[key] = value
+        elif isinstance(document, list):
+            document.append(value)
+        else:
+            self._message('Для добавления блока используйте JSON-объект или массив.')
+            return False
+        if not self._render_value(document):
+            return False
+        self._message('Блок добавлен. Для передачи в сеть нажмите «Опубликовать JSON».')
+        return True
+
     def load_data(self):
         payload = self.source()
         snapshots = overlay_data(payload)
         if self._active == 'custom':
-            value = payload if isinstance(payload, dict) and payload.get('sources') else None
+            # Loading HUD data still means live sources/table, not the entire
+            # local database. Extra ready blocks are explicit operator choices.
+            value = {key: payload[key] for key in ('version', 'sources', 'table') if key in payload} if isinstance(payload, dict) and payload.get('sources') else None
         elif self._active == 'all':
             value = snapshots or None
         else:
