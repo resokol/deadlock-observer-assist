@@ -1603,6 +1603,75 @@ CATALOG.update({
     'Палитра меток применяется при запуске Deadlock через менеджер. Линии в игре остаются штатными. Отдельная миникарта OBS использует текущие цвета HUD для распознанных линий в режиме «Цвета HUD».':
         'The marker palette applies when you launch Deadlock from the manager. In-game rails retain their native colors. In HUD colors mode the separate OBS minimap uses the current HUD palette for recognized rails.',
 })
+CATALOG.update({
+    'Ручной JSON': 'Manual JSON',
+    'Таблицы оверлеев': 'Overlay tables',
+    'Профили и ссылки': 'Profiles and links',
+    'Сетевые ссылки': 'Network links',
+    'Оверлеи HUD': 'HUD overlays',
+})
+CATALOG.update({
+    'Выберите оверлей или введите собственный JSON.': 'Choose an overlay or enter your own JSON.',
+    'Набор JSON': 'JSON source',
+    'Загрузить данные HUD': 'Load HUD data',
+    'Пустой шаблон': 'Empty template',
+    'Формат JSON': 'JSON format',
+    'Форматировать JSON': 'Format JSON',
+    'Опубликовать JSON': 'Publish JSON',
+    'Редактор JSON': 'JSON editor',
+    'URL опубликованного JSON': 'Published JSON URL',
+    'URL появится после публикации и открытия LAN-доступа': 'The URL appears after publishing and enabling LAN access',
+    'Настроить LAN': 'Set up LAN',
+    'Оверлей': 'Overlay',
+    'Все отдельными CSV…': 'All as separate CSV files…',
+    'Редактируйте JSON вручную или загрузите текущие данные HUD. Черновики сохраняются отдельно; сеть получает только опубликованный JSON.': 'Edit JSON manually or load current HUD data. Drafts are stored separately; only published JSON is served.',
+    'Черновик восстановлен.': 'Draft restored.',
+    'Пустой шаблон. Загрузите текущие данные или заполните его вручную.': 'Empty template. Load current data or fill it in manually.',
+    'Черновик изменён. В сети остаётся последний опубликованный JSON.': 'Draft changed. The last published JSON remains online.',
+    'Черновик изменён. Нажмите «Опубликовать JSON».': 'Draft changed. Choose Publish JSON.',
+    'Данные этого оверлея ещё не получены. Используйте пустой шаблон или подключите HUD.': 'No data received for this overlay yet. Use an empty template or connect to HUD.',
+    'JSON проверен и отформатирован.': 'JSON validated and formatted.',
+    'JSON опубликован. Ссылка готова.': 'JSON published. The link is ready.',
+    'JSON подготовлен. Откройте LAN-доступ для получения ссылки.': 'JSON prepared. Enable LAN access to get the link.',
+    'Сохраните текущие данные HUD в таблицу CSV. Один общий файл или отдельный файл для каждого доступного оверлея.': 'Save current HUD data in a CSV table. One combined file or separate files for each available overlay.',
+    'Выбрать папку': 'Select folder',
+    'Все оверлеи (Alt+1–7)': 'All overlays (Alt+1–7)',
+    'Не удалось сохранить черновик JSON на диск.': 'Could not save the JSON draft to disk.',
+    'Текущие данные загружены. Можно редактировать и публиковать.': 'Current data loaded. Ready to edit and publish.',
+    'Свободный JSON': 'Custom JSON',
+    'Многострочный JSON': 'Multi-line JSON',
+    'JSON в одну строку': 'Single-line JSON',
+    'Доступно': 'Available',
+    'Нет источника': 'No source',
+    'Строки CSV': 'CSV rows',
+})
+TEMPLATES.update({
+    'Доступно оверлеев: {available} из {total}.': 'Overlays available: {available} of {total}.',
+    'Файл сохранён: {path}': 'File saved: {path}',
+    'Таблицы сохранены: {path}': 'Tables saved: {path}',
+    'Некорректный JSON: {error}': 'Invalid JSON: {error}',
+    'Загружены данные оверлеев: {available} из {total}.': 'Loaded overlay data: {available} of {total}.',
+    'Не удалось опубликовать JSON: {error}': 'Could not publish JSON: {error}',
+})
+CATALOG.update({
+    'Сегодня': 'Today',
+    'Последние 7 дней': 'Last 7 days',
+    'Последние 30 дней': 'Last 30 days',
+    'Свой период': 'Custom period',
+    'Игрок: ник, Steam Account ID или SteamID64': 'Player: nickname, Steam Account ID or SteamID64',
+    'Доп. фильтры': 'More filters',
+    'Выбрать дату': 'Choose date',
+    'Поиск в таблице: Match ID, имя, команда': 'Search table: Match ID, name, team',
+    'Поиск в таблице': 'Search table',
+    'Поиск только в таблицах. Экспорт использует фильтры истории.': 'Search displayed tables only. Export uses history filters.',
+    'Открыть матч': 'Open match',
+    'Матчи по этим фильтрам не найдены. Сбросьте фильтры.': 'No matches found. Reset the filters.',
+    'Состав по текущим фильтрам истории': 'Roster under current history filters',
+})
+TEMPLATES.update({
+    'Команд: {teams}': 'Teams: {teams}',
+})
+CATALOG.update({'Незавершённые': 'Incomplete', 'Ср.': 'Avg.'})
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}
 _SOURCE_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[0]), reverse=True)

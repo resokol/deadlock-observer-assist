@@ -21,7 +21,7 @@ from .hud_web_language import STOCK_PACKAGES, localize
 from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry
 from .match_analytics import player_rates, win_estimate
-from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
+from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, OVERLAYS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
 from .tournament_analytics import (tournament_analytics as build_tournament_analytics,
@@ -476,6 +476,12 @@ class PanoramaTelemetryServer:
                     **({'hud': self._state(active['id'], False)} if active else {})}
         raise ValueError('Неизвестный набор данных.')
 
+    def overlay_snapshots(self):
+        """One consistent read of the seven on-air datasets, without history I/O."""
+        from .hud_export import OVERLAYS
+        with self._updates:
+            return deepcopy({name: self._overlay_export_data(name) for name in OVERLAYS})
+
     def export_data(self, scope='all', fmt='json'):
         from .hud_export import full_export, overlay_export, encode_export
         with self._updates:
@@ -622,6 +628,8 @@ class PanoramaTelemetryServer:
             if len(scope) != 1 or len(fmt) != 1:
                 raise ValueError('Недопустимый запрос экспорта.')
             return self.export_data(scope[0], fmt[0])
+        if path == OVERLAYS_ROUTE:
+            return self._json(self.overlay_snapshots())
         if path == ALL_STATS_ROUTE:
             return self._json(data_query(self.all_stats(), address.query))
         if path == POV_MATCH_ROUTE:

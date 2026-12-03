@@ -18,6 +18,10 @@ from .pov_match_data import POV_MATCH_ROUTE
 STATS_ROUTE = '/api/v1/stats'
 ALL_STATS_ROUTE = STATS_ROUTE + '/all'
 EXPORTS_ROUTE = '/api/v1/exports'
+OVERLAYS_ROUTE = '/api/v1/overlays'
+MANUAL_JSON_ROUTE = '/api/v1/manual-json'
+MANUAL_JSON_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
+MANUAL_JSON_PATH = re.compile(MANUAL_JSON_ROUTE + rf'/({MANUAL_JSON_ID.pattern})')
 EXPORT_PROFILE_ID = re.compile(r'[A-Za-z0-9_-]+')
 EXPORT_PROFILE_ROUTE = re.compile(EXPORTS_ROUTE + rf'/({EXPORT_PROFILE_ID.pattern})\.(json|csv)')
 STATS_PORT = 53558
@@ -117,7 +121,7 @@ class StatsLanServer:
     def __init__(self, address, token, snapshot, port=STATS_PORT, *, hero_snapshot=None,
                  fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None,
                  allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None,
-                 analytics_snapshot=None, tournament_snapshot=None):
+                 analytics_snapshot=None, tournament_snapshot=None, overlay_snapshot=None, manual_response=None):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -137,6 +141,8 @@ class StatsLanServer:
         # Tournament sync is explicit, read-only and never a public asset or SSE stream.
         if tournament_snapshot is not None:
             routes[TOURNAMENT_SYNC_ROUTE] = tournament_snapshot
+        if overlay_snapshot is not None:
+            routes[OVERLAYS_ROUTE] = overlay_snapshot
         if all_snapshot is not None:
             routes[ALL_STATS_ROUTE] = all_snapshot
         if pov_snapshot is not None:
@@ -168,10 +174,11 @@ class StatsLanServer:
                 events = streams.get(path)
                 asset = assets is not None and is_stats_asset(path)
                 profile = EXPORT_PROFILE_ROUTE.fullmatch(path) if profile_response is not None else None
-                if read is None and events is None and profile is None and not asset:
+                manual = MANUAL_JSON_PATH.fullmatch(path) if manual_response is not None else None
+                if read is None and events is None and profile is None and manual is None and not asset:
                     request.send_error(404)
                     return
-                if read is not None or events is not None or profile is not None or path in STATS_PAGES:
+                if read is not None or events is not None or profile is not None or manual is not None or path in STATS_PAGES:
                     keys = parse_qs(address.query).get('token', [])
                     if len(keys) != 1 or not keys[0].isascii() or not compare_digest(keys[0], self._token):
                         request.send_error(403)
@@ -184,6 +191,12 @@ class StatsLanServer:
                     if path == ALL_STATS_ROUTE:
                         value = data_query(value, address.query)
                     body = json.dumps(value, ensure_ascii=False).encode('utf-8')
+                    kind = 'application/json; charset=utf-8'
+                elif manual is not None:
+                    body = manual_response(manual.group(1))
+                    if body is None:
+                        request.send_error(404)
+                        return
                     kind = 'application/json; charset=utf-8'
                 elif profile is not None:
                     result = profile_response(*profile.groups())
@@ -202,7 +215,7 @@ class StatsLanServer:
                     body, kind = result
                 request.send_response(200)
                 request.send_header('Content-Type', kind)
-                if read is not None or profile is not None:
+                if read is not None or profile is not None or manual is not None:
                     request.send_header('Access-Control-Allow-Origin', '*')
                 request.send_header('Cache-Control', 'no-store')
                 request.send_header('X-Content-Type-Options', 'nosniff')
@@ -252,6 +265,11 @@ class StatsLanServer:
         if file_format not in ('json', 'csv'):
             raise ValueError('Неизвестный формат экспорта.')
         return self._url(f'{EXPORTS_ROUTE}/{identifier}.{file_format}')
+
+    def manual_url(self, identifier):
+        if not isinstance(identifier, str) or not MANUAL_JSON_ID.fullmatch(identifier):
+            raise ValueError('Недопустимый идентификатор JSON.')
+        return self._url(f'{MANUAL_JSON_ROUTE}/{identifier}')
 
     def _url(self, path, **query):
         return f'http://{self.address}:{self.port}{path}?' + urlencode({'token': self._token, **query})

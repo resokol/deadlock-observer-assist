@@ -1108,3 +1108,46 @@ def test_shields_use_circular_icons_and_keep_values_in_both_player_layouts(hud, 
     settings['showProtection'] = False
     packages.set_settings(package_id, settings)
     wait_for(lambda: js(page, "document.querySelector('#shield-status').hidden && getComputedStyle(document.querySelector('#shield-status')).display === 'none'"))
+
+
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd', 'battle-report-stock'])
+def test_battle_team_plates_reach_safe_edges_without_moving_rosters(hud, profile, tmp_path):
+    view, page, packages, server, _ = hud
+    if profile == 'battle-report-emd':
+        archive = tmp_path / 'edge-emd.zip'
+        run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](profile, archive)
+        packages.install(archive)
+    elif profile == 'battle-report-stock':
+        legacy = ROOT / 'tests' / 'fixtures' / 'battle-report-1.14.0-sources.zip'
+        assert packages.install_stock_battle_report(legacy).id == profile
+    packages.activate(profile)
+    server.set_series(3, 1, 2)
+    view.setUrl(QUrl(server.url + f'/hud/packages/{profile}/'))
+    wait_for(lambda: js(page, f"location.pathname === '/hud/packages/{profile}/' && " +
+        """document.querySelectorAll('[data-team-plates] .team .series-segment').length === 6
+        && Array.from(document.styleSheets).some(s=>s.href?.endsWith('hud-match-extras.css'))"""))
+    for width, height in ((1280,720), (1920,1080), (3440,1440)):
+        view.resize(width, height)
+        QTest.qWait(75)
+        measure = json.loads(js(page, """JSON.stringify((() => {
+            const box = selector => document.querySelector(selector).getBoundingClientRect();
+            const board = box('.scoreboard'), left = box('.team.left'), right = box('.team.right');
+            const leftRoster = box('#left-roster'), rightRoster = box('#right-roster');
+            const seal = box('.match-seal');
+            const gap = parseFloat(getComputedStyle(document.querySelector('.scoreboard')).columnGap);
+            const barInside = [...document.querySelectorAll('[data-team-plates] .team')].every(team => {
+                const plate = team.getBoundingClientRect(), series = team.querySelector('.team-series').getBoundingClientRect();
+                return series.left >= plate.left && series.right <= plate.right && series.height > 0;
+            });
+            return {leftEdge:left.left,rightEdge:innerWidth-right.right,
+                leftWidth:left.width,rightWidth:right.width, boardWidth:board.width/innerWidth,
+                innerGaps:[leftRoster.left-left.right, seal.left-leftRoster.right,
+                    rightRoster.left-seal.right, right.left-rightRoster.right],
+                gap, barInside};
+        })())"""))
+        assert 5 <= measure['leftEdge'] <= 15 and 5 <= measure['rightEdge'] <= 15, (width, measure)
+        assert abs(measure['leftEdge']-measure['rightEdge']) <= 1
+        assert abs(measure['leftWidth']-measure['rightWidth']) <= 1
+        assert abs(measure['boardWidth']-.96041667) <= .001
+        assert all(abs(g-measure['gap']) <= 1 for g in measure['innerGaps']), (width, measure)
+        assert measure['barInside']

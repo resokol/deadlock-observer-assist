@@ -34,7 +34,7 @@ def iter_fields(value, pointer='', player=''):
 
 
 def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, profiles_snapshot=None,
-                 history_profile=None):
+                 history_profile=None, manual_response=None):
     def profile_response(identifier, file_format):
         table = profiles_snapshot().get(identifier) if profiles_snapshot is not None else None
         if table is None and history_profile is not None:
@@ -51,7 +51,7 @@ def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, 
 
     return StatsLanServer(address, token, lambda: snapshot()['sources'].get('match'),
                           port=port, all_snapshot=snapshot, allow_all_trailing_slash=True,
-                          players_snapshot=players_snapshot,
+                          players_snapshot=players_snapshot, manual_response=manual_response,
                           profile_response=profile_response if profiles_snapshot or history_profile else None)
 
 

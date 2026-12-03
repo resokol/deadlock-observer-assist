@@ -210,3 +210,20 @@
     text-shadow: 0 1px 2px #000;
     overflow-wrap: anywhere;
 }
+
+/* Battle Report's centered 96.041667vw grid is calibrated against the
+   game's portrait spacing. Leave that grid, the central score and both
+   rosters exactly where they are. Extend only the two outer grid items
+   into the unused viewport margin: their inner edges and column gaps
+   remain fixed, while names/logos and BO segments gain horizontal room.
+   The stock/EMD entry marker excludes operator-customized legacy headers. */
+html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-legacy-team-plates]) {
+    --team-edge-margin: clamp(6px, .45vw, 14px);
+    --team-edge-extension: max(0px, calc(1.9791665vw - var(--team-edge-margin)));
+}
+html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-legacy-team-plates]) > .team.left {
+    margin-left: calc(-1 * var(--team-edge-extension));
+}
+html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-legacy-team-plates]) > .team.right {
+    margin-right: calc(-1 * var(--team-edge-extension));
+}

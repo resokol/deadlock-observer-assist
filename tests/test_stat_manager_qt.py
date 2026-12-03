@@ -275,6 +275,9 @@ def test_language_switch_preserves_user_data_and_export_headers(window):
     assert window.preview[0][0] == 'amber_1_Ник'
     window.language.set_language('en')
     assert window.section_buttons.button(window.page_indexes['history']).text() == 'History'
+    assert window.section_buttons.button(window.page_indexes['manual_json']).text() == 'Manual JSON'
+    assert window.manual_panel.preset_selector.itemText(1) == 'All overlays (Alt+1–7)'
+    assert window.export_tabs.tabText(0) == 'Overlay tables'
     assert window.source_kind.currentData() == 'source_tv'
     assert window.layout_selector.currentData() == 'single_row'
     assert window.layout_selector.currentText() == 'One row per match'
@@ -474,3 +477,85 @@ def test_tournaments_switch_between_player_totals_and_a_pair(window):
     window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(event))
     assert window.tournament_context == event
     assert 'December' in window.tournament_indicator.text()
+
+
+def test_live_filters_keep_popup_open_and_preserve_choice_when_frames_arrive(window, app):
+    from PySide6.QtTest import QTest
+
+    window.show()
+    window.open_section('incoming')
+    feed(window, 'match', {'matchId': '42', 'teams': [{'side': 2, 'players': [
+        {'name': 'Slate', 'kills': 1}, {'name': 'Ruby', 'kills': 2}]}]})
+    combo = window.field_player
+    combo.showPopup()
+    QTest.qWait(20)
+    assert combo.view().isVisible()
+    resets = []
+    combo.model().rowsRemoved.connect(lambda *_: resets.append(True))
+    feed(window, 'match', {'matchId': '42', 'teams': [{'side': 2, 'players': [
+        {'name': 'Slate', 'kills': 3}, {'name': 'Ruby', 'kills': 2}]}]})
+    assert combo.view().isVisible(), 'unchanged choice list must not reset open popup'
+    assert not resets
+    # Even a new player must wait until the user has completed their selection.
+    feed(window, 'match', {'matchId': '42', 'teams': [{'side': 2, 'players': [
+        {'name': 'Slate', 'kills': 3}, {'name': 'Ruby', 'kills': 2}, {'name': 'Nova', 'kills': 0}]}]})
+    assert combo.view().isVisible()
+    assert combo.findData('Nova') == -1
+    combo.setCurrentIndex(combo.findData('Slate'))
+    combo.hidePopup()
+    for _ in range(10):
+        QTest.qWait(10)
+        if combo.findData('Nova') >= 0:
+            break
+    assert combo.findData('Nova') >= 0
+    assert combo.currentData() == 'Slate'
+
+
+def test_manual_json_uses_same_lan_server_and_local_overlay_tables(window, app, tmp_path, monkeypatch):
+    from urllib.request import urlopen
+    from PySide6.QtTest import QTest
+    from observer_assist.hud_export import OVERLAYS
+
+    real_start = ui.start_export
+    monkeypatch.setattr(ui, 'start_export', lambda *args, **kwargs: real_start(*args, port=0, **kwargs))
+    frame = {name: {'matchId': '42', 'teams': [], 'panel': name} for name in OVERLAYS}
+    feed(window, 'overlays', frame)
+    window.open_section('manual_json')
+    manual = window.manual_panel
+    manual.preset_selector.setCurrentIndex(manual.preset_selector.findData('overview'))
+    manual.load_data()
+    assert json.loads(manual.editor.toPlainText()) == frame['overview']
+    manual.format_selector.setCurrentIndex(manual.format_selector.findData('compact'))
+    manual.publish_document()
+    assert json.loads(window.manual_documents['overview']) == frame['overview']
+    assert not manual.url.text()
+    window.open_section('exports')
+    assert window.export_tabs.currentIndex() == 0
+    assert window.overlay_tables.table.model().rowCount() == 7
+    target = tmp_path / 'overlay.csv'
+    assert window.overlay_tables.export_file(target)
+    assert set(row['overlay'] for row in csv.DictReader(StringIO(target.read_text(encoding='utf-8-sig')))) == set(OVERLAYS)
+    window.toggle_export()
+    for _ in range(80):
+        if window.export is not None:
+            break
+        QTest.qWait(15)
+        app.processEvents()
+    assert window.export is not None
+    server = window.export
+    window.open_section('manual_json')
+    link = manual.url.text()
+    assert link == server.manual_url('overview')
+    with urlopen(link, timeout=2) as response:
+        assert response.read() == window.manual_documents['overview']
+    manual.editor.setPlainText('{"changed":true}')
+    manual.publish_document()
+    with urlopen(link, timeout=2) as response:
+        assert response.read() == b'{"changed":true}'
+    assert window.export is server
+    manual.editor.setPlainText('{')
+    manual.publish_document()
+    with urlopen(link, timeout=2) as response:
+        assert response.read() == b'{"changed":true}'
+    window.toggle_export()
+    assert not manual.url.text()

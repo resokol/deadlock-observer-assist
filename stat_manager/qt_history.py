@@ -1,13 +1,15 @@
 """Date, season, identity and hero filters for locally observed matches."""
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from sqlite3 import Error as SqliteError
 
+from PySide6.QtCore import QDate, QSignalBlocker, QSortFilterProxyModel, QTimer, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget,
+    QCalendarWidget, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .export_profiles import csv_text
@@ -48,6 +50,106 @@ RESULT_SOURCES = {'operator': 'Оператор', 'source': 'Трансляци�
 OUTCOMES = {'incomplete': ('Незавершён', None, False), 'amber': ('Победа Amber', 2, True),
             'sapphire': ('Победа Sapphire', 3, True), 'finished': ('Завершён, победитель неизвестен', None, True)}
 RESULT_FIELDS = ('identity', 'account_id', 'name', 'hero_id', 'side', 'slot', 'team_name', *METRICS)
+PERIODS = (
+    ('all', 'За всё время'), ('today', 'Сегодня'), ('7d', 'Последние 7 дней'),
+    ('30d', 'Последние 30 дней'), ('custom', 'Свой период'),
+)
+PLAYER_DETAIL_FIELDS = {
+    'team_name': 'Команда', 'name': 'Игрок', 'account_id': 'Аккаунт Steam', 'hero_id': 'ID героя',
+    'kills': 'Убийства', 'deaths': 'Смерти', 'assists': 'Ассисты', 'souls': 'Души',
+    'hero_damage': 'Урон героям', 'objective_damage': 'Урон объектам', 'healing': 'Лечение',
+    'souls_per_minute': 'Души в минуту',
+}
+SUMMARY_DISPLAY_ORDER = (
+    'name', 'matches', 'wins', 'win_rate', 'kda', 'avg_hero_damage', 'avg_objective_damage',
+    'avg_kills', 'avg_deaths', 'avg_assists', 'avg_healing', 'avg_souls_per_minute',
+    'max_hero_damage', 'max_healing', 'account_id', 'max_hero_damage_match_id', 'max_healing_match_id',
+)
+TEAM_DISPLAY_ORDER = (
+    'name', 'tournament', 'matches', 'wins', 'losses', 'win_rate', 'avg_hero_damage',
+    'avg_objective_damage', 'avg_kills', 'avg_deaths', 'avg_assists', 'avg_healing',
+)
+MATCH_DISPLAY_ORDER = (
+    'match_id', 'played_at', 'winning_side', 'duration_seconds', 'amber_team',
+    'sapphire_team', 'tournament', 'final', 'result_source', 'season',
+)
+SHORT_HEADINGS = {'win_rate': 'Винрейт', 'avg_hero_damage': 'Урон героям',
+                  'avg_objective_damage': 'Урон объектам', 'avg_healing': 'Лечение',
+                  'avg_souls_per_minute': 'Души / мин', 'avg_kills': 'Убийства',
+                  'avg_deaths': 'Смерти', 'avg_assists': 'Ассисты'}
+COLUMN_WIDTHS = {'name': 158, 'played_at': 150, 'match_id': 112, 'team_names': 110,
+                 'matches': 66, 'wins': 66, 'losses': 90, 'win_rate': 82, 'kda': 64,
+                 'avg_kills': 98, 'avg_deaths': 90, 'avg_assists': 92,
+                 'avg_hero_damage': 126, 'avg_objective_damage': 130, 'avg_healing': 106,
+                 'avg_souls_per_minute': 109, 'duration_seconds': 112, 'account_id': 112}
+
+
+def _sort_key(value):
+    if value is None or value == '':
+        return (2, '')
+    try:
+        number = Decimal(str(value))
+        if number.is_finite():
+            return (0, number)
+    except InvalidOperation:
+        pass
+    return (1, str(value).casefold())
+
+
+class HistoryTableProxy(QSortFilterProxyModel):
+    """Search displayed rows and sort numeric columns numerically."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.terms = ()
+
+    def set_query(self, query):
+        terms = tuple(query.casefold().split())
+        if self.terms != terms:
+            if hasattr(self, 'endFilterChange'):
+                self.beginFilterChange()
+                self.terms = terms
+                self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+            else:
+                self.terms = terms
+                self.invalidateFilter()
+
+    def lessThan(self, left, right):
+        model = self.sourceModel()
+        lkey = _sort_key(model.rows[left.row()][left.column()])
+        rkey = _sort_key(model.rows[right.row()][right.column()])
+        if (lkey[0] == 2) != (rkey[0] == 2):
+            return (lkey[0] != 2) if self.sortOrder() == Qt.SortOrder.AscendingOrder else (lkey[0] == 2)
+        return lkey < rkey
+
+    def filterAcceptsRow(self, source_row, parent):
+        if not self.terms:
+            return True
+        text = ' '.join('' if cell is None else str(cell)
+                        for cell in self.sourceModel().rows[source_row]).casefold()
+        return all(term in text for term in self.terms)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if role == Qt.ItemDataRole.TextAlignmentRole and index.isValid():
+            source = self.mapToSource(index)
+            value = self.sourceModel().rows[source.row()][source.column()]
+            if _sort_key(value)[0] == 0:
+                return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        return super().data(index, role)
+
+
+def searchable_table(parent):
+    view = table_view(parent)
+    source = view.model()
+    proxy = HistoryTableProxy(view)
+    proxy.setSourceModel(source)
+    view.setModel(proxy)
+    view.setSortingEnabled(True)
+    return view
+
+
+def replace_rows(view, headers, rows, *, full_headers=()):
+    view.model().sourceModel().replace(headers, rows, export_headers=full_headers)
 
 
 def export_value(value):
@@ -73,84 +175,240 @@ class HistoryPanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.texts.bind(label('', subtle=True),
-                                        'Локальная история наблюдений. История героев из API доступна во входящих данных.'))
+        layout.setSpacing(8)
+        self._filter_timer = QTimer(self, singleShot=True, interval=280)
+        self._filter_timer.timeout.connect(self.refresh)
         group = self.texts.bind(QGroupBox(), 'Фильтры истории', 'setTitle')
-        filters = QGridLayout(group)
+        filters = QVBoxLayout(group)
+        filters.setSpacing(6)
         self.filters = {}
-        for index, (key, (caption, placeholder)) in enumerate(FILTERS.items()):
-            column, row = index % 3, 2 * (index // 3)
-            field = self.texts.bind(QLineEdit(), placeholder, 'setPlaceholderText')
-            field.returnPressed.connect(self.refresh)
-            name = self.texts.bind(QLabel(), caption)
-            name.setBuddy(field)
-            filters.addWidget(name, row, column)
-            filters.addWidget(field, row + 1, column)
-            self.filters[key] = field
-        self.incomplete = self.texts.bind(QCheckBox(), 'Включить незавершённые')
-        self.incomplete.toggled.connect(self.refresh)
-        filters.addWidget(self.incomplete, 3, 2)
+        primary = QHBoxLayout()
+        player = self._filter_field('account_id')
+        player.setClearButtonEnabled(True)
+        self.texts.bind(player, 'Игрок: ник, Steam Account ID или SteamID64', 'setPlaceholderText')
+        primary.addWidget(player, 2)
+        self.period = choice()
+        self._compact_choice(self.period)
+        self.texts.bind(self.period, 'Период', 'setAccessibleName')
+        self._refresh_periods()
+        self.period.currentIndexChanged.connect(self.period_changed)
+        primary.addWidget(self.period, 1)
+        self.advanced_button = self.texts.bind(QPushButton(), 'Доп. фильтры')
+        self.advanced_button.setCheckable(True)
+        primary.addWidget(self.advanced_button)
+        reset = self.texts.bind(QPushButton(), 'Сбросить')
+        reset.clicked.connect(self.reset)
+        primary.addWidget(reset)
+        filters.addLayout(primary)
+
+        scope = QGridLayout()
+        scope.setVerticalSpacing(3)
         self.tournament_filter = choice()
         self.team_filter = choice()
         self.opponent_filter = choice()
         for column, (caption, field) in enumerate((('Турнир', self.tournament_filter),
                                                    ('Команда', self.team_filter),
                                                    ('Соперник', self.opponent_filter))):
+            self._compact_choice(field)
             name = self.texts.bind(QLabel(), caption)
             name.setBuddy(field)
-            filters.addWidget(name, 4, column)
-            filters.addWidget(field, 5, column)
+            scope.addWidget(name, 0, column)
+            scope.addWidget(field, 1, column)
+            scope.setColumnStretch(column, 1)
+        filters.addLayout(scope)
         self.tournament_filter.currentIndexChanged.connect(self.scope_changed)
         self.team_filter.currentIndexChanged.connect(self.scope_changed)
         self.opponent_filter.currentIndexChanged.connect(self.refresh)
+
+        self.advanced_filters = QWidget()
+        advanced = QGridLayout(self.advanced_filters)
+        advanced.setContentsMargins(0, 3, 0, 0)
+        advanced.setVerticalSpacing(3)
+        for column, key in enumerate(('start', 'end', 'season', 'hero_id')):
+            field = self._filter_field(key)
+            name = self.texts.bind(QLabel(), FILTERS[key][0])
+            name.setBuddy(field)
+            advanced.addWidget(name, 0, column)
+            if key in ('start', 'end'):
+                field.textChanged.connect(self._date_changed)
+                date_row = QHBoxLayout()
+                date_row.setSpacing(3)
+                date_row.addWidget(field, 1)
+                calendar = QPushButton('…')
+                calendar.setFixedWidth(29)
+                self.texts.bind(calendar, 'Выбрать дату', 'setToolTip')
+                self.texts.bind(calendar, FILTERS[key][0], 'setAccessibleName')
+                calendar.clicked.connect(lambda _=False, key=key: self._choose_date(key))
+                date_row.addWidget(calendar)
+                advanced.addLayout(date_row, 1, column)
+            else:
+                advanced.addWidget(field, 1, column)
+            advanced.setColumnStretch(column, 1)
+        self.advanced_filters.hide()
+        self.advanced_button.toggled.connect(self.advanced_filters.setVisible)
+        filters.addWidget(self.advanced_filters)
         layout.addWidget(group)
+
         actions = QHBoxLayout()
-        for caption, action in (('Обновить', self.refresh), ('Сбросить', self.reset),
-                                ('Результат матча…', self.edit_result),
-                                ('Сохранить CSV…', lambda: self.choose_export('csv')),
-                                ('Сохранить JSON…', lambda: self.choose_export('json'))):
-            button = self.texts.bind(QPushButton(), caption)
-            button.clicked.connect(action)
-            actions.addWidget(button)
-        actions.addStretch()
-        layout.addLayout(actions)
-        tournament_actions = QHBoxLayout()
-        self.tournament_buttons = []
-        for caption, action in (('Настройка турниров', configure_tournaments),
-                                ('Турнир для матчей…', self.edit_tournament),
-                                ('URL турнира · JSON', lambda: self.copy_tournament('json')),
-                                ('URL турнира · CSV', lambda: self.copy_tournament('csv'))):
-            if action is None:
-                continue
-            button = self.texts.bind(QPushButton(), caption)
-            button.setEnabled(self.store is not None)
-            button.clicked.connect(action)
-            tournament_actions.addWidget(button)
-            if caption.startswith('URL'):
-                self.tournament_buttons.append(button)
-        tournament_actions.addStretch()
-        layout.addLayout(tournament_actions)
+        self.incomplete = self.texts.bind(QCheckBox(), 'Незавершённые')
+        self.texts.bind(self.incomplete, 'Включить незавершённые', 'setToolTip')
+        self.texts.bind(self.incomplete, 'Включить незавершённые', 'setAccessibleName')
+        self.incomplete.toggled.connect(self.refresh)
+        actions.addWidget(self.incomplete)
+        actions.addStretch(1)
+        refresh = self.texts.bind(QPushButton(), 'Обновить')
+        refresh.clicked.connect(self.refresh)
+        actions.addWidget(refresh)
+        self.result_button = self.texts.bind(QPushButton(), 'Результат матча…')
+        self.result_button.clicked.connect(self.edit_result)
+        self.result_button.setEnabled(self.store is not None)
+        actions.addWidget(self.result_button)
+        self.export_menu = self._menu_button(actions, 'Экспорт')
+        self._menu_action(self.export_menu, 'Сохранить CSV…', lambda: self.choose_export('csv'))
+        self._menu_action(self.export_menu, 'Сохранить JSON…', lambda: self.choose_export('json'))
+        self.export_menu.addSeparator()
+        self.tournament_buttons = [
+            self._menu_action(self.export_menu, 'URL турнира · JSON', lambda: self.copy_tournament('json')),
+            self._menu_action(self.export_menu, 'URL турнира · CSV', lambda: self.copy_tournament('csv')),
+        ]
+        self.tournament_menu = self._menu_button(actions, 'Турниры')
+        if configure_tournaments is not None:
+            self._menu_action(self.tournament_menu, 'Настройка турниров', configure_tournaments).setEnabled(self.store is not None)
+        self._menu_action(self.tournament_menu, 'Турнир для матчей…', self.edit_tournament).setEnabled(self.store is not None)
         self.result_sync = DsmResultSync(self.store, self.t, self)
+        self.sync_menu = self._menu_button(actions, 'HUD')
+        sync_actions = []
+        for caption, button in (
+                ('Синхронизация результатов HUD…', self.result_sync.configure_button),
+                ('Обновить контекст Main', self.result_sync.refresh_button),
+                ('Повторить отправку', self.result_sync.retry_button)):
+            button.hide()
+            sync_actions.append((self._menu_action(self.sync_menu, caption, button.click), button))
+        self.sync_menu.aboutToShow.connect(lambda: self._sync_action_states(sync_actions))
+        self._sync_action_states(sync_actions)
+        layout.addLayout(actions)
         layout.addWidget(self.result_sync)
+
+        search = QHBoxLayout()
+        self.table_query = QLineEdit()
+        self.table_query.setClearButtonEnabled(True)
+        self.texts.bind(self.table_query, 'Поиск в таблице: Match ID, имя, команда', 'setPlaceholderText')
+        self.texts.bind(self.table_query, 'Поиск в таблице', 'setAccessibleName')
+        self.texts.bind(self.table_query, 'Поиск только в таблицах. Экспорт использует фильтры истории.', 'setToolTip')
+        self.table_query.textChanged.connect(self._search_tables)
+        search.addWidget(self.table_query, 1)
+        self.open_match_button = self.texts.bind(QPushButton(), 'Открыть матч')
+        self.open_match_button.clicked.connect(self.open_match)
+        self.open_match_button.setEnabled(False)
+        search.addWidget(self.open_match_button)
+        layout.addLayout(search)
+
         self.notice = label('', subtle=True)
         self.notice.setProperty('i18nUserData', True)
         layout.addWidget(self.notice)
         self.tabs = QTabWidget()
-        self.summary_table = table_view(self.tabs)
-        self.match_table = table_view(self.tabs)
-        self.team_table = table_view(self.tabs)
-        self.tabs.addTab(self.summary_table, self.t('Сводка по игрокам'))
-        self.tabs.addTab(self.match_table, self.t('Матчи'))
-        self.tabs.addTab(self.team_table, self.t('Команды'))
+        self.summary_table = searchable_table(self.tabs)
+        self.match_table = searchable_table(self.tabs)
+        self.team_table = searchable_table(self.tabs)
+        self._table_keys = {}
+        self._table_columns = {}
+        for view, caption in ((self.summary_table, 'Сводка по игрокам'), (self.match_table, 'Матчи'),
+                              (self.team_table, 'Команды')):
+            view.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+            self.tabs.addTab(view, self.t(caption))
+        self.match_table.doubleClicked.connect(self.open_match)
+        self.match_table.selectionModel().currentChanged.connect(self._update_open_match)
+        self.tabs.currentChanged.connect(self._update_open_match)
         layout.addWidget(self.tabs, 1)
         self.refresh_tournaments()
 
+    @staticmethod
+    def _compact_choice(field):
+        field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        field.setMinimumContentsLength(11)
+
+    def _filter_field(self, key):
+        caption, placeholder = FILTERS[key]
+        field = self.texts.bind(QLineEdit(), placeholder, 'setPlaceholderText')
+        self.texts.bind(field, caption, 'setAccessibleName')
+        field.returnPressed.connect(self.refresh)
+        field.textChanged.connect(lambda *_: self._filter_timer.start())
+        self.filters[key] = field
+        return field
+
+    def _menu_button(self, row, caption):
+        button = self.texts.bind(QPushButton(), caption)
+        menu = QMenu(button)
+        button.setMenu(menu)
+        row.addWidget(button)
+        return menu
+
+    def _menu_action(self, menu, caption, callback):
+        action = self.texts.bind(menu.addAction(''), caption)
+        action.triggered.connect(callback)
+        return action
+
+    @staticmethod
+    def _sync_action_states(pairs):
+        for action, button in pairs:
+            action.setEnabled(button.isEnabled())
+
+    def _refresh_periods(self):
+        options(self.period, [(key, self.t(caption)) for key, caption in PERIODS],
+                self.period.currentData() or 'all')
+
+    def _date_changed(self):
+        with QSignalBlocker(self.period):
+            self.period.setCurrentIndex(self.period.findData('custom'))
+        self.advanced_button.setChecked(True)
+
+    def period_changed(self, *_):
+        period = self.period.currentData()
+        if period == 'custom':
+            self.advanced_button.setChecked(True)
+            self.refresh()
+            return
+        timezone = getattr(self.store, 'timezone', None)
+        today = datetime.now(timezone).date() if timezone else date.today()
+        days = {'today': 0, '7d': 6, '30d': 29}.get(period)
+        with QSignalBlocker(self.filters['start']), QSignalBlocker(self.filters['end']):
+            self.filters['start'].setText((today - timedelta(days=days)).isoformat() if days is not None else '')
+            self.filters['end'].setText(today.isoformat() if days is not None else '')
+        self.refresh()
+
+    def _choose_date(self, key):
+        field = self.filters[key]
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.t('Выбрать дату'))
+        layout = QVBoxLayout(dialog)
+        calendar = QCalendarWidget(dialog)
+        current = QDate.fromString(field.text(), 'yyyy-MM-dd')
+        if current.isValid():
+            calendar.setSelectedDate(current)
+        calendar.clicked.connect(dialog.accept)
+        layout.addWidget(calendar)
+        buttons = QDialogButtonBox()
+        buttons.addButton(self.t('Применить'), QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(self.t('Отмена'), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec():
+            field.setText(calendar.selectedDate().toString('yyyy-MM-dd'))
+            self.refresh()
+        dialog.deleteLater()
+
     def reset(self):
         for field in self.filters.values():
-            field.clear()
-        self.tournament_filter.setCurrentIndex(0)
-        self.incomplete.setChecked(False)
-        self.refresh()
+            with QSignalBlocker(field):
+                field.clear()
+        with QSignalBlocker(self.period), QSignalBlocker(self.tournament_filter), QSignalBlocker(self.incomplete):
+            self.period.setCurrentIndex(self.period.findData('all'))
+            self.tournament_filter.setCurrentIndex(0)
+            self.incomplete.setChecked(False)
+        self.table_query.clear()
+        self.advanced_button.setChecked(False)
+        self.scope_changed()
 
     def refresh_tournaments(self):
         events = self.store.tournaments() if self.store else []
@@ -174,6 +432,7 @@ class HistoryPanel(QWidget):
         self.refresh()
 
     def refresh(self, *_):
+        self._filter_timer.stop()
         filters = {key: field.text().strip() for key, field in self.filters.items() if field.text().strip()}
         filters['include_incomplete'] = self.incomplete.isChecked()
         filters.update(tournament_id=self.tournament_filter.currentData(), team_id=self.team_filter.currentData(),
@@ -182,6 +441,11 @@ class HistoryPanel(QWidget):
         find_player = bool(player and not player.isdecimal())
         if find_player:
             filters.pop('account_id')
+        elif player and len(player) <= 20:
+            number = int(player)
+            account = number - 76561197960265728
+            if 0 < account <= 0xffffffff:
+                filters['account_id'] = str(account)
         self.summaries, self.matches, self.teams, self.error = [], [], [], ''
         if self.store is not None:
             try:
@@ -223,18 +487,74 @@ class HistoryPanel(QWidget):
         elif self.matches:
             notice = self.t('Матчей: {matches} · Игроков: {players}', matches=len(self.matches),
                             players=len(self.summaries))
+            notice += ' · ' + self.t('Команд: {teams}', teams=len(self.teams))
         else:
-            notice = self.t('Матчи по этим фильтрам не найдены. Для записи нужен Match ID.')
+            notice = self.t('Матчи по этим фильтрам не найдены. Сбросьте фильтры.')
         self.notice.setText(notice)
         show_tournament = bool(self.tournament_filter.currentData() or any(row['tournament_id'] for row in self.matches))
-        fields = {'name': SUMMARY_FIELDS['name'], 'team_names': 'Команды', **SUMMARY_FIELDS} if show_tournament else SUMMARY_FIELDS
-        self.summary_table.model().replace((self.t(value) for value in fields.values()),
-                                           (self.summary_cells(row, fields) for row in self.summaries))
-        match_fields = {'match_id': 'Match ID', **TOURNAMENT_MATCH_FIELDS, **MATCH_FIELDS} if show_tournament else MATCH_FIELDS
-        self.match_table.model().replace((self.t(value) for value in match_fields.values()),
-                                         (self.match_cells(row, show_tournament) for row in self.matches))
-        self.team_table.model().replace((self.t(value) for value in TEAM_FIELDS.values()),
-                                        (self.summary_cells(row, TEAM_FIELDS) for row in self.teams))
+        fields = {key: SUMMARY_FIELDS[key] for key in SUMMARY_DISPLAY_ORDER}
+        if show_tournament:
+            fields = {'name': SUMMARY_FIELDS['name'], 'team_names': 'Команды', **fields}
+        self._replace_table(self.summary_table, fields, self.summaries, 'identity',
+                            (self.summary_cells(row, fields) for row in self.summaries))
+        available_match_fields = {**MATCH_FIELDS, **TOURNAMENT_MATCH_FIELDS} if show_tournament else MATCH_FIELDS
+        match_fields = {key: available_match_fields[key] for key in MATCH_DISPLAY_ORDER if key in available_match_fields}
+        self._replace_table(self.match_table, match_fields, self.matches, 'match_id',
+                            (self.history_match_cells(row, match_fields) for row in self.matches))
+        team_fields = {key: TEAM_FIELDS[key] for key in TEAM_DISPLAY_ORDER}
+        self._replace_table(self.team_table, team_fields, self.teams, 'team_id',
+                            (self.summary_cells(row, team_fields) for row in self.teams))
+        self._update_tab_counts()
+        self._update_open_match()
+
+    def _replace_table(self, view, fields, records, id_key, rows):
+        model = view.model()
+        current = model.mapToSource(view.currentIndex())
+        old_keys = self._table_keys.get(view, ())
+        selected = old_keys[current.row()] if current.isValid() and current.row() < len(old_keys) else None
+        keys = tuple(record[id_key] for record in records)
+        self._table_keys[view] = keys
+        old_columns = self._table_columns.get(view, ())
+        new_columns = tuple(fields)
+        sort_key = old_columns[model.sortColumn()] if 0 <= model.sortColumn() < len(old_columns) else None
+        sort_order = model.sortOrder()
+        widths = {key: view.columnWidth(i) for i, key in enumerate(old_columns)}
+        self._table_columns[view] = new_columns
+        def heading(key, value):
+            short = self.t(SHORT_HEADINGS.get(key, value))
+            return f"{self.t('Ср.')} {short}" if key.startswith('avg_') and key in SHORT_HEADINGS else short
+
+        replace_rows(view, (heading(key, value) for key, value in fields.items()), rows,
+                     full_headers=(self.t(value) for value in fields.values()))
+        if old_columns != new_columns:
+            for index, key in enumerate(new_columns):
+                view.setColumnWidth(index, widths.get(key, COLUMN_WIDTHS.get(key, 125)))
+            if sort_key not in fields:
+                sort_key = 'played_at' if view is self.match_table else new_columns[0]
+                sort_order = Qt.SortOrder.DescendingOrder if view is self.match_table else Qt.SortOrder.AscendingOrder
+            view.sortByColumn(new_columns.index(sort_key), sort_order)
+        if selected is not None and selected in keys:
+            column_key = old_columns[current.column()] if 0 <= current.column() < len(old_columns) else None
+            column = new_columns.index(column_key) if column_key in new_columns else 0
+            source = model.sourceModel().index(keys.index(selected), column)
+            index = model.mapFromSource(source)
+            if index.isValid():
+                view.setCurrentIndex(index)
+
+    def _update_tab_counts(self):
+        captions = ('Сводка по игрокам', 'Матчи', 'Команды')
+        for index, caption in enumerate(captions):
+            count = self.tabs.widget(index).model().rowCount()
+            self.tabs.setTabText(index, f'{self.t(caption)} ({count})')
+
+    def _search_tables(self, query):
+        for view in (self.summary_table, self.match_table, self.team_table):
+            view.model().set_query(query)
+        self._update_tab_counts()
+        self._update_open_match()
+
+    def _update_open_match(self, *_):
+        self.open_match_button.setEnabled(self.selected_match() is not None)
 
     @staticmethod
     def summary_cells(row, fields=SUMMARY_FIELDS):
@@ -247,24 +567,52 @@ class HistoryPanel(QWidget):
 
         return tuple(cell(row.get(key)) for key in fields)
 
-    def match_cells(self, row, show_tournament=False):
-        cells = (row['match_id'], datetime.fromtimestamp(row['played_at']).strftime('%Y-%m-%d %H:%M'),
-                row['season'], self.t('Завершён' if row['final'] else 'Незавершён'),
-                row.get('winner_team') or TEAMS.get(row['winning_side']), self.t(RESULT_SOURCES.get(row.get('result_source'), '')),
-                row['duration_seconds'])
-        return (cells[0], *(row.get(key) for key in TOURNAMENT_MATCH_FIELDS), *cells[1:]) if show_tournament else cells
+    def history_match_cells(self, row, fields):
+        values = {**row, 'played_at': datetime.fromtimestamp(row['played_at']).strftime('%Y-%m-%d %H:%M'),
+                  'final': self.t('Завершён' if row['final'] else 'Незавершён'),
+                  'winning_side': row.get('winner_team') or TEAMS.get(row['winning_side']),
+                  'result_source': self.t(RESULT_SOURCES.get(row.get('result_source'), ''))}
+        return tuple(values.get(key) for key in fields)
 
     def retranslate(self):
         self.texts.update()
-        self.tabs.setTabText(0, self.t('Сводка по игрокам'))
-        self.tabs.setTabText(1, self.t('Матчи'))
-        self.tabs.setTabText(2, self.t('Команды'))
+        self._refresh_periods()
+        self._update_tab_counts()
         self.result_sync.retranslate()
         self.refresh_tournaments()
 
     def selected_match(self):
-        index = self.match_table.currentIndex()
-        return self.matches[index.row()] if self.tabs.currentWidget() is self.match_table and index.isValid() else None
+        index = self.match_table.model().mapToSource(self.match_table.currentIndex())
+        return self.matches[index.row()] if (self.tabs.currentWidget() is self.match_table and index.isValid()
+                                             and index.row() < len(self.matches)) else None
+
+    def open_match(self, *_):
+        match = self.selected_match()
+        if match is None:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"{self.t('Матчи')} · #{match['match_id']}")
+        dialog.resize(970, 530)
+        layout = QVBoxLayout(dialog)
+        teams = ' — '.join((match['amber_team'] or 'Amber', match['sapphire_team'] or 'Sapphire'))
+        result = match.get('winner_team') or TEAMS.get(match['winning_side']) or '—'
+        layout.addWidget(label(f"{teams} · {self.t('Победитель')}: {result}"))
+        layout.addWidget(label(f"{self.t('Дата матча')}: {datetime.fromtimestamp(match['played_at']):%Y-%m-%d %H:%M} · "
+                               f"{self.t('Длительность, с')}: {export_value(match['duration_seconds'])}", subtle=True))
+        layout.addWidget(label(self.t('Состав по текущим фильтрам истории'), subtle=True))
+        players = searchable_table(dialog)
+        records = [{**player, 'team_name': player.get('team_name') or TEAMS.get(player.get('side'), '')}
+                   for player in match['players']]
+        replace_rows(players, (self.t(value) for value in PLAYER_DETAIL_FIELDS.values()),
+                     (self.summary_cells(record, PLAYER_DETAIL_FIELDS) for record in records))
+        players.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        layout.addWidget(players, 1)
+        buttons = QDialogButtonBox()
+        buttons.addButton(self.t('Закрыть'), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+        dialog.deleteLater()
 
     def edit_tournament(self):
         if self.store is None:

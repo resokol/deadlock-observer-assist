@@ -28,7 +28,7 @@ KDA = ('kills', 'deaths', 'assists')
 DAMAGE_AND_HEALING = COLUMNS[-3:]
 PLAYER_HEADERS = ('Команда', 'Ник', 'Герой', 'Души', 'K', 'D', 'A', 'Урон', 'Объекты', 'Лечение')
 PANORAMA_ROUTES = {'match': '/api/v1/stats', 'heroes': '/api/v1/hero-stats', 'recap': '/api/v1/fight-recap',
-                   'pov': '/api/v1/pov/match', 'hud': '/api/v1/stats/all'}
+                   'pov': '/api/v1/pov/match', 'hud': '/api/v1/stats/all', 'overlays': '/api/v1/overlays'}
 
 
 def panorama_endpoints(url):
@@ -630,6 +630,8 @@ def run(args, *, stop=None, observe=None):
                 update_prediction(snapshot)
             if observe:
                 observe(kind, snapshot)
+        if kind == 'overlays':
+            return  # Same live data in richer overlay shapes; no duplicate JSONL archive.
         if kind == 'hud':
             if 'panorama' not in endpoints and isinstance(snapshot, dict) and 'telemetry' in snapshot:
                 snapshots['panorama'] = snapshot['telemetry']

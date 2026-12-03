@@ -19,7 +19,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from observer_assist.activation_ui import ActivationAccess
@@ -52,7 +52,7 @@ SETTINGS = APP_DIR / 'settings.json'
 APP_ICON = Path(__file__).with_name('dsm.ico')
 THEMES = {'light': 'Светлая тема', 'dark': 'Тёмная тема'}
 PAGES = {'dashboard': 'Обзор', 'connection': 'Подключение', 'players': 'Игроки', 'incoming': 'Входящие данные',
-         'exports': 'Экспорт', 'history': 'История', 'analytics': 'Аналитика', 'import_gold': 'Импорт Gold'}
+         'exports': 'Экспорт', 'manual_json': 'Ручной JSON', 'history': 'История', 'analytics': 'Аналитика', 'import_gold': 'Импорт Gold'}
 FIELD_HEADERS = ('Источник', 'Показатель', 'Значение', 'Путь JSON')
 HERO_HISTORY_HINTS = {
     None: 'История героев ещё не получена. Её передаёт HUD Manager.',
@@ -130,6 +130,7 @@ class StatManagerWindow(QWidget):
         self.source_message = ('', {})
         self.lan_message = 'Для другого ПК выберите интерфейс локальной сети. Для этого ПК подойдёт Loopback.'
         self.export = None
+        self.manual_documents = MappingProxyType({})
         self.lan_job = None
         self.interface_job = None
         self.interfaces_loaded = False
@@ -183,10 +184,15 @@ class StatManagerWindow(QWidget):
         self.build_players()
         self.build_incoming()
         self.build_exports()
+        from .qt_manual_json import ManualJsonPanel
+        self.manual_panel = ManualJsonPanel(self.settings, self._current_export_payload,
+                                           self.publish_manual_json, self.manual_json_link,
+                                           lambda: self.open_section('exports'), self.t, self)
+        self.add_page('manual_json', scrolling=True).addWidget(self.manual_panel, 1)
         self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
                                           configure_tournaments=self.configure_tournaments,
                                           copy_tournament_url=self.copy_tournament_url)
-        self.add_page('history').addWidget(self.history_panel, 1)
+        self.add_page('history', scrolling=True).addWidget(self.history_panel, 1)
         from .qt_gold_analytics import GoldAnalyticsPanel
         self.analytics_panel = GoldAnalyticsPanel(
             lambda: self.history_store.tournament_analytics_data() if self.history_store else [], self.t, self)
@@ -313,6 +319,10 @@ class StatManagerWindow(QWidget):
         self.section_buttons.button(index).setChecked(True)
         if key == 'exports' and self.start_workers and self.interface_job is None and len(self.interface_choices) == 1:
             self.refresh_interfaces()
+        if key == 'exports':
+            self.overlay_tables.refresh()
+        if key == 'manual_json':
+            self.manual_panel.refresh_network()
         if key == 'history':
             self.history_panel.refresh()
         if key == 'analytics':
@@ -326,10 +336,10 @@ class StatManagerWindow(QWidget):
         if getattr(self, '_wide_navigation', None) == wide:
             return
         self._wide_navigation = wide
-        columns = 1 if wide else 4
+        columns = 1 if wide else 5
         for button in self.section_buttons.buttons():
             self.navigation.removeWidget(button)
-        for col in range(4):
+        for col in range(5):
             self.navigation.setColumnStretch(col, int(col < columns))
         for index in range(self.sections.count()):
             button = self.section_buttons.button(index)
@@ -613,6 +623,9 @@ class StatManagerWindow(QWidget):
         self.texts.bind(self.field_query, 'Поиск', 'setAccessibleName')
         self.field_query.textChanged.connect(self.update_field_table)
         actions.addWidget(self.field_query, 1)
+        actions.addWidget(self.button('Сбросить', self.reset_fields))
+        layout.addLayout(actions)
+        filters = QHBoxLayout()
         for key, caption in (('source', 'Источник'), ('category', 'Категория'), ('player', 'Игрок')):
             combo = QComboBox()
             combo.setProperty('i18nUserData', True)
@@ -621,9 +634,8 @@ class StatManagerWindow(QWidget):
             self.texts.bind(combo, caption, 'setAccessibleName')
             combo.currentIndexChanged.connect(self.update_field_table)
             setattr(self, 'field_' + key, combo)
-            actions.addWidget(combo)
-        actions.addWidget(self.button('Сбросить', self.reset_fields))
-        layout.addLayout(actions)
+            filters.addWidget(combo, 1)
+        layout.addLayout(filters)
 
         tools = QHBoxLayout()
         self.field_count = self.dynamic_label()
@@ -643,7 +655,37 @@ class StatManagerWindow(QWidget):
         layout.addWidget(self.field_table, 1)
 
     def build_exports(self):
-        layout = self.add_page('exports', scrolling=True)
+        from .qt_manual_json import OverlayTablesPanel
+
+        page = self.add_page('exports', scrolling=True)
+        network, network_form = self.group('LAN-выдача')
+        network_controls = QHBoxLayout()
+        self.network_selector = QComboBox()
+        self.network_selector.setProperty('i18nUserData', True)
+        network_controls.addWidget(self.network_selector, 1)
+        self.network_refresh = self.button('Обновить список', self.refresh_interfaces)
+        network_controls.addWidget(self.network_refresh)
+        self.lan_button = self.button('', self.toggle_export, primary=True)
+        network_controls.addWidget(self.lan_button)
+        network_form.addRow(network_controls)
+        self.lan_notice = self.dynamic_label()
+        network_form.addRow(self.lan_notice)
+        page.addWidget(network)
+
+        self.export_tabs = QTabWidget()
+        self.overlay_tables = OverlayTablesPanel(self._current_export_payload, self.t, self)
+        self.export_tabs.addTab(self.overlay_tables, self.t('Таблицы оверлеев'))
+        profile_page = QWidget()
+        layout = QVBoxLayout(profile_page)
+        layout.setContentsMargins(8, 8, 8, 8)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(profile_page)
+        self.export_tabs.addTab(scroll, self.t('Профили и ссылки'))
+        self.export_tabs.currentChanged.connect(lambda index: self.overlay_tables.refresh() if index == 0 else None)
+        page.addWidget(self.export_tabs, 1)
+
         group, form = self.group('Профиль выгрузки')
         self.profile_selector = QComboBox()
         self.profile_selector.setObjectName('exportProfile')
@@ -666,17 +708,7 @@ class StatManagerWindow(QWidget):
                                     'Порядок и названия колонок общие для предпросмотра, CSV и ссылок профиля.'))
         layout.addWidget(group)
 
-        network, rows = self.group('LAN-выдача')
-        network_controls = QHBoxLayout()
-        self.network_selector = QComboBox()
-        self.network_selector.setProperty('i18nUserData', True)
-        network_controls.addWidget(self.network_selector, 1)
-        self.network_refresh = self.button('Обновить список', self.refresh_interfaces)
-        network_controls.addWidget(self.network_refresh)
-        self.lan_button = self.button('', self.toggle_export, primary=True)
-        network_controls.addWidget(self.lan_button)
-        rows.addRow(network_controls)
-
+        links, rows = self.group('Сетевые ссылки')
         self.lan_links, self.lan_copy = {}, {}
         for key, caption, hint in (
                 ('raw', 'Все источники · JSON', 'Полный JSON с вложенными данными всех источников.'),
@@ -699,9 +731,7 @@ class StatManagerWindow(QWidget):
                                    'Общий JSON содержит все источники. vMix JSON использует стандартные колонки игроков.'))
         rows.addRow(self.texts.bind(label('', subtle=True),
                                    'Ссылки JSON и CSV используют выбранный профиль. Токен доступа включён в URL.'))
-        self.lan_notice = self.dynamic_label()
-        rows.addRow(self.lan_notice)
-        layout.addWidget(network)
+        layout.addWidget(links)
         layout.addStretch(1)
 
     def retranslate(self, *_):
@@ -720,6 +750,10 @@ class StatManagerWindow(QWidget):
         self.history_panel.retranslate()
         self.analytics_panel.retranslate()
         self.gold_import_panel.retranslate()
+        self.manual_panel.retranslate()
+        self.overlay_tables.retranslate()
+        self.export_tabs.setTabText(0, self.t('Таблицы оверлеев'))
+        self.export_tabs.setTabText(1, self.t('Профили и ссылки'))
         self.render_status()
         self.render_dashboard()
 
@@ -1010,6 +1044,12 @@ class StatManagerWindow(QWidget):
         raw = json.dumps(payload, ensure_ascii=False)
         self.published = ExportSnapshot(raw, MappingProxyType(tables), self.render_profile(DEFAULT_PROFILE))
         self.field_rows = tuple(field_records(payload))
+        from .qt_manual_json import overlay_data
+        available = frozenset(overlay_data(payload))
+        if available != getattr(self, '_overlay_source_keys', None):
+            self._overlay_source_keys = available
+            if self.sections.currentIndex() == self.page_indexes['exports']:
+                self.overlay_tables.refresh()
         self.update_field_filters()
         self.update_field_table()
         self.render_players()
@@ -1282,6 +1322,17 @@ class StatManagerWindow(QWidget):
                    for caption, ip in self.interface_choices]
         options(self.network_selector, choices, address)
 
+    def _current_export_payload(self):
+        published = getattr(self, 'published', None)
+        return published.data() if published is not None else snapshot_payload(self.snapshots, [])
+
+    def publish_manual_json(self, identifier, data):
+        # HTTP request threads read one immutable generation of published documents.
+        self.manual_documents = MappingProxyType({**self.manual_documents, identifier: bytes(data)})
+
+    def manual_json_link(self, identifier):
+        return self.export.manual_url(identifier) if self.export is not None else None
+
     def toggle_export(self):
         if self.lan_job is not None:
             return
@@ -1308,7 +1359,8 @@ class StatManagerWindow(QWidget):
                 server = start_export(address, token, lambda: self.published.data(),
                                       players_snapshot=lambda: self.published.default_players(),
                                       profiles_snapshot=lambda: self.published.profiles,
-                                      history_profile=lambda key: tournament_table(self.history_store, key))
+                                      history_profile=lambda key: tournament_table(self.history_store, key),
+                                      manual_response=lambda identifier: self.manual_documents.get(identifier))
                 verify_export(server, server.broadcast_url(VMIX_PLAYERS))
                 message = ''
             except (ValueError, OSError) as error:
@@ -1351,6 +1403,7 @@ class StatManagerWindow(QWidget):
         self.network_selector.setEnabled(self.lan_job is None and server is None)
         self.network_refresh.setEnabled(self.lan_job is None and self.interface_job is None and server is None)
         self.field_selection_changed()
+        self.manual_panel.refresh_network()
 
     def set_lan_message(self, message):
         self.lan_message = message

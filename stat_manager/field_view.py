@@ -10,7 +10,7 @@ else:
 
 
 SOURCES = {'match': 'Матч', 'heroes': 'Герои', 'recap': 'Стычки', 'panorama': 'Panorama',
-           'pov': 'Позиции HUD', 'hud': 'HUD Manager', 'source_tv': 'SourceTV',
+           'pov': 'Позиции HUD', 'hud': 'HUD Manager', 'overlays': 'Оверлеи HUD', 'source_tv': 'SourceTV',
            'source_tv_sync': 'SourceTV · задержка', 'table': 'Таблица'}
 FIELD_NAMES = {'heroHealing': 'Отхил', 'healing': 'Лечение', 'selfHealing': 'Самолечение',
                'objectiveDamage': 'Урон объектам', 'heroDamage': 'Урон героям',

@@ -1,6 +1,6 @@
 """Shared table, translation and editor controls for the Qt workspace."""
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSignalBlocker, Qt
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QObject, QSignalBlocker, QTimer, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QTableView, QVBoxLayout,
@@ -36,12 +36,56 @@ def select(combo, value):
     combo.setCurrentIndex(index if index >= 0 else 0)
 
 
-def options(combo, choices, current=None):
+def _replace_options(combo, choices, current):
     with QSignalBlocker(combo):
         combo.clear()
-        for identifier, label in choices:
-            combo.addItem(label, identifier)
+        for identifier, caption in choices:
+            combo.addItem(caption, identifier)
         select(combo, current)
+
+
+class _DeferredOptions(QObject):
+    """Never reset a live popup model under the mouse or keyboard."""
+    def __init__(self, combo):
+        super().__init__(combo)
+        self.combo = combo
+        self.pending = None
+        combo.view().installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Hide and self.pending is not None:
+            QTimer.singleShot(0, self, self.apply)
+        return False
+
+    def apply(self):
+        if self.pending is None or self.combo.view().isVisible():
+            return
+        choices, self.pending = self.pending, None
+        current = self.combo.currentData()
+        _replace_options(self.combo, choices, current)
+        if self.combo.currentData() != current:
+            self.combo.currentIndexChanged.emit(self.combo.currentIndex())
+
+
+def options(combo, choices, current=None):
+    choices = tuple(choices)
+    old = tuple((combo.itemData(i), combo.itemText(i)) for i in range(combo.count()))
+    deferred = getattr(combo, '_deferred_options', None)
+    if old == choices:
+        if deferred is not None:
+            deferred.pending = None
+        if not combo.view().isVisible() and combo.currentData() != current:
+            with QSignalBlocker(combo):
+                select(combo, current)
+        return
+    if combo.view().isVisible():
+        if deferred is None:
+            combo._deferred_options = deferred = _DeferredOptions(combo)
+        deferred.pending = choices
+        return
+    if deferred is not None:
+        deferred.pending = None
+    _replace_options(combo, choices, current)
 
 
 def label(text, *, subtle=False):

@@ -75,7 +75,8 @@ def test_lan_panorama_collects_all_feeds_without_a_template(tmp_path, monkeypatc
     match = {'matchId': '100', 'teams': [{'side': 2, 'players': [{'name': 'Slate', 'heroHealing': 3}]}]}
     items = {'/api/v1/stats': match, '/api/v1/hero-stats': {'items': []},
              '/api/v1/fight-recap': {'events': []}, '/api/v1/pov/match': {'panorama_slots': {}},
-             '/api/v1/stats/all': {'telemetry': {'midBoss': 'alive'}, 'series': {'bestOf': 3}}}
+             '/api/v1/stats/all': {'telemetry': {'midBoss': 'alive'}, 'series': {'bestOf': 3}},
+             '/api/v1/overlays': {'stats': match}}
     requests = []
 
     def poll(url, receive, *_args, **_kwargs):
@@ -85,7 +86,7 @@ def test_lan_panorama_collects_all_feeds_without_a_template(tmp_path, monkeypatc
 
     def observe(key, value):
         observed[key] = value
-        if {'match', 'heroes', 'recap', 'pov', 'hud', 'panorama', 'table', 'players'} <= observed.keys():
+        if {'match', 'heroes', 'recap', 'pov', 'hud', 'panorama', 'overlays', 'table', 'players'} <= observed.keys():
             stopped.set()
 
     monkeypatch.setattr(stat_manager, 'poll_endpoint', poll)
@@ -254,3 +255,53 @@ def test_stat_gold_modules_are_available_in_isolated_companion_stage(tmp_path):
                             cwd=destination, env={**os.environ, 'PYTHONPATH': str(destination)},
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_manual_json_routes_are_token_protected_and_preserve_encoding():
+    published = {'custom': b'{"hello":"world","value":0}', 'stats': b'[\n  1,\n  2\n]'}
+    server = start_export('127.0.0.1/8', 'stat-key', lambda: snapshot_payload({}, []),
+                          port=0, manual_response=published.get)
+    try:
+        url = server.manual_url('custom')
+        with urlopen(url, timeout=2) as response:
+            assert response.headers.get_content_type() == 'application/json'
+            assert response.read() == published['custom']
+        published['custom'] = b'null'
+        with urlopen(url, timeout=2) as response:
+            assert response.read() == b'null'
+        with urlopen(server.manual_url('stats'), timeout=2) as response:
+            assert response.read() == published['stats']
+        for invalid, code in ((url.replace('stat-key','wrong'),403), (server.manual_url('unpublished'),404)):
+            with pytest.raises(HTTPError) as failure:
+                urlopen(invalid, timeout=2)
+            assert failure.value.code == code
+        with urlopen(server.data_url(), timeout=2) as response:
+            assert json.load(response) == snapshot_payload({}, [])
+    finally:
+        server.close()
+
+
+def test_all_seven_hud_overlay_snapshots_are_available_locally_and_in_lan():
+    from observer_assist.hud_export import OVERLAYS
+    from observer_assist.match_stats import StatsLanServer, OVERLAYS_ROUTE
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    bridge = PanoramaTelemetryServer(port=0)
+    lane = StatsLanServer('127.0.0.1/8', 'overlay-key', bridge.stats, port=0,
+                          overlay_snapshot=bridge.overlay_snapshots)
+    try:
+        bridge.publish({'matchId':'123','teams':[{'side':2,'players':[{'name':'Ada','kills':0}]}]}, match_id='123')
+        with urlopen(bridge.url + OVERLAYS_ROUTE, timeout=2) as response:
+            data = json.load(response)
+        assert set(data) == set(OVERLAYS)
+        assert data['stats']['teams'][0]['players'][0]['kills'] == 0
+        assert data['overview']['panel'] == 'overview'
+        assert data['purchases']['panel'] == 'purchases'
+        url = lane.url.replace('/api/v1/stats', OVERLAYS_ROUTE)
+        with urlopen(url, timeout=2) as response:
+            assert json.load(response) == data
+        with pytest.raises(HTTPError) as error:
+            urlopen(url.replace('overlay-key', 'wrong'), timeout=2)
+        assert error.value.code == 403
+    finally:
+        lane.close()
+        bridge.close()

@@ -6,13 +6,13 @@ stable identity schema; this page does not alter matches, teams or settings.
 from pathlib import Path
 from sqlite3 import Error as SqliteError
 
-from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, Qt
+from PySide6.QtCore import QIODevice, QSaveFile, Qt
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QTabWidget, QVBoxLayout, QWidget)
 
 from observer_assist.hud_export import encode_export, overlay_export
 from observer_assist.tournament_analytics import tournament_analytics
-from .qt_widgets import label, table_view
+from .qt_widgets import label, options, table_view
 
 
 WIN_RATE = ('Доля побед', 'Win rate')
@@ -257,12 +257,8 @@ class GoldAnalyticsPanel(QWidget):
         except (OSError, SqliteError, ValueError, KeyError, TypeError) as exc:
             self._provider_error = str(exc)
             self._tournaments = {}
-        with QSignalBlocker(self.tournament):
-            self.tournament.clear()
-            for identifier, row in self._tournaments.items():
-                self.tournament.addItem(row['name'], identifier)
-            if selected in self._tournaments:
-                self.tournament.setCurrentIndex(self.tournament.findData(selected))
+        options(self.tournament, [(identifier, row['name']) for identifier, row in self._tournaments.items()],
+                selected)
         self._update_report()
 
     def retranslate(self, *_):
@@ -270,7 +266,8 @@ class GoldAnalyticsPanel(QWidget):
             widget.setText(self._t(*pair))
         for index, (caption, _) in enumerate(TABLES.values()):
             self.tabs.setTabText(index, self._t(*caption))
-            self.category_selector.setItemText(index, self._t(*caption))
+        options(self.category_selector, [(key, self._t(*caption)) for key, (caption, _) in TABLES.items()],
+                self.category_selector.currentData())
         self.arrange_controls()
         self.arrange_categories()
         self._render()
