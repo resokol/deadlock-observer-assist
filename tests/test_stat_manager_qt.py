@@ -593,6 +593,10 @@ def test_saved_dsm_export_key_visible_and_only_explicit_update_rotates(app, tmp_
         app.processEvents()
         assert window.export_token_field.width() >= 120
         assert window.export_token_copy.isVisible() and window.export_token_update.isVisible()
+        viewport = window.sections.currentWidget().viewport()
+        for control in (window.export_token_field, window.export_token_copy, window.export_token_update):
+            left = control.mapTo(viewport, control.rect().topLeft()).x()
+            assert 0 <= left and left + control.width() <= viewport.width()
         window.export_token_copy.click()
         assert app.clipboard().text() == window.export_token_field.text()
         assert window.export_token_field.text() not in window.lan_notice.text()

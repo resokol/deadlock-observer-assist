@@ -404,10 +404,17 @@ def test_saved_hud_stats_feed_key_visible_and_stable_until_update(tmp_path, monk
     panel = LiveStatsPanel(settings, Mock())
     try:
         assert panel.stats_token.text() == 'persist-stats-test'
-        panel.resize(600, 800)
         panel.show()
+        panel.stats_key_controls.hide()
         app.processEvents()
-        assert panel.width() == 600 and panel.stats_token.width() >= 120
+        pre_key_minimum = panel.minimumSizeHint().width()
+        panel.stats_key_controls.show()
+        panel.resize(600, 800)
+        app.processEvents()
+        # Native font/DPI may already require a wider panel for the existing
+        # hotkey and JSON buttons. The new key controls must not widen it.
+        assert panel.width() <= max(600, pre_key_minimum)
+        assert panel.stats_token.width() >= 120
         assert panel.stats_token_copy.isVisible() and panel.stats_token_update.isVisible()
         panel.stats_token_copy.click()
         assert app.clipboard().text() == panel.stats_token.text()

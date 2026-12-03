@@ -71,15 +71,16 @@ class HudSyncPanel(QGroupBox):
         self.token.setMaxLength(128)
         self.token.setPlaceholderText('Код подключения с компьютера Main')
         self.token_row, self.token_copy, self.token_update = self._code_row(
-            self.token, lambda: self._rotate_code('hudSync/mainToken', self.token))
-        form.addRow('Код подключения', self.token_row)
+            'Код подключения', self.token, lambda: self._rotate_code('hudSync/mainToken', self.token))
+        form.addRow(self.token_row)
         self.results_enabled = QCheckBox('Разрешить запись результатов из DSM')
-        form.addRow('Результаты турнира', self.results_enabled)
+        # Keep the long, self-describing check box across both form columns.
+        form.addRow(self.results_enabled)
         self.result_token = QLineEdit(readOnly=True)
         self.result_token.setPlaceholderText('Отдельный код записи DSM')
         self.result_token_row, self.result_token_copy, self.result_token_update = self._code_row(
-            self.result_token, lambda: self._rotate_code('hudSync/resultToken', self.result_token))
-        form.addRow('Код DSM', self.result_token_row)
+            'Код DSM', self.result_token, lambda: self._rotate_code('hudSync/resultToken', self.result_token))
+        form.addRow(self.result_token_row)
         layout.addLayout(form)
         self._form = form
 
@@ -106,17 +107,26 @@ class HudSyncPanel(QGroupBox):
         self.results_enabled.toggled.connect(self._toggle_results)
         self._refresh_controls()
 
-    def _code_row(self, field, update):
+    def _code_row(self, caption, field, update):
         row = QWidget()
-        layout = QHBoxLayout(row)
+        layout = QVBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(field, 1)
+        label = QLabel(caption)
+        label.setWordWrap(True)
+        label.setBuddy(field)
+        layout.addWidget(label)
+        field.setAccessibleName(caption)
+        field.setMinimumWidth(120)
+        layout.addWidget(field)
+        actions = QHBoxLayout()
         copy = QPushButton('Копировать')
         copy.clicked.connect(lambda: self._copy_code(field))
-        layout.addWidget(copy)
+        actions.addWidget(copy)
         rotate = QPushButton('Обновить код')
         rotate.clicked.connect(update)
-        layout.addWidget(rotate)
+        actions.addWidget(rotate)
+        actions.addStretch(1)
+        layout.addLayout(actions)
         return row, copy, rotate
 
     def _copy_code(self, field):
@@ -170,7 +180,9 @@ class HudSyncPanel(QGroupBox):
 
     def _row_visible(self, widget, visible):
         widget.setVisible(visible)
-        self._form.labelForField(widget).setVisible(visible)
+        label = self._form.labelForField(widget)
+        if label is not None:
+            label.setVisible(visible)
 
     def _refresh_controls(self, *_args):
         selected = self.role_selector.currentData()
