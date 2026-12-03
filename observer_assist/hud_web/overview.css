@@ -22,12 +22,8 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
     position: fixed;
     inset: 0;
     pointer-events: none;
-    /* Always dim the scene on a transparent desktop/OBS overlay. CSS can blur
-       scenery behind the panel only when it shares this browser's compositor;
-       it cannot read another application's framebuffer. */
+    /* Dim only; keep gameplay and the underlying HUD sharp. */
     background: #10162070;
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
 }
 main {
     position: fixed;

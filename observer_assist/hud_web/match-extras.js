@@ -35,6 +35,9 @@ let latestCatalog, latestAssets;
 let styleReady = false;
 let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
+// Keep the confirmed lane layout for the current match, but never turn
+// missing tower state into a live/dead assertion.
+let structureMatch, structureSeconds, structureLanes, structureHasBase = false;
 let previousInvestment;
 const element = (tag, className, text) => {
     const el = document.createElement(tag);
@@ -114,22 +117,50 @@ function structureMarker(group, value, label) {
     marker.setAttribute('aria-label', marker.title);
     return marker;
 }
-function nativeObjectivesInDesktop(telemetry) {
-    if (telemetry?.nativeObjectivesVisible !== true) return false;
-    try { return new URLSearchParams(window.parent.location.search).get('desktop') === '1'; }
-    catch { return false; }
-}
-function paintStructures(teams, settings, nativeVisible = false) {
+function paintStructures(telemetry, settings) {
+    const teams = telemetry?.teams;
+    const hasTeams = Array.isArray(teams) && teams.some(team => [2, 3].includes(team?.side));
+    const identity = telemetry?.matchId ?? null;
+    const clockParts = /^(\d+):([0-5]\d)$/.exec(telemetry?.gameClock ?? '');
+    const seconds = clockParts ? Number(clockParts[1]) * 60 + Number(clockParts[2]) : null;
+    if (!hasTeams || identity !== structureMatch ||
+            Number.isFinite(seconds) && Number.isFinite(structureSeconds) && seconds < structureSeconds) {
+        structureLanes = undefined;
+        structureHasBase = false;
+        lastStructures = undefined;
+    }
+    structureMatch = identity;
+    if (seconds !== null) structureSeconds = seconds;
+    else if (!hasTeams) structureSeconds = undefined;
     const data = [2,3].map(side => teams?.find(t => t.side === side)?.structures);
     const laneSizes = new Set(data.flatMap(t => ['guardians', 'walkers'].map(group => t?.[group])
         .filter(values => Array.isArray(values) && [3, 4].includes(values.length)).map(values => values.length)));
-    const lanes = laneSizes.size === 1 ? [...laneSizes][0] : null;
-    structures.hidden = settings?.showStructures === false || !lanes && !nativeVisible;
-    structures.toggleAttribute('data-native-visible', nativeVisible && !structures.hidden);
-    if (structures.hidden || nativeVisible) return;
+    if (laneSizes.size === 1) structureLanes = [...laneSizes][0];
+    if (data.some(team => typeof team?.base === 'boolean')) structureHasBase = true;
+    const lanes = structureLanes;
+
+    // The native badge is part of the game window, not this transparent HUD
+    // HWND. It cannot appear in a Window Capture of just the HUD. Therefore
+    // the copied badge is always rendered while match data is available,
+    // regardless of whether the game happens to report a native panel.
+    structures.hidden = settings?.showStructures === false || !hasTeams;
+    structures.removeAttribute('data-native-visible');
+    structures.toggleAttribute('data-unknown', !lanes && !structures.hidden);
+    if (structures.hidden) return;
+    if (!lanes) {
+        const key = 'unknown:' + language();
+        if (lastStructures !== key) {
+            lastStructures = key;
+            const label = wordsFor().structures + ' · ' + wordsFor().unknown;
+            structures.title = label;
+            structures.setAttribute('aria-label', label);
+            structures.replaceChildren(element('span', '', '—'));
+        }
+        return;
+    }
     const labels = wordsFor();
     const names = [2, 3].map(side => teamName(side, settings, labels));
-    const key = JSON.stringify([data, language(), names]);
+    const key = JSON.stringify([lanes, structureHasBase, data, language(), names]);
     if (lastStructures === key) return;
     lastStructures = key;
     const map = element('div', 'hud-structure-map');
@@ -138,7 +169,9 @@ function paintStructures(teams, settings, nativeVisible = false) {
     map.style.setProperty('--hud-lanes', lanes);
     // Base state is not inferred from the lane towers. Include it only
     // when at least one team actually reports a confirmed base state.
-    const showBase = data.some(team => typeof team?.base === 'boolean');
+    const showBase = structureHasBase;
+    structures.title = labels.structures;
+    structures.setAttribute('aria-label', labels.structures);
     for (const [index, side] of [2,3].entries()) {
         const team = data[index];
         const row = element('div', 'hud-structure-team hud-side-' + side);
@@ -259,7 +292,7 @@ export function renderMatchExtras(state, catalog, assets) {
     clock.observe(telemetry);
     for (const side of [2,3]) root.style.setProperty('--hud-side-' + side, teamColor(side, state?.settings));
     paintOutlook(telemetry?.winEstimate, state?.settings);
-    paintStructures(telemetry?.teams, state?.settings, nativeObjectivesInDesktop(telemetry));
+    paintStructures(telemetry, state?.settings);
     paintInvestment(telemetry, state?.settings, catalog, assets);
     updateTimer();
 }

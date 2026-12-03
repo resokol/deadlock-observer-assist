@@ -45,6 +45,7 @@ function panel(id, children = []) {
 }
 
 function spectatorHud(pauseChildren) {
+    let now = 1000;
     const map = panel('minimap_persp');
     const pregamePause = panel('PausedGameContainer');
     const pregame = panel('PregameCountdown', [pregamePause]);
@@ -60,12 +61,21 @@ function spectatorHud(pauseChildren) {
         panel('Gameplay', [map, mainSibling, alive]), pregame, pauseParent, target,
     ])])]);
     let tick;
-    vm.runInNewContext(script, {$: {
+    const hud = root.FindChildTraverse('Hud');
+    hud.FindChildrenWithClassTraverse = name => {
+        function collect(parent) {
+            return Array.from({length: parent.GetChildCount()}, (_, i) => parent.GetChild(i))
+                .flatMap(child => [...(child.className === name ? [child] : []), ...collect(child)]);
+        }
+        return collect(hud);
+    };
+    vm.runInNewContext(script, {Date: {now: () => now}, $: {
         GetContextPanel: () => root,
         Schedule: (_, next) => { tick = next; },
         Msg: () => {},
     }});
     return {map, pauseParent, pregame, mainSibling, crosshair, alive, tick: () => {
+        now += 250;
         const next = tick;
         tick = undefined;
         next();
@@ -131,4 +141,23 @@ test('replacement HUD keeps native hero reticle, including a rebuilt reticle, wh
     leave();
     tick();
     assert.equal(alive.GetChild(1).style.opacity, '');
+});
+
+
+test('a late stock map inside a previously masked sibling appears even when the first spectator map stays valid', () => {
+    const {map, mainSibling, tick} = spectatorHud([]);
+    tick();
+    assert.equal(mainSibling.style.opacity, '0.0');
+    const renderer = panel('hud_minimap');
+    renderer.className = 'HudMinimap';
+    const newMap = panel('minimap_persp', [renderer]);
+    const otherWidget = panel('UnrelatedWidget');
+    mainSibling.add(newMap);
+    mainSibling.add(otherWidget);
+    tick();
+    assert.equal(map.style.opacity, '');
+    assert.equal(mainSibling.style.opacity, '', 'the new map must not inherit the sampler mask');
+    assert.equal(newMap.style.opacity, '');
+    assert.equal(renderer.style.opacity, '');
+    assert.equal(otherWidget.style.opacity, '0.0');
 });

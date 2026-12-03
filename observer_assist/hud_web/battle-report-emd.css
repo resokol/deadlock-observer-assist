@@ -12,6 +12,18 @@
     --emd-violet-light: #c598f4;
     --emd-line: #536468;
     --emd-rule: #45565b;
+    --emd-frame: #c6bcb680;
+    /* EMD's original opposing corner registrations. They are sparse edge
+       strokes on a solid surface, not a repeating grid or texture. */
+    --emd-registration:
+        linear-gradient(#9d6bcb, #9d6bcb) left 3px top 3px / 13px 1px no-repeat,
+        linear-gradient(#9d6bcb, #9d6bcb) left 3px top 3px / 1px 13px no-repeat,
+        linear-gradient(#fba632, #fba632) right 3px top 3px / 13px 1px no-repeat,
+        linear-gradient(#fba632, #fba632) right 3px top 3px / 1px 13px no-repeat,
+        linear-gradient(#fba632, #fba632) left 3px bottom 3px / 13px 1px no-repeat,
+        linear-gradient(#fba632, #fba632) left 3px bottom 3px / 1px 13px no-repeat,
+        linear-gradient(#9d6bcb, #9d6bcb) right 3px bottom 3px / 13px 1px no-repeat,
+        linear-gradient(#9d6bcb, #9d6bcb) right 3px bottom 3px / 1px 13px no-repeat;
     --paper: var(--emd-paper);
     --muted: var(--emd-muted);
     --ink: #151f23;
@@ -25,8 +37,8 @@
 
 /* Team colors and BO segments come from the existing HUD settings. */
 [data-team-plates] .team {
-    background-color: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    background: var(--emd-registration), var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-frame);
     border-block-start-color: var(--accent);
 }
 [data-team-plates] .series-segment {
@@ -43,8 +55,10 @@
 }
 .match-clock {
     color: var(--paper);
-    background-color: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-line),
+    /* The stock side padding already accommodates this small EMD mark.
+       No extra content, font metrics or geometry is introduced. */
+    background: url("emd-mark.svg") left .15em center / .78em 1.02em no-repeat, var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-frame),
                 inset 2px 0 0 var(--emd-violet), inset -2px 0 0 var(--emd-orange);
 }
 .economy {
@@ -76,6 +90,10 @@
 html[data-custom-entry] #hud :is(.hud-outlook, .hud-boss-clock, .hud-structures) {
     background-color: var(--surface);
     border-color: var(--emd-line);
+}
+html[data-custom-entry] #hud .hud-structures {
+    box-shadow: inset 0 0 0 1px var(--emd-frame), inset 0 0 0 3px var(--emd-charcoal),
+                inset 0 0 0 4px #9d6bcb80;
 }
 html[data-custom-entry] #hud .hud-outlook-label { color: var(--muted); }
 html[data-custom-entry] #hud .hud-outlook-bar { background-color: var(--emd-charcoal); }
@@ -113,13 +131,13 @@ html[data-custom-entry] .hud-midboss-card[data-team="3"] { --objective-accent: v
 
 /* Observer and item plates: opaque dark stock surface, inherited sizing. */
 #player-details {
-    background-color: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    background: var(--emd-registration), var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-frame);
     border-top-color: var(--player-accent);
 }
 .vitals-dock > div { background-color: var(--surface); }
 html[data-custom-entry] #hud .purchase, #purchase-history {
-    background-color: var(--surface);
+    background: var(--emd-registration), var(--surface);
     border-color: var(--emd-line);
     border-top-color: var(--player-accent);
 }

@@ -426,11 +426,12 @@ def test_existing_026_archives_gain_logo_control_without_losing_palette_or_editi
     assert packages.settings(profile)['leftColor'] == '#234567'
 
 
-def test_exact_legacy_emd_theme_receives_flat_palette_preserving_archive(tmp_path):
+@pytest.mark.parametrize('fixture', ['emd-theme-1.0.css', 'emd-theme-1.0-flat.css'])
+def test_exact_legacy_emd_theme_receives_current_palette_preserving_archive(tmp_path, fixture):
     from runpy import run_path
     from observer_assist import hud_packages as hp
 
-    original = (Path(__file__).parent / 'fixtures' / 'emd-theme-1.0.css').read_bytes()
+    original = (Path(__file__).parent / 'fixtures' / fixture).read_bytes()
     assert hp._source_digest(original) in hp.STOCK_EMD_CSS_DIGESTS
     pack = run_path(str(hp.WEB_ROOT.parents[1] / 'hud-presets' / 'pack.py'))['pack']
     source = tmp_path / 'emd.zip'

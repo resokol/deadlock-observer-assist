@@ -71,7 +71,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -720,8 +720,6 @@ class HudManager(QWidget):
             configured = package is not None and (self.minimap_colors.currentData() == 'hud' or not package.built_in or any(
                 colors.get(field.key) != field.default or self.settings.contains(f'customHud/{package_id}/{field.key}')
                 for field in package.fields if field.key in ('leftColor', 'rightColor')))
-            if selective and colors.get('showStructures') is True:
-                native['nativeObjectives'] = True
             # Suppress only the matching native rift toast, and only if
             # the desktop HUD actually supplies its replacement at launch.
             if (package is not None and (package_id == 'deadlock-default' or package.stock_center_vitals)

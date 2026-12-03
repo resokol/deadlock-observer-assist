@@ -328,7 +328,9 @@ def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(
                 noVerticalOverflow: cards.every(card => card.scrollHeight <= card.clientHeight + 1),
                 backdrop: (() => {
                     const scrim = document.querySelector('#backdrop');
-                    return scrim && !scrim.hidden && getComputedStyle(scrim).backgroundColor !== 'rgb(0, 0, 0)';
+                    const style = scrim && getComputedStyle(scrim);
+                    return scrim && !scrim.hidden && style.backgroundColor !== 'rgb(0, 0, 0)' &&
+                        style.backdropFilter === 'none' && !style.filter.includes('blur(');
                 })(),
             };
         })())'''))

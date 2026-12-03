@@ -109,11 +109,12 @@ STOCK_PANEL_DIGESTS = {
 BATTLE_COPY_SLUG = re.compile(r'battle-report-stock(?:-[0-9]{1,8})?')
 BATTLE_COPY_NAME = 'Боевая сводка (стандартная копия)'
 EMD_ID = 'battle-report-emd'
-# Exact EMD.ONE paint layers shipped before the flat, geometry-neutral theme.
+# Exact previously shipped EMD.ONE paint layers; refresh only known stock CSS.
 # Keep all operator-edited theme CSS byte-for-byte intact.
 STOCK_EMD_CSS_DIGESTS = frozenset((
     'bb182e913583a316d1b510b8615284d9ff9134c8f965c9c1a2fab53423d1a021',
     '97320e24e95867be1ef02949b66cc38c7f28a9a610807b35f290d5b031c0df23',
+    '7172f75789ba86b40e4261016d1bd861b13712f62cf78c913b4660d366a46eda',
 ))
 
 

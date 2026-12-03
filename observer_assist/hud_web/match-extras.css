@@ -37,14 +37,26 @@
    three lane columns run vertically, home toward the upper/lower edge. */
 .hud-structures {
     box-sizing: border-box;
-    width: 3.8em;
-    height: 3.8em;
+    --structure-diameter: clamp(46px, 6.5vh, 70px);
+    width: var(--structure-diameter);
+    height: var(--structure-diameter);
+    font-size: calc(var(--structure-diameter) / 3.8);
     display: grid;
     place-items: center;
     border-radius: 50%;
     background: #171a20f5;
     border: 1px solid #384651;
     box-shadow: inset 0 0 0 1px #0c1014;
+}
+/* The BR/EMD centre column has enough horizontal room for the same
+   readable badge on the game monitor and transparent Window Capture.
+   Do not inherit the tiny prediction-label font for its geometry. */
+html[data-custom-entry] .hud-structures {
+    --structure-diameter: clamp(64px, 9.8vh, 128px);
+}
+.hud-structures[data-unknown] {
+    color: #b8c5cd;
+    font-size: clamp(17px, 2vh, 28px);
 }
 .hud-structure-map { display: flex; flex-direction: column; align-items: center; gap: .35em; }
 .hud-structure-team { display: flex; flex-direction: column; align-items: center; gap: .10em; }
@@ -142,11 +154,6 @@
 .purchase strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(11px, .85vw, 16px); }
 .purchase > div:last-child { min-width: 0; }
 
-/* The game owns the actual structures indicator in verified desktop view. */
-.hud-structures[data-native-visible] {
-    visibility: hidden;
-    min-height: clamp(44px, 6.5vh, 96px);
-}
 /* Partial native evidence is a lower bound, visually distinct from a verified complete total. */
 .hud-investment-cell[data-state="partial"] .hud-investment-track i {
     opacity: .65;

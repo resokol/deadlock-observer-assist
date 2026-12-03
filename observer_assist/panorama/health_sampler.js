@@ -152,15 +152,29 @@ const nativeHudOptions = null;
         // and let the native view_is_in_eye rules decide when those children appear.
         const crosshair = wantsMinimapOnly ? root.FindChildTraverse('crosshair') : null;
         const samePanels = appliedMap === minimap && appliedPause === pause && appliedCrosshair === crosshair;
-        if (samePanels && (!nativeHudOptions || now < nextHudRefresh)) return;
+        if (samePanels && now < nextHudRefresh) return;
         nextHudRefresh = now + 200;
         const hud = activeHud(minimap);
         const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions) : {show: [], hide: []};
+        // A live renderer may attach under another layout while the previous
+        // minimap_persp is still valid. Hiding that renderer's parent makes the
+        // entire map disappear, even though its own opacity is untouched.
+        const maps = new Set([minimap]);
+        if (wantsMinimapOnly && nativeHudOptions?.elements?.minimap !== false) {
+            for (const renderer of hud.FindChildrenWithClassTraverse?.('HudMinimap') || []) {
+                for (let node = renderer; validPanel(node) && node !== hud; node = node.GetParent()) {
+                    if (node.id === 'minimap_persp') {
+                        maps.add(node);
+                        break;
+                    }
+                }
+            }
+        }
         const nativeObjectives = updateNativeObjectives(minimap, hud);
         const desired = new Set(hide);
         const keep = new Set();
         const parents = new Set();
-        for (const target of wantsMinimapOnly ? [minimap, pause, crosshair, nativeObjectives, ...show] : []) {
+        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...show] : []) {
             if (!target) continue;
             const path = [];
             let node = target;
@@ -186,7 +200,7 @@ const nativeHudOptions = null;
             for (let panel = nativeObjectives; panel && panel !== hud; panel = panel.GetParent()) desired.delete(panel);
         }
         for (const parent of parents) {
-            if (parent === minimap || parent === pause || parent === crosshair || parent === nativeObjectives || show.includes(parent)) continue;
+            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || show.includes(parent)) continue;
             for (let index = 0; index < parent.GetChildCount(); index += 1) {
                 const panel = parent.GetChild(index);
                 if (!panel || !panel.IsValid() || keep.has(panel)) continue;

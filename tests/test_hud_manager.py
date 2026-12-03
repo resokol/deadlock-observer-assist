@@ -248,7 +248,7 @@ def test_manager_passes_the_selected_mode_and_remembers_it(app, settings, monkey
         assert not window.selective_hud.isChecked()
         window.selective_hud.click()
         window.launch_button.click()
-        start.assert_called_once_with(True, native_hud={'minimapBackground': True, 'elements': {}, 'nativeObjectives': True})
+        start.assert_called_once_with(True)  # The custom HUD renders structures from telemetry.
         assert 'Steam' in window.status.text()
     finally:
         window.close()

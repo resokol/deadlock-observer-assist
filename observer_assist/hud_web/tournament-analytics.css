@@ -27,7 +27,6 @@ body {
     position: fixed;
     inset: 0;
     background: rgba(12,15,18,.52);
-    backdrop-filter: blur(7px);
     pointer-events: none;
 }
 #report {

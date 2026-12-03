@@ -112,3 +112,56 @@ def test_composite_shares_operator_selection_and_reuses_prepared_frames(hud):
     view.setUrl(QUrl(server.url + '/hud/?desktop=1'))
     wait_for(lambda: js(page, "location.search === '?desktop=1'"))
     assert js(page, "document.querySelector('#observer-layer').hidden && !document.querySelector('#observer-layer').hasAttribute('src')")
+
+
+def test_obs_capture_window_renders_readable_structures_even_when_native_data_drops(hud, tmp_path):
+    """Actual transparent Window Capture must not depend on a game-owned badge."""
+    from runpy import run_path
+    from pathlib import Path
+    from PySide6.QtCore import QObject, QCoreApplication, QEvent
+    from observer_assist.hud_desktop import ObsCaptureWindow
+    _, _, packages, server, sample = hud
+    archive = tmp_path / 'capture-emd.zip'
+    run_path(str(Path(__file__).resolve().parents[2] / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
+    packages.install(archive)
+    packages.activate('battle-report-emd')
+    sample = deepcopy(sample)
+    sample.update(matchId='123456', nativeObjectivesVisible=True)
+    for team in sample['teams']:
+        team['structures'] = {'guardians': [True, True, False], 'walkers': [True, True, True]}
+    server.telemetry = sample
+    owner = QObject()
+    capture = ObsCaptureWindow(server.url, owner, size=(1280, 720))
+    capture.show()
+    try:
+        wait_for(lambda: js(capture.page, "Boolean(document.querySelector('#overlay')?.contentDocument?.querySelector('.hud-tower'))"))
+        ready = """(() => {
+            const f = document.querySelector('#overlay'), d = f?.contentDocument;
+            const towers = d?.querySelector('.hud-structures');
+            return Boolean(f && !f.hidden && d?.title === 'EMD.ONE' && towers && !towers.hidden &&
+                d.defaultView.getComputedStyle(towers).visibility === 'visible' && towers.getBoundingClientRect().height >= 55 &&
+                d.querySelectorAll('.hud-tower').length >= 12);
+        })()"""
+        wait_for(lambda: js(capture.page, "!document.querySelector('#overlay').hidden"))
+        assert js(capture.page, ready), js(capture.page, """JSON.stringify((() => {
+            const d = document.querySelector('#overlay').contentDocument, el = d.querySelector('.hud-structures');
+            return {title:d.title, width:el.getBoundingClientRect().width, height:el.getBoundingClientRect().height,
+                hidden:el.hidden, visibility:d.defaultView.getComputedStyle(el).visibility, markers:d.querySelectorAll('.hud-tower').length};
+        })())""")
+        assert capture.page.backgroundColor().alpha() == 0
+        # The native widget may stop publishing while the match continues.
+        # The capture must not suddenly lose the entire block as a result.
+        gap = deepcopy(sample)
+        gap['gameClock'] = '12:01'
+        for team in gap['teams']:
+            team.pop('structures')
+        server.telemetry = gap
+        wait_for(lambda: js(capture.page, "document.querySelector('#overlay')?.contentDocument?.querySelector('#clock')?.textContent === '12:01'"))
+        assert js(capture.page, ready)
+        capture.set_size((1920, 1080))
+        wait_for(lambda: js(capture.page, "innerWidth === 1920 && innerHeight === 1080"))
+        assert js(capture.page, ready)
+        wait_for(lambda: js(capture.page, "document.querySelector('#overlay').contentDocument.querySelector('.hud-structures').getBoundingClientRect().height >= 80"))
+    finally:
+        capture.close()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

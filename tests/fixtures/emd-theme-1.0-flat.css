@@ -1,0 +1,137 @@
+/* EMD.ONE — flat paint layer over the original Battle Report.
+   All stock geometry, typography and hidden/settings behavior remain
+   authoritative. Use opaque surfaces and restrained brand color only. */
+:root {
+    --emd-charcoal: #192427;
+    --emd-panel: #192427;
+    --emd-panel-raised: #26353a;
+    --emd-paper: #ead8cd;
+    --emd-muted: #c6bcb6;
+    --emd-orange: #fba632;
+    --emd-violet: #8b38d5;
+    --emd-violet-light: #c598f4;
+    --emd-line: #536468;
+    --emd-rule: #45565b;
+    --paper: var(--emd-paper);
+    --muted: var(--emd-muted);
+    --ink: #151f23;
+    --dark-ink: #151f23;
+    --line: var(--emd-line);
+    --rule: var(--emd-rule);
+    --surface: var(--emd-panel);
+    --print: none;
+}
+::selection { background-color: var(--emd-orange); color: var(--ink); }
+
+/* Team colors and BO segments come from the existing HUD settings. */
+[data-team-plates] .team {
+    background-color: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-line);
+    border-block-start-color: var(--accent);
+}
+[data-team-plates] .series-segment {
+    background-color: color-mix(in srgb, var(--accent) 18%, var(--emd-charcoal));
+    border-color: color-mix(in srgb, var(--accent) 48%, var(--emd-charcoal));
+}
+[data-team-plates] .series-segment[data-won] {
+    background-color: var(--accent);
+    border-color: var(--accent);
+}
+[data-team-plates] .team-series[data-unknown] .series-segment {
+    background-color: transparent;
+    border-color: var(--line);
+}
+.match-clock {
+    color: var(--paper);
+    background-color: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-line),
+                inset 2px 0 0 var(--emd-violet), inset -2px 0 0 var(--emd-orange);
+}
+.economy {
+    background-color: color-mix(in srgb, var(--accent) 28%, var(--emd-charcoal));
+    color: var(--paper);
+    box-shadow: inset 0 0 0 1px var(--accent), inset 0 2px 0 var(--accent);
+}
+.match-kills { background-color: var(--emd-charcoal); }
+.match-kills strong { color: color-mix(in srgb, var(--accent) 62%, var(--paper)); }
+.series {
+    background-color: var(--surface);
+    color: var(--paper);
+    box-shadow: inset 0 -1px var(--emd-brand-frame, #9d6bcb);
+}
+
+/* Preserve original fonts, portraits, HP/status semantics and slot layout. */
+.roster .name, .roster .record, .roster-facts { background-color: var(--surface); }
+.roster .observed .name {
+    background-color: color-mix(in srgb, var(--accent) 72%, var(--paper));
+    color: var(--ink);
+}
+.roster-facts { color: color-mix(in srgb, var(--accent) 62%, var(--paper)); }
+.roster-portrait > .art:not(.critical-art, .gloat-art) { background-color: var(--emd-panel-raised); }
+.roster-ultimate[data-state="ready"] { color: var(--emd-orange); }
+.roster-ultimate[data-state="ready"]::before { background-color: var(--emd-orange); }
+
+/* Dynamic common stylesheet loads after the package, so scope literal
+   backgrounds to the existing HUD; no font/size or display overrides. */
+html[data-custom-entry] #hud :is(.hud-outlook, .hud-boss-clock, .hud-structures) {
+    background-color: var(--surface);
+    border-color: var(--emd-line);
+}
+html[data-custom-entry] #hud .hud-outlook-label { color: var(--muted); }
+html[data-custom-entry] #hud .hud-outlook-bar { background-color: var(--emd-charcoal); }
+.objectives { background-color: var(--surface); }
+#rift-status strong { color: var(--emd-violet-light); }
+html[data-custom-entry] .hud-rift-card {
+    background-color: var(--surface);
+    color: var(--paper);
+    border-color: var(--emd-violet);
+}
+html[data-custom-entry] .hud-rift-glyph { color: var(--emd-violet-light); }
+html[data-custom-entry] .hud-midboss-card {
+    background-color: var(--surface);
+    color: var(--paper);
+    border-color: var(--emd-line);
+}
+html[data-custom-entry] .hud-midboss-card[data-team="2"] { --objective-accent: var(--left); }
+html[data-custom-entry] .hud-midboss-card[data-team="3"] { --objective-accent: var(--right); }
+
+/* Event chips keep their team color while gaining enough contrast for text. */
+.event-player-name, .event-objective {
+    background-color: color-mix(in srgb, var(--event-tint, var(--paper)) 72%, var(--paper));
+    color: var(--ink);
+}
+#hud .event-feed li.hud-claims[data-kind="rejuvenatorClaimed"] {
+    background-color: var(--surface);
+    border-color: var(--emd-orange);
+    color: var(--paper);
+}
+#hud .hud-claims .rejuvenator-feed-title { color: var(--emd-orange); }
+#hud .hud-claims .hud-claim {
+    background-color: color-mix(in srgb, var(--claim-team) 72%, var(--paper));
+    color: var(--ink);
+}
+
+/* Observer and item plates: opaque dark stock surface, inherited sizing. */
+#player-details {
+    background-color: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-line);
+    border-top-color: var(--player-accent);
+}
+.vitals-dock > div { background-color: var(--surface); }
+html[data-custom-entry] #hud .purchase, #purchase-history {
+    background-color: var(--surface);
+    border-color: var(--emd-line);
+    border-top-color: var(--player-accent);
+}
+.purchase small { color: var(--emd-orange); }
+.field-plates > div { background-color: var(--surface); border-color: var(--emd-line); }
+
+/* The minimap remains transparent; do not tint native lines or markers.
+   The telemetry viewer keeps its original serif headings and numbering. */
+.report { background-color: var(--surface); border-color: var(--emd-line); }
+.report-head, .report-pane h2 { border-color: var(--emd-line); }
+.report-filter input { background-color: var(--emd-charcoal); border-color: var(--emd-line); }
+.report-filter input::placeholder { color: var(--muted); }
+.report :focus-visible { outline-color: var(--emd-orange); }
+.report-pane dl > div, .report-pane details { border-color: var(--emd-rule); }
+.report-pane dd { color: var(--paper); }
