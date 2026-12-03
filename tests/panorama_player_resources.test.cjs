@@ -317,3 +317,56 @@ test('exports native player resources and roster status without substituting una
     name.text = '';
     assert.equal(tick(750).roster.teams[0].players[0].name, 'Amber', 'the native roster also exists in free camera');
 });
+
+test('selected soul resources and roster totals follow the current visible HUD on reconnect', () => {
+    const makeHud = (name, total, insecure, visible = true) => {
+        const row = new Panel('TopBarPlayer0', [], [
+            label('', 'PlayerName', name),
+            label('', 'SoulsValue', total),
+        ], {paneltype: 'CitadelHudTopBarPlayer'});
+        return new Panel('Hud', ['TeamSpectator'], [
+            panel('TopBar', [], [label('GameTime', '', '15:30'),
+                panel('TeamFriendly', [], [panel('PlayersContainer', [], [row])])]),
+            panel('minimap_persp'),
+            panel('spectate_target', [], [label('', 'playerName', name)]),
+            panel('health_and_abilities_container', [], [
+                label('', 'currentHealthLabel', '123'), label('', 'totalHealthLabel', '200'),
+            ]),
+            panel('gold_and_ap_container', [], [
+                label('hudCurGoldLabel', '', '9999'),
+                label('', 'hudDeathGoldLabel', insecure),
+            ]),
+        ], {visible});
+    };
+    const root = panel('Base', [], [
+        makeHud('Old', '20k', '999', false),
+        makeHud('Shy', '12.5k', '1,720'),
+    ]);
+    let now = 1000, sample;
+    const lines = [];
+    vm.runInNewContext(script, {Date: {now: () => now}, $: {
+        GetContextPanel: () => root, Schedule: (_, callback) => { sample = callback; }, Msg: value => lines.push(value),
+    }});
+    function tick() {
+        now += 250;
+        lines.length = 0;
+        sample();
+        const groups = new Map();
+        const marker = '[DOA-TELEMETRY-PART] ';
+        for (const line of lines.filter(value => value.startsWith(marker))) {
+            const pkt = JSON.parse(line.slice(marker.length));
+            if (!groups.has(pkt.sequence)) groups.set(pkt.sequence, []);
+            groups.get(pkt.sequence)[pkt.index] = pkt.part;
+        }
+        return Object.fromEntries([...groups.values()].map(parts => JSON.parse(parts.join(''))).map(packet => [packet.kind, packet]));
+    }
+    tick();
+    let {frame, roster} = tick();
+    assert.equal(frame.selected.player, 'Shy');
+    assert.equal(frame.selected.insecureSouls, 1720);
+    assert.equal(roster.teams[0].players[0].souls, '12.5k');
+    root.children[1].FindChildTraverse('gold_and_ap_container').FindChildrenWithClassTraverse('hudDeathGoldLabel')[0].text = '—';
+    assert.equal(tick().frame.selected.insecureSouls, undefined, 'missing value is not an invented zero');
+    root.children[1].FindChildTraverse('gold_and_ap_container').FindChildrenWithClassTraverse('hudDeathGoldLabel')[0].text = '0';
+    assert.equal(tick().frame.selected.insecureSouls, 0, 'confirmed zero remains available');
+});

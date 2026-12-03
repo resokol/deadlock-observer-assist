@@ -127,3 +127,70 @@ def test_match_id_timer_stays_in_selected_language_without_rewriting_label(tmp_p
         root.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         store.close()
+
+
+def test_removal_buttons_confirm_and_clear_active_selection_preserve_history(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path / 'db.sqlite')
+    tid = store.create('Cup')
+    snapshot = {'matchId': '123', 'teams': [
+        {'side': 2, 'name': 'Alpha', 'players': [{'name': 'Ada', '_accountId': 101}]},
+        {'side': 3, 'name': 'Beta', 'players': [{'name': 'Ben', '_accountId': 102}]},
+    ]}
+    left, right, _ = store.import_match(tid, snapshot)
+    store.record(tid, left, right, 2, snapshot)
+    settings = QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active', tid)
+    settings.setValue('tournament/amber', left)
+    settings.setValue('tournament/sapphire', right)
+    panel = TournamentPanel(store, settings, lambda: snapshot)
+    try:
+        panel.team.setCurrentIndex(panel.team.findData(left))
+        panel.players.setCurrentRow(0)
+        before = store.get(tid)
+        monkeypatch.setattr(QMessageBox, 'question', lambda *a, **kw: QMessageBox.StandardButton.No)
+        panel.remove_player.click()
+        assert store.get(tid) == before
+        monkeypatch.setattr(QMessageBox, 'question', lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        panel.remove_player.click()
+        assert panel.players.count() == 0
+        assert not panel.remove_player.isEnabled()
+        panel.remove_team.click()
+        assert panel.team.findData(left) == -1 and panel.amber.findData(left) == -1
+        assert panel.amber.currentData() is None
+        assert not settings.value('tournament/amber')
+        assert panel.matches.count() == 1
+        assert 'Alpha' in panel.matches.item(0).text()
+        assert panel.history.left is None
+        assert not panel.remove_team.isEnabled()
+        panel.set_slave(True)
+        panel.apply_shared({'tournament': store.get(tid), 'amber': None, 'sapphire': right})
+        assert panel.amber.findData(left) == -1
+        assert not panel.remove_team.isEnabled()
+        assert not panel.remove_player.isEnabled()
+    finally:
+        panel.stop()
+        panel.close()
+        panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()
+
+
+def test_logo_import_keeps_512_rgba_resolution(tmp_path):
+    import base64
+    from PySide6.QtGui import QImage
+    from observer_assist.tournament_panel import read_team_logo
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / 'logo.png'
+    image = QImage(512, 512, QImage.Format.Format_RGBA8888)
+    # High entropy opaque pixels: a logo must not shrink to fit the old 16KiB cap.
+    import random
+    randomizer = random.Random(17)
+    for y in range(image.height()):
+        for x in range(image.width()):
+            image.setPixel(x, y, 0xff000000 | randomizer.randrange(0x1000000))
+    assert image.save(str(path))
+    encoded = read_team_logo(path)
+    decoded = QImage.fromData(base64.b64decode(encoded.split(',', 1)[1]))
+    assert decoded.width() == decoded.height() == 512

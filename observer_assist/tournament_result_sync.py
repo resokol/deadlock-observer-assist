@@ -116,7 +116,7 @@ class TournamentResultService:
         """Call from the authoritative HUD UI thread, never read Qt objects on HTTP threads."""
         context = None
         if tournament and left and right and left != right and match_id:
-            names = {t['id']: t['name'] for t in tournament['teams']}
+            names = {t['id']: t['name'] for t in tournament['teams'] if not t.get('archived')}
             if left in names and right in names:
                 try:
                     context = {'tournamentId': tournament['id'], 'tournamentName': tournament['name'],

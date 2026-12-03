@@ -440,10 +440,13 @@ class PanoramaTelemetryServer:
     def tournament_sync_snapshot(self):
         # The opt-in LAN feed carries only the active confirmed tournament;
         # the private local replay/backup archive remains local-only.
-        from .hud_export import full_export
+        from .hud_export import SCHEMA, VERSION
         with self._updates:
             data = deepcopy(getattr(self._tournament_history, 'data', None))
-        return full_export(None, tournaments=(data,) if data else ())
+        # DSM imports the authoritative tournament objects, not duplicated
+        # flattened export rows. Avoid sending each 512px logo three times.
+        return {'schema': SCHEMA, 'version': VERSION, 'kind': 'all', 'current': None,
+                'history': [], 'tournaments': [data] if data else [], 'rows': []}
 
     def tournament_analytics(self, preview=False):
         # Preview is intentionally real tournament data, never fabricated results.

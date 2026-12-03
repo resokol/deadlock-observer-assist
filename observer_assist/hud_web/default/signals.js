@@ -272,14 +272,14 @@ export function createPurchaseNotice() {
 
 // A missing label during a partial native frame is not a measured zero.
 // Preserve the last measurement only within the same observed entity/clock.
-export function createObservedReading() {
+export function createObservedReading(valid = value => Number.isFinite(value) && value >= 0) {
     let previousIdentity, previousSeconds, previousValue;
     return (value, identity, seconds) => {
         if (identity == null || identity !== previousIdentity ||
             Number.isFinite(seconds) && Number.isFinite(previousSeconds) && seconds < previousSeconds) previousValue = undefined;
         previousIdentity = identity;
         previousSeconds = seconds;
-        if (identity != null && Number.isFinite(value) && value >= 0) previousValue = value;
+        if (identity != null && valid(value)) previousValue = value;
         return previousValue;
     };
 }

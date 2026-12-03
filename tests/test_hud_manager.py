@@ -733,3 +733,59 @@ def test_gold_active_hud_caption_and_series_step_buttons(app, settings, tmp_path
         assert not plus.isEnabled()
     finally:
         window.close()
+
+
+@pytest.mark.parametrize('enabled, variant, timer, notice, expected', [
+    (True, '', True, False, True),
+    (False, '', True, False, False),
+    (True, 'player', True, False, False),
+    (True, '', False, False, False),
+])
+def test_native_rift_suppression_follows_active_desktop_hud(
+        app, settings, monkeypatch, tmp_path, enabled, variant, timer, notice, expected):
+    from PySide6.QtCore import QSignalBlocker
+
+    launch = Mock()
+    monkeypatch.setattr(steam, 'launch_deadlock', launch)
+    window = HudManager(settings, hud_directory=tmp_path / 'huds')
+    try:
+        key = 'deadlock-default'
+        window.hud_packages.set_variant(key, variant)
+        window.hud_packages.set_settings(key, {
+            **window.hud_packages.settings(key), 'showRiftTimer': timer,
+        })
+        with QSignalBlocker(window.hud_library.desktop_overlay):
+            window.hud_library.desktop_overlay.setChecked(enabled)
+        window.launch_button.click()
+        assert launch.call_args.kwargs.get('native_hud', {}).get('suppressRiftAnnouncement', False) is expected
+    finally:
+        window.close()
+
+
+def test_stock_battle_report_rift_notice_respects_objectives_and_variant(app, settings, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSignalBlocker
+
+    launch = Mock()
+    monkeypatch.setattr(steam, 'launch_deadlock', launch)
+    window = HudManager(settings, hud_directory=tmp_path / 'huds')
+    try:
+        package = window.hud_packages.install_stock_battle_report()
+        window.hud_packages.activate(package.id)
+        values = window.hud_packages.settings(package.id)
+        with QSignalBlocker(window.hud_library.desktop_overlay):
+            window.hud_library.desktop_overlay.setChecked(True)
+        for variant, objectives, timer, notice, expected in [
+            ('center-vitals', True, False, True, True),
+            ('scoreboard', True, True, False, True),
+            ('minimap', True, True, True, False),
+            ('', False, True, True, False),
+            ('', True, False, False, False),
+        ]:
+            window.hud_packages.set_variant(package.id, variant)
+            window.hud_packages.set_settings(package.id, {
+                **values, 'showObjectives': objectives, 'showRiftTimer': timer, 'showRiftNotice': notice,
+            })
+            window.launch_button.click()
+            assert launch.call_args.kwargs.get('native_hud', {}).get('suppressRiftAnnouncement', False) is expected
+    finally:
+        window.close()

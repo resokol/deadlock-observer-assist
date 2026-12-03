@@ -217,9 +217,9 @@ function teamSection(team, side, selected, logo) {
     const section = element('section', 'team');
     section.dataset.side = side;
     const header = element('header', 'team-head');
-    // Only small inline PNGs are accepted. Team logos are decoded and
+    // Only bounded inline PNGs are accepted. Team logos are decoded and
     // normalized by the tournament database; never load external URLs.
-    if (typeof logo === 'string' && logo.length <= 21870 &&
+    if (typeof logo === 'string' && logo.length <= 1572886 &&
             /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(logo)) {
         const image = element('img', 'team-logo');
         image.alt = '';

@@ -52,6 +52,12 @@ STOCK_BATTLE_REPORT_111 = {
     'overlay.css': '26a2985c4beda91ddb32a65cbbad3b20bf56e095611941abae97d1b86f28ed32',
     'index.html': '33156bb4bd06aa68718952885903f0c2a4f81c28c3d07197f5a9a1b0896a873e',
 }
+STOCK_BATTLE_REPORT_112 = {
+    'hud.json': 'f8826d54d96c4f13832e49f0592068a55849b687986f8f0c1b5d1fab4dce836d',
+    'battle-report.js': '4d3b303a5c18f4dd064d1da12597f695140b84d3db422facf94bc7c2375b2893',
+    'overlay.css': '51881f8bf9f407ef9d01f17f3c1034b96a2f6ee071a026f39563bd5d726820d8',
+    'index.html': '33156bb4bd06aa68718952885903f0c2a4f81c28c3d07197f5a9a1b0896a873e',
+}
 STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'battle-report.js': 'battle-report-stock.js',
                         'overlay.css': 'battle-report-stock.css',
@@ -61,11 +67,13 @@ STOCK_SHARED = {
                      'bbd596b608cab1330243fa7386ea6d2a43d368ec5710988ffd27734c1014e77c',
                      '202b38cbe2fac731e3e2563c5f67203f77533f81f84311e280be808866855bff',
                      'a76b5d66e415d5f371f889895736e9aa3d1579cc03ef39ae790662e93d544d7f',
-                     '294c46080af8402ead464fd7cbbf1acbefa86648ad84d167d879f6ed526924eb'), 'overlay.js'),
+                     '294c46080af8402ead464fd7cbbf1acbefa86648ad84d167d879f6ed526924eb',
+                     '4703bedd0462058caa5feb084e302c371bdd72251acafb72c1b2b86298067052'), 'overlay.js'),
     'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
                        '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
                        'a8b8b7201b5dd921a5933e6054bbb10e589d60773ff90ea91c40ef04713c753f',
-                       'bae464b05dac750be708b56c5d0ec9d4d0efd80e9df87c902fccb9eeadd20184'), 'overlay.css'),
+                       'bae464b05dac750be708b56c5d0ec9d4d0efd80e9df87c902fccb9eeadd20184',
+                       '1a0fd7b7af24d63928ce92664cc580f11d416e3ae24b43b65e0a241807eb0dee'), 'overlay.css'),
 }
 STOCK_PANEL_DIGESTS = {
     'cb0a8b648ec53d23d93ad58146fef7ace656b03be7b4bb1b984de3639521f98c',
@@ -104,7 +112,7 @@ def _stock_primary(data, read, files):
            for name, (hashes, shared) in STOCK_SHARED.items()):
         return False
     current = {name: _source_digest((WEB_ROOT / mirror).read_bytes()) for name, mirror in STOCK_BATTLE_REFRESH.items()}
-    for stock in (STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, current,
+    for stock in (STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, current,
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': STOCK_BATTLE_REPORT_110['overlay.css']},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': '16f3b3a07f6eba5d373d707ed3f8ce61f5780727e2492fa187e4c601a6ea74e0'}):
         if stock.keys() <= files and all(

@@ -71,7 +71,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -697,6 +697,14 @@ class HudManager(QWidget):
                 for field in package.fields if field.key in ('leftColor', 'rightColor')))
             if selective and colors.get('showStructures') is True:
                 native['nativeObjectives'] = True
+            # Suppress only the matching native rift toast, and only if
+            # the desktop HUD actually supplies its replacement at launch.
+            if (package is not None and (package_id == 'deadlock-default' or package.stock_center_vitals)
+                    and self.hud_library.desktop_overlay.isChecked() and not self._json_only
+                    and active.get('variant') not in ('player', 'telemetry', 'minimap')
+                    and colors.get('showObjectives') is not False
+                    and (colors.get('showRiftTimer') is not False or colors.get('showRiftNotice') is True)):
+                native['suppressRiftAnnouncement'] = True
             if configured and colors.get('leftColor') and colors.get('rightColor'):
                 native['minimapTeamColors'] = {'left': colors['leftColor'], 'right': colors['rightColor']}
         try:

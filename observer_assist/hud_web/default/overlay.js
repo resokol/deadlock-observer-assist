@@ -225,7 +225,8 @@ function nameSpace(name, kind) {
     const layout = getComputedStyle(parent);
     let width = parent.clientWidth - parseFloat(layout.paddingLeft || 0) - parseFloat(layout.paddingRight || 0);
     if (layout.display.includes('flex')) {
-        const siblings = [...parent.children].filter(child => child !== name && child.getClientRects().length);
+        const siblings = [...parent.children].filter(child => child !== name && child.getClientRects().length &&
+            getComputedStyle(child).position !== 'absolute');
         width -= siblings.reduce((total, child) => total + child.getBoundingClientRect().width, 0);
         width -= (parseFloat(layout.columnGap) || 0) * siblings.length;
     }
@@ -321,8 +322,8 @@ function fitBroadcastNames() {
 function renderTeamLogo(teamName, source) {
     // Team logos are normalized inline PNGs from the tournament database.
     // Reject any other scheme/format so a custom settings payload cannot issue network requests.
-    const logo = typeof source === 'string' && source.length <= 66000 &&
-        /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(source) ? source : '';
+    const logo = typeof source === 'string' && source.length <= 1572886 &&
+        /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(source) ? source : '';
     const teamBox = teamName.parentElement;
     const emblem = teamBox.querySelector('.team-emblem');
     let image = teamBox.querySelector('img.team-logo');
@@ -338,6 +339,50 @@ function renderTeamLogo(teamName, source) {
     if (logo) {
         if (image.getAttribute('src') !== logo) image.src = logo;
     } else image.removeAttribute('src');
+}
+
+function renderSeries(settings) {
+    const series = settings.showSeries === false ? null : seriesScore(settings);
+    const plates = document.querySelector('.matchbar[data-team-plates]');
+    const banner = node('series');
+    // Preserve the textual score for legacy custom HUDs whose own templates do
+    // not opt into the graphic plates. Stock HUDs place the score on the sides.
+    banner.hidden = Boolean(plates) || !series;
+    if (!plates) {
+        if (series) {
+            banner.textContent = 'BO' + series.bestOf + (series.wins ? ' · ' + series.wins.join('–') : '');
+            banner.title = 'Формат серии: BO' + series.bestOf;
+        }
+        return;
+    }
+    document.documentElement.toggleAttribute('data-hide-teamnames', settings.showTeamNames === false);
+    for (const [index, side] of ['left', 'right'].entries()) {
+        const team = node(side + '-name').parentElement;
+        let bar = team.querySelector('.team-series');
+        if (!bar) {
+            bar = element('div', 'team-series');
+            bar.setAttribute('role', 'img');
+            team.append(bar);
+        }
+        bar.hidden = !series;
+        team.toggleAttribute('data-series', Boolean(series));
+        if (!series) continue;
+        const wins = series.wins?.[index];
+        const signature = series.bestOf + ':' + (wins ?? '?');
+        if (bar.dataset.score === signature) continue;
+        bar.dataset.score = signature;
+        const label = 'BO' + series.bestOf + ' · ' + (wins == null ? 'Счёт неизвестен' : 'Победы: ' + wins);
+        bar.title = label;
+        bar.setAttribute('aria-label', label);
+        bar.toggleAttribute('data-unknown', wins == null);
+        bar.style.setProperty('--series-count', String(series.bestOf));
+        bar.replaceChildren(...Array.from({ length: series.bestOf }, (_, index) => {
+            const segment = element('span', 'series-segment');
+            segment.setAttribute('aria-hidden', 'true');
+            segment.toggleAttribute('data-won', wins != null && index < wins);
+            return segment;
+        }));
+    }
 }
 
 function renderTeam(side, team, name, color, selected, catalog, logo) {
@@ -803,13 +848,7 @@ function render({ telemetry, settings = {}, preview }) {
     if (variant !== 'player') {
         renderEventFeed(telemetry, settings.showEventFeed !== false, teams, catalog, settings);
         renderRiftWarning(telemetry.rift, settings);
-        const series = seriesScore(settings);
-        const seriesBanner = node('series');
-        seriesBanner.hidden = !series;
-        if (series) {
-            seriesBanner.textContent = 'BO' + series.bestOf + (series.wins ? ' · ' + series.wins.join('–') : '');
-            seriesBanner.title = 'Формат серии: BO' + series.bestOf;
-        }
+        renderSeries(settings);
         renderTeam('left', left, settings.leftName ?? '', settings.leftColor ?? '#f5b868', selected, catalog, settings.leftLogo);
         renderTeam('right', right, settings.rightName ?? '', settings.rightColor ?? '#81c6ed', selected, catalog, settings.rightLogo);
     }

@@ -331,9 +331,24 @@ class HistoryStore:
         with self._lock:
             return [dict(row) for row in self._db.execute('SELECT * FROM tournaments ORDER BY name, id')]
 
-    def tournament_teams(self, tournament_id):
+    def tournament_teams(self, tournament_id, *, active_only=False):
         with self._lock:
-            return self._tournament_teams(tournament_id)
+            teams = self._tournament_teams(tournament_id)
+            if active_only:
+                archived = self._archived_team_ids(tournament_id)
+                return [team for team in teams if team['id'] not in archived]
+            return teams
+
+    def _archived_team_ids(self, tournament_id):
+        # Gold payloads retain retired IDs for reports and match assignments.
+        row = self._db.execute('SELECT source_id,payload FROM hud_gold_tournaments WHERE local_id=?',
+                               (tournament_id,)).fetchone()
+        if not row:
+            return set()
+        source_ids = {team['id'] for team in json.loads(row['payload'])['teams'] if team.get('archived')}
+        return {team['local_id'] for team in self._db.execute(
+            'SELECT source_id,local_id FROM hud_gold_teams WHERE tournament_id=?', (row['source_id'],))
+                if team['source_id'] in source_ids}
 
     def _tournament_teams(self, tournament_id):
         teams = {row['id']: {**dict(row), 'accounts': []} for row in self._db.execute(
@@ -398,10 +413,12 @@ class HistoryStore:
         if not match:
             return
         sides = {2: set(), 3: set()}
+        archived = self._archived_team_ids(match['tournament_id'])
         for row in self._db.execute('''SELECT DISTINCT r.side, roster.team_id FROM player_results r
             JOIN players p USING(identity) JOIN tournament_rosters roster USING(account_id)
             WHERE r.match_id=? AND roster.tournament_id=?''', (match_id, match['tournament_id'])):
-            sides[row['side']].add(row['team_id'])
+            if row['team_id'] not in archived:
+                sides[row['side']].add(row['team_id'])
         if len(sides[2]) == len(sides[3]) == 1 and sides[2] != sides[3]:
             teams = next(iter(sides[2])), next(iter(sides[3]))
         else:

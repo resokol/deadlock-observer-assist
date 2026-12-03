@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const script = path.join(__dirname, '../observer_assist/panorama/native_hud_elements.js');
-const resolve = () => vm.runInNewContext(fs.readFileSync(script, 'utf8') + '\n;doaNativeHudPanels;');
+const resolve = (localize = token => token) => vm.runInNewContext(fs.readFileSync(script, 'utf8') + '\n;doaNativeHudPanels;', {$: {Localize: localize}});
 
 function panel(id, children = [], classes = [], paneltype = 'Panel') {
     return {
@@ -13,6 +13,9 @@ function panel(id, children = [], classes = [], paneltype = 'Panel') {
         BHasClass: name => classes.includes(name),
         GetChildCount: () => children.length,
         GetChild: index => children[index],
+        FindChildrenWithClassTraverse(target) {
+            return children.flatMap(child => [...(child.BHasClass(target) ? [child] : []), ...child.FindChildrenWithClassTraverse(target)]);
+        },
         FindChildTraverse(target) {
             for (const child of children) {
                 if (child.id === target) return child;
@@ -69,4 +72,34 @@ test('explicit native HUD toggles target exact stock sections and preserve stock
         const untouched = resolve()(hud, state.map, options);
         assert.equal(untouched.show.length + untouched.hide.length, 0);
     }
+});
+
+test('only the stock Rift opening toast is hidden, following game localization', () => {
+    const makeToast = text => {
+        const title = panel('', [], ['AnnouncementTitle'], 'Label');
+        title.text = text;
+        return panel('', [title], ['GenericAnnouncement']);
+    };
+    const token = '#Citadel_HUD_Koth_Warning';
+    const rift = makeToast('An Unstable Rift is Opening...');
+    const localized = makeToast('Нестабильный разлом открывается…');
+    const untranslated = makeToast(token);
+    const riftOutcome = makeToast('Rift Secured!');
+    const other = makeToast('Urn delivered!');
+    const falsePositive = makeToast('An Unstable Rift is Opening... soon');
+    const foreignRift = makeToast('An Unstable Rift is Opening...');
+    const marker = panel('KothMarker', [], ['capture_point']);
+    const manager = panel('ToastManager', [rift, localized, untranslated, riftOutcome, other, falsePositive]);
+    const announcements = panel('CitadelHudGameAnnouncements', [manager], [], 'CitadelHudGameAnnouncements');
+    const hud = panel('Hud', [announcements, foreignRift, marker]);
+    const plan = resolve(key => key === token ? 'Нестабильный разлом открывается…' : key);
+    assert.deepEqual(new Set(plan(hud, null, {suppressRiftAnnouncement: true}).hide), new Set([rift, localized, untranslated]));
+    assert.equal(plan(hud, null, {suppressRiftAnnouncement: false}).hide.length, 0);
+    assert.equal(plan(hud, null, {}).hide.length, 0);
+    const explicitShow = plan(hud, null, {elements: {announcements: true}, suppressRiftAnnouncement: true});
+    assert(explicitShow.show.includes(announcements));
+    assert.deepEqual(new Set(explicitShow.hide), new Set([rift, localized, untranslated]));
+    // Reused toast changes title: no longer targeted, so the sampler restores its saved opacity.
+    rift.GetChild(0).text = 'Different game message';
+    assert(!plan(hud, null, {suppressRiftAnnouncement: true}).hide.includes(rift));
 });

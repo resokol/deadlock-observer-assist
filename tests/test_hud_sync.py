@@ -135,3 +135,12 @@ def test_conditional_snapshot_is_empty_until_revision_changes():
         assert status == 200 and new_etag != etag and content
     finally:
         server.stop()
+
+
+def test_snapshot_supports_bounded_high_resolution_logo_payload():
+    store = hud_sync.SnapshotStore()
+    # A tournament may have several 512px PNG data URIs. The transport must
+    # not reject the combined size solely because it exceeds the old 4MiB cap.
+    payload = {'teams': [{'logo': 'a' * (1024 * 1024)} for _ in range(5)]}
+    store.publish(payload)
+    assert hud_sync.decode_snapshot(store.payload()).snapshot == payload

@@ -120,7 +120,7 @@ def test_team_logo_rejects_malformed_oversize_non_png_and_invalid_peer_payload(t
         tid = db.create('Cup')
         a = db.add_team(tid, 'Alpha')
         for value in ('https://example.invalid/team.png', 'data:image/svg+xml;base64,AAAA',
-                      'data:image/png;base64,AAAA', png_logo(129, 1), png_logo() + 'AA'):
+                      'data:image/png;base64,AAAA', png_logo(513, 1), png_logo() + 'AA'):
             with pytest.raises(ValueError):
                 db.set_team_logo(tid, a, value)
         assert 'logo' not in db.get(tid)['teams'][0]
@@ -165,3 +165,75 @@ def test_import_unknown_steam_id_and_missing_names_is_idempotent(tmp_path):
         with pytest.raises(ValueError):
             db.import_match(tid, {'matchId': '123', 'teams': None})
         assert db.get(tid) == before
+
+
+def test_removing_rosters_is_persistent_and_preserves_confirmed_match_and_analytics(tmp_path):
+    from observer_assist.tournament_analytics import tournament_analytics
+    path = tmp_path / 'db.sqlite'
+    with TournamentStore(path) as db:
+        tid = db.create('Cup')
+        left, right, _ = db.import_match(tid, frame())
+        db.record(tid, left, right, 2, frame())
+        before = db.get(tid)
+        player_id = before['teams'][0]['players'][0]['id']
+        unused_id = db.add_player(tid, left, 'Unused', 999)
+        db.remove_player(tid, left, unused_id)
+        db.remove_player(tid, left, player_id)
+        db.remove_team(tid, right)
+        data = db.get(tid)
+        assert data['matches'] == before['matches']
+        assert validate_tournament(data) == data
+        assert data['teams'][1]['archived'] is True
+        assert data['teams'][0]['players'][0]['archived'] is True
+        assert data['teams'][0]['players'][2]['archived'] is True
+        assert TournamentHistory(data, left, right).team_name(3) is None
+        assert tournament_analytics(data)['teams'][0]['matches'] == 1
+        with pytest.raises(ValueError):
+            db.import_match(tid, frame('102'))
+        with pytest.raises(ValueError):
+            db.record(tid, left, right, 2, frame('102'))
+        assert db.get(tid) == data
+    with TournamentStore(path) as db:
+        assert db.get(tid) == data
+        assert db.add_team(tid, 'Beta') == right  # explicit restore
+        assert db.add_player(tid, left, 'Ada', 101) == player_id
+        restored = db.get(tid)
+        assert not restored['teams'][1].get('archived')
+        assert not restored['teams'][0]['players'][0].get('archived')
+        assert restored['matches'] == before['matches']
+        assert db.import_match(tid, frame('103')) == (left, right, 0)
+
+
+def test_archived_roster_cannot_be_implicitly_reactivated_or_transferred(tmp_path):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left, right, _ = db.import_match(tid, frame())
+        player_id = db.get(tid)['teams'][0]['players'][0]['id']
+        db.remove_player(tid, left, player_id)
+        before = db.get(tid)
+        with pytest.raises(ValueError):
+            db.import_match(tid, frame('102'), left=left, right=right)
+        with pytest.raises(ValueError):
+            db.add_player(tid, right, 'Ada', 101)
+        assert db.get(tid) == before
+        different = frame('103')
+        different['teams'][0]['players'][0]['name'] = 'Different'
+        different['teams'][0]['players'][0]['_accountId'] = 999
+        assert db.import_match(tid, different, left=left, right=right) == (left, right, 1)
+        assert db.get(tid)['teams'][0]['players'][0]['archived'] is True
+
+
+def test_full_resolution_512_png_and_peer_data_are_accepted(tmp_path):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left = db.add_team(tid, 'Alpha')
+        logo = png_logo(512, 512)
+        db.set_team_logo(tid, left, logo)
+        data = db.get(tid)
+        assert validate_tournament(data) == data
+        assert TournamentHistory(data, left).team_logo(2) == logo
+        with pytest.raises(ValueError):
+            db.set_team_logo(tid, left, png_logo(513, 512))
+        data['teams'][0]['archived'] = 'yes'
+        with pytest.raises(ValueError):
+            validate_tournament(data)

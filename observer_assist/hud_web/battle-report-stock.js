@@ -1,5 +1,5 @@
 import { startBroadcast } from './overlay.js';
-import { activeKillStreak } from './signals.js';
+import { activeKillStreak, selectedRosterMember, createObservedReading } from '/hud/packages/deadlock-default/signals.js';
 
 const node = id => document.getElementById(id);
 const variant = new URLSearchParams(location.search).get('variant');
@@ -8,6 +8,23 @@ const valueText = value => String(value ?? '').replace(/<\/?(?:font|span|b|i)(?:
 const sides = [[2, 'left', 'Янтарные'], [3, 'right', 'Сапфировые']];
 const stealthLabels = { spotted: 'Обнаружен', hidden: 'Скрыт', fully: 'Полная невидимость', invisible: 'Невидимость' };
 const spentBadges = new Map();
+const validSouls = value => Number.isFinite(value) && value >= 0 ||
+    typeof value === 'string' && /^(?:\d{1,9}|\d{1,6}(?:[.,]\d{1,3})?[kKmMкКмМ]|\d{1,3}(?:,\d{3})+)$/.test(valueText(value).replace(/\s/g, ''));
+const totalSoulsReading = createObservedReading(validSouls);
+
+function observedTotalSouls(telemetry, member) {
+    const selected = telemetry?.selected;
+    const identity = selected?.player ? JSON.stringify([
+        telemetry.matchId, telemetry.selection, selected.player.normalize('NFC'),
+        selected.side ?? selected.team, selected._accountId ?? selected.accountId,
+    ]) : null;
+    const clock = /^(\d{1,4}):([0-5]\d)$/.exec(telemetry?.gameClock ?? '');
+    const seconds = clock ? 60 * Number(clock[1]) + Number(clock[2]) : null;
+    const player = member?.player;
+    const value = validSouls(player?.souls) ? player.souls : player?.netWorth;
+    return totalSoulsReading(value, identity, seconds);
+}
+
 
 const blockSettings = [
     'MatchBar', 'TeamNames', 'Clock', 'TeamSouls', 'TeamKills', 'TeamRejuvenators',
@@ -21,7 +38,6 @@ function updateBlockSettings(settings = {}) {
     for (const name of blockSettings) root.toggleAttribute('data-hide-' + name.toLowerCase(), settings['show' + name] === false);
     const percent = Number.isFinite(settings.rosterNameScale) ? Math.max(50, Math.min(150, settings.rosterNameScale)) : 100;
     root.style.setProperty('--roster-name-scale', String(percent / 100));
-    node('series').hidden ||= settings.showSeries === false;
 }
 
 function bossCountdown(telemetry) {
@@ -267,7 +283,7 @@ function updateObjectives(state) {
 
 function updateBroadcast(state, catalog) {
     updateBlockSettings(state.settings);
-    if (!state.telemetry) return;
+    if (!state.telemetry) { observedTotalSouls(null); return; }
     updateRoster(state.telemetry);
     updateObjectives(state);
     const { selected, teams } = state.telemetry;
@@ -275,17 +291,17 @@ function updateBroadcast(state, catalog) {
     updateStamina(selected);
     updateShields(settings.showProtection === false ? null : selected, catalog);
     const playerPanel = node('player');
-    const observedTeam = selected?.player && teams?.find(team => team.players?.some(player => player.name === selected.player));
-    playerPanel.dataset.side = observedTeam?.side ?? '';
+    const observed = selectedRosterMember(selected, teams ?? []);
+    playerPanel.dataset.side = observed?.side ?? '';
+    node('total-souls-value').textContent = display(observedTotalSouls(state.telemetry, observed));
     document.documentElement.toggleAttribute('data-critical', selected?.lowHp === true);
     if (selected?.player) {
-        const player = teams?.flatMap(team => team.players ?? []).find(player => player.name === selected.player) ?? {};
+        const player = observed?.player ?? {};
         paintStreak(node('player-portrait'), activeKillStreak(player, selected));
         const level = player.level ?? selected.level;
         const levelLabel = node('player-level');
         levelLabel.hidden = !Number.isInteger(level) || level < 1;
         if (!levelLabel.hidden) levelLabel.textContent = 'Ур. ' + level;
-        node('total-souls-value').textContent = display(player.souls);
         fillFacts(node('protection'), settings.showProtection === false ? [] : [
             ['Невидимость', selected.invisible === true ? stealthLabels[selected.invisibility] ?? 'Включена' : ''],
         ]);

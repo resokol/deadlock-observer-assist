@@ -492,7 +492,14 @@ def _team_mapping(db, tournament, local_id):
             local = db.execute('INSERT INTO tournament_teams(tournament_id,name) VALUES (?,?)',
                                (local_id, _unique_name(db, 'tournament_teams', team['name'], team_id, local_id))).lastrowid
         db.execute('INSERT OR IGNORE INTO hud_gold_teams VALUES (?,?,?)', (ident, team_id, local))
-        for account in accounts:
+        # Keep the historical team mapping and stable identities, but exclude
+        # retired registrations from native roster-based match inference.
+        active_accounts = {_account(p.get('accountId')) for p in team['players']
+                           if not team.get('archived') and not p.get('archived')} - {None}
+        for account in accounts - active_accounts:
+            db.execute('DELETE FROM tournament_rosters WHERE tournament_id=? AND team_id=? AND account_id=?',
+                       (local_id, local, account))
+        for account in active_accounts:
             db.execute('INSERT OR IGNORE INTO tournament_rosters VALUES (?,?,?)', (local_id, local, account))
         teams[team_id] = local
     return teams

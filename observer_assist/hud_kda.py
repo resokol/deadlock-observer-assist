@@ -10,6 +10,7 @@ from time import monotonic
 from PySide6.QtCore import QObject, QProcess
 
 from .game_icons import icon_root
+from .match_analytics import number
 from .source_tv_panel import SOURCE_TV, node_executable
 
 
@@ -158,6 +159,11 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None):
             merged = {**player, **stats}
             profile = {key: replay[key] for key, minimum in PROFILE_STATS.items()
                        if type(replay.get(key)) is int and replay[key] >= minimum}
+            # SourceTV net worth is the same player total shown by the native
+            # souls label. Supplement a missing/incomplete label only from the
+            # roster- and clock-validated replay sample above.
+            if number(player.get('souls')) is None and 'netWorth' in profile:
+                profile['souls'] = profile['netWorth']
             account = replay.get('accountId')
             if type(account) is int and 0 < account <= 0xffffffff:
                 profile['_accountId'] = account

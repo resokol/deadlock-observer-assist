@@ -251,7 +251,8 @@ def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(
     view, page, _, server, sample = hud
     from PySide6.QtTest import QTest
     from PySide6.QtCore import QByteArray, QBuffer, QIODevice
-    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtGui import QImage
+    import random
     from base64 import b64encode
     from observer_assist.tournaments import TournamentHistory, TournamentStore
     item_ids = list(range(101, 113))
@@ -273,14 +274,15 @@ def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(
                           estimatedInvestment={'weapon': 12000, 'vitality': 12000, 'spirit': 12000})
     sample['selected'] = None
     server.telemetry = sample
-    image = QImage(8, 8, QImage.Format.Format_RGBA8888)
-    image.fill(QColor('#12abfe'))
+    pixels = random.Random(29).randbytes(512 * 512 * 3)
+    image = QImage(pixels, 512, 512, 512 * 3, QImage.Format.Format_RGB888)
     out = QByteArray()
     buffer = QBuffer(out)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     assert image.save(buffer, 'PNG')
     buffer.close()
     logo = 'data:image/png;base64,' + b64encode(bytes(out)).decode('ascii')
+    assert len(logo) > 66000
     with TournamentStore(tmp_path / 'overview-tournament.sqlite3') as store:
         tournament = store.create('Overview test')
         left = store.add_team(tournament, 'Left team')
@@ -296,7 +298,7 @@ def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(
         document.querySelectorAll('.item-slot').length === 144 &&
         document.querySelectorAll('.ability-slot').length === 48
     '''))
-    wait_for(lambda: js(page, "Boolean(document.querySelector('.team[data-side=\"2\"] .team-logo')?.naturalWidth)"))
+    wait_for(lambda: js(page, "document.querySelector('.team[data-side=\"2\"] .team-logo')?.naturalWidth === 512"))
     assert not js(page, "Boolean(document.querySelector('.team[data-side=\"3\"] .team-logo'))")
     for width, height in ((1280, 720), (1920, 1080), (3440, 1440), (1024, 768)):
         view.resize(width, height)

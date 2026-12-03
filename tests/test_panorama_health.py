@@ -367,3 +367,37 @@ def test_camera_hold_covers_a_half_second_switch_but_never_renews_itself(tmp_pat
         output.write('[HostStateManager] Host activate: Loading (dl_hideout)\n')
     reader.poll()
     assert reader.telemetry() is None
+
+
+def test_soul_readings_survive_partial_packets_but_not_camera_changes_or_rewinds(tmp_path):
+    reader = PanoramaHealthLog(tmp_path / 'console.log')
+
+    def roster(clock, souls, name='Shy', stream='match'):
+        reader._accept(dict(kind='roster', stream=stream, gameClock=clock, teams=[
+            {'side': 2, 'players': [{'name': name, 'hero': 'REM', 'souls': souls}]},
+        ]), time.monotonic())
+
+    def frame(clock, selection, name='Shy', stream='match', **extra):
+        reader._accept(dict(kind='frame', stream=stream, selection=selection, gameClock=clock,
+                            selected={'player': name, 'hp': 123, 'maxHp': 200, **extra}), time.monotonic())
+        return reader.telemetry()
+
+    roster('18:00', '12.5k')
+    frame('18:00', 1, insecureSouls=1720)
+    roster('18:01', None)
+    partial = frame('18:01', 1)
+    assert partial['selected']['insecureSouls'] == 1720
+    assert partial['teams'][0]['players'][0]['souls'] == '12.5k'
+    assert frame('18:02', 1, insecureSouls=0)['selected']['insecureSouls'] == 0
+    assert 'insecureSouls' not in frame('18:02', 2)['selected']
+    frame('18:02', 2, insecureSouls=580)
+    assert 'insecureSouls' not in frame('17:55', 2)['selected']
+    roster('17:55', None)
+    assert reader.telemetry()['teams'][0]['players'][0]['souls'] is None
+    roster('17:56', '10k')
+    roster('17:57', None, name='Other')
+    switched = frame('17:57', 3, name='Other')
+    assert switched['teams'][0]['players'][0]['souls'] is None
+    assert 'insecureSouls' not in switched['selected']
+    roster('17:57', None, name='Other', stream='new-match')
+    assert 'insecureSouls' not in frame('17:57', 3, name='Other', stream='new-match')['selected']

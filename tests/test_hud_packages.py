@@ -236,7 +236,7 @@ def test_stock_layout_upgrade_is_non_destructive_and_preserves_custom_sources(tm
     preset = Path(hp.WEB_ROOT).parents[1] / 'hud-presets' / 'battle-report'
     # Independent fixture for the exact-match migration rule.
     legacy = {name: (preset / name).read_bytes().replace(b'\r\n', b'\n') for name in hp.STOCK_BATTLE_REPORT}
-    legacy['hud.json'] = legacy['hud.json'].replace(b'1.12.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
+    legacy['hud.json'] = legacy['hud.json'].replace(b'1.13.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
     legacy['battle-report.js'] = b'// stock legacy script'
     legacy['overlay.css'] = b'/* stock legacy styles */'
     monkeypatch.setattr(hp, 'STOCK_BATTLE_REPORT', {name: sha256(data).hexdigest() for name, data in legacy.items()})
@@ -295,7 +295,8 @@ def test_gold_stock_package_is_current_and_recognized(tmp_path):
     from observer_assist import hud_packages as hp
     packages = HudPackages(tmp_path / 'library')
     package = packages.install_stock_battle_report()
-    assert package.version == '1.12.0'
+    assert package.version == '1.13.0'
     assert package.stock_center_vitals
     assert 'center-vitals' in package.variants
     assert hp.STOCK_BATTLE_REPORT_111['hud.json'] == 'd25b19853e215a2777e29a2b06727772e6124cc2466db0183c02c978eaf43709'
+    assert hp.STOCK_BATTLE_REPORT_112['hud.json'] == 'f8826d54d96c4f13832e49f0592068a55849b687986f8f0c1b5d1fab4dce836d'

@@ -106,7 +106,7 @@ class TournamentSetupDialog(TournamentDialog):
     def show_tournament(self):
         key = self.tournament.currentData()
         self.tournament_name.setText(self.tournament.currentText() if key else '')
-        self.teams = {row['id']: row for row in self.store.tournament_teams(key)} if key else {}
+        self.teams = {row['id']: row for row in self.store.tournament_teams(key, active_only=True)} if key else {}
         options(self.team, [(None, self.t('Новая команда')), *identity_choices(self.teams.values())])
         self.show_team()
 

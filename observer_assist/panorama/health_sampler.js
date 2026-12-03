@@ -2,6 +2,7 @@ const nativeHudOptions = null;
 (function () {
     const root = $.GetContextPanel();
     let previousPlayer = '';
+    let previousHud = null;
     let selectedPlayer = '';
     let selectedDetails = {};
     let selection = 0;
@@ -224,6 +225,17 @@ const nativeHudOptions = null;
         const text = (labelText(label) || '').replace(/[\s\u00a0\u202f]/g, '');
         if (!/^\/?\d{1,7}$/.test(text)) return null;
         return Number(text.replace('/', ''));
+    }
+
+    function soulText(label) {
+        const text = (labelText(label) || '').replace(/<[^>]+>/g, '').trim();
+        const compact = text.replace(/[\s\u00a0\u202f]/g, '');
+        if (/^\d{1,3}(?:,\d{3})+$/.test(compact)) return compact.replace(/,/g, '');
+        return /^(?:\d{1,9}|\d{1,6}(?:[.,]\d{1,3})?[kKmMкКмМ])$/.test(compact) ? text : null;
+    }
+
+    function soulLabel(parent, id) {
+        return soulText(parent?.FindChildTraverse(id)) ?? soulText(firstLabel(parent, id));
     }
 
     function encode(value) {
@@ -707,7 +719,7 @@ const nativeHudOptions = null;
                 name,
                 portraitX: Number.isFinite(portraitX) ? portraitX : undefined,
                 hero: labelText(firstLabel(row, 'HeroName')),
-                souls: labelText(row.FindChildTraverse('SoulsValue')),
+                souls: soulLabel(row, 'SoulsValue'),
                 level: readNumber(firstLabel(row, 'HeroLevelLabel')),
                 kills: readNumber(firstLabel(row, 'kills')),
                 deaths: readNumber(firstLabel(row, 'deaths')),
@@ -822,13 +834,14 @@ const nativeHudOptions = null;
             !['charging', 'draining', 'disabled'].some(name => pip.BHasClass(name))).length;
     }
 
-    function selectedResources(minimap) {
+    function selectedResources(minimap, hud) {
         if (!minimap?.IsValid() || !isSpectating(minimap)) return {};
         const result = {};
-        const gold = root.FindChildTraverse('gold_and_ap_container');
-        const insecureSouls = readNumber(gold?.FindChildTraverse('hudDeathGoldLabel'));
-        if (insecureSouls !== null) result.insecureSouls = insecureSouls;
-        const crosshair = root.FindChildTraverse('crosshair');
+        const gold = hud.FindChildTraverse('gold_and_ap_container');
+        const insecureText = soulLabel(gold, 'hudDeathGoldLabel')?.replace(/[\s\u00a0\u202f]/g, '');
+        // Never use the spendable balance as unsecured or total souls.
+        if (/^\d{1,9}$/.test(insecureText ?? '')) result.insecureSouls = Number(insecureText);
+        const crosshair = hud.FindChildTraverse('crosshair');
         if (!crosshair?.IsValid() || !hasAncestorClass(crosshair, 'view_is_in_eye')) return result;
 
         const gun = visibleResource(crosshair, 'ability_element_gun');
@@ -853,7 +866,7 @@ const nativeHudOptions = null;
             if (stamina !== undefined) result.stamina = stamina;
         }
 
-        const invisibility = root.FindChildTraverse('gameplay_hud_alive')?.FindChildTraverse('invisibility');
+        const invisibility = hud.FindChildTraverse('gameplay_hud_alive')?.FindChildTraverse('invisibility');
         if (invisibility?.IsValid()) {
             result.invisible = invisibility.BHasClass('is_invisible');
             const modes = ['spotted', 'hidden', 'fully'].filter(state => invisibility.BHasClass('invis_' + state));
@@ -989,15 +1002,24 @@ const nativeHudOptions = null;
     function sample() {
         if (!root.IsValid()) return;
         try {
-            const target = root.FindChildTraverse('spectate_target');
-            const playerLabel = firstLabel(target, 'playerName');
-            const player = labelText(playerLabel) || '';
             const now = Date.now();
             const minimap = activeMinimap(now);
-            const health = root.FindChildTraverse('health_and_abilities_container');
+            const hud = activeHud(minimap);
+            if (previousHud && previousHud !== hud) {
+                // New live HUD tree: force a new selection and roster even if the
+                // previous tree belonged to an identically named player.
+                previousPlayer = selectedPlayer = '';
+                selectedDetails = {};
+                lastRoster = 0;
+            }
+            previousHud = hud;
+            const target = hud.FindChildTraverse('spectate_target');
+            const playerLabel = firstLabel(target, 'playerName');
+            const player = labelText(playerLabel) || '';
+            const health = hud.FindChildTraverse('health_and_abilities_container');
             const hp = readNumber(firstLabel(health, 'currentHealthLabel'));
             const maxHp = readNumber(firstLabel(health, 'totalHealthLabel'));
-            const top = minimap && activeTopBar(minimap) || root.FindChildTraverse('TopBar');
+            const top = minimap && activeTopBar(minimap, hud) || hud.FindChildTraverse('TopBar');
             updateSpectatorMinimap(minimap, now);
             updateRift(minimap, top, now);
             updateMidBoss(minimap, top, now);
@@ -1016,9 +1038,9 @@ const nativeHudOptions = null;
                     selectedPlayer = player;
                     selection += 1;
                 }
-                const abilities = root.FindChildTraverse('hud_signature');
-                const items = root.FindChildTraverse('ActiveAbilitiesMenu');
-                const passiveItems = root.FindChildTraverse('hud_passive_items');
+                const abilities = hud.FindChildTraverse('hud_signature');
+                const items = hud.FindChildTraverse('ActiveAbilitiesMenu');
+                const passiveItems = hud.FindChildTraverse('hud_passive_items');
                 if (switched || refreshRoster) {
                     selectedDetails = {
                         abilities: visibleLabels(abilities, 16),
@@ -1037,7 +1059,7 @@ const nativeHudOptions = null;
                     // Emit only identified native slots, never infer balance or count.
                     passiveItemSlots: abilitySlots(passiveItems, 12, false, true)
                         .filter(slot => !slot.empty && !slot.key && (slot.name || slot.image)),
-                    ...selectedResources(minimap),
+                    ...selectedResources(minimap, hud),
                     ...selectedDetails,
                 };
                 if (!lastRoster) {

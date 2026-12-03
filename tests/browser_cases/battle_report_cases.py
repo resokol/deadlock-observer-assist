@@ -155,24 +155,24 @@ def test_all_roster_names_share_the_configurable_font_scale(hud):
 
 def test_bo_rift_and_midboss_can_be_hidden_independently(hud):
     _, page, packages, server, sample = hud
-    settings = {**packages.settings('battle-report'), 'series': {'bestOf': 3, 'wins': [1, 0]}}
+    settings = packages.settings('battle-report')
     packages.set_settings('battle-report', settings)
     # Series is normally added by the manager rather than stored in package fields.
-    server._series = {'bestOf': 3, 'wins': [1, 0]}
+    server.set_series(3, 1, 0)
     sample['rift'] = {'id': 'rift-test', 'phase': 'warning', 'secondsUntil': 20}
     server.telemetry = sample
-    wait_for(lambda: js(page, "!document.querySelector('#series').hidden && document.querySelector('#rift-warning').hidden"))
+    wait_for(lambda: js(page, "document.querySelectorAll('.team-series:not([hidden])').length === 2 && document.querySelector('#rift-warning').hidden"))
     sample['rift']['secondsUntil'] = 15
     server.telemetry = sample
-    wait_for(lambda: js(page, "!document.querySelector('#series').hidden && !document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden"))
+    wait_for(lambda: js(page, "document.querySelectorAll('.team-series:not([hidden])').length === 2 && !document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden"))
     packages.set_settings('battle-report', {**settings, 'showSeries': False, 'showRiftTimer': False})
     server.telemetry = {**sample, 'gameClock': '12:02'}
-    wait_for(lambda: js(page, "document.querySelector('#series').hidden && document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden"))
+    wait_for(lambda: js(page, "document.querySelectorAll('.team-series:not([hidden])').length === 0 && document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden"))
     assert js(page, "!document.querySelector('#boss-timer').hidden") is True
     packages.set_settings('battle-report', {**settings, 'showMidBossTimer': False})
     server.telemetry = {**sample, 'gameClock': '12:03'}
     wait_for(lambda: js(page, "document.querySelector('#boss-timer').hidden"))
-    assert js(page, "!document.querySelector('#series').hidden && !document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden") is True
+    assert js(page, "document.querySelectorAll('.team-series:not([hidden])').length === 2 && !document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden") is True
 
 
 def test_individual_blocks_hide_without_disabling_other_sections(hud):
@@ -373,6 +373,32 @@ def test_center_vitals_variant_moves_original_meters_above_the_unchanged_ability
     server.telemetry = {**sample, 'gameClock': '12:02'}
     wait_for(lambda: js(page, "document.querySelector('#health').getBoundingClientRect().height === 0"))
     assert js(page, "document.querySelector('#stamina').getBoundingClientRect().height > 0")
+
+
+def test_total_souls_use_exact_player_net_worth_and_hold_only_current_camera(hud):
+    from copy import deepcopy
+    _, page, _, server, sample = hud
+    sample = deepcopy(sample)
+    sample['selection'] = 1
+    name = sample['selected']['player']
+    sample['selected']['side'] = 3
+    target = next(p for p in sample['teams'][1]['players'] if p['name'] == name)
+    sample['teams'][0]['players'][0].update(name=name, souls='99k')
+    target.update(souls='—', netWorth=12530)
+    server.telemetry = sample
+    shown = "document.querySelector('#total-souls-value').textContent.replace(/\\s/g, '')"
+    wait_for(lambda: js(page, shown) == '12530')
+    target.pop('netWorth')
+    server.telemetry = deepcopy(sample)
+    QTest.qWait(200)
+    assert js(page, shown) == '12530'
+    target['netWorth'] = 0
+    server.telemetry = deepcopy(sample)
+    wait_for(lambda: js(page, shown) == '0')
+    target.pop('netWorth')
+    sample['selection'] = 2
+    server.telemetry = deepcopy(sample)
+    wait_for(lambda: js(page, shown) == '—')
 
 
 @pytest.mark.parametrize('package_id,variant', [
@@ -601,3 +627,71 @@ def test_insecure_souls_persist_through_partial_frame_but_clear_on_camera_change
     next_frame['selection'] = 2
     server.telemetry = next_frame
     wait_for(lambda: js(page, "document.querySelector('#insecure').hidden"))
+
+
+@pytest.mark.parametrize('package_id,variant', [
+    ('battle-report', ''), ('battle-report', 'center-vitals'), ('deadlock-default', ''),
+])
+def test_segmented_series_and_high_resolution_inner_logos(hud, package_id, variant, monkeypatch):
+    from base64 import b64encode
+    import random
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QImage
+
+    view, page, packages, server, sample = hud
+    path = f'/hud/packages/{package_id}/' + (f'?variant={variant}' if variant else '')
+    if package_id != 'battle-report' or variant:
+        view.setUrl(QUrl(server.url + path))
+        wait_for(lambda: js(page, f"location.pathname === '/hud/packages/{package_id}/' && document.querySelector('#left-name')?.textContent !== ''"))
+
+    # Real noisy 512px PNG exercises the new bounded data-URI limit, not only
+    # natural dimensions of a tiny solid-color compressed image.
+    pixels = random.Random(73).randbytes(512 * 512 * 3)
+    image = QImage(pixels, 512, 512, 512 * 3, QImage.Format.Format_RGB888)
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, 'PNG')
+    buffer.close()
+    logo = 'data:image/png;base64,' + b64encode(bytes(data)).decode('ascii')
+    assert 66000 < len(logo) < 1572886
+    read_settings = packages.settings
+    monkeypatch.setattr(packages, 'settings', lambda package: {
+        **read_settings(package), 'leftLogo': logo, 'rightLogo': logo})
+    settings = read_settings(package_id)
+    packages.set_settings(package_id, {**settings, 'leftName': 'COLLECTIVE', 'rightName': 'SAPPHIRE'})
+    for best_of, left, right in ((1, 0, 0), (3, 1, 0), (5, 2, 1), (9, 4, 3)):
+        server.set_series(best_of, left, right)
+        wait_for(lambda: js(page, f"""(() => {{
+            const bars = [...document.querySelectorAll('.team-series:not([hidden])')];
+            return bars.length === 2 &&
+                bars.every(el => el.querySelectorAll('.series-segment').length === {best_of}) &&
+                bars[0].querySelectorAll('.series-segment[data-won]').length === {left} &&
+                bars[1].querySelectorAll('.series-segment[data-won]').length === {right};
+        }})()"""))
+    assert js(page, "getComputedStyle(document.querySelector('#series')).display === 'none'") is True
+    wait_for(lambda: js(page, "[...document.querySelectorAll('.team-logo')].length === 2 && [...document.querySelectorAll('.team-logo')].every(n => n.naturalWidth === 512)"))
+    for width, height in ((1280, 720), (1920, 1080), (3440, 1440)):
+        view.resize(width, height)
+        QTest.qWait(60)
+        results = json.loads(js(page, """JSON.stringify([...document.querySelectorAll('.team')].map(team => {
+            const plate = team.getBoundingClientRect(), name = team.querySelector('b').getBoundingClientRect(),
+                logo = team.querySelector('.team-logo').getBoundingClientRect(), bar = team.querySelector('.team-series').getBoundingClientRect();
+            const canvas = r => r.left >= plate.left - 1 && r.right <= plate.right + 1 && r.top >= plate.top - 1 && r.bottom <= plate.bottom + 1;
+            const won = team.querySelector('.series-segment[data-won]');
+            const accent = getComputedStyle(team).getPropertyValue('--accent').trim();
+            const firstRoster = document.querySelector('.roster.' + (team.classList.contains('left') ? 'left' : 'right')).getBoundingClientRect();
+            return {width:plate.width, name:canvas(name), logo:canvas(logo), bar:canvas(bar),
+              below:bar.top >= Math.max(name.bottom, logo.bottom) - 1,
+              innerLogo:team.classList.contains('left') ? logo.left >= name.right - 1 : logo.right <= name.left + 1,
+              positive:[...team.querySelectorAll('.series-segment')].every(n => n.getBoundingClientRect().width > 0),
+              fill:!!won && getComputedStyle(won).backgroundColor !== getComputedStyle(team.querySelector('.series-segment:not([data-won])')).backgroundColor,
+              noRosterOverlap:bar.bottom <= firstRoster.top + 1 || plate.right <= firstRoster.left + 1 || plate.left >= firstRoster.right - 1};
+        }))"""))
+        assert len(results) == 2 and all(all(v for k, v in row.items() if k != 'width') for row in results), results
+
+    # Hiding the series must leave the names and artwork intact.
+    packages.set_settings(package_id, {**settings, 'showSeries': False})
+    server.telemetry = {**sample, 'gameClock': '12:09'}
+    wait_for(lambda: js(page, "[...document.querySelectorAll('.team-series')].every(n => n.hidden)"))
+    assert js(page, "[...document.querySelectorAll('.team-logo')].every(n => !n.hidden)") is True

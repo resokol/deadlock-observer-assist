@@ -17,7 +17,7 @@ from .tournament_result_sync import TournamentResultService
 
 
 def read_team_logo(path):
-    """Decode a local raster logo and emit a tiny metadata-free PNG for storage."""
+    """Decode a local raster logo and emit a bounded, full-resolution metadata-free PNG."""
     filename = Path(path)
     if filename.stat().st_size > 8 * 1024 * 1024:
         raise ValueError('Файл логотипа больше 8 МБ.')
@@ -32,25 +32,24 @@ def read_team_logo(path):
     image = reader.read()
     if image.isNull():
         raise ValueError('Не удалось открыть логотип команды.')
-    for edge in (MAX_LOGO_DIMENSION, 96, 64, 48, 32):
-        scaled = image
-        if max(image.width(), image.height()) > edge:
-            scaled = image.scaled(QSize(edge, edge), Qt.AspectRatioMode.KeepAspectRatio,
-                                  Qt.TransformationMode.SmoothTransformation)
-        normalized = QImage(scaled.size(), QImage.Format.Format_RGBA8888)
-        normalized.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(normalized)
-        try:
-            painter.drawImage(0, 0, scaled)
-        finally:
-            painter.end()
-        payload = QByteArray()
-        buffer = QBuffer(payload)
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        saved = normalized.save(buffer, 'PNG')
-        buffer.close()
-        if saved and len(payload) <= MAX_LOGO_BYTES:
-            return validate_team_logo(LOGO_PREFIX + b64encode(bytes(payload)).decode('ascii'))
+    scaled = image
+    if max(image.width(), image.height()) > MAX_LOGO_DIMENSION:
+        scaled = image.scaled(QSize(MAX_LOGO_DIMENSION, MAX_LOGO_DIMENSION), Qt.AspectRatioMode.KeepAspectRatio,
+                              Qt.TransformationMode.SmoothTransformation)
+    normalized = QImage(scaled.size(), QImage.Format.Format_RGBA8888)
+    normalized.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(normalized)
+    try:
+        painter.drawImage(0, 0, scaled)
+    finally:
+        painter.end()
+    payload = QByteArray()
+    buffer = QBuffer(payload)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    saved = normalized.save(buffer, 'PNG')
+    buffer.close()
+    if saved and len(payload) <= MAX_LOGO_BYTES:
+        return validate_team_logo(LOGO_PREFIX + b64encode(bytes(payload)).decode('ascii'))
     raise ValueError('Не удалось подготовить компактный логотип команды.')
 
 
@@ -94,13 +93,16 @@ class TournamentPanel(QWidget):
         form = QFormLayout(roster)
         self.team_name = QLineEdit(placeholderText='Название команды')
         self.add_team = QPushButton('Добавить команду')
+        self.add_team.setToolTip('Восстановите удалённую команду, повторно добавив её с прежним названием.')
         self.add_team.clicked.connect(self._add_team)
         form.addRow(self.team_name, self.add_team)
         self.team = QComboBox()
         form.addRow('Команда', self.team)
         self.rename_team = QPushButton('Переименовать команду')
         self.rename_team.clicked.connect(self._rename_team)
-        form.addRow(self.rename_team)
+        self.remove_team = QPushButton('Удалить команду')
+        self.remove_team.clicked.connect(self._remove_team)
+        form.addRow(self.rename_team, self.remove_team)
         self.logo_preview = QLabel()
         self.logo_preview.setFixedSize(48, 48)
         self.logo_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -108,6 +110,7 @@ class TournamentPanel(QWidget):
         logo_actions = QHBoxLayout()
         logo_actions.addWidget(self.logo_preview)
         self.upload_logo = QPushButton('Загрузить / заменить логотип')
+        self.upload_logo.setToolTip('Логотип до 512 × 512; большие изображения уменьшаются с сохранением пропорций.')
         self.upload_logo.clicked.connect(self._upload_logo)
         logo_actions.addWidget(self.upload_logo)
         self.clear_logo = QPushButton('Убрать логотип')
@@ -122,10 +125,13 @@ class TournamentPanel(QWidget):
         self.edit_nickname.setToolTip('Игровой ник и Steam ID остаются без изменений. '
                                       'Пустой эфирный ник возвращает исходное имя.')
         self.edit_nickname.clicked.connect(self._edit_nickname)
-        form.addRow(self.edit_nickname)
+        self.remove_player = QPushButton('Удалить игрока')
+        self.remove_player.clicked.connect(self._remove_player)
+        form.addRow(self.edit_nickname, self.remove_player)
         self.player_name = QLineEdit(placeholderText='Игровой ник')
         self.player_account = QLineEdit(placeholderText='Необязательно: Steam Account ID / SteamID64')
         self.add_player = QPushButton('Добавить игрока')
+        self.add_player.setToolTip('Восстановите удалённого игрока, повторно добавив его с прежним ником и Steam ID.')
         self.add_player.clicked.connect(self._add_player)
         form.addRow('Ник', self.player_name)
         form.addRow('Steam ID', self.player_account)
@@ -181,7 +187,7 @@ class TournamentPanel(QWidget):
         self._editors = (self.tournament, self.name, self.create, self.team_name, self.add_team,
                          self.player_name, self.player_account, self.add_player, self.amber, self.sapphire,
                          self.winner, self.record, self.import_players, self.rename_team,
-                         self.upload_logo, self.clear_logo, self.edit_nickname, self.recover_result,
+                         self.upload_logo, self.clear_logo, self.edit_nickname, self.remove_team, self.remove_player, self.recover_result,
                          self.live_result, self.pending_attempts, self.retry_result, self.delete_result)
         self.tournament.currentIndexChanged.connect(self._select)
         self.team.currentIndexChanged.connect(self._show_players)
@@ -211,7 +217,12 @@ class TournamentPanel(QWidget):
                       self.settings.value('tournament/sapphire', '', type=str))
 
     def _display(self, data, amber=None, sapphire=None):
-        rows = [(t['id'], t['name']) for t in data['teams']] if data else []
+        rows = [(t['id'], t['name']) for t in data['teams'] if not t.get('archived')] if data else []
+        if not self._slave:
+            active = {ident for ident, _ in rows}
+            for key, ident in (('amber', amber), ('sapphire', sapphire)):
+                if ident and ident not in active:
+                    self.settings.remove(f'tournament/{key}')
         self._fill(self.team, rows, self.team.currentData() or amber, 'Выберите команду')
         self._fill(self.amber, rows, amber, 'Выберите команду')
         self._fill(self.sapphire, rows, sapphire, 'Выберите команду')
@@ -219,7 +230,7 @@ class TournamentPanel(QWidget):
         self._refresh_winner()
         self._show_players()
         self.matches.clear()
-        names = dict(rows)
+        names = {t['id']: t['name'] for t in data['teams']} if data else {}
         for m in data['matches'] if data else []:
             winner = names[m['left' if m['winner'] == 2 else 'right']]
             item = QListWidgetItem(f"#{m['id']} · {names[m['left']]} — {names[m['right']]} · {winner}")
@@ -285,6 +296,8 @@ class TournamentPanel(QWidget):
         team = self._selected_team()
         available = not self._slave and team is not None
         self.rename_team.setEnabled(available)
+        self.remove_team.setEnabled(available)
+        self.remove_player.setEnabled(bool(available and self._selected_player()))
         self.upload_logo.setEnabled(available)
         self.clear_logo.setEnabled(bool(available and team.get('logo')))
         self.edit_nickname.setEnabled(bool(available and self._selected_player()))
@@ -296,6 +309,8 @@ class TournamentPanel(QWidget):
         team = self._selected_team()
         if team:
             for p in team['players']:
+                if p.get('archived'):
+                    continue
                 display = p.get('displayName')
                 label = f"{display} ({p['name']})" if display else p['name']
                 item = QListWidgetItem(label + (f" · {p['accountId']}" if p['accountId'] else ''))
@@ -339,6 +354,31 @@ class TournamentPanel(QWidget):
                                                ui_text(self, 'Новое название команды'), text=team['name'])
         if accepted:
             self._action(lambda: self.store.rename_team(self.tournament.currentData(), team['id'], name))
+
+    def _remove_team(self):
+        team = self._selected_team()
+        if self._slave or team is None:
+            return
+        if QMessageBox.question(self, ui_text(self, 'Удалить команду'),
+                                ui_text(self, 'Убрать команду «{name}» из активного состава? Сыгранные матчи сохранятся.',
+                                        name=team['name']),
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        if self._action(lambda: self.store.remove_team(self.tournament.currentData(), team['id'])):
+            self.winner.setCurrentIndex(0)
+
+    def _remove_player(self):
+        team, player = self._selected_team(), self._selected_player()
+        if self._slave or team is None or player is None:
+            return
+        if QMessageBox.question(self, ui_text(self, 'Удалить игрока'),
+                                ui_text(self, 'Убрать игрока «{name}» из активного состава? Сыгранные матчи сохранятся.',
+                                        name=player.get('displayName', player['name'])),
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self._action(lambda: self.store.remove_player(self.tournament.currentData(), team['id'], player['id']))
 
     def _edit_nickname(self):
         team, player = self._selected_team(), self._selected_player()
@@ -549,7 +589,7 @@ class TournamentPanel(QWidget):
             return
         data = validate_tournament(state.get('tournament'))
         amber, sapphire = state.get('amber'), state.get('sapphire')
-        valid = {t['id'] for t in data['teams']} if data else set()
+        valid = {t['id'] for t in data['teams'] if not t.get('archived')} if data else set()
         if any(item is not None and item not in valid for item in (amber, sapphire)):
             raise ValueError('Некорректные команды Main.')
         self._remote = data

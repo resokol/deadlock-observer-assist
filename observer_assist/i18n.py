@@ -1502,12 +1502,20 @@ TEMPLATES.update({
     'Slave подключён к Main · версия данных {revision}': 'Secondary connected to primary · data version {revision}',
     'Main работает: {address}. Передайте код Slave.': 'Primary running: {address}. Share the code with the secondary computer.',
 })
+TEMPLATES['Убрать команду «{name}» из активного состава? Сыгранные матчи сохранятся.'] = 'Remove team “{name}” from the active roster? Played matches will be kept.'
+TEMPLATES['Убрать игрока «{name}» из активного состава? Сыгранные матчи сохранятся.'] = 'Remove player “{name}” from the active roster? Played matches will be kept.'
 TEMPLATES['Новые игроки из матча: {count}.'] = 'New players imported from the match: {count}.'
 TEMPLATES['ID матча {match_id} · {clock}'] = 'Match ID {match_id} · {clock}'
 CATALOG.update({
     'Добавить игроков из текущего матча': 'Add players from the current match',
     'Создаёт недостающие команды и добавляет текущие составы по сторонам. Выбранные команды сохраняются, если их составы совпадают.': 'Creates missing teams and imports the current rosters by side. Selected teams are kept if their rosters match.',
     'Переименовать команду': 'Rename team',
+    'Восстановите удалённую команду, повторно добавив её с прежним названием.': 'Restore a removed team by adding it again with its previous name.',
+    'Восстановите удалённого игрока, повторно добавив его с прежним ником и Steam ID.': 'Restore a removed player by adding them again with their previous nickname and Steam ID.',
+    'Логотип до 512 × 512; большие изображения уменьшаются с сохранением пропорций.': 'Logo up to 512 × 512; larger images are resized with their aspect ratio preserved.',
+    'Удалить команду': 'Remove team',
+    'Удалить игрока': 'Remove player',
+    'Игрок или команда находится в архиве. Добавьте вручную для восстановления.': 'A player or team is archived. Add them manually to restore.',
     'Новое название команды': 'New team name',
     'Логотип выбранной команды': 'Selected team logo',
     'Загрузить / заменить логотип': 'Upload / replace logo',

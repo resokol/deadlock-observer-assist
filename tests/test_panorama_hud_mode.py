@@ -399,6 +399,16 @@ def test_gold_sync_wire_to_stat_history_uses_confirmed_tournament_only(tmp_path)
             {'side': 3, 'players': [{'name': 'B', '_accountId': 12, 'heroId': 2, 'souls': 5000}]},
         ]}
         left, right, _ = store.import_match(tid, frame)
+        from PySide6.QtGui import QImage
+        from observer_assist.tournament_panel import read_team_logo
+        from base64 import b64decode
+        logo_image = QImage(512, 512, QImage.Format.Format_RGBA8888)
+        logo_image.fill(0xff22bb55)
+        image_path = tmp_path / 'logo.png'
+        assert logo_image.save(str(image_path))
+        logo = read_team_logo(image_path)
+        assert QImage.fromData(b64decode(logo.split(',',1)[1])).size() == logo_image.size()
+        store.set_team_logo(tid, left, logo)
         store.record(tid, left, right, 2, frame)
         bridge = PanoramaTelemetryServer(port=0)
         lane = StatsLanServer('127.0.0.1/8', 'secret', bridge.stats, port=0,
@@ -409,6 +419,7 @@ def test_gold_sync_wire_to_stat_history_uses_confirmed_tournament_only(tmp_path)
             endpoint = tournament_sync_endpoint(lane.url)
             exported = get_tournament_sync(endpoint)
             assert exported['current'] is None and exported['history'] == []
+            assert exported['rows'] == [] and exported['tournaments'][0]['teams'][0]['logo'] == logo
             stat = HistoryStore(tmp_path / 'stat.sqlite3')
             try:
                 initial = apply_hud_import(stat, exported)
@@ -416,6 +427,7 @@ def test_gold_sync_wire_to_stat_history_uses_confirmed_tournament_only(tmp_path)
                 assert initial['applied'] and initial['new_matches'] == 1
                 assert repeated['applied'] and repeated['new_matches'] == 0
                 assert len(stat.matches()) == 1 and stat.matches()[0]['winning_side'] == 2
+                assert stat.hud_tournament_data()[0]['teams'][0]['logo'] == logo
             finally:
                 stat.close()
         finally:

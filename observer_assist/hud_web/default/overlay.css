@@ -60,6 +60,53 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     object-fit: contain;
 }
 
+
+/* The built-in broadcast plates carry the series score themselves. Custom
+   templates without data-team-plates keep their previous central scoreboard. */
+[data-team-plates] .team {
+    position: relative;
+    --series-height: clamp(4px, .44vw, 8px);
+    min-height: clamp(39px, 3.6vw, 66px);
+}
+[data-team-plates] .team[data-series] { padding-bottom: calc(var(--series-height) + 9px); }
+[data-team-plates] .team b { flex: 1 1 auto; text-align: center; }
+html[data-hide-teamnames] [data-team-plates] .team > b { display: none !important; }
+[data-team-plates] .team-logo {
+    --logo-size: clamp(22px, 2.45vw, 46px);
+    order: 10;
+    box-sizing: content-box;
+    padding-inline-start: clamp(4px, .48vw, 9px);
+    border-inline-start: 1px solid var(--line);
+}
+[data-team-plates] .team.right .team-logo {
+    padding-inline: 0 clamp(4px, .48vw, 9px);
+    border-inline-start: 0;
+    border-inline-end: 1px solid var(--line);
+}
+[data-team-plates] .team-series {
+    position: absolute;
+    inset-inline: clamp(4px, .55vw, 10px);
+    bottom: 4px;
+    height: var(--series-height);
+    display: grid;
+    grid-template-columns: repeat(var(--series-count, 1), minmax(0, 1fr));
+    gap: clamp(1px, .13vw, 3px);
+}
+[data-team-plates] .team.right .team-series { direction: rtl; }
+[data-team-plates] .series-segment {
+    min-width: 0;
+    background: color-mix(in srgb, var(--accent) 15%, #17191b);
+    border-block: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+}
+[data-team-plates] .series-segment[data-won] {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+[data-team-plates] .team-series[data-unknown] .series-segment {
+    background: transparent;
+    border: 1px dashed var(--line);
+}
+
 .team > span { margin-inline-start: auto; color: var(--muted); white-space: nowrap; font-size: clamp(9px, 1.02vw, 16px); }
 .team.right > span { margin-inline: 0 auto; }
 .team strong {

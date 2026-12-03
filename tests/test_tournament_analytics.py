@@ -95,3 +95,13 @@ def test_empty_and_old_history_never_fabricate_metrics():
     assert not report['leaders']['killParticipation']
     assert not report['builds']
     assert all(p['metrics']['heroHealing'] == {'value': None, 'n': 0} for p in report['players'])
+
+
+def test_archived_entries_keep_historical_results_but_not_unused_registrations():
+    data = fixture()
+    report = tournament_analytics(data)
+    data['teams'][0]['archived'] = True
+    data['teams'][1]['players'][0]['archived'] = True
+    data['teams'][1]['players'].append({'id': 'unused', 'name': 'Unused', 'archived': True})
+    data['teams'].append({'id': 'retired', 'name': 'Retired', 'players': [], 'archived': True})
+    assert tournament_analytics(data) == report

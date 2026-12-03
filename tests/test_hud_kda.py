@@ -179,3 +179,21 @@ def test_live_item_catalog_refreshes_when_atlas_is_built_midmatch(tmp_path, monk
     refresh()
     assert worker._item_names[1234567] == 'New confirmed item'
     assert worker._item_economy['1234567']['cost'] == 900
+
+
+def test_confirmed_replay_net_worth_backfills_missing_native_total_souls():
+    teams = [{'side': side, 'players': [{'name': f'{side}-{i}'} for i in range(4)]} for side in (2, 3)]
+    teams[0]['players'][0]['souls'] = '—'
+    teams[0]['players'][1]['souls'] = '12.5k'
+    teams[0]['players'][2]['souls'] = None
+    native = {'gameClock': '18:30', 'teams': teams, 'selected': {'player': '2-0', 'side': 2}}
+    players = [{'team': team['side'], 'name': player['name'], 'kills': 0, 'deaths': 0, 'assists': 0}
+               for team in teams for player in team['players']]
+    players[0]['netWorth'] = 15150
+    players[1]['netWorth'] = 12000
+    players[2]['netWorth'] = 0
+    players[3]['netWorth'] = -1
+    patched = fill_kda(native, [{'gameSeconds': 1110, 'players': players}])
+    assert [p.get('souls') for p in patched['teams'][0]['players']] == [15150, '12.5k', 0, None]
+    assert 'insecureSouls' not in patched['selected']
+    assert fill_kda(native, [{'gameSeconds': 1111, 'players': players}]) is native

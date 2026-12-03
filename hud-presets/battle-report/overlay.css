@@ -97,7 +97,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     top: var(--scoreboard-top);
     width: 96.041667vw;
     display: grid;
-    grid-template-columns: minmax(0, 189fr) minmax(0, 533fr) minmax(0, 352fr) minmax(0, 533fr) minmax(0, 189fr);
+    grid-template-columns: minmax(0, 245fr) minmax(0, 477fr) minmax(0, 352fr) minmax(0, 477fr) minmax(0, 245fr);
     column-gap: .625vw;
     align-items: start;
 }
@@ -119,6 +119,9 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     grid-column: 5;
     clip-path: polygon(0 0, 100% 0, 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
 }
+[data-team-plates] .team { min-height: clamp(41px, 3.8vw, 72px); clip-path: none; }
+[data-team-plates] .team[data-series] { padding-bottom: calc(var(--series-height) + 9px); }
+[data-team-plates] .team-emblem { order: 10; }
 .team-logo { --logo-size: clamp(12px, 1.8vw, 34px); }
 .team-emblem {
     flex: 0 0 clamp(8px, .74vw, 14px);

@@ -193,3 +193,32 @@ def test_incoming_conflict_against_native_confirmed_result_preserves_native_data
         assert not store.tournaments()
     finally:
         store.close()
+
+
+def test_archived_hud_roster_disables_native_inference_keeps_history_and_can_restore(tmp_path):
+    store = HistoryStore(tmp_path / 'dsm.sqlite')
+    try:
+        initial = tournament()
+        initial['teams'][1]['players'][0]['accountId'] = '22'
+        assert apply_hud_import(store, full_export(None, tournaments=[initial]))['applied']
+        local = store.matches()[0]['tournament_id']
+        assert [r['accounts'] for r in store.tournament_teams(local)] == [['11'], ['22']]
+        updated = deepcopy(initial)
+        updated['teams'][0]['players'][0]['archived'] = True
+        updated['teams'][1]['archived'] = True
+        assert apply_hud_import(store, full_export(None, tournaments=[updated]))['applied']
+        assert store.hud_tournament_data(local) == updated
+        assert [r['accounts'] for r in store.tournament_teams(local)] == [[], []]
+        assert [r['name'] for r in store.tournament_teams(local, active_only=True)] == ['A']
+        assert len(store.matches()) == 1 and len(store.matches()[0]['players']) == 2
+        # Older archives lacking the flag cannot restore an archived roster.
+        assert apply_hud_import(store, full_export(None, tournaments=[initial]))['applied']
+        assert store.hud_tournament_data(local) == updated
+        restored = deepcopy(updated)
+        restored['teams'][0]['players'][0]['archived'] = False
+        restored['teams'][1]['archived'] = False
+        assert apply_hud_import(store, full_export(None, tournaments=[restored]))['applied']
+        assert [r['accounts'] for r in store.tournament_teams(local)] == [['11'], ['22']]
+        assert len(store.matches()) == 1
+    finally:
+        store.close()

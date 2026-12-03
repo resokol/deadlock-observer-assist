@@ -26,6 +26,30 @@ function doaNativeHudPanels(hud, minimap, options) {
         }
     }
 
+    if (options.suppressRiftAnnouncement === true) {
+        // Stock citadel_hud_game_announcements.xml creates GenericAnnouncement
+        // under ToastManager. The opening title comes from the exact stock
+        // citadel_main localization token, not a dedicated Rift-only CSS class.
+        // Match that title only, including current game-language localization;
+        // never hide the announcement container or other Rift outcomes.
+        const announcements = hud.FindChildTraverse('CitadelHudGameAnnouncements');
+        const toasts = announcements?.FindChildTraverse('ToastManager');
+        const token = '#Citadel_HUD_Koth_Warning';
+        const normalize = text => typeof text === 'string' ? text.trim().toLowerCase() : '';
+        const titles = new Set([normalize(token), normalize('An Unstable Rift is Opening...')]);
+        if (toasts?.IsValid()) {
+            for (const toast of toasts.FindChildrenWithClassTraverse('GenericAnnouncement')) {
+                const labels = toast.FindChildrenWithClassTraverse('AnnouncementTitle');
+                if (labels.length !== 1 || !labels[0].IsValid()) continue;
+                try {
+                    const localized = normalize($.Localize(token, labels[0]));
+                    if (localized) titles.add(localized);
+                } catch (_) { /* Missing localization API: exact stock English/token only. */ }
+                if (titles.has(normalize(labels[0].text))) hide.push(toast);
+            }
+        }
+    }
+
     if (options.minimapBackground === false && minimap?.IsValid()) {
         const container = minimap.FindChildTraverse('minimap_container');
         const map = container?.FindChildTraverse('hud_minimap');

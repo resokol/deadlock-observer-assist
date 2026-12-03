@@ -265,6 +265,8 @@ JS_COPY = {
     "'Участники'": "'Participants'",
     "'Учитывает'": "'Includes'",
     "'Формат серии: BO'": "'Series format: BO'",
+    "'Счёт неизвестен'": "'Score unknown'",
+    "'Победы: '": "'Wins: '",
     "'Хедшоты'": "'Headshots'",
     "'Ходок'": "'Walker'",
     "'Цветная подложка'": "'Color backdrop'",

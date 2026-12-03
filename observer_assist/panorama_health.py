@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import time
 
+from .match_analytics import clock_seconds, number
+
 
 MARKER = '[DOA-HEALTH] '
 TELEMETRY_MARKER = '[DOA-TELEMETRY] '
@@ -17,6 +19,7 @@ MINIMAP_LIFETIME_MS = 600
 RIFT_LIFETIME = 1.5
 MID_BOSS_LIFETIME = 1.5
 WORLD_FEED_LIFETIME = 3
+SOUL_READING_LIFETIME = 7
 BROADCAST = re.compile(
     r'Playing Broadcast \((https?://(?:[a-z0-9-]+\.)?steamcontent\.com/tv/[0-9]+(?:_[0-9]+)?)',
     re.IGNORECASE,
@@ -287,6 +290,80 @@ class _RespawnCountdowns:
         return displayed
 
 
+class _SoulReadings:
+    """Hold verified balance readings briefly through native-label gaps.
+
+    Identity and monotonic game time must agree; the arrival clock alone is
+    insufficient during replay seeks, re-entry or camera changes.
+    """
+    def __init__(self):
+        self.roster = {}
+        self.roster_clock = None
+        self.selected = None
+        self.selected_clock = None
+
+    @staticmethod
+    def _recent(previous, clock, now):
+        return (previous is not None and clock is not None and
+                0 <= clock - previous[1] <= SOUL_READING_LIFETIME and
+                0 <= now - previous[2] <= SOUL_READING_LIFETIME)
+
+    def hold_roster(self, packet, now):
+        clock = clock_seconds(packet.get('gameClock'))
+        if clock is None or self.roster_clock is not None and clock < self.roster_clock:
+            self.roster.clear()
+        self.roster_clock = clock
+        next_readings = {}
+        teams = []
+        for team in packet['teams']:
+            if not isinstance(team, dict) or not isinstance(team.get('players'), list):
+                teams.append(team)
+                continue
+            players = []
+            for player in team['players']:
+                if not isinstance(player, dict):
+                    players.append(player)
+                    continue
+                name = player.get('name')
+                side = team.get('side')
+                unique = isinstance(name, str) and name.strip() and sum(
+                    isinstance(other, dict) and other.get('name') == name for other in team['players']) == 1
+                if unique and side in (2, 3) and clock is not None:
+                    key = side, name, player.get('hero') if isinstance(player.get('hero'), str) else None
+                    value = player.get('souls')
+                    if number(value) is not None:
+                        next_readings[key] = value, clock, now
+                    elif self._recent(self.roster.get(key), clock, now):
+                        previous = self.roster[key]
+                        player = {**player, 'souls': previous[0]}
+                        next_readings[key] = previous
+                players.append(player)
+            teams.append({**team, 'players': players})
+        self.roster = next_readings
+        return {**packet, 'teams': teams}
+
+    def hold_selected(self, packet, now):
+        selected = packet['selected']
+        clock = clock_seconds(packet.get('gameClock'))
+        selection = packet.get('selection')
+        if clock is None or self.selected_clock is not None and clock < self.selected_clock:
+            self.selected = None
+            self.roster.clear()
+        self.selected_clock = clock
+        value = selected.get('insecureSouls')
+        identity = (selection, selected['player'], selected.get('side'), selected.get('heroId'))
+        if type(selection) is not int or clock is None:
+            self.selected = None
+            return packet
+        if self.selected is not None and identity != self.selected[3]:
+            self.selected = None
+        if type(value) is int and 0 <= value <= 1_000_000_000:
+            self.selected = value, clock, now, identity
+        elif self._recent(self.selected, clock, now):
+            return {**packet, 'selected': {**selected, 'insecureSouls': self.selected[0]}}
+        return packet
+
+
 class PanoramaHealthLog:
     def __init__(self, path):
         self.path = Path(path)
@@ -305,6 +382,7 @@ class PanoramaHealthLog:
         self._minimap = None
         self._fragments = {}
         self._respawns = _RespawnCountdowns()
+        self._soul_readings = _SoulReadings()
         self._stream = self._roster = self._frame = self._frame_time = None
         try:
             initial = self.path.stat()
@@ -385,6 +463,7 @@ class PanoramaHealthLog:
             self._frame = self._frame_time = None
             self._minimap = None
             self._respawns = _RespawnCountdowns()
+        self._soul_readings = _SoulReadings()
         if self._time is None or now - self._time > 1.25:
             return None
         return self._last
@@ -437,6 +516,7 @@ class PanoramaHealthLog:
         self._stream = self._roster = self._frame = self._frame_time = None
         self._fragments.clear()
         self._respawns = _RespawnCountdowns()
+        self._soul_readings = _SoulReadings()
 
     def _accept(self, packet, now):
         kind = packet.get('kind')
@@ -473,18 +553,21 @@ class PanoramaHealthLog:
         if kind == 'roster':
             if not isinstance(packet.get('teams'), list):
                 return
-            self._roster = packet
+            self._roster = self._soul_readings.hold_roster(packet, now)
             self._roster_time = now
         else:
             selected = packet.get('selected')
             if selected is None and packet.get('switching') is True:
+                self._soul_readings.selected = None
                 # Hold the complete previous frame once while the new camera settles.
                 if self._camera_switch_since is None and self._frame is not None and self._current_telemetry() is not None:
                     self._camera_switch_since = now
                 return
             self._camera_switch_since = None
             hp = _health_sample(selected)
-            self._frame = packet if hp else None
+            self._frame = self._soul_readings.hold_selected(packet, now) if hp else None
+            if not hp:
+                self._soul_readings.selected = None
             self._frame_time = now if self._frame is not None else None
             self._last, self._time = hp, now if hp else None
             if self._frame is None:
