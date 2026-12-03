@@ -55,11 +55,35 @@
 }
 .match-clock {
     color: var(--paper);
-    /* The stock side padding already accommodates this small EMD mark.
-       No extra content, font metrics or geometry is introduced. */
-    background: url("emd-mark.svg") left .15em center / .78em 1.02em no-repeat, var(--surface);
+    position: relative;
+    /* Keep the original vertical metrics and centered digits. Only the
+       horizontal side fields grow by the actual cut of the trapezoid. */
+    padding-inline: calc(var(--cut) + 1.24em);
+    background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--emd-frame),
                 inset 2px 0 0 var(--emd-violet), inset -2px 0 0 var(--emd-orange);
+}
+.match-clock::before, .match-clock::after {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+}
+.match-clock::before {
+    content: '';
+    left: calc(var(--cut) + .1em);
+    width: .88em;
+    height: 1.02em;
+    background: url("emd-mark.svg") center / contain no-repeat;
+}
+.match-clock::after {
+    content: "EMD.ONE\A CUP";
+    right: var(--cut);
+    width: max-content;
+    color: var(--paper);
+    font: 850 .32em/1.03 var(--face);
+    text-align: center;
+    white-space: pre;
 }
 .economy {
     background-color: color-mix(in srgb, var(--accent) 28%, var(--emd-charcoal));

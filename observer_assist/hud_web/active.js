@@ -9,8 +9,12 @@ const desktop = params.get('desktop') === '1';
 // Browser and OBS window capture get the same operator graphic above the
 // active HUD. Desktop has its own prepared native layer; previews stay pure.
 const observer = document.getElementById('observer-layer');
-if (observer?.id === 'observer-layer' && !desktop && !preview &&
-        variant !== 'telemetry' && params.get('graphics') !== '0') {
+const prepareObserver = observer?.id === 'observer-layer' && !desktop && !preview &&
+        variant !== 'telemetry' && params.get('graphics') !== '0';
+let observerStarted = false;
+function startObserver() {
+    if (!prepareObserver || observerStarted) return;
+    observerStarted = true;
     observer.src = '/hud/graphics/';
     observer.hidden = false;
 }
@@ -29,6 +33,10 @@ function showFrame(candidate) {
     const scheme = child.defaultView.getComputedStyle(child.documentElement).colorScheme;
     if (candidate.style.colorScheme !== scheme) candidate.style.colorScheme = scheme;
     candidate.hidden = false;
+    // The essential HUD must have loaded its modules before the optional
+    // graphics fan out into several prepared documents. Otherwise opening
+    // the capture window beside a live desktop HUD can starve its base feed.
+    startObserver();
 }
 
 async function update() {

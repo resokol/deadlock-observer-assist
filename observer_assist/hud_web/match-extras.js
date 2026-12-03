@@ -56,7 +56,7 @@ function attach() {
     structures = element('div', 'hud-structures');
     ownTimer = element('div', 'hud-boss-clock');
     ownTimer.hidden = true;
-    root.append(structures, outlook, ownTimer);
+    root.append(outlook, structures, ownTimer);
     const score = seal.querySelector('.match-score');
     if (score) score.after(root);
     else seal.append(root);

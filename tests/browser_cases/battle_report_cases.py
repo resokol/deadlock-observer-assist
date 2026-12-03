@@ -1109,12 +1109,16 @@ def test_forecast_and_towers_have_visible_gap_only_when_both_present(hud, native
     for viewport in ((1280,720), (1920,1080)):
         view.resize(*viewport)
         wait_for(lambda: js(page, f"innerWidth === {viewport[0]} && innerHeight === {viewport[1]} && {ready}"))
-        spacing = js(page, "document.querySelector('.hud-outlook').getBoundingClientRect().top - document.querySelector('.hud-structures').getBoundingClientRect().bottom")
+        spacing = js(page, "document.querySelector('.hud-structures').getBoundingClientRect().top - document.querySelector('.hud-outlook').getBoundingClientRect().bottom")
+        assert js(page, "document.querySelector('.hud-live-extras').firstElementChild.classList.contains('hud-outlook')")
         assert spacing >= 6, (native, viewport, spacing)
     settings = packages.settings('battle-report')
     packages.set_settings('battle-report', {**settings, 'showStructures': False})
     wait_for(lambda: js(page, "document.querySelector('.hud-structures').hidden"))
-    assert js(page, "getComputedStyle(document.querySelector('.hud-outlook')).marginTop") == '0px'
+    assert js(page, "getComputedStyle(document.querySelector('.hud-structures')).marginTop") == '0px'
+    packages.set_settings('battle-report', {**settings, 'showStructures': True, 'showWinEstimate': False})
+    wait_for(lambda: js(page, "document.querySelector('.hud-outlook').hidden && !document.querySelector('.hud-structures').hidden"))
+    assert js(page, "getComputedStyle(document.querySelector('.hud-structures')).marginTop") == '0px'
 
 
 def test_killfeed_order_stays_stable_when_packets_shuffle_and_rejuvenator_is_one_card(hud):
@@ -1265,8 +1269,9 @@ def test_emd_paint_layer_preserves_stock_geometry_and_font_metrics(hud, variant,
         +'#report,.report-head,.report-head h1,.report-pane,.report-pane h2,.report-filter,.report-pane dl>div'
     )].filter(e=>e.getBoundingClientRect().width>0 && e.getBoundingClientRect().height>0).map(e=>{
         const r=e.getBoundingClientRect(), c=getComputedStyle(e);
-        return [e.id||e.className,...[r.left,r.top,r.width,r.height].map(v=>Math.round(v*16)/16),
-            c.fontFamily,c.fontSize,c.fontWeight,c.letterSpacing,c.lineHeight,c.position,c.display];
+        const clock=e.id==='clock';
+        return [e.id||e.className,...[clock?null:r.left,r.top,clock?null:r.width,r.height].map(v=>v===null?null:Math.round(v*16)/16),
+            c.fontFamily,c.fontSize,c.fontWeight,c.letterSpacing,c.lineHeight,clock?null:c.position,c.display];
     }))"""
     for width, height in ((1280,720),(1920,1080),(3440,1440)):
         wait_for_viewport(view, page, width, height)
@@ -1332,8 +1337,8 @@ def test_desktop_structure_badge_is_readable_and_survives_native_flag_and_partia
             const score=document.querySelector('.match-score').getBoundingClientRect();
             const kills=document.querySelector('.match-kills').getBoundingClientRect();
             const outlook=document.querySelector('.hud-outlook').getBoundingClientRect();
-            return {width:r.width,height:r.height,killsWidth:kills.width,marker:mark.width,above:score.bottom<=r.top,
-                gap:outlook.top-r.bottom,visible:paint.visibility,
+            return {width:r.width,height:r.height,killsWidth:kills.width,marker:mark.width,above:score.bottom<=outlook.top && outlook.bottom<=r.top,
+                gap:r.top-outlook.bottom,visible:paint.visibility,
                 background:paint.backgroundColor,border:paint.borderTopColor,shadow:paint.boxShadow,
                 square:transform.a===1 && transform.d===1 && transform.b===0 && transform.c===0,
                 slant:[...slant(first),...slant(second)],
@@ -1396,3 +1401,58 @@ def test_desktop_structure_badge_is_readable_and_survives_native_flag_and_partia
     settings = packages.settings(profile)
     packages.set_settings(profile, {**settings, 'showStructures': False})
     wait_for(lambda: js(page, "document.querySelector('.hud-structures').hidden"))
+
+
+def test_emd_clock_branding_stays_inside_the_trapezoid_for_long_times(hud, tmp_path):
+    from copy import deepcopy
+    view, page, packages, server, sample = hud
+    archive = tmp_path / 'emd-clock.zip'
+    run_path(str(ROOT / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
+    emd = packages.install(archive)
+    packages.activate(emd.id)
+    view.setUrl(QUrl(server.url + '/hud/packages/battle-report-emd/'))
+    wait_for(lambda: js(page, "document.title === 'EMD.ONE' && "
+        "document.querySelector('#clock')?.textContent === '12:00' && "
+        "Array.from(document.styleSheets).some(s=>s.href?.endsWith('/emd.css'))"))
+    measure = """JSON.stringify((() => {
+        const clock=document.querySelector('#clock'), c=clock.getBoundingClientRect();
+        const regular=getComputedStyle(clock), logo=getComputedStyle(clock,'::before'), label=getComputedStyle(clock,'::after');
+        const score=document.querySelector('.match-score').getBoundingClientRect();
+        const kills=document.querySelector('.match-kills').getBoundingClientRect();
+        const range=document.createRange(); range.selectNodeContents(clock);
+        const digits=range.getBoundingClientRect();
+        const logoLeft=parseFloat(logo.left), logoWidth=parseFloat(logo.width);
+        const labelRight=parseFloat(label.right), labelWidth=parseFloat(label.width);
+        // The full trapezoid cut is excluded from both branding margins.
+        const cut=parseFloat(regular.paddingLeft)-parseFloat(regular.fontSize)*1.24;
+        const canvas=document.createElement('canvas').getContext('2d');
+        canvas.font=label.fontWeight+' '+label.fontSize+' '+label.fontFamily;
+        return {text:clock.textContent, content:label.content, logoImage:logo.backgroundImage,
+            width:c.width,height:c.height,font:regular.font,fontSize:regular.fontSize,
+            left:logoLeft,right:labelRight,logoWidth,labelWidth,cut,killsWidth:kills.width,
+            logoSafe:logoLeft>=cut-.5 && c.left+logoLeft+logoWidth<digits.left+.5,
+            labelSafe:labelRight>=cut-.5 && c.right-labelRight-labelWidth>digits.right-.5,
+            labelTextFits:canvas.measureText('EMD.ONE').width<=labelWidth+.5,
+            verticalFit:parseFloat(logo.height)<=c.height && parseFloat(label.height)<=c.height,
+            centred:Math.abs((digits.left+digits.right)/2-(score.left+score.right)/2)<=1,
+            scoreSafe:c.left>=score.left && c.right<=score.right};
+    })())"""
+    for width,height in ((1280,720),(1920,1080),(3440,1440)):
+        wait_for_viewport(view,page,width,height)
+        for game_clock in ('12:00','120:59'):
+            updated=deepcopy(sample)
+            updated['gameClock']=game_clock
+            server.telemetry=updated
+            wait_for(lambda: js(page, f"document.querySelector('#clock').textContent === {json.dumps(game_clock)}"))
+            themed=settled_layout_measure(page,measure)
+            assert themed['content'].replace('\\a ', ' ').replace('\\A ', ' ').replace('\\n',' ').strip('"') == 'EMD.ONE CUP', themed
+            assert 'emd-mark.svg' in themed['logoImage'], themed
+            assert all(themed[key] for key in ('logoSafe','labelSafe','labelTextFits','verticalFit','centred','scoreSafe')), json.dumps(themed)
+            if game_clock == '12:00':
+                assert themed['width']/themed['killsWidth'] <= 1.7, themed
+            if width==1920 and game_clock=='120:59':
+                assert view.grab().save(str(tmp_path/'emd-clock-branding.png'))
+            js(page,"Array.from(document.styleSheets).find(s=>s.href?.endsWith('/emd.css')).disabled=true")
+            original=settled_layout_measure(page,measure)
+            assert themed['height']==original['height'] and themed['font']==original['font'], (themed,original)
+            js(page,"Array.from(document.styleSheets).find(s=>s.href?.endsWith('/emd.css')).disabled=false")

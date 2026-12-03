@@ -136,18 +136,32 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
     server.telemetry = sample
     desktop_view.resize(1280, 720)
     desktop_view.setUrl(QUrl(server.url + '/hud/?desktop=1'))
+    ready = """(() => {
+        const f = document.querySelector('#overlay'), d = f?.contentDocument;
+        const towers = d?.querySelector('.hud-structures');
+        return Boolean(f && !f.hidden && d?.title === 'EMD.ONE' && towers && !towers.hidden &&
+            d.defaultView.getComputedStyle(towers).visibility === 'visible' && towers.getBoundingClientRect().height >= 50 &&
+            d.querySelectorAll('.hud-tower').length >= 12);
+    })()"""
+    # The capture window is opened by the operator while the game HUD is
+    # already running. Complete the desktop navigation before starting the
+    # second WebEngine surface so we verify both live consumers, not two
+    # synthetic simultaneous cold-start navigations.
+    wait_for(lambda: js(desktop_page, "innerWidth === 1280 && innerHeight === 720") and js(desktop_page, ready))
     owner = QObject()
     capture = ObsCaptureWindow(server.url, owner, size=(1280, 720))
+    terminated = []
+    capture.page.renderProcessTerminated.connect(lambda status, code: terminated.append((str(status), code)))
     capture.show()
     try:
-        wait_for(lambda: js(capture.page, "Boolean(document.querySelector('#overlay')?.contentDocument?.querySelector('.hud-tower'))"))
-        ready = """(() => {
-            const f = document.querySelector('#overlay'), d = f?.contentDocument;
-            const towers = d?.querySelector('.hud-structures');
-            return Boolean(f && !f.hidden && d?.title === 'EMD.ONE' && towers && !towers.hidden &&
-                d.defaultView.getComputedStyle(towers).visibility === 'visible' && towers.getBoundingClientRect().height >= 50 &&
-                d.querySelectorAll('.hud-tower').length >= 12);
-        })()"""
+        try:
+            wait_for(lambda: js(capture.page, "Boolean(document.querySelector('#overlay')?.contentDocument?.querySelector('.hud-tower'))"))
+        except pytest.fail.Exception:
+            diagnostic = js(capture.page, """JSON.stringify((()=>{const f=document.querySelector('#overlay'),d=f?.contentDocument;
+                return {url:location.href, state:document.readyState, base:d?.URL, baseState:d?.readyState, hidden:f?.hidden,
+                    title:d?.title, clock:d?.querySelector('#clock')?.textContent, sheets:d?.styleSheets?.length,
+                    graphics:document.querySelector('#observer-layer')?.contentDocument?.readyState};})())""")
+            pytest.fail(f'Capture structure data not ready; renderer terminated={terminated}; {diagnostic}')
         wait_for(lambda: js(capture.page, "!document.querySelector('#overlay').hidden"))
         assert js(capture.page, ready), js(capture.page, """JSON.stringify((() => {
             const d = document.querySelector('#overlay').contentDocument, el = d.querySelector('.hud-structures');

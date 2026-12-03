@@ -32,9 +32,9 @@
     border: 1px solid #384651;
     border-radius: 4px;
 }
-/* Reserve the same separation for the copied structures diagram and the
-   native objective badge placeholder; neither moves unrelated widgets. */
-.hud-structures:not([hidden]) + .hud-outlook:not([hidden]) {
+/* Forecast follows the score, with the existing gap only when the
+   forecast and the structure diagram are both visible. */
+.hud-outlook:not([hidden]) + .hud-structures:not([hidden]) {
     margin-block-start: clamp(4px, .42vw, 8px);
 }
 .hud-outlook-label { display: block; text-align: center; font-size: .9em; color: #b8c5cd; }

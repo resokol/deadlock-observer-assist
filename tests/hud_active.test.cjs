@@ -13,6 +13,7 @@ async function viewer(search, initial) {
     let now = 100;
     let nextPoll;
     let current = createFrame();
+    const observer = {id: 'observer-layer', hidden: true};
 
     function createFrame() {
         return {
@@ -33,7 +34,7 @@ async function viewer(search, initial) {
 
     await vm.runInNewContext(script, {
         AbortSignal, URL, URLSearchParams, location, Date: {now: () => now},
-        document: {getElementById: () => current, createElement: createFrame},
+        document: {getElementById: id => id === 'observer-layer' ? observer : current, createElement: createFrame},
         fetch: async url => {
             requests.push(url);
             if (active instanceof Error) throw active;
@@ -41,8 +42,20 @@ async function viewer(search, initial) {
         },
         setTimeout: callback => { nextPoll = callback; },
     });
-    return {requests, get frame() { return current; }, async poll(value, elapsed = 200) { now += elapsed; active = value; await nextPoll(); }};
+    return {requests, observer, get frame() { return current; }, async poll(value, elapsed = 200) { now += elapsed; active = value; await nextPoll(); }};
 }
+
+test('capture prepares graphics only after the essential HUD document loads', async () => {
+    const active = {id: 'battle-report', revision: 'one', opacity: 100};
+    const capture = await viewer('', active);
+    assert.equal(capture.observer.src, undefined);
+    capture.frame.finishLoad('dark');
+    assert.equal(capture.observer.src, '/hud/graphics/');
+    assert.equal(capture.observer.hidden, false);
+    const desktop = await viewer('?desktop=1', active);
+    desktop.frame.finishLoad('dark');
+    assert.equal(desktop.observer.src, undefined);
+});
 
 test('replaces a package frame and synchronizes the current scheme and opacity', async () => {
     const hud = await viewer('?preview=1&variant=player', {id: 'first', revision: 'one', opacity: 80});
