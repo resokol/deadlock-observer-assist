@@ -556,6 +556,8 @@ class PanoramaHealthLog:
             # Distinguish a retained presentation sample without moving its
             # sampledAt or pretending the native HP was measured again.
             snapshot = {**snapshot, 'frameHeld': True}
+        if snapshot is not None and self._camera_switch_since is not None:
+            snapshot = {**snapshot, 'cameraSwitching': True}
         if snapshot is None and self._roster_time is not None and now - self._roster_time <= NATIVE_ROSTER_GRACE:
             clock = self._roster.get('gameClock')
             if clock is not None or self._roster.get('matchEnded') is True:

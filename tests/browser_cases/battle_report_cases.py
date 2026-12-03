@@ -1785,22 +1785,115 @@ def test_killfeed_angled_connected_badges_outward_art_and_confirmed_extras(hud, 
 
 def test_mid_boss_hp_and_witnessed_spawn_banners(hud):
     _, page, _, server, sample = hud
+    side = next(team['side'] for team in sample['teams'] if any(p['name']==sample['selected']['player'] for p in team['players']))
+    engagement = lambda: {'player':sample['selected']['player'],'side':side,'expiresAt':int(time()*1000)+3000}
     def send(**extra):
         server.telemetry = {**sample, **extra}
     stamp = int(time() * 1000)
     send(midBossAvailable=True, midBossPercent=44, midBossSpawnedAt=stamp - 12000)
-    wait_for(lambda: js(page, "document.querySelector('.hud-boss-hp')?.textContent.includes('44%')"))
+    wait_for(lambda: js(page, "document.querySelector('.hud-boss-hp')?.hidden"))
     assert js(page, "document.querySelector('.hud-spawn-notice').hidden")
     send(midBossAvailable=True, midBossHealth={'current': 6200, 'maximum': 13000},
          midBossSpawnedAt=int(time() * 1000))
     wait_for(lambda: js(page, "!document.querySelector('.hud-spawn-notice').hidden"))
     assert js(page, "document.querySelector('.hud-spawn-notice').textContent.includes('Мид-босс')")
-    assert js(page, "document.querySelector('.hud-boss-hp [role=meter]').getAttribute('aria-valuenow')") == '6200'
+    assert js(page, "document.querySelector('.hud-boss-hp').hidden")
+    send(midBossAvailable=True, midBossHealth={'current':6200,'maximum':13000}, midBossEngagement=engagement(),
+         midBossSpawnedAt=int(time()*1000))
+    wait_for(lambda:js(page, "!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow')==='6200'"))
     send(rift={'id':'game:spawn:1','phase':'spawned','spawnedAt':int(time()*1000)})
     wait_for(lambda: js(page, "document.querySelector('.hud-spawn-notice').textContent.includes('Рифт')"))
     assert js(page, "document.querySelector('.hud-boss-hp').hidden")
     send(matchEnded=True)
     wait_for(lambda: js(page, "document.querySelector('.hud-spawn-notice').hidden"))
+
+
+@pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
+def test_mid_boss_hp_is_large_red_centered_and_bound_to_current_verified_camera_engagement(hud,tmp_path,profile):
+    from copy import deepcopy
+    view,page,packages,server,sample=hud
+    if profile=='battle-report-emd':
+        archive=tmp_path/'midboss-emd.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile,archive)
+        packages.install(archive)
+        packages.activate(profile)
+    sample=deepcopy(sample)
+    for team in sample['teams']:
+        team['structures']={'base':True,'titan':True,'guardians':[False,True,True],'walkers':[False,True,True]}
+    sample.update(gameClock='24:35',matchId='midboss-engagement',midBossAvailable=True,
+                  midBossHealth={'current':6200,'maximum':13000},
+                  patronHealth={'2':{'phase':1,'current':6100,'maximum':10000},'3':{'phase':0,'percent':42}})
+    side=next(team['side'] for team in sample['teams'] if any(p['name']==sample['selected']['player'] for p in team['players']))
+    sample['selection']=31
+    sample['selected']['heroId']=123
+    for team in sample['teams']:
+        for player in team['players']:
+            if player['name']==sample['selected']['player']:
+                player['heroId']=123
+    marker={'player':sample['selected']['player'],'side':side,'selection':31,'heroId':123}
+    def send(**extra):
+        server.telemetry={**sample,**extra}
+    def verified(**extra):
+        return {**marker,'expiresAt':int(time()*1000)+3000,**extra}
+    send()
+    url=server.url+f'/hud/packages/{profile}/?engaged-boss=1'
+    view.setUrl(QUrl(url))
+    wait_for(lambda:js(page,f"location.href === {json.dumps(url)} && Boolean(document.querySelector('.hud-patron-hp:not([hidden])')) && Boolean(document.querySelector('.hud-boss-hp'))"))
+    hidden=lambda:js(page,"document.querySelector('.hud-boss-hp').hidden")
+    assert hidden()
+    old_layout="""JSON.stringify([...document.querySelectorAll('.match-seal,.hud-outlook,.hud-structures,.hud-patron-hp')].map(el=>{
+        const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
+    }))"""
+    for width,height in ((1280,720),(1920,1080),(3440,1440)):
+        wait_for_viewport(view,page,width,height)
+        send()
+        wait_for(hidden)
+        before=settled_layout_measure(page,old_layout)
+        send(midBossEngagement=verified(),midBossSpawnedAt=int(time()*1000))
+        wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden"))
+        assert settled_layout_measure(page,old_layout)==before
+        metric=settled_layout_measure(page,"""JSON.stringify((() => {
+            const box=document.querySelector('.hud-boss-hp'),meter=box.querySelector('[role=meter]'),
+                r=box.getBoundingClientRect(),m=meter.getBoundingClientRect(),seal=document.querySelector('.match-seal').getBoundingClientRect(),
+                notice=document.querySelector('.hud-spawn-notice');
+            const fill=getComputedStyle(meter.firstElementChild).backgroundColor.match(/\\d+/g).map(Number);
+            return {width:r.width/innerWidth,center:(r.left+r.right)/(2*innerWidth),top:r.top/innerHeight,
+                bottom:r.bottom/innerHeight,thickness:m.height,clearSeal:r.top>seal.bottom,
+                clearNotice:notice.hidden||r.top>notice.getBoundingClientRect().bottom,
+                red:fill[0] >= 180 && fill[0]>fill[1]*1.5 && fill[0]>fill[2]*1.5,
+                value:meter.getAttribute('aria-valuenow'),max:meter.getAttribute('aria-valuemax'),
+                noBlur:getComputedStyle(box).backdropFilter==='none'};
+        })())""")
+        assert .42<=metric['width']<=.53 and abs(metric['center']-.5)<.002,metric
+        assert metric['top']>=.3 and metric['bottom']<.48 and metric['thickness']>=16,metric
+        assert metric['clearSeal'] and metric['clearNotice'] and metric['red'] and metric['noBlur'],metric
+        assert (metric['value'],metric['max'])==('6200','13000'),metric
+        if width in (1280,1920):
+            assert view.grab().save(str(tmp_path/f'engaged-midboss-{profile}-{width}.png'))
+        send(midBossEngagement=verified(player='another player'))
+        wait_for(hidden)
+        send(midBossEngagement=verified(side=5-side),gameClock='24:36')
+        wait_for(lambda:js(page,"document.querySelector('#clock').textContent==='24:36'"))
+        assert hidden()
+        send(midBossEngagement=verified(),midBossHealth=None,midBossPercent=27)
+        wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow')==='27'"))
+        send(midBossEngagement=verified(),selected=None)
+        wait_for(hidden)
+    for mismatch in ({'selection':32},{'heroId':456}):
+        send(midBossEngagement=verified())
+        wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden"))
+        send(midBossEngagement=verified(**mismatch))
+        wait_for(hidden)
+    send(midBossEngagement=verified(expiresAt=int(time()*1000)+700))
+    wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden"))
+    wait_for(hidden)  # No new telemetry needed for expiration.
+    for index,extra in enumerate((
+        {'midBossAvailable':False},{'midBossHealth':None,'midBossPercent':None},
+        {'paused':True},{'frameHeld':True},{'cameraSwitching':True},{'matchEnded':True},
+    )):
+        send(midBossEngagement=verified(),gameClock='25:0'+str(index),**extra)
+        wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='25:0{index}'"))
+        assert hidden()
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])

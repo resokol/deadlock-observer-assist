@@ -36,3 +36,32 @@ test('uses active pawn handles and recorded expiry, filtering removal, unknown c
     entries = [{...modifier,lastAppliedTime:20}];
     assert.equal(bridgeEffects(demo,64).size,0);
 });
+
+test('only direct positive damage between a controller pawn and this living Mid Boss opens a three-second window', async () => {
+    const {MidBossCombat} = await import('../observer_assist/source_tv/objectives.mjs');
+    const entity = (handle, name) => ({handle, class:{name}, getField:key=>({m_iHealth:800,m_iMaxHealth:1000})[key]});
+    // SourceTV match 108575009, ticks 121126 and 151540: the same pawn takes 12 and deals 53.
+    const boss = entity(8719526,'CNPC_MidBoss'), hero = entity(11599949,'CCitadelPlayerPawn');
+    const creep = entity(8503,'CNPC_Trooper');
+    const entities = {4:boss, 2:hero, 3:creep};
+    let controllerHandle = 201;
+    const demo = {getEntity:i=>entities[i], getEntitiesByClassName:name=>name === 'CNPC_MidBoss' ? [entities[4]] :
+        [{handle:controllerHandle,getField:key=>({m_iTeamNum:2,m_hHeroPawn:hero.handle})[key]}]};
+    const combat = new MidBossCombat();
+    const hit = (attacker,victim,damage,seconds) => combat.hit(demo,{entindexAttacker:attacker,entindexVictim:victim,damage},seconds);
+    assert.equal(hit(2,3,33,10),false);
+    assert.equal(hit(3,4,33,10),false);
+    assert.equal(hit(2,4,0,10),false);
+    assert.equal(hit(2,4,53,10),true);
+    assert.equal(combat.recent(demo,12.9).get(hero.handle),10);
+    assert.equal(combat.recent(demo,13).size,0);
+    assert.equal(hit(4,2,12,16),true);
+    assert.equal(combat.recent(demo,16).get(hero.handle),16);
+    assert.equal(combat.recent(demo,15).size,0);
+    assert.equal(hit(4,2,24,17),true);
+    controllerHandle++;
+    assert.equal(combat.recent(demo,17).size,0);
+    assert.equal(hit(4,2,24,17),true);
+    entities[4] = entity(12004,'CNPC_MidBoss');
+    assert.equal(combat.recent(demo,17).size,0);
+});

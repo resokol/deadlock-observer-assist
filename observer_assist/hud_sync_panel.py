@@ -1,15 +1,17 @@
 """Explicit Main/Slave LAN controls; all manager callbacks run on the Qt thread."""
 
-from secrets import token_urlsafe
+from time import monotonic
 
-from PySide6.QtCore import QSettings, QTimer, QUrl, Signal
+from PySide6.QtCore import QRegularExpression, QSettings, QTimer, QUrl, Signal
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkInterface, QNetworkProxy, QNetworkRequest, QNetworkReply
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .i18n_qt import ui_text
 from .hud_sync import (DEFAULT_PORT, MAX_PAYLOAD_BYTES, POLL_INTERVAL, SNAPSHOT_PATH,
-                       TOKEN_HEADER, HudSyncServer, SnapshotStore, decode_snapshot, lan_address)
+                       TOKEN_HEADER, HudSyncServer, SnapshotStore, decode_snapshot, lan_address,
+                       is_pairing_code, new_pairing_code)
 
 
 class HudSyncPanel(QGroupBox):
@@ -30,6 +32,8 @@ class HudSyncPanel(QGroupBox):
         self._reply_too_large = False
         self._last_session = None
         self._last_revision = 0
+        self._retry_after = 0.0
+        self._migration_notice = False
         self._network = QNetworkAccessManager(self)
         self._network.setProxy(QNetworkProxy(QNetworkProxy.ProxyType.NoProxy))
 
@@ -68,8 +72,8 @@ class HudSyncPanel(QGroupBox):
         self.port.setRange(1024, 65535)
         form.addRow('Порт LAN', self.port)
         self.token = QLineEdit()
-        self.token.setMaxLength(128)
-        self.token.setPlaceholderText('Код подключения с компьютера Main')
+        self.token.setValidator(QRegularExpressionValidator(QRegularExpression('[0-9]{0,6}'), self.token))
+        self.token.setPlaceholderText('6 цифр с компьютера Main')
         self.token_row, self.token_copy, self.token_update = self._code_row(
             'Код подключения', self.token, lambda: self._rotate_code('hudSync/mainToken', self.token))
         form.addRow(self.token_row)
@@ -77,7 +81,7 @@ class HudSyncPanel(QGroupBox):
         # Keep the long, self-describing check box across both form columns.
         form.addRow(self.results_enabled)
         self.result_token = QLineEdit(readOnly=True)
-        self.result_token.setPlaceholderText('Отдельный код записи DSM')
+        self.result_token.setPlaceholderText('6 цифр для DSM')
         self.result_token_row, self.result_token_copy, self.result_token_update = self._code_row(
             'Код DSM', self.result_token, lambda: self._rotate_code('hudSync/resultToken', self.result_token))
         form.addRow(self.result_token_row)
@@ -97,7 +101,7 @@ class HudSyncPanel(QGroupBox):
         self._warning.setWordWrap(True)
         layout.addWidget(self._warning)
         self._code_hint = QLabel('Код подключения: чтение HUD для Slave. Код DSM: запись результатов турнира. '
-                                 'Оба сохраняются; «Обновить код» аннулирует старый код. '
+                                 'Оба кода содержат 6 цифр и сохраняются; «Обновить код» аннулирует старый код. '
                                  'Перед обновлением отключите соответствующий доступ.')
         self._code_hint.setWordWrap(True)
         layout.addWidget(self._code_hint)
@@ -105,6 +109,8 @@ class HudSyncPanel(QGroupBox):
         self.start_button.clicked.connect(self._start)
         self.stop_button.clicked.connect(self.stop)
         self.results_enabled.toggled.connect(self._toggle_results)
+        if any(self._settings.value(key, '', type=str) for key in ('hudSync/mainToken', 'hudSync/resultToken')):
+            self._ensure_main_codes()
         self._refresh_controls()
 
     def _code_row(self, caption, field, update):
@@ -144,12 +150,27 @@ class HudSyncPanel(QGroupBox):
             return False
         return True
 
-    def _stored_code(self, key):
-        value = self._settings.value(key, '', type=str)
-        if value:
-            return value
-        value = token_urlsafe(24)
-        return value if self._save_code(key, value) else ''
+    def _ensure_main_codes(self):
+        """Atomically create/migrate the pair once; never re-key valid codes."""
+        keys = ('hudSync/mainToken', 'hudSync/resultToken')
+        before = tuple(self._settings.value(key, '', type=str) for key in keys)
+        read, write = before
+        if not is_pairing_code(read):
+            read = new_pairing_code({write})
+        if not is_pairing_code(write) or write == read:
+            write = new_pairing_code({read})
+        if before == (read, write):
+            return before
+        for key, value in zip(keys, (read, write)):
+            self._settings.setValue(key, value)
+        self._settings.sync()
+        if self._settings.status() != QSettings.Status.NoError:
+            for key, value in zip(keys, before):
+                self._settings.setValue(key, value)
+            self._set_status('Не удалось сохранить код подключения.')
+            return '', ''
+        self._migration_notice |= any(old and old != new for old, new in zip(before, (read, write)))
+        return read, write
 
     def _rotate_code(self, key, field):
         if self.role_selector.currentData() != 'main':
@@ -158,7 +179,10 @@ class HudSyncPanel(QGroupBox):
             return
         if key == 'hudSync/resultToken' and self.results_enabled.isChecked():
             return
-        if self._save_code(key, value := token_urlsafe(24)):
+        previous = self._settings.value(key, '', type=str)
+        other_key = 'hudSync/resultToken' if key == 'hudSync/mainToken' else 'hudSync/mainToken'
+        other = self._settings.value(other_key, '', type=str)
+        if self._save_code(key, value := new_pairing_code({previous, other})):
             field.setText(value)
             self._set_status('Код обновлён. Старый код больше не действует.')
 
@@ -207,12 +231,21 @@ class HudSyncPanel(QGroupBox):
         self.start_button.setEnabled(not active and selected != 'standalone')
         self.stop_button.setEnabled(active)
         if not active:
+            if _args:  # User changed roles; do not keep another role's warning.
+                self._set_status('Синхронизация выключена. Выберите роль и запустите вручную.')
             if selected == 'main':
-                self.token.setText(self._stored_code('hudSync/mainToken'))
+                read_code, write_code = self._ensure_main_codes()
+                self.token.setText(read_code)
                 if self._result_service is not None:
-                    self.result_token.setText(self._stored_code('hudSync/resultToken'))
+                    self.result_token.setText(write_code)
+                if read_code and self._migration_notice:
+                    self._set_status('Старые коды заменены на шестизначные. Переподключите Slave и DSM с новыми кодами.')
+                    self._migration_notice = False
             elif selected == 'slave':
-                self.token.setText(self._settings.value('hudSync/slaveToken', '', type=str))
+                saved = self._settings.value('hudSync/slaveToken', '', type=str)
+                self.token.setText(saved if is_pairing_code(saved) else '')
+                if saved and not is_pairing_code(saved):
+                    self._set_status('Введите новый шестизначный код с компьютера Main.')
             else:
                 self.token.clear()
             if selected != 'standalone':
@@ -237,12 +270,14 @@ class HudSyncPanel(QGroupBox):
             else:
                 address = lan_address(self.slave_address.text())
                 token = self.token.text().strip()
-                if not token or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in token):
-                    raise ValueError('Введите код подключения с компьютера Main.')
+                if not is_pairing_code(token):
+                    self._set_status('Введите новый шестизначный код с компьютера Main.')
+                    return
                 if not self._save_code('hudSync/slaveToken', token):
                     return
                 self._settings.setValue('hudSync/slaveAddress', address)
                 self._last_session, self._last_revision = None, 0
+                self._retry_after = 0.0
                 self._set_status('Slave: подключение к Main…')
         except (OSError, ValueError):
             self._set_status('Не удалось запустить синхронизацию. Проверьте адрес, порт и код Main.')
@@ -281,7 +316,7 @@ class HudSyncPanel(QGroupBox):
                 self._set_status(f'Main работает: {self._server.address}:{self._server.port}. Передайте код Slave.')
             except Exception:
                 self._set_status('Main: не удалось обновить данные. Передаётся последний корректный снимок.')
-        elif self.role == 'slave' and self._reply is None:
+        elif self.role == 'slave' and self._reply is None and monotonic() >= self._retry_after:
             self._poll()
 
     def _poll(self):
@@ -326,7 +361,11 @@ class HudSyncPanel(QGroupBox):
         elif status == 304 and self._last_session is not None:
             self._set_status(f'Slave подключён к Main · версия данных {self._last_revision}.')
         elif status == 403:
+            self._retry_after = monotonic() + 5
             self._set_status('Slave: Main отклонил код. Проверьте код подключения.')
+        elif status == 429:
+            self._retry_after = monotonic() + 60
+            self._set_status('Слишком много неверных кодов. Повторите через минуту.')
         elif status != 200 or reply.error() != QNetworkReply.NetworkError.NoError:
             self._set_status('Slave: Main недоступен. Сохранены последние данные; переподключение…')
         else:

@@ -127,21 +127,42 @@ def test_transfer_rolls_back_after_a_later_roster_validation_error(tmp_path):
         assert store.get(tid) == before
 
 
-def test_pending_old_result_is_recoverable_before_transfer(tmp_path):
-    with TournamentStore(tmp_path / 'hud.sqlite') as store:
-        tid, left, right = registered(store)
-        older = previous_frame()
-        older['matchId'] = '103'
-        attempt = store.stage_result(tid, left, right, 2, older)
-        before = store.get(tid)
-        plan = store.plan_roster_transfers(tid, current_frame(), left=left, right=right)
-        with pytest.raises(ValueError, match='несохранённый результат'):
-            store.import_match(tid, current_frame(), left=left, right=right, restore_archived=True,
-                               confirmed_transfers=plan)
-        assert store.get(tid) == before
-        assert store.commit_attempt(attempt) == '103'
-        transferred(store, tid, left, right)
-        assert len(validate_tournament(store.get(tid))['matches']) == 2
+def test_pending_old_result_does_not_block_new_match_and_preserves_historical_roster(tmp_path):
+    path=tmp_path/'hud.sqlite'
+    with TournamentStore(path) as store:
+        tid,left,right = registered(store)
+        older=previous_frame()
+        older['matchId']='103'
+        attempt=store.stage_result(tid,left,right,2,older)
+        original=store.attempt_path(attempt).read_bytes()
+        prior=store.get(tid)['matches']
+        ada=person(store.get(tid),101)[1]['id']
+        ben=person(store.get(tid),102)[1]['id']
+        transferred(store,tid,left,right)
+        assert store.get(tid)['matches']==prior
+        assert store.attempt_path(attempt).read_bytes()==original
+        assert [a['attemptId'] for a in store.pending_results(tid)]==[attempt]
+        store.record(tid,left,right,3,current_frame())
+        active_rosters=store.get(tid)['teams']
+        # No transfer back and no rewriting the old result; the old match
+        # remains independently recoverable after saving the new one.
+    with TournamentStore(path) as store:
+        assert store.commit_attempt(attempt)=='103'
+        data=validate_tournament(store.get(tid))
+        assert data['teams']==active_rosters
+        assert data['matches'][0]==prior[0]
+        old=next(m for m in data['matches'] if m['id']=='103')
+        assert old['left']==left and old['right']==right and old['winner']==2
+        assert next(p for p in old['players'] if p['playerId']==ada)['side']==2
+        assert next(p for p in old['players'] if p['playerId']==ben)['side']==3
+        assert store.attempt_path(attempt).read_bytes()==original
+        assert not store.pending_results(tid)
+        assert store.commit_attempt(attempt)=='103'
+        # Historical membership cannot authorize a newly observed match on
+        # the wrong team.
+        wrong=previous_frame();wrong['matchId']='104'
+        with pytest.raises(ValueError):
+            store.record(tid,left,right,2,wrong)
 
 
 @pytest.mark.parametrize('fmt', ['json', 'csv'])
@@ -274,3 +295,83 @@ def test_same_match_local_pending_result_does_not_deadlock_confirmed_team_correc
         assert store.commit_attempt(attempt)=='102'
         assert store.retry_local_attempt(attempt,current_frame(),left,right)=='102'
         assert len(store.get(tid)['matches'])==2
+
+
+def test_pending_exact_archived_registration_and_team_recover_without_reactivation(tmp_path):
+    with TournamentStore(tmp_path/'hud.sqlite') as store:
+        tid,left,right=registered(store)
+        old=previous_frame();old['matchId']='103'
+        attempt=store.stage_result(tid,left,right,2,old)
+        ada=person(store.get(tid),101)[1]['id']
+        store.remove_player(tid,left,ada)
+        store.remove_team(tid,right)
+        before=store.get(tid)['teams']
+        assert store.commit_attempt(attempt)=='103'
+        assert store.get(tid)['teams']==before
+        assert person(store.get(tid),101)[1]['archived']
+        assert next(t for t in before if t['id']==right)['archived']
+        with pytest.raises(ValueError):
+            store.record(tid,left,right,2,{**old,'matchId':'104'})
+
+
+def test_pending_network_request_receipt_is_unchanged_after_player_transfer(tmp_path):
+    from observer_assist.tournament_result_sync import build_request
+    path=tmp_path/'hud.sqlite'
+    with TournamentStore(path) as store:
+        tid,left,right=registered(store)
+        old=previous_frame();old['matchId']='103'
+        request=build_request({'tournamentId':tid,'matchId':'103','teams':[{'id':left},{'id':right}]},2,old)
+        attempt=store.stage_result(tid,left,right,2,request['snapshot'],request=request)
+        original=store.attempt_path(attempt).read_bytes()
+        transferred(store,tid,left,right)
+        store.record(tid,left,right,3,current_frame())
+        assert store.has_pending_request(request)
+    with TournamentStore(path) as store:
+        assert store.commit_attempt(attempt)=='103'
+        receipt=store.confirmed_receipt(request)
+        assert receipt=={k:request[k] for k in ('requestId','tournamentId','matchId','left','right','winner')}
+        assert store.record_confirmed_result(request)==(receipt,False)
+        assert store.attempt_path(attempt).read_bytes()==original
+        assert not store.pending_results(tid)
+
+
+def test_unverified_old_nickname_requires_explicit_historical_mapping_not_new_roster_guess(tmp_path):
+    with TournamentStore(tmp_path/'hud.sqlite') as store:
+        tid,left,right=registered(store)
+        old=previous_frame();old['matchId']='103';old['teams'][0]['players'][0].pop('_accountId')
+        old['teams'][1]['players'][0].pop('_accountId')
+        attempt=store.stage_result(tid,left,right,2,old)
+        original=store.attempt_path(attempt).read_bytes()
+        ada=person(store.get(tid),101)[1]['id'];ben=person(store.get(tid),102)[1]['id']
+        transferred(store,tid,left,right)
+        # Active roster now contains a different account with the old nick.
+        store.add_player(tid,left,'Ada',999)
+        before=store.get(tid)
+        with pytest.raises(ValueError,match='Сопоставьте игроков'):
+            store.commit_attempt(attempt)
+        missing=store.pending_identity_requirements(attempt)
+        assert {(r['side'],r['slot']) for r in missing}=={(2,0),(3,0)}
+        assert ada in {p['id'] for p in missing[0]['players']}
+        assert store.confirm_pending_identities(attempt,{(2,0):ada,(3,0):ben})==2
+        assert store.commit_attempt(attempt)=='103'
+        data=store.get(tid)
+        assert data['teams']==before['teams']
+        record=next(m for m in data['matches'] if m['id']=='103')
+        assert next(p for p in record['players'] if p['side']==2 and p.get('hero')==1)['playerId']==ada
+        assert store.attempt_path(attempt).read_bytes()==original
+
+
+def test_malformed_older_pending_journal_does_not_block_or_get_deleted(tmp_path):
+    import json
+    with TournamentStore(tmp_path/'hud.sqlite') as store:
+        tid,left,right=registered(store)
+        old=previous_frame();old['matchId']='103'
+        attempt=store.stage_result(tid,left,right,2,old)
+        path=store.attempt_path(attempt)
+        payload=json.loads(path.read_text(encoding='utf-8'))
+        payload['snapshot']['teams']=42
+        damaged=json.dumps(payload).encode()
+        path.write_bytes(damaged)
+        transferred(store,tid,left,right)
+        assert path.read_bytes()==damaged
+        assert person(store.get(tid),101)[0]['id']==right

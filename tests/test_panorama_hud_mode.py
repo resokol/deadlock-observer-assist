@@ -217,10 +217,14 @@ def test_browser_stream_keeps_the_whole_frame_until_the_new_player_is_ready(tmp_
             previous = event(stream)
             assert previous['selected']['player'] == 'A'
             publish('frame', selection=1, gameClock='05:10', switching=True, selected=None)
+            # The previous complete visual frame is held, but the explicit
+            # switch marker lets camera-specific boss combat hide immediately.
             with urlopen(endpoint.removesuffix('events') + 'state', timeout=2) as response:
-                assert json.load(response)['telemetry'] == previous
+                assert json.load(response)['telemetry'] == {**previous, 'cameraSwitching': True}
+            assert event(stream) == {**previous, 'cameraSwitching': True}
             publish('frame', selection=2, gameClock='05:10', selected=second)
             state = event(stream)
+            assert 'cameraSwitching' not in state
             assert state['selection'] == 2
             assert state['selected'] == {**second, 'lowHp': False, 'displayName': 'B'}
     finally:

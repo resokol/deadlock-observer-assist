@@ -509,3 +509,60 @@ def test_gold038_archives_refresh_health_track_without_touching_custom_primary(t
     custom=custom_library.install_stock_battle_report(custom_source) if profile=='battle-report-stock' else custom_library.install(custom_source)
     assert not custom.stock_center_vitals
     assert custom_library.asset(custom.id,'overlay.css').endswith(b'/* custom HP geometry */')
+
+
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-stock', 'battle-report-emd'])
+def test_gold040_official_archives_gain_future_shared_and_geometry_without_rewriting(tmp_path, monkeypatch, profile):
+    """Gold 0.4.39/0.4.40 archives must be recognized beyond the shipped tree.
+
+    Simulate a subsequent version changing both render assets and panel fields.
+    Real released source fixtures make regressions in migration hashes observable.
+    """
+    from observer_assist import hud_packages as hp
+    import shutil
+    fixtures = Path(__file__).parent / 'fixtures'
+    old = fixtures / ('battle-report-emd-1.0-gold040-sources.zip' if profile == 'battle-report-emd'
+                      else 'battle-report-1.15.0-gold040-sources.zip')
+    # Keep the mock source root minimal: no bundled image/font assets needed.
+    web = tmp_path / 'web'
+    web.mkdir()
+    (web / 'default').mkdir()
+    for name in (*hp.STOCK_BATTLE_REFRESH.values(), 'battle-report-emd.json',
+                 'battle-report-emd.css', 'battle-report-stock-panel.json'):
+        shutil.copyfile(hp.WEB_ROOT / name, web / name)
+    for _, shared in hp.STOCK_SHARED.values():
+        shutil.copyfile(hp.WEB_ROOT / 'default' / shared, web / 'default' / shared)
+    for name in ('default/overlay.js', 'default/overlay.css', 'battle-report-stock.css', 'battle-report-emd.css'):
+        target = web / name
+        target.write_bytes(target.read_bytes() + b'\n/* next release */\n')
+    # Verify updated definitions, not just extra fields. Existing saved values
+    # must remain distinct even though both designs get the updated panel.
+    panel_path = web / 'battle-report-stock-panel.json'
+    panel = json.loads(panel_path.read_bytes())
+    label = next(f for f in panel['fields'] if f['key'] == 'leftColor')
+    label['label'] = 'Updated label'
+    panel_path.write_text(json.dumps(panel, ensure_ascii=False), encoding='utf-8')
+    # Installation requires the built-in default HUD manifest.
+    for name in ('hud.json', 'index.html', 'panel.json'):
+        if (hp.WEB_ROOT / 'default' / name).exists():
+            shutil.copyfile(hp.WEB_ROOT / 'default' / name, web / 'default' / name)
+    monkeypatch.setattr(hp, 'WEB_ROOT', web)
+    library = HudPackages(tmp_path / 'library')
+    package = library.install_stock_battle_report(old) if profile == 'battle-report-stock' else library.install(old)
+    assert package.stock_center_vitals
+    stored = package.path.read_bytes()
+    assert library.asset(package.id, 'overlay.css').endswith(b'/* next release */\n')
+    assert library.asset(package.id, 'overlay.js').endswith(b'/* next release */\n')
+    assert library.asset(package.id, 'broadcast.css').endswith(b'/* next release */\n')
+    if profile == 'battle-report-emd':
+        assert library.asset(package.id, 'emd.css').endswith(b'/* next release */\n')
+        assert library.settings(package.id)['leftColor'] == '#8b38d5'
+        assert library.settings(package.id)['rightColor'] == '#fba632'
+    else:
+        assert library.asset(package.id, 'emd.css') is None
+    assert next(f.label for f in package.fields if f.key == 'leftColor') == 'Updated label'
+    library.set_settings(package.id, {'leftColor': '#012345', 'showSeries': False, 'teamLogoScale': 145})
+    assert library.settings(package.id)['leftColor'] == '#012345'
+    assert library.settings(package.id)['showSeries'] is False
+    assert library.settings(package.id)['teamLogoScale'] == 145
+    assert package.path.read_bytes() == stored

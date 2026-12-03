@@ -332,32 +332,61 @@ function paintInvestment(telemetry, settings, catalog, assets) {
     investment.setAttribute('aria-label', investment.title);
     investment.replaceChildren(row);
 }
-function paintWorld(state) {
+function paintBossHp(state, now = Date.now()) {
     const t = state?.telemetry, settings = state?.settings;
-    const enabled = !!t && !t.matchEnded && settings?.showObjectives !== false;
+    const selected = t?.selected;
+    const engaged = t?.midBossEngagement;
+    const member = engaged && selected?.player ? selectedRosterMember(selected,t?.teams ?? []) : null;
+    const side = member?.side ?? selected?.side ?? selected?.team;
+    const heroId = Number.isSafeInteger(selected?.heroId) && selected.heroId > 0 ? selected.heroId : member?.player?.heroId;
+    const knownHero = Number.isSafeInteger(heroId) && heroId > 0 ? heroId : undefined;
+    const selection = Number.isSafeInteger(t?.selection) ? t.selection : undefined;
+    const eligible = !!selected?.player && engaged?.player === selected.player &&
+        [2,3].includes(side) && engaged.side === side &&
+        engaged.heroId === knownHero && engaged.selection === selection &&
+        Number.isSafeInteger(engaged.expiresAt) && engaged.expiresAt > now;
     const h = t?.midBossHealth;
     const measured = Number.isSafeInteger(h?.current) && Number.isSafeInteger(h?.maximum) &&
         h.current > 0 && h.current <= h.maximum;
     const percent = Number.isInteger(t?.midBossPercent) && t.midBossPercent > 0 && t.midBossPercent <= 100;
-    bossHp.hidden = !enabled || t?.midBossAvailable !== true || (!measured && !percent);
-    if (!bossHp.hidden) {
-        const value = measured ? h.current : t.midBossPercent, max = measured ? h.maximum : 100;
-        const caption = measured ? numbers[language()].format(value) + ' / ' + numbers[language()].format(max) : value + '%';
-        const signature = [value,max,measured,language()].join('|');
-        if (bossHp.dataset.reading !== signature) {
-            bossHp.dataset.reading = signature;
-            const meter = element('span', 'hud-boss-meter');
-            meter.setAttribute('role','meter');
-            meter.setAttribute('aria-label', wordsFor().boss + ' HP');
-            meter.setAttribute('aria-valuemin','0');
-            meter.setAttribute('aria-valuenow',value);
-            meter.setAttribute('aria-valuemax',max);
-            const fill = element('i');
-            fill.style.width = (100 * value / max) + '%';
-            meter.append(fill);
-            bossHp.replaceChildren(element('b','',wordsFor().boss), element('span','',caption), meter);
-        }
-    }
+    // Mere existence of a boss or a hero's generic HP drop proves nothing.
+    // The server's short-lived direct damage evidence must match this camera.
+    bossHp.hidden = !t || t.matchEnded || t.paused === true || t.frameHeld === true || t.cameraSwitching === true ||
+        settings?.showObjectives === false || !eligible || t.midBossAvailable !== true || (!measured && !percent);
+    if (bossHp.hidden) return;
+    const value = measured ? h.current : t.midBossPercent, max = measured ? h.maximum : 100;
+    const caption = measured ? numbers[language()].format(value) + ' / ' + numbers[language()].format(max) : value + '%';
+    const signature = [value,max,measured,language()].join('|');
+    if (bossHp.dataset.reading === signature) return;
+    bossHp.dataset.reading = signature;
+    const meter = element('span', 'hud-boss-meter');
+    meter.setAttribute('role','meter');
+    meter.setAttribute('aria-label', wordsFor().boss + ' HP');
+    meter.setAttribute('aria-valuemin','0');
+    meter.setAttribute('aria-valuenow',value);
+    meter.setAttribute('aria-valuemax',max);
+    const fill = element('i');
+    fill.style.width = (100 * value / max) + '%';
+    meter.append(fill);
+    bossHp.replaceChildren(element('b','',wordsFor().boss), element('span','',caption), meter);
+}
+function placeBossHp() {
+    if (bossHp.hidden) return;
+    const seal = document.querySelector('.match-seal');
+    const score = node('scoreboard');
+    if (!seal || !score || score.hidden) return;
+    const reserve = Math.max(seal.getBoundingClientRect().bottom,
+        spawnNotice.hidden ? 0 : spawnNotice.getBoundingClientRect().bottom);
+    // Centre the boss bar below the actual compact score/objective stack
+    // and any brief spawn banner, leaving the gameplay aim centre clear.
+    const top = Math.max(innerHeight * .33, reserve + Math.max(8, innerHeight * .009));
+    const offset = Math.round(top - score.getBoundingClientRect().top) + 'px';
+    if (bossHp.style.top !== offset) bossHp.style.top = offset;
+}
+function paintWorld(state) {
+    const t = state?.telemetry, settings = state?.settings;
+    const enabled = !!t && !t.matchEnded && settings?.showObjectives !== false;
+    paintBossHp(state);
     const match = t?.matchId;
     const baseline = !worldInitialized || match !== lastWorldMatch || !enabled;
     if (baseline) displayed.clear();
@@ -388,7 +417,10 @@ function paintSpawn(now) {
 }
 function updateTimer() {
     if (!root || !latest || !styleReady) return;
-    paintSpawn(Date.now());
+    const now = Date.now();
+    paintSpawn(now);
+    paintBossHp(latest, now);
+    placeBossHp();
     const enabled = latest.settings?.showObjectives !== false && latest.settings?.showMidBossTimer !== false;
     const text = enabled ? clock.text() : null;
     const existing = node('boss-time');

@@ -55,7 +55,7 @@ def test_authenticated_server_read_only_and_explicit_stop():
     server = hud_sync.HudSyncServer('127.0.0.1', 0, store)
     server.start()
     try:
-        assert len(server.token) >= 24
+        assert hud_sync.is_pairing_code(server.token)
         first = hud_sync.fetch_snapshot('127.0.0.1', server.port, server.token)
         assert first.snapshot == {'title': 'first'}
         with pytest.raises(hud_sync.SyncError):
@@ -78,13 +78,13 @@ def test_authenticated_server_read_only_and_explicit_stop():
 def test_main_can_restart_on_same_port_after_serving_requests():
     store = hud_sync.SnapshotStore()
     store.publish({'title': 'first'})
-    first = hud_sync.HudSyncServer('127.0.0.1', 0, store)
+    first = hud_sync.HudSyncServer('127.0.0.1', 0, store, token='001234')
     first.start()
     try:
         assert hud_sync.fetch_snapshot('127.0.0.1', first.port, first.token).snapshot == {'title': 'first'}
     finally:
         first.stop()
-    second = hud_sync.HudSyncServer('127.0.0.1', first.port, store)
+    second = hud_sync.HudSyncServer('127.0.0.1', first.port, store, token='005678')
     second.start()
     try:
         assert second.token != first.token
@@ -144,3 +144,65 @@ def test_snapshot_supports_bounded_high_resolution_logo_payload():
     payload = {'teams': [{'logo': 'a' * (1024 * 1024)} for _ in range(5)]}
     store.publish(payload)
     assert hud_sync.decode_snapshot(store.payload()).snapshot == payload
+
+
+def test_six_digit_pairing_codes_keep_leading_zeros_and_exclude_other_code(monkeypatch):
+    numbers = iter((123, 123, 9))
+    monkeypatch.setattr(hud_sync.secrets, 'randbelow', lambda upper: next(numbers))
+    assert hud_sync.new_pairing_code() == '000123'
+    assert hud_sync.new_pairing_code({'000123'}) == '000009'
+    for invalid in ('abc123', '12345', '1234567', '１２３４５６', 123456):
+        assert not hud_sync.is_pairing_code(invalid)
+
+
+def test_bounded_auth_failures_are_scoped_and_expire():
+    # Deterministic simulated clock, no real guessing loop/network traffic.
+    now = [0.0]
+    guard = hud_sync._FailedAuth(clock=lambda: now[0])
+    for _ in range(guard.CLIENT_LIMIT):
+        assert guard.check('read', '127.0.0.1', '999999', '001234') == 403
+    assert guard.check('read', '127.0.0.1', '001234', '001234') == 429
+    assert guard.check('write', '127.0.0.1', '001234', '001234') == 200
+    assert guard.check('read', '192.168.1.2', '001234', '001234') == 200
+    now[0] += guard.WINDOW + 1
+    assert guard.check('read', '127.0.0.1', '001234', '001234') == 200
+
+
+def test_http_auth_limit_and_private_client_filter(monkeypatch):
+    # Lower only the local test limit so one denied request exercises HTTP 429.
+    from observer_assist.tournament_result_sync import ResultClient, CONTEXT_PATH
+    monkeypatch.setattr(hud_sync._FailedAuth, 'CLIENT_LIMIT', 1)
+    store = hud_sync.SnapshotStore()
+    store.publish({'title': 'sample'})
+    server = hud_sync.HudSyncServer('127.0.0.1', 0, store, token='000123')
+    server.start()
+    class Service:
+        def context(self):
+            return {'ready': True}
+    try:
+        server.enable_results(Service(), token='000456')
+        assert server._server.verify_request(None, ('127.0.0.1', 1))
+        assert not server._server.verify_request(None, ('8.8.8.8', 1))
+        with pytest.raises(hud_sync.SyncError, match='отклонил'):
+            hud_sync.fetch_snapshot('127.0.0.1', server.port, '999999')
+        with pytest.raises(hud_sync.SyncError, match='через минуту'):
+            hud_sync.fetch_snapshot('127.0.0.1', server.port, '000123')
+        client = ResultClient('127.0.0.1', server.port, '000456')
+        assert client._request('GET', CONTEXT_PATH) == {'ready': True}
+        with pytest.raises(ValueError, match='отклонил'):
+            ResultClient('127.0.0.1', server.port, '999999')._request('GET', CONTEXT_PATH)
+        with pytest.raises(ValueError, match='через минуту'):
+            client._request('GET', CONTEXT_PATH)
+        with pytest.raises(ValueError):
+            ResultClient('127.0.0.1', server.port, 'old-code')
+    finally:
+        server.stop()
+
+
+def test_server_wide_rate_limit_bounds_clients(monkeypatch):
+    monkeypatch.setattr(hud_sync._FailedAuth, 'SERVER_LIMIT', 2)
+    guard = hud_sync._FailedAuth(clock=lambda: 0)
+    assert guard.check('read', '127.0.0.1', '999999', '000123') == 403
+    assert guard.check('read', '192.168.1.2', '999999', '000123') == 403
+    assert guard.check('read', '192.168.1.3', '000123', '000123') == 429
+    assert guard.check('write', '192.168.1.3', '000456', '000456') == 200

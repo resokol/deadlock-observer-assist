@@ -4,6 +4,13 @@ Only source assets are localized: telemetry messages and user text are never pas
 """
 
 JS_COPY = {
+    "'Время'": "'Time'",
+    "'Убийца'": "'Killer'",
+    "'Жертва'": "'Victim'",
+    "'Асс.'": "'Ast.'",
+    "'Ассисты: '": "'Assists: '",
+    '`Последние ${list.childElementCount} из ${ordered.length}`': '`Last ${list.childElementCount} of ${ordered.length}`',
+
     "'Винрейт'": "'Win rate'",
     "'Винрейт '": "'Win rate '",
     "' HP/с'": "' HP/s'",

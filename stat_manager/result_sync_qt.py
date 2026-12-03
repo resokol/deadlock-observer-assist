@@ -3,11 +3,12 @@ from queue import Empty, SimpleQueue
 from sqlite3 import Error as SqliteError
 from threading import Thread
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QRegularExpression, QTimer
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit,
                                QPushButton, QSpinBox, QWidget)
 
-from observer_assist.hud_sync import DEFAULT_PORT
+from observer_assist.hud_sync import DEFAULT_PORT, is_pairing_code
 from observer_assist.tournament_result_sync import ResultClient
 from .qt_widgets import label
 
@@ -108,10 +109,11 @@ class DsmResultSync(QWidget):
         port.setValue(self.client.port if self.active else saved_port if type(saved_port) is int and 1024 <= saved_port <= 65535
                       else pending[0]['port'] if pending else DEFAULT_PORT)
         code = self._pairing.get('token', '')
-        token = QLineEdit(code if isinstance(code, str) else '')
+        token = QLineEdit(code if is_pairing_code(code) else '')
         token.setObjectName('resultSyncCode')
         token.setEchoMode(QLineEdit.EchoMode.Password)
-        token.setMaxLength(128)
+        token.setValidator(QRegularExpressionValidator(QRegularExpression('[0-9]{0,6}'), token))
+        token.setPlaceholderText(self.t('6 цифр для DSM'))
         token_row = QHBoxLayout()
         token_row.addWidget(token, 1)
         show = QCheckBox(self.t('Показать код'))
@@ -125,7 +127,8 @@ class DsmResultSync(QWidget):
         form.addRow(self.t('Код DSM'), token_row)
         form.addRow(label(self.t('В HUD Manager запустите Main и разрешите запись результатов DSM. '
                                  'Используйте отдельный код DSM. Только доверенная LAN.'), subtle=True))
-        error = label('', subtle=True)
+        error = label(self.t('Старый код DSM заменён. Скопируйте новый шестизначный код из Main.')
+                      if code and not is_pairing_code(code) else '', subtle=True)
         form.addRow(error)
         buttons = QDialogButtonBox()
         buttons.addButton(self.t('Подключить'), QDialogButtonBox.ButtonRole.AcceptRole)

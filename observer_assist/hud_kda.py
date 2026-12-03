@@ -5,7 +5,8 @@ import json
 import math
 import unicodedata
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time_ns
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QProcess
 
@@ -282,6 +283,42 @@ def _patron_readings(snapshot, source):
         result[side] = {'current':hp,'maximum':maximum,'phase':phase}
     return result or None
 
+def _selected_boss_combat(snapshot, source, replay, native_player, current, last_relay_ms):
+    if (snapshot.get('midBossAvailable') is not True
+            or any(snapshot.get(flag) for flag in ('cameraSwitching', 'frameHeld', 'paused'))
+            or (snapshot.get('matchId') and str(snapshot['matchId']) != str(source.get('matchId')))):
+        return {}
+    selected = snapshot['selected']
+    if selected.get('side', selected.get('team')) not in (None, replay['team']):
+        return {}
+    fields = (('heroId', 'heroId'), ('_accountId', 'accountId'), ('accountId', 'accountId'))
+    if any(native_player.get(field) not in (None, 0, replay.get(relay_field)) for field, relay_field in fields):
+        return {}
+    hit = replay.get('midBossHitAt')
+    stamp = snapshot.get('sampledAt')
+    if not (type(hit) in (float, int) and 0 <= hit <= source['gameSeconds'] and current - hit < 3
+            and type(stamp) is int and stamp > 0):
+        return {}
+    expiry = stamp + round(1000 * (3 - (current - hit)))
+    # SourceTV may already have supplied subsequent, buffered game seconds.
+    # Bound stalled relays by their last arrival, and align each hit by game time.
+    if last_relay_ms is not None:
+        expiry = min(expiry, last_relay_ms + 3000)
+    if expiry <= stamp:
+        return {}
+    engagement = {'player': selected['player'], 'side': replay['team'], 'expiresAt': expiry}
+    if type(replay.get('heroId')) is int and replay['heroId'] > 0:
+        engagement['heroId'] = replay['heroId']
+    if type(snapshot.get('selection')) is int:
+        engagement['selection'] = snapshot['selection']
+    result = {'midBossEngagement': engagement}
+    boss = source.get('midBossHealth')
+    if (isinstance(boss, dict) and type(boss.get('current')) is int and type(boss.get('maximum')) is int
+            and 0 < boss['current'] <= boss['maximum']):
+        result['midBossHealth'] = {'current': boss['current'], 'maximum': boss['maximum']}
+    return result
+
+
 def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None):
     current = _clock(snapshot.get('gameClock'))
     if current is None:
@@ -361,11 +398,6 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
         changed |= kills != team.get('kills')
         teams.append({**team, 'kills': kills, 'players': players})
     result = {**snapshot, 'teams': teams} if changed or enriched else snapshot
-    boss = source.get('midBossHealth')
-    if (world_fresh and snapshot.get('midBossAvailable') is True and isinstance(boss, dict)
-            and type(boss.get('current')) is int and type(boss.get('maximum')) is int
-            and 0 < boss['current'] <= boss['maximum']):
-        result = {**result, 'midBossHealth': {'current': boss['current'], 'maximum': boss['maximum']}}
     patrons = _patron_readings(snapshot, source) if world_fresh else None
     if patrons is not None:
         result = {**result,'patronHealth':patrons}
@@ -395,6 +427,13 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             extra['_accountId'] = replay['accountId']
         if type(replay.get('killStreak')) is int and replay['killStreak'] >= 0:
             extra['killStreak'] = replay['killStreak']
+        if world_fresh and key[1] == selected_name:
+            native_row = next(p for t in snapshot['teams'] if t['side'] == key[0]
+                              for p in t['players'] if _name(p.get('name')) == selected_name)
+            combat = _selected_boss_combat(snapshot, source, replay, native_row, current,
+                                           history[-1].get('_receivedMs'))
+            if combat:
+                result = {**result, **combat}
         purchases = by_player.get(key)
         if purchases:
             extra['purchaseHistory'] = purchases
@@ -478,6 +517,9 @@ class BroadcastKda(QObject):
         if clock is not None:
             if self._feed_clock is not None and clock < self._feed_clock:
                 self._feed_memory.clear()
+                for row in self.history:
+                    for player in row['players']:
+                        player.pop('midBossHitAt', None)
             self._feed_clock = clock
         return fill_kda(snapshot, self.history, self._item_names, self._item_economy,
                         feed_memory=self._feed_memory)
@@ -492,6 +534,11 @@ class BroadcastKda(QObject):
                 seconds = row.get('gameSeconds')
                 if (row.get('type') == 'snapshot' and isinstance(row.get('players'), list) and
                         type(seconds) in (float, int) and math.isfinite(seconds) and seconds >= 0):
+                    match = urlsplit(self.source or '').path.rstrip('/').rsplit('/', 1)[-1].partition('_')[0]
+                    if not match.isascii() or not match.isdecimal() or str(row.get('matchId')) != match:
+                        for player in row['players']:
+                            player.pop('midBossHitAt', None)
+                    row['_receivedMs'] = time_ns() // 1_000_000
                     self.history.append(row)
             except (TypeError, ValueError, AttributeError):
                 continue

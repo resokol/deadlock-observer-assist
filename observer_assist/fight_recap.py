@@ -52,6 +52,7 @@ class _Kill:
     assists: tuple[tuple[int, str], ...]
     native: bool
     matched: bool = False
+    assists_known: bool = False
 
     @property
     def participants(self):
@@ -62,6 +63,7 @@ def _parse_kill(event, snapshot, people, current, *, native):
     identifier = event.get('id')
     if event.get('kind') != 'kill' or not isinstance(identifier, str) or not 0 < len(identifier) <= 128:
         return None
+    assists_known = False
     if native:
         if event.get('source') == 'sourcetv':
             return None
@@ -74,14 +76,20 @@ def _parse_kill(event, snapshot, people, current, *, native):
         killer, victim = event.get('killer') or {}, event.get('victim') or {}
         actor = _side(people, killer.get('name'), killer.get('team'))
         target = _side(people, victim.get('name'), victim.get('team'))
-        assists = tuple(dict.fromkeys(_side(people, helper.get('name'), helper.get('team'))
-                                     for helper in event.get('assists', ())))
+        helpers = event.get('assists')
+        raw_helpers = helpers if isinstance(helpers, list) else []
+        resolved = [_side(people, helper.get('name'), helper.get('team'))
+                    for helper in raw_helpers if isinstance(helper, dict)]
+        assists_known = (isinstance(helpers, list) and len(resolved) == len(helpers) and
+                         all(helper and actor and helper[0] == actor[0] and helper != actor for helper in resolved))
+        assists = tuple(dict.fromkeys(resolved))
     if (not _number(seconds) or not current - 30 <= seconds <= current or
             not actor or not target or actor[0] == target[0]):
         return None
     souls = event.get('souls')
     return _Kill(identifier, int(seconds), actor, target, souls if type(souls) is int and souls >= 0 else None,
-                 tuple(helper for helper in assists if helper and helper[0] == actor[0] and helper != actor), native)
+                 tuple(helper for helper in assists if helper and helper[0] == actor[0] and helper != actor), native,
+                 assists_known=assists_known)
 
 
 def _latest_fight(kills):
@@ -118,21 +126,36 @@ class FightRecap:
 
     def _record(self, kill):
         stamp = kill.native, kill.id
-        if stamp in self._seen:
+        prior = self._seen.get(stamp)
+        if prior:
+            # The native sampler can confirm the soul award after forwarding
+            # the kill. Enrich that same canonical event, never its time/ID.
+            if not kill.native or kill.souls is None or kill.seconds != prior[0]:
+                return False
+            for index, old in enumerate(self._kills):
+                if old.id == prior[1] and old.actor == kill.actor and old.target == kill.target:
+                    self._seen[stamp] = (prior[0], prior[1], kill.souls)
+                    if old.souls != kill.souls:
+                        self._kills[index] = replace(old, souls=kill.souls)
+                        return True
+                    break
             return False
-        self._seen[stamp] = kill.seconds
         candidates = [(abs(other.seconds - kill.seconds), index) for index, other in enumerate(self._kills)
-                      if other.native != kill.native and not other.matched and other.target == kill.target
+                      if other.native != kill.native and not other.matched and
+                      other.actor == kill.actor and other.target == kill.target
                       and abs(other.seconds - kill.seconds) <= 2]
-        if candidates:
-            _, index = min(candidates)
+        if len(candidates) == 1:
+            _, index = candidates[0]
             old = self._kills[index]
             native, relay = (kill, old) if kill.native else (old, kill)
             self._kills[index] = replace(native, id=old.id, matched=True, assists=relay.assists,
+                                         assists_known=relay.assists_known,
                                          souls=native.souls if native.souls is not None else relay.souls)
+            self._seen[stamp] = (kill.seconds, old.id, kill.souls)
         else:
             self._kills.append(kill)
             self._kills = self._kills[-256:]
+            self._seen[stamp] = (kill.seconds, kill.id, kill.souls)
         return True
 
     def _sample_damage(self, seconds, people):
@@ -174,12 +197,13 @@ class FightRecap:
         updated = self._sample_damage(source.get('gameSeconds'), people)
         for events, native in ((snapshot.get('events') or (), True), (source.get('events') or (), False)):
             for event in events:
-                if (native, event.get('id')) in self._seen:
+                prior = self._seen.get((native, event.get('id')))
+                if prior and (not native or event.get('souls') is None or event.get('souls') == prior[2]):
                     continue
                 if kill := _parse_kill(event, snapshot, people, current, native=native):
                     updated |= self._record(kill)
         if clock_changed:
-            self._seen = {stamp: time for stamp, time in self._seen.items() if time >= current - 60}
+            self._seen = {stamp: detail for stamp, detail in self._seen.items() if detail[0] >= current - 60}
         if not (updated or clock_changed):
             return
         group = _latest_fight(self._kills)
@@ -218,9 +242,11 @@ class FightRecap:
             return {'side': side, 'name': name, 'hero': info.get('hero'), 'heroId': info.get('heroId')}
 
         events = [{'id': kill.id, 'gameSeconds': kill.seconds, 'actor': player(kill.actor),
-                   'target': player(kill.target), 'souls': kill.souls} for kill in group]
+                   'target': player(kill.target), 'souls': kill.souls,
+                   **({'assists': [player(helper) for helper in kill.assists]} if kill.assists_known else {})}
+                  for kill in group]
         identities = {identity for kill in group for identity in kill.participants}
-        missing_assists = {kill.actor[0] for kill in group if kill.native and not kill.matched}
+        missing_assists = {kill.actor[0] for kill in group if not kill.assists_known}
         rows = []
         for identity in identities:
             damage = prior.get(identity)
@@ -253,7 +279,9 @@ class FightRecap:
 
             recap = {**recap, 'teams': [{**team, 'players': [label(player) for player in team['players']]}
                                        for team in recap['teams']],
-                     'events': [{**kill, 'actor': label(kill['actor']), 'target': label(kill['target'])}
+                     'events': [{**kill, 'actor': label(kill['actor']), 'target': label(kill['target']),
+                                 **({'assists': [label(helper) for helper in kill['assists']]}
+                                    if 'assists' in kill else {})}
                                 for kill in recap['events']]}
         return {'version': 1, 'status': 'live' if self._available else 'waiting',
                 'matchId': self._match_id if self._available else None, 'recap': recap}

@@ -5,6 +5,7 @@ only validated tournament result submission. No remote commands, filesystem,
 discovery, proxy or Internet connection support.
 """
 
+from collections import deque
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +16,7 @@ import re
 import secrets
 import socket
 from threading import Lock, Thread
+from time import monotonic
 
 
 PROTOCOL_VERSION = 1
@@ -42,6 +44,65 @@ def lan_address(address):
     if not any(ip in network for network in _LAN_NETWORKS):
         raise ValueError('Нужен локальный IPv4-адрес, не общий адрес сети или Интернет.')
     return str(ip)
+
+
+def is_pairing_code(value):
+    """The wire code is a six-character ASCII string, never an integer."""
+    return isinstance(value, str) and re.fullmatch(r'[0-9]{6}', value) is not None
+
+
+def new_pairing_code(exclude=()):
+    """Generate an unbiased random code, preserving leading zeroes."""
+    excluded = set(exclude)
+    while True:
+        code = f'{secrets.randbelow(1_000_000):06d}'
+        if code not in excluded:
+            return code
+
+
+class _FailedAuth:
+    """Bound failed authentication per client and per server/read-write scope.
+
+    Only failed authentication consumes capacity. No success can cancel a
+    preceding failure; read access cannot reset the separate write limiter.
+    """
+    WINDOW = 60
+    CLIENT_LIMIT = 5
+    SERVER_LIMIT = 24
+
+    def __init__(self, clock=monotonic):
+        self._clock = clock
+        self._lock = Lock()
+        self._failures = {}
+
+    def _prune(self, now):
+        for key, failures in tuple(self._failures.items()):
+            while failures and now - failures[0] >= self.WINDOW:
+                failures.popleft()
+            if not failures:
+                self._failures.pop(key, None)
+
+    def check(self, scope, address, provided, expected):
+        with self._lock:
+            now = self._clock()
+            self._prune(now)
+            client = (scope, address)
+            total = (scope, None)
+            if (len(self._failures.get(client, ())) >= self.CLIENT_LIMIT or
+                    len(self._failures.get(total, ())) >= self.SERVER_LIMIT):
+                return 429
+            if secrets.compare_digest(provided.encode('utf-8'), expected.encode('ascii')):
+                return 200
+            self._failures.setdefault(client, deque()).append(now)
+            self._failures.setdefault(total, deque()).append(now)
+            return 403
+
+    def reset(self, scope):
+        """An explicit new write-code rotation starts a fresh auth window."""
+        with self._lock:
+            for key in tuple(self._failures):
+                if key[0] == scope:
+                    self._failures.pop(key, None)
 
 
 def _validate_value(value, depth=0):
@@ -139,6 +200,7 @@ class _LanServer(ThreadingHTTPServer):
         self._clients = set()
         self._clients_lock = Lock()
         self.results_lock = Lock()
+        self.auth = _FailedAuth()
         self.results = None
         super().__init__(*args, **kwargs)
 
@@ -151,6 +213,13 @@ class _LanServer(ThreadingHTTPServer):
         self.socket.bind(self.server_address)
         self.server_address = self.socket.getsockname()
         self.server_name, self.server_port = self.server_address
+
+    def verify_request(self, request, client_address):
+        try:
+            lan_address(client_address[0])
+        except ValueError:
+            return False
+        return True
 
     def get_request(self):
         sock, address = super().get_request()
@@ -198,6 +267,8 @@ class _SnapshotHandler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(payload)))
         self.send_header('Cache-Control', 'no-store')
+        if status == 429:
+            self.send_header('Retry-After', str(_FailedAuth.WINDOW))
         if etag is not None:
             self.send_header('ETag', etag)
         self.send_header('Connection', 'close')
@@ -215,8 +286,11 @@ class _SnapshotHandler(BaseHTTPRequestHandler):
             return results if results is not None and secrets.compare_digest(
                 token.encode('utf-8'), results[1].encode('ascii')) else None
         with self.server.results_lock:
-            if authorized() is None:
-                self._reply(403)
+            results = self.server.results
+            status = (self.server.auth.check('write', self.client_address[0], token, results[1])
+                      if results is not None else 403)
+            if status != 200:
+                self._reply(status)
                 return
         request = None
         if write:
@@ -251,8 +325,9 @@ class _SnapshotHandler(BaseHTTPRequestHandler):
             self._result_reply()
             return
         token = self.headers.get(TOKEN_HEADER, '')
-        if not secrets.compare_digest(token.encode('utf-8'), self.server.token.encode('ascii')):
-            self._reply(403)
+        status = self.server.auth.check('read', self.client_address[0], token, self.server.token)
+        if status != 200:
+            self._reply(status)
         elif self.path != SNAPSHOT_PATH:
             self._reply(404)
         else:
@@ -281,9 +356,9 @@ class HudSyncServer:
     def __init__(self, address, port, store, *, token=None):
         self.address = lan_address(address)
         self.port = port
-        self.token = secrets.token_urlsafe(24) if token is None else token
-        if not isinstance(self.token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', self.token):
-            raise ValueError('Введите действительный код подключения Main.')
+        self.token = new_pairing_code() if token is None else token
+        if not is_pairing_code(self.token):
+            raise ValueError('Введите шестизначный код подключения Main.')
         self.result_token = None
         self._saved_result_token = None
         self._store = store
@@ -307,10 +382,11 @@ class HudSyncServer:
             if token is None:
                 token = self._saved_result_token
                 if token is None:
-                    token = secrets.token_urlsafe(24)
-            if (not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', token)
-                    or secrets.compare_digest(token, self.token)):
-                raise ValueError('Введите порт и код записи результата Main.')
+                    token = new_pairing_code({self.token})
+            if not is_pairing_code(token) or secrets.compare_digest(token, self.token):
+                raise ValueError('Введите отдельный шестизначный код DSM.')
+            if token != self._saved_result_token:
+                self._server.auth.reset('write')
             self._saved_result_token = self.result_token = token
             self._server.results = (service, token)
 
@@ -332,14 +408,16 @@ class HudSyncServer:
 def fetch_snapshot(address, port, token):
     """Read one authenticated snapshot directly from a private LAN address."""
     address = lan_address(address)
-    if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', token):
-        raise SyncError('Введите действительный код подключения Main.')
+    if not is_pairing_code(token):
+        raise SyncError('Введите шестизначный код подключения Main.')
     connection = HTTPConnection(address, port, timeout=TIMEOUT)
     try:
         connection.request('GET', SNAPSHOT_PATH, headers={TOKEN_HEADER: token, 'Connection': 'close'})
         response = connection.getresponse()
         if response.status == 403:
             raise SyncError('Main отклонил код подключения.')
+        if response.status == 429:
+            raise SyncError('Слишком много неверных кодов. Повторите через минуту.')
         if response.status != 200:
             raise SyncError('Main ещё не готов передавать данные.')
         length = response.getheader('Content-Length')

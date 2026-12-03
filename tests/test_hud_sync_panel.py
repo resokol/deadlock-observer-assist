@@ -328,8 +328,12 @@ def test_main_pairing_codes_are_persistent_and_rotate_only_through_update(app, t
     try:
         panel.role_selector.setCurrentIndex(panel.role_selector.findData('main'))
         panel.main_address.setCurrentIndex(panel.main_address.findText('127.0.0.1'))
-        assert panel.token.text() == 'persist-read-test'
-        assert panel.result_token.text() == 'persist-write-test'
+        read_code, write_code = panel.token.text(), panel.result_token.text()
+        assert read_code.isascii() and read_code.isdecimal() and len(read_code) == 6
+        assert write_code.isascii() and write_code.isdecimal() and len(write_code) == 6
+        assert read_code != write_code
+        assert settings.value('hudSync/mainToken') == read_code
+        assert settings.value('hudSync/resultToken') == write_code
         panel.resize(600, 500)
         panel.show()
         app.processEvents()
@@ -347,18 +351,18 @@ def test_main_pairing_codes_are_persistent_and_rotate_only_through_update(app, t
             port = sock.getsockname()[1]
         panel.port.setValue(port)
         panel.start_button.click()
-        assert fetch_snapshot('127.0.0.1', port, 'persist-read-test').snapshot == {'state': 'view'}
+        assert fetch_snapshot('127.0.0.1', port, read_code).snapshot == {'state': 'view'}
         assert not panel.token_update.isEnabled()
         panel.stop()
-        assert panel.token.text() == 'persist-read-test'
+        assert panel.token.text() == read_code
         panel.token_update.click()
         new_read = panel.token.text()
-        assert new_read != 'persist-read-test'
-        assert panel.result_token.text() == 'persist-write-test'
+        assert new_read != read_code and new_read != write_code
+        assert panel.result_token.text() == write_code
         assert settings.value('hudSync/mainToken') == new_read
         panel.start_button.click()
         with pytest.raises(SyncError):
-            fetch_snapshot('127.0.0.1', port, 'persist-read-test')
+            fetch_snapshot('127.0.0.1', port, read_code)
         assert fetch_snapshot('127.0.0.1', port, new_read).snapshot == {'state': 'view'}
         panel.stop()
     finally:
@@ -371,11 +375,37 @@ def test_main_pairing_codes_are_persistent_and_rotate_only_through_update(app, t
     try:
         restored.role_selector.setCurrentIndex(restored.role_selector.findData('main'))
         assert restored.token.text() == new_read
-        assert restored.result_token.text() == 'persist-write-test'
+        assert restored.result_token.text() == write_code
         restored.result_token_update.click()
         assert restored.token.text() == new_read
-        assert restored.result_token.text() != 'persist-write-test'
+        assert restored.result_token.text() not in (write_code, new_read)
+        assert len(restored.result_token.text()) == 6
     finally:
         restored.close()
         restored.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_numeric_codes_keep_leading_zero_and_unrelated_keys(app, tmp_path):
+    path = str(tmp_path / 'pairing.ini')
+    settings = QSettings(path, QSettings.Format.IniFormat)
+    settings.setValue('hudSync/mainToken', '000123')
+    settings.setValue('hudSync/resultToken', '000456')
+    settings.setValue('hudSync/slaveToken', 'old-long-code')
+    settings.setValue('statsExportToken', 'unrelated-strong-key')
+    panel = HudSyncPanel(settings, lambda: {}, lambda _: None, result_service=object())
+    try:
+        panel.role_selector.setCurrentIndex(panel.role_selector.findData('main'))
+        assert panel.token.text() == '000123' and panel.result_token.text() == '000456'
+        panel.role_selector.setCurrentIndex(panel.role_selector.findData('slave'))
+        assert panel.token.text() == ''
+        assert 'шестизначный' in panel.status.text()
+        assert settings.value('hudSync/slaveToken') == 'old-long-code'
+        panel.role_selector.setCurrentIndex(panel.role_selector.findData('main'))
+        assert panel.token.text() == '000123' and panel.result_token.text() == '000456'
+        assert 'шестизначный' not in panel.status.text()
+        assert settings.value('statsExportToken') == 'unrelated-strong-key'
+    finally:
+        panel.close()
+        panel.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)

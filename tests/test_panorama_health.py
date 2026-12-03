@@ -351,7 +351,7 @@ def test_camera_hold_covers_a_half_second_switch_but_never_renews_itself(tmp_pat
     now += .24
     capture('frame', selection=1, gameClock='05:10', sampledAt=1240, selected=None, switching=True)
     now += .5
-    assert reader.telemetry() == first
+    assert reader.telemetry() == {**first, 'cameraSwitching': True}
     capture('frame', selection=1, gameClock='05:10', sampledAt=1740, selected=None, switching=True)
     now += .16
     assert reader.telemetry() is None

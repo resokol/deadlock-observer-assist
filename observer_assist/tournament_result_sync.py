@@ -9,7 +9,7 @@ import re
 from threading import RLock
 from uuid import uuid4
 
-from .hud_sync import lan_address, TIMEOUT, TOKEN_HEADER
+from .hud_sync import lan_address, is_pairing_code, TIMEOUT, TOKEN_HEADER
 from .tournaments import confirmed_player_extras, confirmed_team_extras
 
 CONTEXT_PATH = '/tournament/context'
@@ -159,8 +159,8 @@ class ResultClient:
     def __init__(self, address, port, token):
         self.address = lan_address(address)
         self.port = int(port)
-        if not 1024 <= self.port <= 65535 or not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', token):
-            raise ValueError('Введите порт и код записи результата Main.')
+        if not 1024 <= self.port <= 65535 or not is_pairing_code(token):
+            raise ValueError('Введите порт и шестизначный код DSM.')
         self._token = token
 
     def _request(self, method, path, body=None):
@@ -179,6 +179,8 @@ class ResultClient:
                 raise ValueError('Неполный ответ Main.')
             if response.status == 403:
                 raise ValueError('Main отклонил код записи или не разрешил результаты DSM.')
+            if response.status == 429:
+                raise ValueError('Слишком много неверных кодов. Повторите через минуту.')
             value = json.loads(data)
             if response.status != 200:
                 raise ValueError(value.get('error', 'Main не принял данные.') if isinstance(value, dict) else 'Main не принял данные.')

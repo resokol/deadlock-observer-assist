@@ -460,11 +460,12 @@ class TournamentPanel(QWidget):
             # must be visible next to the clicked control, not only at bottom.
             self.import_status.setText(self.status.text())
 
-    def _confirm_match_identities(self, missing, match_id):
+    def _confirm_match_identities(self, missing, match_id, *, historical=False):
         dialog = QDialog(self)
         dialog.setWindowTitle(ui_text(self, 'Сопоставление игроков матча'))
         layout = QVBoxLayout(dialog)
-        hint = QLabel(ui_text(self, 'Матч #{id}: Steam ID части игроков недоступны. Выберите существующую регистрацию или нового игрока. Сопоставление действует только в этом матче и не изменяет предыдущую историю.', id=match_id))
+        hint = QLabel(ui_text(self, 'Матч #{id}: восстановите исторический состав. Активные команды и текущий состав не изменятся.' if historical else
+                             'Матч #{id}: Steam ID части игроков недоступны. Выберите существующую регистрацию или нового игрока. Сопоставление действует только в этом матче и не изменяет предыдущую историю.', id=match_id))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         form = QFormLayout()
@@ -475,12 +476,13 @@ class TournamentPanel(QWidget):
             for player in row['players']:
                 caption = player['name'] + (f" · Steam {player['accountId']}" if player.get('accountId') else '')
                 combo.addItem(caption, player['id'])
-            combo.addItem(ui_text(self, 'Новый игрок без Steam ID'), '')
+            if not historical or row.get('allowNew'):
+                combo.addItem(ui_text(self, 'Новый игрок в архиве' if historical else 'Новый игрок без Steam ID'), '')
             name = QLabel(row['teamName'] + ' · ' + row['name'])
             name.setTextFormat(Qt.TextFormat.PlainText)
             name.setWordWrap(True)
             form.addRow(name, combo)
-            choices[row['side'],row['name']] = combo
+            choices[row['side'],row['slot'] if historical else row['name']] = combo
         layout.addLayout(form)
         buttons = QDialogButtonBox(dialog)
         accept = buttons.addButton(ui_text(self, 'Подтвердить состав'), QDialogButtonBox.ButtonRole.AcceptRole)
@@ -841,6 +843,22 @@ class TournamentPanel(QWidget):
             ident = self.store.commit_attempt(attempt)
         except ValueError as exc:
             try:
+                pending = next((row for row in self.store.pending_results(self.tournament.currentData())
+                                if row['attemptId']==attempt),None)
+                live = self.current_match() or {}
+                # Prefer the existing corrected-live-snapshot flow for THIS
+                # match. Historical retry must not use the current match's
+                # selected sides or move its active registrations.
+                if pending is not None and str(live.get('matchId') or '') != pending['matchId']:
+                    missing = self.store.pending_identity_requirements(attempt)
+                    if missing and all(row['players'] or row['allowNew'] for row in missing):
+                        bindings = self._confirm_match_identities(missing,pending['matchId'],historical=True)
+                        if bindings is None:
+                            return
+                        self.store.confirm_pending_identities(attempt,bindings)
+                        ident = self.store.commit_attempt(attempt)
+                        self._record_success(ident)
+                        return
                 journal = next((row for row in self.store.pending_results(self.tournament.currentData())
                                 if row['attemptId']==attempt and row.get('request') is None), None)
                 if journal is None:

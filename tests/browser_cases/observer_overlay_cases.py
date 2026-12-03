@@ -207,10 +207,18 @@ def test_desktop_fight_recap_stays_above_minimap_even_with_all_twelve_players(hu
         team['name'] = 'Очень длинное название команды'
         team['players'] = [{**player, 'side': team['side'], 'heroDamage': 18750, 'kills': 15}
                            for player in source['players']]
+    events = recap['recap']['events']
+    events.append({**events[-1], 'id':'fifth', 'gameSeconds':events[-1]['gameSeconds']+1})
     server._recap_preview = recap
-    view.resize(*size)
+    wait_for_viewport(view, page, *size)
     view.setUrl(QUrl(server.url + '/fight-recap/?observer=1&preview=1'))
-    wait_for(lambda: js(page, "location.pathname === '/fight-recap/' && document.querySelectorAll('tbody tr').length === 12"))
+    wait_for(lambda: js(page, "location.pathname === '/fight-recap/' && document.querySelectorAll('tbody tr').length === 12 && document.documentElement.dataset.graphicReady === '1'"))
+    assert js(page, "document.querySelectorAll('#events li').length === 5"), js(page, '''JSON.stringify((() => {
+        const g=s=>{const e=document.querySelector(s),r=e.getBoundingClientRect(); return [r.width,r.height,e.scrollHeight,e.clientHeight,getComputedStyle(e).fontSize]};
+        return {events:document.querySelectorAll('#events li').length, board:g('#board'), top:g('.top'),
+            teams:g('#teams'),teamHead:g('.team-head'), player:g('tbody tr'),timeline:g('.timeline'),
+            timelineHead:g('.timeline-head'), columns:g('.event-columns'), event:g('#events li'),viewport:[innerWidth,innerHeight]};
+    })())''')
     board = json.loads(js(page, '''JSON.stringify((() => {
         const board = document.querySelector('#board');
         const rect = board.getBoundingClientRect();
@@ -581,3 +589,60 @@ def test_hero_statistics_emd_masthead_rule_does_not_cross_team_colors(hud, tmp_p
     })())""")
     assert palette['rule'] == 'rgb(69, 86, 91)' and palette['shadow'] == 'none', palette
     assert palette['teams'] == ['rgb(233, 189, 43)', 'rgb(117, 40, 188)'], palette
+
+
+@pytest.mark.parametrize('size',[(1280,720),(1920,1080)])
+@pytest.mark.parametrize('observer',[False,True])
+def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer):
+    from tournament_analytics_cases import logo
+    view,page,_,server,sample = hud
+    recap = deepcopy(server.fight_recap(preview=True))
+    recap['teamLogos']={'2':logo(),'3':logo()}
+    original=recap['recap']['events']
+    # Same-second distinct events stay in observed order. Include a longer
+    # fight, so a height cap must explicitly indicate omitted earlier rows.
+    full=[{**original[i%len(original)],'id':f'evt-{i}', 'gameSeconds':870+i//2,
+           **({'assists': original[i%len(original)]['assists']} if i%2 else {})}
+          for i in range(14)]
+    for i,row in enumerate(full):
+        if i%2 == 0:
+            row.pop('assists',None)
+            row['souls']=None
+    recap['recap']['events']=full
+    server._recap_preview=recap
+    wait_for_viewport(view,page,*size)
+    view.setUrl(QUrl(server.url+'/fight-recap/?preview=1'+('&observer=1' if observer else '')))
+    wait_for(lambda:js(page,"document.documentElement.dataset.graphicReady==='1' && document.querySelectorAll('.team-head .broadcast-team-logo').length===2"))
+    measure = """JSON.stringify((() => {
+        const board=document.getElementById('board'), r=board.getBoundingClientRect();
+        const g = e=>{const b=e.getBoundingClientRect();return [b.left,b.right,b.width]};
+        const headers=[...document.querySelectorAll('.team-head')].map(h=>({
+            name:g(h.querySelector('.team-name')), logo:g(h.querySelector('.broadcast-team-logo')), score:g(h.querySelector('.score'))
+        }));
+        const events=[...document.querySelectorAll('#events li')].map(li=>({
+            id:li.dataset.eventId, time:li.querySelector('time').textContent,
+            assist:li.querySelector('.assist').textContent, reward:li.querySelector('.award').textContent,
+            portrait:li.querySelector('.portrait').getBoundingClientRect().width
+        }));
+        return {headers, events, count:document.querySelector('#timeline-range').textContent,
+            columns:document.querySelector('#event-columns').textContent,
+            fit:board.scrollHeight<=board.clientHeight+1 && board.scrollWidth<=board.clientWidth+1 &&
+                [...document.querySelectorAll('#events li')].every(li=>li.getBoundingClientRect().bottom<=r.bottom+.5),
+            viewport:[innerWidth,innerHeight], board:[r.left/innerWidth,r.top/innerHeight,r.right/innerWidth,r.bottom/innerHeight]};
+    })())"""
+    data=settled_layout_measure(page,measure)
+    assert data['fit'],data
+    left,right=data['headers']
+    assert left['name'][1]<=left['logo'][0]<=left['logo'][1]<=left['score'][0],data
+    assert right['score'][1]<=right['logo'][0]<=right['logo'][1]<=right['name'][0],data
+    assert min(left['logo'][2],right['logo'][2])>=size[1]*.03,data
+    assert len(data['events'])>=5,data
+    assert [row['id'] for row in data['events']]==[row['id'] for row in full[-len(data['events']):]],data
+    if len(data['events'])<len(full):
+        assert str(len(data['events'])) in data['count'] and str(len(full)) in data['count'],data
+    assert data['columns'].strip()
+    assert all(row['portrait']>=size[1]*.018 for row in data['events']),data
+    assert all(row['assist']=='—' and row['reward']=='—' for row in data['events'] if int(row['id'][4:])%2==0),data
+    assert all('1' in row['assist'] for row in data['events'] if int(row['id'][4:])%2==1),data
+    if observer:
+        assert data['board'][0]>=.67 and data['board'][1]>=.22 and data['board'][3]<=.66,data

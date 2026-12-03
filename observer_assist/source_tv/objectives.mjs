@@ -69,3 +69,53 @@ export function patronHealth(demo) {
     }
     return result;
 }
+
+// Damage messages carry entity indices. Resolve them at the event tick and keep
+// serial-bearing handles so a respawn or recycled entity slot cannot inherit combat.
+function combatant(controller) {
+    return [controller.handle, controller.getField('m_hHeroPawn'), controller.getField('m_iTeamNum'),
+            controller.getField('m_PlayerDataGlobal.m_nHeroID'), controller.getField('m_unEconAccountID')].join(':');
+}
+
+export class MidBossCombat {
+    #boss = null;
+    #hits = new Map();
+    #clock = null;
+
+    recent(demo, seconds) {
+        const bosses = demo.getEntitiesByClassName('CNPC_MidBoss');
+        const boss = bosses.length === 1 && bosses[0].getField('m_iHealth') > 0 ? bosses[0].handle : null;
+        if (boss !== this.#boss || !Number.isFinite(seconds) || seconds < this.#clock) this.#hits.clear();
+        this.#boss = boss;
+        this.#clock = seconds;
+        const active = new Map();
+        if (this.#hits.size) {
+            const owners = new Set(demo.getEntitiesByClassName('CCitadelPlayerController').map(combatant));
+            for (const [handle, hit] of this.#hits) {
+                if (seconds - hit.seconds >= 3 || !owners.has(hit.owner)) this.#hits.delete(handle);
+                else active.set(handle, hit.seconds);
+            }
+        }
+        return active;
+    }
+
+    hit(demo, data, clock) {
+        if (!Number.isSafeInteger(data.damage) || data.damage <= 0 ||
+            ![data.entindexAttacker, data.entindexVictim].every(i => Number.isSafeInteger(i) && i > 0)) return false;
+        const attacker = demo.getEntity(data.entindexAttacker), victim = demo.getEntity(data.entindexVictim);
+        if (!attacker || !victim || attacker === victim) return false;
+        const boss = attacker.class.name === 'CNPC_MidBoss' ? attacker : victim.class.name === 'CNPC_MidBoss' ? victim : null;
+        if (!boss) return false;
+        const pawn = boss === attacker ? victim : attacker;
+        if (pawn.class.name !== 'CCitadelPlayerPawn' || pawn.active === false) return false;
+        const owners = demo.getEntitiesByClassName('CCitadelPlayerController').filter(p =>
+            [2,3].includes(p.getField('m_iTeamNum')) && p.getField('m_hHeroPawn') === pawn.handle);
+        if (owners.length !== 1) return false;
+        const seconds = typeof clock === 'function' ? clock() : clock;
+        const hits = this.recent(demo, seconds);
+        if (!Number.isFinite(seconds) || seconds < 0 || this.#boss !== boss.handle) return false;
+        const firstHit = !hits.has(pawn.handle);
+        this.#hits.set(pawn.handle, {seconds, owner: combatant(owners[0])});
+        return firstHit;
+    }
+}

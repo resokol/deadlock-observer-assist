@@ -51,6 +51,7 @@ def test_native_recap_publishes_on_second_kill_and_finalizes_on_game_clock():
     assert [team['soulsFromKills'] for team in recap['teams']] == [None, 250]
     assert recap['teams'][0]['players'][0]['assists'] is None
     assert recap['events'][0]['actor']['displayName'] == 'Alias'
+    assert 'assists' not in recap['events'][0], 'native kills do not prove zero assists'
     fights.observe(sample(80, events + [kill('d', 65, 'A', 'C')]), 'one')
     assert fights.state()['recap']['id'] == recap['id']
     fights.observe(sample(81, events), 'two')
@@ -69,6 +70,9 @@ def test_links_native_kills_to_delayed_source_and_uses_in_window_counter_deltas(
     recap = fights.state()['recap']
     assert len(recap['events']) == 2
     assert recap['events'][0]['souls'] == 123
+    assert recap['events'][0]['assists'] == [{'side': 2, 'name': 'B', 'hero': 'B', 'heroId': ord('B')}]
+    assert fights.state({'B':'Broadcast B'})['recap']['events'][0]['assists'][0]['displayName'] == 'Broadcast B'
+    assert 'assists' not in recap['events'][1]
     assert recap['winnerSide'] is None
     assert recap['teams'][0]['players'][1]['assists'] == 1
     assert recap['teams'][0]['players'][0]['heroDamage'] is None
@@ -145,3 +149,19 @@ def test_provisional_damage_waits_for_a_counter_sample_covering_the_last_kill():
     assert player()['heroDamage'] is None
     fights.observe(sample(42, kills, damage={'A': 1000}, damage_clock=42), 'one')
     assert player()['heroDamage'] == 500
+
+
+def test_same_native_event_can_gain_confirmed_souls_without_reordering_timeline():
+    fights = FightRecap()
+    events = [kill('a', 40, 'A', 'C'), kill('b', 42, 'A', 'D', 222)]
+    fights.observe(sample(42, events), 'one')
+    before = fights.state()['recap']
+    assert before['events'][0]['souls'] is None
+    updated = [{**events[0], 'souls':111}, events[1]]
+    fights.observe(sample(43, updated), 'one')
+    after = fights.state()['recap']
+    assert [event['id'] for event in after['events']] == ['a','b']
+    assert [event['gameSeconds'] for event in after['events']] == [40,42]
+    assert after['events'][0]['souls'] == 111
+    assert after['teams'][0]['soulsFromKills'] == 333
+    assert 'assists' not in after['events'][0]

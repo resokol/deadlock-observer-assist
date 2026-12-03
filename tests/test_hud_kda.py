@@ -288,9 +288,19 @@ def test_measured_world_values_require_fresh_compatible_relay_and_native_boss_av
             for team in teams for p in team['players']]
     rows[0]['bridgeBuffs'] = [{'kind': 'movement', 'secondsRemaining': 21}, {'kind': 'gun', 'secondsRemaining': 1}]
     source = {'gameSeconds': 230, 'players': rows, 'midBossHealth': {'current': 216, 'maximum': 13000}}
-    state = {'teams': teams, 'gameClock': '3:51', 'midBossAvailable': True}
+    rows[0].update(midBossHitAt=229.5, heroId=42, accountId=123)
+    state = {'teams': teams, 'gameClock': '3:51', 'midBossAvailable': True, 'selection':8,
+             'selected': {'player':'2-0','side':2,'heroId':42,'accountId':123}, 'sampledAt':100000}
     live = fill_kda(state, [source])
     assert live['midBossHealth'] == source['midBossHealth']
+    assert live['midBossEngagement'] == {'player':'2-0','side':2,'expiresAt':101500,'selection':8,'heroId':42}
+    for change in ({'selected':{}}, {'selected':{'player':'2-1'}}, {'paused':True}, {'frameHeld':True}, {'cameraSwitching':True}, {'matchId':'other'},
+                   {'selected':{'player':'2-0','heroId':91}}, {'selected':{'player':'2-0','side':3}},
+                   {'selected':{'player':'2-1','accountId':123}}, {'gameClock':'3:53'}):
+        other = fill_kda({**state,**change}, [source])
+        assert 'midBossEngagement' not in other and 'midBossHealth' not in other
+    assert 'midBossEngagement' not in fill_kda(state, [{**source,'_receivedMs':96999}])
+    assert 'midBossEngagement' not in fill_kda(state, [{**source,'gameSeconds':228}])
     assert live['teams'][0]['players'][0]['bridgeBuffs'] == [{'kind': 'movement', 'secondsRemaining': 20}]
     assert 'midBossHealth' not in fill_kda({**state, 'midBossAvailable': False}, [source])
     for change in ({'gameClock': '3:53'}, {'matchEnded': True}, {'teams': teams[:1]}):

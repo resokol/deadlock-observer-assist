@@ -7,7 +7,7 @@ const token = query.get('token');
 const preview = token === null && query.get('preview') === '1';
 const integer = new Intl.NumberFormat('ru-RU');
 const count = value => Number.isFinite(value) ? integer.format(value) : '—';
-const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0');
 const playerName = player => player.displayName ?? player.name;
 const standard = '/hud/packages/deadlock-default/';
 let baked, native, latest;
@@ -51,14 +51,17 @@ function teamBlock(team) {
     const block = element('section', 'team');
     block.dataset.side = team.side;
     const head = element('header', 'team-head');
-    const name = element('div');
-    name.append(element('h2', '', window.DeadlockPalette.name(team.side, team.name)));
+    const name = element('div', 'team-name');
+    const teamName = window.DeadlockPalette.name(team.side, team.name);
+    name.title = teamName;
+    name.append(element('h2', '', teamName));
     if (team.soulsFromKills !== null) name.append(element('small', '', `${count(team.soulsFromKills)} душ за убийства`));
     const score = element('strong', 'score', count(team.kills));
     score.setAttribute('aria-label', `${team.kills} убийств`);
     const logo = window.DeadlockPalette.logo(team.side);
-    if (logo) head.append(logo);
-    head.append(name, score);
+    // Mirror the teams: names at the outer ends, logos beside them,
+    // and kill scores closest to the shared centre.
+    head.append(...(team.side === 2 ? [name, logo, score] : [score, logo, name]).filter(Boolean));
     const table = element('table');
     table.setAttribute('aria-label', window.DeadlockPalette.name(team.side, team.name));
     const cols = element('colgroup');
@@ -83,14 +86,63 @@ function teamBlock(team) {
     return block;
 }
 
+const maxTimelineRows = 24;
+const eventColumns = node('event-columns');
+for (const title of ['Время', 'Убийца', '', 'Жертва', 'Асс.', 'Души']) {
+    const cell = element('span', '', title);
+    eventColumns.append(cell);
+}
+
 function timelineKill(event) {
     const row = element('li');
-    const arrow = element('span', '', '→');
+    row.dataset.eventId = event.id;
+    const arrow = element('span', 'arrow', '→');
     arrow.setAttribute('aria-label', 'убивает');
-    const award = Number.isFinite(event.souls) ? '+' + count(event.souls) : '';
+    const award = Number.isFinite(event.souls) ? '+' + count(event.souls) : '—';
+    const helpers = Array.isArray(event.assists) ? event.assists : null;
+    const assist = element('span', 'assist');
+    if (helpers?.length) {
+        // Show the verified count and the first real helper portrait. The
+        // title/accessible label retain every helper's broadcast name.
+        assist.dataset.side = event.actor.side;
+        assist.append(portrait(helpers[0]), element('b', '', count(helpers.length)));
+        assist.title = 'Ассисты: ' + helpers.map(playerName).join(', ');
+        assist.setAttribute('aria-label', assist.title);
+    } else {
+        assist.textContent = helpers ? '0' : '—';
+    }
     row.append(element('time', '', clock(event.gameSeconds)), label(event.actor), arrow,
-        label(event.target), element('span', 'award', award));
+        label(event.target), assist, element('span', 'award', award));
     return row;
+}
+
+function fitTimeline(events) {
+    const list = node('events');
+    const range = node('timeline-range');
+    // Keep only the newest bounded slice when an unusually long engagement
+    // exceeds the broadcast safe zone. Preserve chronological order, including
+    // the source's observed order for distinct events in one game second.
+    const ordered = [...events].sort((a,b) => a.gameSeconds - b.gameSeconds);
+    const visible = ordered.slice(-maxTimelineRows);
+    list.replaceChildren(...visible.map(timelineKill));
+    const board = node('board');
+    // The heading includes the count without introducing an extra row.
+    // Clamp to the actual available height, not a fixed four-kill limit.
+    const first = list.firstElementChild;
+    if (first && board.scrollHeight > board.clientHeight + 1) {
+        // Every row is a single fixed-height line led by equal-size hero
+        // portraits. Remove the measured overflow in one DOM batch instead
+        // of forcing layout once per omitted kill.
+        const rowHeight = first.getBoundingClientRect().height;
+        const overflow = board.scrollHeight - board.clientHeight;
+        const remove = Math.min(list.childElementCount-1, Math.floor(overflow/Math.max(1,rowHeight)));
+        for (let index=0; index<remove; index++) list.firstElementChild.remove();
+        // Account for the final border and subpixel rounding.
+        while (list.childElementCount > 1 && board.scrollHeight > board.clientHeight + 1)
+            list.firstElementChild.remove();
+    }
+    range.hidden = list.childElementCount === ordered.length;
+    range.textContent = range.hidden ? '' : `Последние ${list.childElementCount} из ${ordered.length}`;
 }
 
 function render(snapshot) {
@@ -107,7 +159,7 @@ function render(snapshot) {
     node('interval').textContent = clock(fight.firstKillSeconds) + '–' + clock(fight.lastKillSeconds);
     node('preview').hidden = !preview;
     node('teams').replaceChildren(...fight.teams.map(teamBlock));
-    node('events').replaceChildren(...fight.events.slice(-4).map(timelineKill));
+    fitTimeline(fight.events ?? []);
 }
 
 async function loadArt(url, setArt) {
@@ -119,6 +171,9 @@ async function loadArt(url, setArt) {
         if (latest?.recap) render(latest);
     } catch {}
 }
+
+window.addEventListener('resize', () => { if (latest?.recap) fitTimeline(latest.recap.events ?? []); });
+document.fonts?.ready.then(() => { if (latest?.recap) fitTimeline(latest.recap.events ?? []); });
 
 window.DeadlockGraphic.track(loadArt(standard + 'icons.json', data => { baked = { ...data, uri: standard + 'icons.webp' }; }));
 if (!preview) window.DeadlockGraphic.track(loadArt('/game-icons/catalog.json', data => {

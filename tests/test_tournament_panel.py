@@ -433,3 +433,65 @@ def test_import_missing_ids_opens_match_local_mapping_then_pending_retry_succeed
         panel.stop(); panel.close(); panel.deleteLater()
         app.sendPostedEvents(None,QEvent.Type.DeferredDelete)
         store.close()
+
+
+def test_retry_old_pending_uses_historical_mapping_without_touching_active_new_roster(tmp_path):
+    from PySide6.QtWidgets import QDialog,QComboBox,QDialogButtonBox
+    from PySide6.QtCore import QTimer
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path/'db.sqlite')
+    tid=store.create('Cup')
+    old={'matchId':'103','gameClock':'20:00','teams':[
+        {'side':2,'name':'A','players':[{'name':'Ada','_accountId':101,'heroId':1}]},
+        {'side':3,'name':'B','players':[{'name':'Ben','_accountId':102,'heroId':2}]},
+    ]}
+    left,right,_=store.import_match(tid,old)
+    a=store.get(tid)['teams'][0]['players'][0]['id']
+    b=store.get(tid)['teams'][1]['players'][0]['id']
+    from copy import deepcopy
+    pending=deepcopy(old)
+    for team in pending['teams']:
+        team['players'][0].pop('_accountId')
+    attempt=store.stage_result(tid,left,right,2,pending)
+    original=store.attempt_path(attempt).read_bytes()
+    live=deepcopy(old);live['matchId']='104'
+    live['teams'][0]['players'],live['teams'][1]['players']=live['teams'][1]['players'],live['teams'][0]['players']
+    plan=store.plan_roster_transfers(tid,live,left=left,right=right)
+    store.import_match(tid,live,left=left,right=right,restore_archived=True,confirmed_transfers=plan)
+    before=store.get(tid)['teams']
+    settings=QSettings(str(tmp_path/'ui.ini'),QSettings.Format.IniFormat)
+    settings.setValue('tournament/active',tid)
+    settings.setValue('tournament/amber',left);settings.setValue('tournament/sapphire',right)
+    panel=TournamentPanel(store,settings,lambda:live)
+    errors=[]
+    try:
+        def approve():
+            dialog=app.activeModalWidget()
+            try:
+                assert isinstance(dialog,QDialog)
+                assert 'Сопоставление' in dialog.windowTitle()
+                combos=dialog.findChildren(QComboBox)
+                assert len(combos)==2
+                combos[0].setCurrentIndex(combos[0].findData(a))
+                combos[1].setCurrentIndex(combos[1].findData(b))
+                box=dialog.findChild(QDialogButtonBox)
+                accept=next(btn for btn in box.buttons() if box.buttonRole(btn)==QDialogButtonBox.ButtonRole.AcceptRole)
+                assert accept.isEnabled()
+                accept.click()
+            except Exception as error:
+                errors.append(error)
+                if dialog:
+                    dialog.reject()
+        QTimer.singleShot(0,approve)
+        panel.retry_result.click()
+        assert not errors,errors
+        assert store.get(tid)['teams']==before
+        assert store.get(tid)['matches'][0]['id']=='103'
+        assert store.get(tid)['matches'][0]['winner']==2
+        assert not store.pending_results(tid)
+        assert store.attempt_path(attempt).read_bytes()==original
+        assert panel.amber.currentData()==left and panel.sapphire.currentData()==right
+    finally:
+        panel.stop();panel.close();panel.deleteLater()
+        app.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        store.close()

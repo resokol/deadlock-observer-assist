@@ -82,6 +82,13 @@ STOCK_EMD_PRIMARY_10 = {**STOCK_BATTLE_REPORT_115,
     'hud.json': '3e1deb135b511435028333877c45d2be0c7f5d472960c4c7a085444c5fd10140',
     'index.html': '4975fb068d01bb94ad227f6bba296a4807eeb3b21a604dcdd3b04f2211d567ab',
 }
+# Gold 0.4.39 and 0.4.40 used the same official primary geometry.
+STOCK_BATTLE_REPORT_GOLD040 = {**STOCK_BATTLE_REPORT_115,
+    'overlay.css': 'c1e18e1e3099011f7143fc2bc14038baa7f6baf985b6830e776d226a49e45810',
+}
+STOCK_EMD_PRIMARY_GOLD040 = {**STOCK_EMD_PRIMARY_10,
+    'overlay.css': STOCK_BATTLE_REPORT_GOLD040['overlay.css'],
+}
 STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'battle-report.js': 'battle-report-stock.js',
                         'overlay.css': 'battle-report-stock.css',
@@ -96,7 +103,8 @@ STOCK_SHARED = {
                      '4f691fca954396d71b913b44bc59b1530129a1f04c0b97a3c25592af998f7783',
                      '23bef5c3c4433004a4254cfe97ee901d1b3069a7e440a20d8472fe9f96a827b2',
                      'e10b5f8216fe88565b5dabc817bbf2c43793cf1e37de1e0946d2614ca7cb8b03',
-                     '148ec4656fef5128bd0688fe8087f3516092ce2f3fac7484ac8c43ba606e9755'), 'overlay.js'),
+                     '148ec4656fef5128bd0688fe8087f3516092ce2f3fac7484ac8c43ba606e9755',
+                     '7dffcd0b7173bbe518ef9ab4b09105dbb0390aad5ae737ca53f90f98195af0e6'), 'overlay.js'),
     'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
                        '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
                        'a8b8b7201b5dd921a5933e6054bbb10e589d60773ff90ea91c40ef04713c753f',
@@ -104,7 +112,8 @@ STOCK_SHARED = {
                        '1a0fd7b7af24d63928ce92664cc580f11d416e3ae24b43b65e0a241807eb0dee',
                        'caf2b603ace9c60f7b74165b3d716946d46677409715363e4075078c0ae6b158',
                        '6d8af12204a70eca02de9fa520a5b047134f7ab02c7a6b6c60063f2be9645524',
-                       '72fff6a775beed04170b494d19ce8c56b3f5827881c152762b373607e40acdd3'), 'overlay.css'),
+                       '72fff6a775beed04170b494d19ce8c56b3f5827881c152762b373607e40acdd3',
+                       '15d293c0efdbd4b1055a4b1ec68238d44191a6dbb554a7011a6323d758741a0a'), 'overlay.css'),
     'signals.js': (('aeb750be0a298b4c8161d8d599f30a41fe9ce4fca0d5383aef48ceac6d0e844d',
                     '0c2ecb7189acfda13fd8a0ff51e9acafbcc3b31399b53e46c5ba19ad7fb8ad07',
                     'e34367b77207f64ee18cf2e65b265e8753fc746d1322126485d0e137b989cc80',
@@ -117,6 +126,10 @@ STOCK_PANEL_DIGESTS = {
     '3ea713a69b97d3e26397d96886df997a8ac9d1e887c841c72e2e3a4d200d9a46',
     '782c1562444eeacd4adbcd94aaabef0d5a2f88164e0202baf183086010c58867',
     '6d784333854ffa6eba5f57816f30f37d20ea6b347a9dd23ddf7d06187c7093ab',
+    'e87788914e32b1b115fe2e2f3485bdadace96881711c1db421b8cb988811925d',
+}
+STOCK_EMD_PANEL_DIGESTS = {
+    '24219c35fae1d3ff040d5bdc66b7669200bf68ccb3e39ccd56b1982908edad01',
 }
 BATTLE_COPY_SLUG = re.compile(r'battle-report-stock(?:-[0-9]{1,8})?')
 BATTLE_COPY_NAME = 'Боевая сводка (стандартная копия)'
@@ -128,6 +141,7 @@ STOCK_EMD_CSS_DIGESTS = frozenset((
     '97320e24e95867be1ef02949b66cc38c7f28a9a610807b35f290d5b031c0df23',
     '7172f75789ba86b40e4261016d1bd861b13712f62cf78c913b4660d366a46eda',
     'c41e68e6b3c6bc894dc3e4408d284d94b918ca8d0586ef9093248c808cb5bdf7',
+    '94271617a10bc9b738e875cce5a717ed0e5735cfd161ef77f9cb48032c235df0',
 ))
 
 
@@ -162,9 +176,9 @@ def _stock_primary(data, read, files):
             return False
         current_emd = {name: _source_digest(_current_battle_asset(EMD_ID, name)) for name in STOCK_BATTLE_REFRESH}
         return any(all(_source_digest(read(name)) == digest for name, digest in stock.items())
-                   for stock in (current_emd, STOCK_EMD_PRIMARY_10))
+                   for stock in (current_emd, STOCK_EMD_PRIMARY_10, STOCK_EMD_PRIMARY_GOLD040))
     current = {name: _source_digest((WEB_ROOT / mirror).read_bytes()) for name, mirror in STOCK_BATTLE_REFRESH.items()}
-    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, STOCK_BATTLE_REPORT_115, current,
+    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, STOCK_BATTLE_REPORT_115, STOCK_BATTLE_REPORT_GOLD040, current,
                   {**STOCK_BATTLE_REPORT_113, 'battle-report.js': '4bafbc56b2ed9e2a498f22b6aac07ba2fb16e94a89dfdfd3b3c2c40da39dd6af'},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': STOCK_BATTLE_REPORT_110['overlay.css']},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': '16f3b3a07f6eba5d373d707ed3f8ce61f5780727e2492fa187e4c601a6ea74e0'}):
@@ -197,11 +211,19 @@ def _current_battle_asset(package_id, name):
     return content
 
 
-def _battle_panel(panel, compatible):
+def _battle_panel(panel, compatible, package_id):
     if panel is None:
         return None
     current = (WEB_ROOT / 'battle-report-stock-panel.json').read_bytes()
-    if _source_digest(panel) in STOCK_PANEL_DIGESTS:
+    digest = _source_digest(panel)
+    if digest in STOCK_PANEL_DIGESTS or (
+            package_id == EMD_ID and digest in STOCK_EMD_PANEL_DIGESTS):
+        if package_id == EMD_ID:
+            data = json.loads(current)
+            for field in data['fields']:
+                if field['key'] in ('leftColor', 'rightColor'):
+                    field['default'] = {'leftColor': '#8b38d5', 'rightColor': '#fba632'}[field['key']]
+            return (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode()
         return current
     if not compatible:
         return panel
@@ -338,7 +360,7 @@ def _describe(path, read, files, built_in=False):
         raise ValueError('В variants укажите уникальные имена вариантов HUD.')
     panel = read('panel.json') if 'panel.json' in files else None
     if is_battle_report_id(package_id):
-        panel = _battle_panel(panel, stock_center_vitals)
+        panel = _battle_panel(panel, stock_center_vitals, package_id)
     fields = tuple(_read_fields(panel)) if panel is not None else ()
     return HudPackage(package_id, _text(data, 'name'), _text(data, 'author'), _text(data, 'version'),
                       tuple(variants), fields, frozenset(files), path, built_in, stock_center_vitals)
@@ -498,7 +520,7 @@ class HudPackages:
                         if content is None and package.stock_center_vitals and entry.filename in STOCK_BATTLE_REFRESH:
                             content = _current_battle_asset(package.id, entry.filename)
                         if content is None and is_battle_report_id(package.id) and entry.filename == 'panel.json':
-                            content = _battle_panel(source.read(entry), package.stock_center_vitals)
+                            content = _battle_panel(source.read(entry), package.stock_center_vitals, package.id)
                         if content is not None:
                             target.writestr(copy(entry), content)
                         else:
@@ -613,7 +635,7 @@ class HudPackages:
                     # files so local customizations and settings stay intact.
                     if is_battle_report_id(package_id):
                         if name == 'panel.json':
-                            return _battle_panel(payload, package.stock_center_vitals)
+                            return _battle_panel(payload, package.stock_center_vitals, package_id)
                         shared = STOCK_SHARED.get(name)
                         if shared and _source_digest(payload) in shared[0]:
                             return (WEB_ROOT / 'default' / shared[1]).read_bytes()

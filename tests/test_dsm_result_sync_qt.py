@@ -68,7 +68,7 @@ def test_result_pairing_is_persisted_and_not_auto_connected(tmp_path, monkeypatc
     try:
         sync.set_settings(JsonSettings(path))
         monkeypatch.setattr(sync, 'refresh_context', lambda: None)
-        sync.connect_to('127.0.0.1', 8766, 'persist-dsm-test')
+        sync.connect_to('127.0.0.1', 8766, '001234')
         sync.disconnect()
     finally:
         sync.stop()
@@ -81,7 +81,7 @@ def test_result_pairing_is_persisted_and_not_auto_connected(tmp_path, monkeypatc
         assert not restored.active
 
         def inspect_dialog(dialog):
-            assert dialog.findChild(QLineEdit, 'resultSyncCode').text() == 'persist-dsm-test'
+            assert dialog.findChild(QLineEdit, 'resultSyncCode').text() == '001234'
             return QDialog.DialogCode.Rejected
 
         monkeypatch.setattr(QDialog, 'exec', inspect_dialog)
@@ -90,5 +90,39 @@ def test_result_pairing_is_persisted_and_not_auto_connected(tmp_path, monkeypatc
     finally:
         restored.stop()
         restored.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()
+
+
+def test_legacy_dsm_code_requires_explicit_repairing(tmp_path, monkeypatch):
+    from stat_manager.qt_settings import JsonSettings
+    from stat_manager.result_sync_qt import DsmResultSync
+    from PySide6.QtWidgets import QDialog, QLineEdit, QLabel
+    import pytest
+    app = QApplication.instance() or QApplication([])
+    store = HistoryStore(tmp_path / 'history.db')
+    settings = JsonSettings(tmp_path / 'settings.json')
+    old = {'address': '127.0.0.1', 'port': 8766, 'token': 'legacy-long-code'}
+    settings.setValue('result_sync_pairing', old)
+    settings.sync()
+    sync = DsmResultSync(store, lambda text, **kw: text.format(**kw))
+    try:
+        sync.set_settings(settings)
+        assert not sync.active
+        def inspect(dialog):
+            assert dialog.findChild(QLineEdit, 'resultSyncCode').text() == ''
+            assert any('шестизначный' in item.text() for item in dialog.findChildren(QLabel))
+            return QDialog.DialogCode.Rejected
+        monkeypatch.setattr(QDialog, 'exec', inspect)
+        sync.configure()
+        assert settings.value('result_sync_pairing', {}, type=dict) == old
+        with pytest.raises(ValueError):
+            sync.connect_to('127.0.0.1', 8766, 'legacy-long-code')
+        monkeypatch.setattr(sync, 'refresh_context', lambda: None)
+        sync.connect_to('127.0.0.1', 8766, '000123')
+        assert settings.value('result_sync_pairing', {}, type=dict)['token'] == '000123'
+    finally:
+        sync.stop()
+        sync.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         store.close()

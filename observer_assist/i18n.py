@@ -1174,6 +1174,9 @@ URL живого предпросмотра скопирован.	Live preview U
 Некорректный игрок матча.	Invalid match player.
 Некорректный ответ Main.	Invalid primary response.
 Некорректный показатель матча.	Invalid match metric.
+Сохранённое сопоставление игрока не совпадает с данными матча.	The saved player mapping does not match the match data.
+Сопоставьте игроков сохранённого матча. Активный состав изменён.	Map the players of the saved match. The active roster has changed.
+Новый игрок в архиве	New archived player
 Не получены Steam ID игроков. Сопоставьте игроков только для этого матча.	Player Steam IDs are unavailable. Assign players for this match only.
 Некорректное сопоставление состава.	Invalid roster mapping.
 Состав изменился. Подтвердите сопоставление игроков заново.	Roster changed. Confirm the player mapping again.
@@ -1387,6 +1390,7 @@ K / D / A игроков	Player K / D / A
 CATALOG = dict(line.split('\t', 1) for block in (_ROWS, _HUD_ROWS, _POV_ROWS, _STAT_ROWS, _TOURNAMENT_ROWS, _OBSERVER_ROWS, _HUD_LAYOUT_ROWS)
                for line in block.splitlines())
 TEMPLATES = {
+    'Матч #{id}: восстановите исторический состав. Активные команды и текущий состав не изменятся.': 'Match #{id}: recover the historical roster. Active teams and current lineups will not change.',
     'Матч #{id}: Steam ID части игроков недоступны. Выберите существующую регистрацию или нового игрока. Сопоставление действует только в этом матче и не изменяет предыдущую историю.': 'Match #{id}: Steam IDs are unavailable for some players. Choose an existing registration or a new player. This mapping applies only to this match and does not change prior history.',
     'Использовать исправленные составы и сохранённые данные матча #{id}? Победившая сторона и исходная резервная запись останутся неизменными.': 'Use corrected rosters and saved data for match #{id}? The winning side and original recovery record will remain unchanged.',
     'Сопоставлено игроков для этого матча: {count}.': 'Players mapped for this match: {count}.',
@@ -1768,6 +1772,20 @@ CATALOG.update({
     'Не удалось сохранить код подключения.': 'Could not save the connection code.',
     'Код обновлён. Старый код больше не действует.': 'Code updated. The old code is no longer valid.',
     'Код DSM недействителен. Обновите код.': 'DSM code is invalid. Update the code.',
+    '6 цифр с компьютера Main': '6 digits from the primary computer',
+    '6 цифр для DSM': '6 digits for DSM',
+    'Код подключения: чтение HUD для Slave. Код DSM: запись результатов турнира. Оба кода содержат 6 цифр и сохраняются; «Обновить код» аннулирует старый код. Перед обновлением отключите соответствующий доступ.':
+        'Connection code: HUD read access for the secondary observer. DSM code: tournament result submission. Both are six digits and are saved; Update code invalidates the old code. Disable the corresponding access before updating.',
+    'Старые коды заменены на шестизначные. Переподключите Slave и DSM с новыми кодами.':
+        'Old codes were replaced with six-digit codes. Reconnect the secondary observer and DSM using the new codes.',
+    'Введите новый шестизначный код с компьютера Main.': 'Enter the new six-digit code from the primary computer.',
+    'Введите шестизначный код подключения Main.': 'Enter the six-digit primary connection code.',
+    'Введите отдельный шестизначный код DSM.': 'Enter the separate six-digit DSM code.',
+    'Введите порт и шестизначный код DSM.': 'Enter the port and six-digit DSM code.',
+    'Старый код DSM заменён. Скопируйте новый шестизначный код из Main.':
+        'The old DSM code has been replaced. Copy the new six-digit code from the primary computer.',
+    'Слишком много неверных кодов. Повторите через минуту.': 'Too many incorrect codes. Try again in one minute.',
+
     'Ключ статистики HUD → DSM (чтение JSON)': 'HUD → DSM statistics key (read JSON)',
     'Ключ создаётся при первом открытии доступа.': 'The key is created the first time access is opened.',
     'Перед обновлением отключите соответствующий доступ.': 'Disable the corresponding access before updating.',
