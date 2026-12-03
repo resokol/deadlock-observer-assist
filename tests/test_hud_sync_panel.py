@@ -78,10 +78,15 @@ def test_panel_requires_explicit_start_and_syncs_only_on_ui_thread(app, tmp_path
     assert not any('token' in key.lower() for key in settings.allKeys())
 
 
-def test_slave_retries_connection_and_keeps_last_valid_snapshot(app, tmp_path):
+@pytest.mark.parametrize('language', ['ru', 'en'])
+def test_slave_retries_connection_and_keeps_last_valid_snapshot(app, tmp_path, language):
+    from PySide6.QtWidgets import QWidget
     from observer_assist.hud_sync import HudSyncServer, SnapshotStore
+    from observer_assist.i18n_qt import LanguageController
 
     settings = QSettings(str(tmp_path / 'retry.ini'), QSettings.Format.IniFormat)
+    settings.setValue('language', language)
+    window = QWidget()
     store = SnapshotStore()
     store.publish({'name': 'first'})
     server = HudSyncServer('127.0.0.1', 0, store)
@@ -93,7 +98,11 @@ def test_slave_retries_connection_and_keeps_last_valid_snapshot(app, tmp_path):
             raise ValueError('Wrong name')
         applied.append(value)
 
-    slave = HudSyncPanel(settings, lambda: pytest.fail('Slave must not publish'), apply)
+    slave = HudSyncPanel(settings, lambda: pytest.fail('Slave must not publish'), apply, window)
+    window.language = LanguageController(window, settings, show_selector=False)
+    connected = 'Secondary connected to primary' if language == 'en' else 'Slave подключён к Main'
+    unavailable = 'primary unavailable' if language == 'en' else 'недоступен'
+    rejected = 'data rejected' if language == 'en' else 'отклонены'
     try:
         slave.role_selector.setCurrentIndex(slave.role_selector.findData('slave'))
         slave.slave_address.setText('127.0.0.1')
@@ -101,20 +110,27 @@ def test_slave_retries_connection_and_keeps_last_valid_snapshot(app, tmp_path):
         slave.token.setText(server.token)
         slave.start_button.click()
         assert wait_for(app, lambda: applied == [{'name': 'first'}]), slave.status.text()
+        assert connected in slave.status.text()
+        # The unchanged snapshot (HTTP 304) must also render directly in the current language.
+        window.language.retranslate()
+        slave._poll()
+        assert wait_for(app, lambda: slave._reply is None)
+        assert connected in slave.status.text()
         server.stop()
-        assert wait_for(app, lambda: 'недоступен' in slave.status.text())
+        assert wait_for(app, lambda: unavailable in slave.status.text())
         assert slave.role == 'slave'
         assert applied == [{'name': 'first'}]
         store.publish({'invalid': True})
         server.start()
-        assert wait_for(app, lambda: 'отклонены' in slave.status.text()), slave.status.text()
+        assert wait_for(app, lambda: rejected in slave.status.text()), slave.status.text()
         assert applied == [{'name': 'first'}]
         store.publish({'name': 'reconnected'})
         assert wait_for(app, lambda: applied[-1] == {'name': 'reconnected'}), slave.status.text()
+        assert connected in slave.status.text()
     finally:
         slave.stop()
-        slave.close()
-        slave.deleteLater()
+        window.close()
+        window.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         server.stop()
 
@@ -236,3 +252,61 @@ def test_confirmed_dsm_result_refreshes_authority_then_peer_without_writing_peer
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         authority.close()
         follower.close()
+
+
+def test_primary_status_stays_in_selected_language_on_every_poll(app, tmp_path):
+    from PySide6.QtWidgets import QWidget
+    from observer_assist.i18n_qt import LanguageController
+
+    settings = QSettings(str(tmp_path / 'language.ini'), QSettings.Format.IniFormat)
+    settings.setValue('language', 'en')
+    window = QWidget()
+    fail = False
+    publications = []
+
+    def snapshot():
+        if fail:
+            raise ValueError('invalid snapshot')
+        publications.append(True)
+        return {'name': 'Team'}
+
+    main = HudSyncPanel(settings, snapshot, lambda _: None, window)
+    window.language = LanguageController(window, settings, show_selector=False)
+    try:
+        main.role_selector.setCurrentIndex(main.role_selector.findData('main'))
+        main.main_address.setCurrentIndex(main.main_address.findText('127.0.0.1'))
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            main.port.setValue(sock.getsockname()[1])
+        main.start_button.click()
+        address = f'127.0.0.1:{main.port.value()}'
+        english = f'Primary running: {address}. Share the code with the secondary computer.'
+        russian = f'Main работает: {address}. Передайте код Slave.'
+        assert main.role == 'main'
+        assert main.status.text() == english
+        for _ in range(4):
+            window.language.retranslate()
+            main._tick()
+            assert main.status.text() == english
+        assert len(publications) == 5
+        fail = True
+        main._tick()
+        assert main.status.text() == 'Primary: update failed. Sending the last valid snapshot.'
+        fail = False
+        main._tick()
+        assert main.status.text() == english
+        window.language.set_language('ru')
+        assert main.status.text() == russian
+        main._tick()
+        assert main.status.text() == russian
+        window.language.set_language('en')
+        assert main.status.text() == english
+        main._tick()
+        assert main.status.text() == english
+        main.stop_button.click()
+        assert main.status.text() == 'Sync is off.'
+    finally:
+        main.stop()
+        window.close()
+        window.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)

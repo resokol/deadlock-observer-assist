@@ -5,6 +5,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkInterface, QNetwork
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSpinBox, QVBoxLayout)
 
+from .i18n_qt import ui_text
 from .hud_sync import (DEFAULT_PORT, MAX_PAYLOAD_BYTES, POLL_INTERVAL, SNAPSHOT_PATH,
                        TOKEN_HEADER, HudSyncServer, SnapshotStore, decode_snapshot, lan_address)
 
@@ -98,6 +99,13 @@ class HudSyncPanel(QGroupBox):
     def role(self):
         return self._role
 
+    def _set_status(self, text):
+        # Polling is independent of the language controller's periodic refresh.
+        # Publish final localized text directly; do not repaint unchanged labels.
+        translated = ui_text(self, text)
+        if self.status.text() != translated:
+            self.status.setText(translated)
+
     def _set_role(self, role):
         if role != self._role:
             self._role = role
@@ -145,7 +153,7 @@ class HudSyncPanel(QGroupBox):
                 self._store, self._server = store, server
                 self.token.setText(server.token)
                 self._settings.setValue('hudSync/mainAddress', address)
-                self.status.setText(f'Main работает: {address}:{chosen_port}. Передайте код Slave.')
+                self._set_status(f'Main работает: {address}:{chosen_port}. Передайте код Slave.')
             else:
                 address = lan_address(self.slave_address.text())
                 token = self.token.text().strip()
@@ -153,12 +161,12 @@ class HudSyncPanel(QGroupBox):
                     raise ValueError('Введите код подключения с компьютера Main.')
                 self._settings.setValue('hudSync/slaveAddress', address)
                 self._last_session, self._last_revision = None, 0
-                self.status.setText('Slave: подключение к Main…')
+                self._set_status('Slave: подключение к Main…')
         except (OSError, ValueError):
-            self.status.setText('Не удалось запустить синхронизацию. Проверьте адрес, порт и код Main.')
+            self._set_status('Не удалось запустить синхронизацию. Проверьте адрес, порт и код Main.')
             return
         except Exception:
-            self.status.setText('Не удалось подготовить данные синхронизации.')
+            self._set_status('Не удалось подготовить данные синхронизации.')
             return
         self._settings.setValue(f'hudSync/{selected}Port', chosen_port)
         self._set_role(selected)
@@ -182,9 +190,9 @@ class HudSyncPanel(QGroupBox):
         if self.role == 'main':
             try:
                 self._store.publish(self._snapshot())
-                self.status.setText(f'Main работает: {self._server.address}:{self._server.port}. Передайте код Slave.')
+                self._set_status(f'Main работает: {self._server.address}:{self._server.port}. Передайте код Slave.')
             except Exception:
-                self.status.setText('Main: не удалось обновить данные. Передаётся последний корректный снимок.')
+                self._set_status('Main: не удалось обновить данные. Передаётся последний корректный снимок.')
         elif self.role == 'slave' and self._reply is None:
             self._poll()
 
@@ -226,22 +234,22 @@ class HudSyncPanel(QGroupBox):
         self._reply_data.extend(bytes(reply.readAll()))
         status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
         if self._reply_too_large or len(self._reply_data) > MAX_PAYLOAD_BYTES:
-            self.status.setText('Slave: слишком большой ответ Main.')
+            self._set_status('Slave: слишком большой ответ Main.')
         elif status == 304 and self._last_session is not None:
-            self.status.setText(f'Slave подключён к Main · версия данных {self._last_revision}.')
+            self._set_status(f'Slave подключён к Main · версия данных {self._last_revision}.')
         elif status == 403:
-            self.status.setText('Slave: Main отклонил код. Проверьте код подключения.')
+            self._set_status('Slave: Main отклонил код. Проверьте код подключения.')
         elif status != 200 or reply.error() != QNetworkReply.NetworkError.NoError:
-            self.status.setText('Slave: Main недоступен. Сохранены последние данные; переподключение…')
+            self._set_status('Slave: Main недоступен. Сохранены последние данные; переподключение…')
         else:
             try:
                 remote = decode_snapshot(bytes(self._reply_data))
                 if remote.session != self._last_session or remote.revision > self._last_revision:
                     self._apply(remote.snapshot)
                     self._last_session, self._last_revision = remote.session, remote.revision
-                self.status.setText(f'Slave подключён к Main · версия данных {self._last_revision}.')
+                self._set_status(f'Slave подключён к Main · версия данных {self._last_revision}.')
             except Exception:
-                self.status.setText('Slave: отклонены некорректные или несовместимые данные Main.')
+                self._set_status('Slave: отклонены некорректные или несовместимые данные Main.')
         reply.deleteLater()
         self._reply_data.clear()
 
@@ -263,7 +271,7 @@ class HudSyncPanel(QGroupBox):
         self._set_role('standalone')
         self.role_selector.setCurrentIndex(self.role_selector.findData('standalone'))
         self._refresh_controls()
-        self.status.setText('Синхронизация выключена.')
+        self._set_status('Синхронизация выключена.')
 
     def closeEvent(self, event):
         self.stop()
