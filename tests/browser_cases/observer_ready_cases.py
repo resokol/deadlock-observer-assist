@@ -534,7 +534,7 @@ def test_terminal_minimap_snapshot_is_shared_by_desktop_and_actual_obs_only_unti
     from time import time
     from pathlib import Path
     from runpy import run_path
-    from PySide6.QtCore import QObject, QCoreApplication, QEvent
+    from PySide6.QtCore import QObject, QCoreApplication, QEvent, QTimer
     from observer_assist.hud_desktop import ObsCaptureWindow
     from observer_assist.minimap_graphics import minimap_preview
     desktop_view,page,packages,server,sample=hud
@@ -564,8 +564,19 @@ def test_terminal_minimap_snapshot_is_shared_by_desktop_and_actual_obs_only_unti
         def state(**extra):
             server.set_minimap_state({'stream':'sample-native','generation':1,'sampledAt':int(time()*1000),
                 'enabled':True,'visible':True,'ended':False,**extra})
+        # Native Panorama emits an updated lifecycle sample every 250ms.
+        # One artificial packet expires after 1250ms, before a slower Windows
+        # Chromium compositor can make its first map request. Keep the test
+        # stream alive, as the game does, until the real capture is warmed.
         state()
-        wait_for(lambda:len(native.calls)>0)
+        live_samples = QTimer()
+        live_samples.setInterval(250)
+        live_samples.timeout.connect(state)
+        live_samples.start()
+        try:
+            wait_for(lambda:len(native.calls)>0)
+        finally:
+            live_samples.stop()
         for surface in (page,obs.page):
             assert js(surface,"document.querySelector('#terminal-minimap').hidden")
         state(visible=False,terminalUntil=int(time()*1000)+8000)
