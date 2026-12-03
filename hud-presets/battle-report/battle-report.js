@@ -41,6 +41,7 @@ function updateBlockSettings(settings = {}) {
 }
 
 function bossCountdown(telemetry) {
+    if (telemetry.matchEnded === true) return null;
     if (!Object.hasOwn(telemetry, 'midBossRespawnAt')) return telemetry.midBossTimer;
     const clock = /^(\d{1,4}):([0-5]\d)$/.exec(telemetry.gameClock ?? '');
     if (!clock || !Number.isFinite(telemetry.midBossRespawnAt)) return null;
@@ -278,7 +279,7 @@ function updateObjectives(state) {
         node('boss-label').textContent = midBoss.claimedBy ? 'Rejuvenator' : 'Мид-босса убили';
         node('boss-team').textContent = winner;
     }
-    node('objectives').hidden = !timer && !portal && !winner;
+    node('objectives').hidden = !timer && !winner;
 }
 
 function updateBroadcast(state, catalog) {

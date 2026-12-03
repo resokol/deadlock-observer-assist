@@ -15,6 +15,9 @@ const nativeHudOptions = null;
     let nextHudRefresh = 0;
     let lastRoster = 0;
     let bossCountdown = null;
+    let matchEnded = false;
+    let matchMap = null;
+    let matchHud = null;
     let lastFrame = 0;
     let lastFrameKey = '';
     let sequence = 0;
@@ -882,7 +885,7 @@ const nativeHudOptions = null;
 
     function midBossCountdown(top, minimap, gameClock) {
         const clock = clockSeconds(gameClock);
-        if (clock === null || !isSpectating(minimap)) {
+        if (matchEnded || clock === null || !minimap?.IsValid() || !isSpectating(minimap)) {
             bossCountdown = null;
             return null;
         }
@@ -982,6 +985,7 @@ const nativeHudOptions = null;
             paused: nativePaused(),
             gameClock,
             midBossTimer,
+            matchEnded,
             ...(nativeObjectivesVisible ? {nativeObjectivesVisible: true} : {}),
             midBossRespawnAt: midBossTimer ? bossCountdown.deadline : null,
             teams,
@@ -991,10 +995,10 @@ const nativeHudOptions = null;
     function publishFrame(top, selected, now, switching = false) {
         const gameClock = labelText(top?.FindChildTraverse('GameTime'));
         const paused = nativePaused();
-        const frameKey = JSON.stringify([gameClock, paused, selected, switching]);
+        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded]);
         if (frameKey === lastFrameKey && now - lastFrame < 250) return;
         logTelemetry({ version: 1, kind: 'frame', stream: session, selection,
-                       sampledAt: now, gameClock, paused, selected, ...(switching ? {switching} : {}) });
+                       sampledAt: now, gameClock, paused, matchEnded, selected, ...(switching ? {switching} : {}) });
         lastFrameKey = frameKey;
         lastFrame = now;
     }
@@ -1010,6 +1014,25 @@ const nativeHudOptions = null;
                 // previous tree belonged to an identically named player.
                 previousPlayer = selectedPlayer = '';
                 selectedDetails = {};
+                lastRoster = 0;
+            }
+            // MatchEnd is Valve's native CitadelHudMatchEnd panel. MatchFinished
+            // is the stock terminal-state class, not a clock heuristic. Retain
+            // the terminal state over transient class loss on the MVP screen.
+            const end = hud.FindChildTraverse('MatchEnd');
+            const finished = end?.paneltype === 'CitadelHudMatchEnd' && end.BHasClass('MatchFinished');
+            if (minimap?.IsValid() && isSpectating(minimap)) {
+                if (matchHud && (matchHud !== hud || matchMap !== minimap)) {
+                    matchEnded = false;
+                    bossCountdown = null;
+                    lastRoster = 0;
+                }
+                matchMap = minimap;
+                matchHud = hud;
+            }
+            if (finished && !matchEnded) {
+                matchEnded = true;
+                bossCountdown = null;
                 lastRoster = 0;
             }
             previousHud = hud;
@@ -1071,7 +1094,7 @@ const nativeHudOptions = null;
                     publishRoster(top, minimap);
                     lastRoster = now;
                 }
-            } else if (top && !player && minimap?.IsValid() && isSpectating(minimap) && (!lastRoster || now - lastRoster >= 750)) {
+            } else if (top && (matchEnded || !player && minimap?.IsValid() && isSpectating(minimap)) && (!lastRoster || now - lastRoster >= 750)) {
                 publishRoster(top, minimap);
                 lastRoster = now;
             }

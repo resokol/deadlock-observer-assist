@@ -121,6 +121,24 @@ def test_midboss_uses_the_latest_clock_between_roster_packets_and_stops_on_pause
     assert js(page, "document.querySelector('#boss-time').textContent") == '1:04'
 
 
+
+def test_midboss_timer_stays_hidden_on_match_results(hud):
+    _, page, _, server, sample = hud
+    wait_for(lambda: js(page, "!document.querySelector('#boss-timer').hidden"))
+    server.telemetry = {**sample, 'matchEnded': True, 'gameClock': '5:10',
+                        'midBossTimer': '3:50', 'midBossRespawnAt': 540}
+    wait_for(lambda: js(page, "document.querySelector('#clock').textContent === '5:10'"))
+    assert js(page, "document.querySelector('#boss-timer').hidden") is True
+    server.telemetry = {**sample, 'matchEnded': True, 'gameClock': '5:11',
+                        'midBossTimer': '3:49', 'midBossRespawnAt': 540}
+    wait_for(lambda: js(page, "document.querySelector('#clock').textContent === '5:11'"))
+    assert js(page, "document.querySelector('#boss-timer').hidden && document.querySelector('#objectives').hidden") is True
+    QTest.qWait(1000)
+    assert js(page, "document.querySelector('#boss-timer').hidden") is True
+    server.telemetry = {**sample, 'matchEnded': False}
+    wait_for(lambda: js(page, "!document.querySelector('#boss-timer').hidden"))
+
+
 def test_long_event_nicknames_preserve_their_beginning_inside_the_feed(hud):
     _, page, _, server, sample = hud
     sample['events'] = [{'id': 'test:kill:1', 'kind': 'kill', 'at': int(time() * 1000),

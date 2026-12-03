@@ -213,10 +213,13 @@ function countdownSampler() {
         FindChildrenWithClassTraverse: key => key === 'midboss_timer' ? [mapLabel] : [],
     });
     const top = panel([], {FindChildTraverse: id => ({GameTime: clock, RejuvenatorTimer: timer})[id]});
-    const minimap = panel(['TeamSpectator'], {
+    const newMap = () => panel(['TeamSpectator'], {
         FindChildrenWithClassTraverse: key => key === 'mid_boss' ? [marker] : [],
     });
-    const root = panel([], {FindChildTraverse: id => ({TopBar: top, minimap_persp: minimap})[id]});
+    let minimap = newMap();
+    const endClasses = [];
+    const matchEnd = panel(endClasses, {paneltype: 'CitadelHudMatchEnd'});
+    const root = panel([], {FindChildTraverse: id => ({TopBar: top, minimap_persp: minimap, MatchEnd: matchEnd})[id]});
     vm.runInNewContext(script, {Date: {now: () => now}, $: {
         GetContextPanel: () => root,
         Schedule: (_, callback) => { tick = callback; },
@@ -235,7 +238,8 @@ function countdownSampler() {
         },
     }});
     return {
-        timerClasses, markerClasses,
+        timerClasses, markerClasses, endClasses,
+        nextMatch() { minimap = newMap(); },
         get roster() { return emitted.findLast(packet => packet.kind === 'roster'); },
         sample(gameClock, topText, mapText = '') {
             clock.text = gameClock;
@@ -292,4 +296,20 @@ test('publishes a stable match-clock respawn deadline and clears it on spawn', (
     sampler.markerClasses.push('midboss_spawned');
     sampler.sample('08:01', '1:00');
     assert.equal(sampler.roster.midBossRespawnAt, null);
+});
+
+test('never recreates the boss countdown from reset game labels on the result screen', () => {
+    const sampler = countdownSampler();
+    assert.equal(sampler.sample('26:00', '2:00'), '2:00');
+    sampler.endClasses.push('ShowMatchEnd', 'MatchFinished');
+    assert.equal(sampler.sample('26:01', '1:59'), null);
+    assert.equal(sampler.roster.matchEnded, true);
+    // End-screen transitions can remove the class and leave stale/reset labels.
+    sampler.endClasses.length = 0;
+    assert.equal(sampler.sample('5:10', '3:50'), null);
+    assert.equal(sampler.sample('5:11', '3:49'), null);
+    assert.equal(sampler.roster.matchEnded, true);
+    sampler.nextMatch();
+    assert.equal(sampler.sample('1:00', '8:00'), '8:00');
+    assert.equal(sampler.roster.matchEnded, false);
 });

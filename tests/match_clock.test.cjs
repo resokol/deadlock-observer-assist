@@ -19,3 +19,16 @@ test('boss countdown follows one-second boundaries and freezes on stalled teleme
   clock.observe({gameClock:'9:00',midBossRespawnAt:null}, 8100);
   assert.equal(clock.text(8100), null);
 });
+
+test('terminal match state discards both deadlines and fallback native labels', async () => {
+  const {BossClock} = await modulePromise;
+  const clock = new BossClock();
+  clock.observe({gameClock:'26:00',midBossRespawnAt:1680}, 100);
+  assert.equal(clock.text(100), '2:00');
+  clock.observe({matchEnded:true,gameClock:'5:10',midBossRespawnAt:540}, 500);
+  assert.equal(clock.text(500), null);
+  clock.observe({matchEnded:true,midBossTimer:'3:50'}, 600);
+  assert.equal(clock.text(600), null);
+  clock.observe({matchEnded:false,gameClock:'1:00',midBossRespawnAt:540}, 1000);
+  assert.equal(clock.text(1000), '8:00');
+});

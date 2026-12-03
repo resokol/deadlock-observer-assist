@@ -401,3 +401,24 @@ def test_soul_readings_survive_partial_packets_but_not_camera_changes_or_rewinds
     assert 'insecureSouls' not in switched['selected']
     roster('17:57', None, name='Other', stream='new-match')
     assert 'insecureSouls' not in frame('17:57', 3, name='Other', stream='new-match')['selected']
+
+
+def test_finished_match_clears_boss_deadline_despite_stale_roster(tmp_path):
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def append(kind, stream='match', **fields):
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps(dict(version=1, kind=kind, stream=stream, **fields)) + '\n')
+        reader.poll()
+
+    append('roster', teams=[], gameClock='26:00', midBossTimer='2:00', midBossRespawnAt=1680)
+    append('frame', gameClock='26:01', matchEnded=True, selected={'player': 'A', 'hp': 50, 'maxHp': 100})
+    assert reader.telemetry()['matchEnded'] is True
+    assert reader.telemetry()['midBossTimer'] is None
+    append('roster', teams=[], gameClock='5:10', matchEnded=True, midBossTimer='3:50', midBossRespawnAt=540)
+    assert reader.telemetry()['midBossRespawnAt'] is None
+    append('roster', stream='next', teams=[], gameClock='1:00', matchEnded=False, midBossTimer='8:00', midBossRespawnAt=540)
+    assert reader.telemetry()['midBossTimer'] == '8:00'
+    assert reader.telemetry().get('matchEnded') is not True

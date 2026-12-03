@@ -131,7 +131,9 @@ def parse_telemetry_line(line):
     return snapshot
 
 
-def _boss_countdown(roster, game_clock=None):
+def _boss_countdown(roster, game_clock=None, *, match_ended=False):
+    if roster.get('matchEnded') is True or match_ended:
+        return {'midBossTimer': None, 'midBossRespawnAt': None, 'matchEnded': True}
     fields = {'midBossTimer': roster.get('midBossTimer')}
     if 'midBossRespawnAt' in roster:
         deadline = roster['midBossRespawnAt']
@@ -586,7 +588,7 @@ class PanoramaHealthLog:
             'version': 1,
             'gameClock': clock,
             **({'paused': paused} if type(paused) is bool else {}),
-            **_boss_countdown(self._roster, clock),
+            **_boss_countdown(self._roster, clock, match_ended=self._frame.get('matchEnded') is True),
             **({'nativeObjectivesVisible': True} if self._roster.get('nativeObjectivesVisible') is True else {}),
             'teams': self._respawns.project(self._roster['teams'], clock),
             'sampledAt': self._frame.get('sampledAt'),

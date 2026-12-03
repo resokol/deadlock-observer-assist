@@ -5,6 +5,10 @@ export function secondsOf(value) {
 }
 export class BossClock {
     observe(telemetry, now = performance.now()) {
+        if (telemetry?.matchEnded === true) {
+            this.deadline = this.current = this.lastRemaining = this.fallback = null;
+            return;
+        }
         const current = secondsOf(telemetry?.gameClock);
         const raw = secondsOf(telemetry?.midBossTimer);
         const provided = telemetry && Object.hasOwn(telemetry, 'midBossRespawnAt');
