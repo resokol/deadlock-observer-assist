@@ -6,7 +6,7 @@ window.DeadlockGraphic = (() => {
     const assets = [];
     const imageCache = new Map();
     const jsonCache = new Map();
-    let pending, building = false, ready = false, assetsPrepared = false;
+    let pending, building = false, ready = false, assetsPrepared = false, available;
     const timeoutMs = 3500;
     function bounded(task, ms = timeoutMs) {
         let timer;
@@ -55,6 +55,13 @@ window.DeadlockGraphic = (() => {
         if (!ready) assets.push(bounded(task, 2 * timeoutMs));
         return task;
     }
+    function notifyAvailability(value) {
+        if (value === available) return;
+        available = value;
+        if (sharedAssets()) window.parent.postMessage({
+            type:'deadlock-graphic-availability', available:value,
+        }, location.origin);
+    }
     async function drain() {
         if (building) return;
         building = true;
@@ -69,7 +76,7 @@ window.DeadlockGraphic = (() => {
                 pending = null;
                 render(snapshot);
                 const main = document.querySelector('main');
-                if (main?.hidden) continue;
+                if (main?.hidden) { notifyAvailability(false); continue; }
                 // Force layout first so the selected theme's fonts are known.
                 document.body.getBoundingClientRect();
                 await Promise.all([bounded(document.fonts?.ready), ...Array.from(document.images, img => image(img.src))]);
@@ -77,6 +84,7 @@ window.DeadlockGraphic = (() => {
                 ready = true;
                 document.documentElement.dataset.graphicReady = '1';
                 document.body.style.visibility = 'visible';
+                notifyAvailability(true);
             }
         } catch { /* A malformed frame must not reveal an unfinished graphic. */ }
         finally {
@@ -85,7 +93,12 @@ window.DeadlockGraphic = (() => {
         }
     }
     function present(render, snapshot) {
-        if (ready) { try { render(snapshot); } catch {} }
+        if (ready) {
+            try {
+                render(snapshot);
+                notifyAvailability(!document.querySelector('main')?.hidden);
+            } catch {}
+        }
         else { pending = [render, snapshot]; drain(); }
     }
     function subscribe(endpoint, render, disconnected) {
@@ -103,6 +116,7 @@ window.DeadlockGraphic = (() => {
                 timer = undefined;
                 pending = null;
                 disconnected?.();
+                notifyAvailability(false);
             }, 5000);
         };
         const managed = new URLSearchParams(location.search).get('managed') === '1' &&
@@ -111,7 +125,10 @@ window.DeadlockGraphic = (() => {
             window.addEventListener('message', event => {
                 if (event.origin !== location.origin || event.source !== window.parent) return;
                 if (event.data?.type === 'deadlock-graphic-frame') receive(event.data.snapshot);
-                else if (event.data?.type === 'deadlock-graphic-disconnected') error();
+                else if (event.data?.type === 'deadlock-graphic-disconnected') {
+                    available = undefined; // Force a fresh availability signal after reconnect.
+                    error();
+                }
             });
             window.parent.postMessage({type: 'deadlock-graphic-warm'}, location.origin);
             return;

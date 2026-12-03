@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const script = ['spectator_slots.js', 'native_hud_elements.js', 'health_sampler.js']
+const script = ['spectator_slots.js', 'native_hud_elements.js', 'native_objectives.js', 'health_sampler.js']
     .map(file => fs.readFileSync(path.join(__dirname, '../observer_assist/panorama', file), 'utf8')).join('\n');
 
 class Panel {
@@ -339,6 +339,22 @@ test('exports native player resources and roster status without substituting una
     const free = tick(750);
     assert.equal(free.frame.selected, null, 'confirmed free camera clears immediately');
     assert.equal(free.roster.teams[0].players[0].name, 'Amber', 'the native roster also exists in free camera');
+    const holder = panel('', ['map_button', 'player', 'team1', 'spectate', 'PlayerIsHoldingIdol'], [panel('HeldIdolImage')]);
+    const dataFeed = panel('DataFeed', [], [panel('EventFeed')]);
+    dataFeed.parent = root;
+    root.children.push(dataFeed);
+    holder.parent = minimap;
+    minimap.children.push(holder);
+    player.classes.add('SpectatorTarget');
+    name.text = 'Amber';
+    root.classes.add('TeamSpectator');
+    tick(1000);
+    tick(1000);
+    const held = tick(1000).roster;
+    assert.equal(held.teams[0].players[0].carryingUrn, true);
+    holder.classes.delete('PlayerIsHoldingIdol');
+    assert.equal(tick(1000).roster.teams[0].players[0].carryingUrn, undefined);
+
 });
 
 test('selected soul resources and roster totals follow the current visible HUD on reconnect', () => {

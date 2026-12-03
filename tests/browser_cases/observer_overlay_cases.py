@@ -248,7 +248,7 @@ def test_broadcast_graphics_follow_live_hud_palette(hud, route):
 
 
 def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(hud, tmp_path):
-    view, page, _, server, sample = hud
+    view, page, packages, server, sample = hud
     from PySide6.QtTest import QTest
     from PySide6.QtCore import QByteArray, QBuffer, QIODevice
     from PySide6.QtGui import QImage
@@ -257,9 +257,18 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
     from observer_assist.tournaments import TournamentHistory, TournamentStore
     item_ids = list(range(101, 113))
     ability_ids = list(range(201, 205))
+    from pathlib import Path
+    from runpy import run_path
+    from shutil import copyfile
+    root = Path(__file__).resolve().parents[2]
+    default = root / 'observer_assist/hud_web/default'
+    atlas = json.loads((default / 'icons.json').read_text())
+    item_tiles = [tile for key,tile in atlas['positions'].items() if key.startswith('item-')][:12]
+    ability_tiles = [tile for key,tile in atlas['positions'].items() if key.startswith('ability-')][:4]
+    copyfile(default / 'icons.webp', tmp_path / 'icons-1234567890abcdef.webp')
     (tmp_path / 'catalog.json').write_text(json.dumps({
-        'image': 'icons-1234567890abcdef.webp', 'columns': 4, 'rows': 4,
-        'abilityIcons': {str(item): [0, 1] for item in item_ids + ability_ids},
+        'image': 'icons-1234567890abcdef.webp', 'columns': atlas['columns'], 'rows': atlas['rows'],
+        'abilityIcons': dict(zip(map(str,item_ids + ability_ids),item_tiles+ability_tiles)),
         'abilityNames': {}, 'heroIcons': {}, 'heroNames': {},
         'items': item_ids, 'itemTiers': {str(item): 3 for item in item_ids},
     }))
@@ -300,10 +309,14 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
     '''))
     wait_for(lambda: js(page, "document.querySelector('.team[data-side=\"2\"] .team-logo')?.naturalWidth === 512"))
     assert not js(page, "Boolean(document.querySelector('.team[data-side=\"3\"] .team-logo'))")
+    archive = tmp_path / 'emd.zip'
+    run_path(str(root / 'hud-presets/pack.py'))['pack']('battle-report-emd',archive)
+    emd = packages.install(archive)
+    packages.activate(emd.id)
+    wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme === 'emd' && document.documentElement.dataset.graphicReady === '1'"))
     for width, height in ((1280, 720), (1920, 1080), (3440, 1440), (1024, 768)):
-        view.resize(width, height)
-        QTest.qWait(80)
-        layout = json.loads(js(page, '''JSON.stringify((() => {
+        wait_for_viewport(view, page, width, height)
+        layout = settled_layout_measure(page, '''JSON.stringify((() => {
             const board = document.querySelector('#board');
             const panel = board.getBoundingClientRect();
             const visibleInside = (element, rect) => {
@@ -318,6 +331,29 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
                 centerX: (panel.left + panel.right) / (2 * innerWidth),
                 centerY: (panel.top + panel.bottom) / (2 * innerHeight),
                 cards: cards.length,
+                horizontalTeams: (() => {
+                    const teams = [...board.querySelectorAll('.team')];
+                    const [a,b] = teams.map(team => team.getBoundingClientRect());
+                    return a.right <= b.left + 1 && Math.abs(a.top-b.top) <= 1;
+                })(),
+                pairedRows: (() => {
+                    const [l,r]=[...board.querySelectorAll('.cards')].map(e=>[...e.children]);
+                    return l.every((row,i)=>Math.abs(row.getBoundingClientRect().top-r[i].getBoundingClientRect().top)<=1);
+                })(),
+                summaryFits: cards.every(card => {
+                    const heading=card.querySelector('.player-head').getBoundingClientRect();
+                    const stats=card.querySelector('.stats').getBoundingClientRect();
+                    return heading.bottom <= stats.top + 1 &&
+                        [...card.querySelectorAll('.stats span, .progression > div > span:not(.progress-track)')].every(
+                            cell => cell.scrollWidth <= cell.clientWidth + 1);
+                }),
+                horizontalRows: [...board.querySelectorAll('.cards')].every(group => {
+                    const rows = [...group.children].map(row => row.getBoundingClientRect());
+                    return rows.length === 6 && rows.every((row,i) => row.width > 3*row.height &&
+                        (!i || row.top >= rows[i-1].bottom - 1) && Math.abs(row.left-rows[0].left)<=1);
+                }),
+                iconMin: Math.min(...[...board.querySelectorAll('.item-slot,.ability-slot')].map(el => el.getBoundingClientRect().width)),
+                noHorizontalOverflow: cards.every(card => card.scrollWidth <= card.clientWidth + 1),
                 logoFits: visibleInside(document.querySelector('.team-logo'), document.querySelector('.team-head').getBoundingClientRect()),
                 cardsFit: cards.every(card => visibleInside(card, panel)),
                 allLoadoutsFit: cards.every(card => {
@@ -332,12 +368,17 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
                         style.backdropFilter === 'none' && !style.filter.includes('blur(');
                 })(),
             };
-        })())'''))
+        })())''')
         assert .84 <= layout['width'] <= .86 and .84 <= layout['height'] <= .86, layout
         assert abs(layout['centerX'] - .5) < .002 and abs(layout['centerY'] - .5) < .002, layout
         assert layout['logoFits'], layout
         assert layout['cards'] == 12 and layout['cardsFit'] and layout['allLoadoutsFit'] and layout['noVerticalOverflow'], layout
         assert layout['backdrop']
+        assert layout['horizontalTeams'] and layout['horizontalRows'] and layout['noHorizontalOverflow'] and layout['pairedRows'] and layout['summaryFits'], layout
+        assert layout['iconMin'] >= (36 if width >= 1920 else 26 if width >= 1280 else 18), layout
+        print('overview', width, height, layout['iconMin'])
+        if width in (1280, 1920):
+            assert view.grab().save(str(tmp_path / f'overview-{width}.png'))
     server.set_tournament_history(without_logo)
     wait_for(lambda: js(page, "!document.querySelector('.team-logo')"))
     server.telemetry = None
@@ -487,3 +528,26 @@ def test_broadcast_overlay_leaves_pixels_outside_its_board_unchanged(hud, route)
         const s=getComputedStyle(e); return s.backdropFilter==='none' && !s.filter.includes('blur(') &&
             (s.boxShadow==='none' || s.boxShadow.includes('inset'));
     })""")
+
+
+def test_hero_statistics_emd_masthead_rule_does_not_cross_team_colors(hud, tmp_path):
+    from pathlib import Path
+    from runpy import run_path
+    view, page, packages, server, _ = hud
+    archive = tmp_path / 'emd.zip'
+    root = Path(__file__).resolve().parents[2]
+    run_path(str(root / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
+    emd = packages.install(archive)
+    settings = packages.settings(emd.id)
+    settings.update(leftColor='#e9bd2b', rightColor='#7528bc')
+    packages.set_settings(emd.id, settings)
+    packages.activate(emd.id)
+    view.setUrl(QUrl(server.url + '/hero-stats/?observer=1&preview=1'))
+    wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme === 'emd' && document.querySelectorAll('.team h2').length === 2"))
+    palette = settled_layout_measure(page, """JSON.stringify((() => {
+        const title=getComputedStyle(document.querySelector('.title'));
+        return {rule:title.borderBottomColor, shadow:title.boxShadow,
+            teams:[...document.querySelectorAll('.team h2')].map(e=>getComputedStyle(e).borderTopColor)};
+    })())""")
+    assert palette['rule'] == 'rgb(69, 86, 91)' and palette['shadow'] == 'none', palette
+    assert palette['teams'] == ['rgb(233, 189, 43)', 'rgb(117, 40, 188)'], palette

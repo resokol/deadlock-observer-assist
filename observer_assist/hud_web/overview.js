@@ -205,10 +205,17 @@ function playerCard(player, observed) {
     const kda = ['kills', 'deaths', 'assists'].map(field => shown(player[field])).join(' / ');
     stats.append(stat('K / D / A', kda, 'kda'), stat('ДУШИ', shown(player.souls ?? player.netWorth), 'souls'),
                  stat('УРОВЕНЬ', shown(player.level), 'level'));
-    card.append(heading, stats,
-        element('p', 'loadout-label', 'Предметы'), loadoutBlock('inventory', itemList(player, observed), itemSlot),
-        element('p', 'loadout-label', 'Способности'), loadoutBlock('abilities', abilityList(player, observed), abilitySlot),
-        element('p', 'loadout-label', 'Оценка вложений по предметам'), progression(player, observed));
+    const summary = element('div', 'row-summary');
+    summary.append(heading, stats);
+    const group = (kind, title, contents) => {
+        const chunk = element('section', 'row-group ' + kind);
+        chunk.append(element('p', 'loadout-label', title), contents);
+        return chunk;
+    };
+    card.append(summary,
+        group('row-items', 'Предметы', loadoutBlock('inventory', itemList(player, observed), itemSlot)),
+        group('row-skills', 'Способности', loadoutBlock('abilities', abilityList(player, observed), abilitySlot)),
+        group('row-investment', 'Оценка вложений по предметам', progression(player, observed)));
     return card;
 }
 

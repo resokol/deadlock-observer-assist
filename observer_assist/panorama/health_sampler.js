@@ -43,6 +43,9 @@ const nativeHudOptions = null;
     let nativeFeedSequence = 0;
     let nativeFeedEvents = [];
     let urnCarry = null;
+    let activeUrnCarrier = null;
+    let lastCarrierClock = null;
+    const readUrnCarrier = typeof doaUrnCarrierReader === 'function' && doaUrnCarrierReader();
     let nextFeedCheck = 0;
     let lastFeedPacket = 0;
     const spentRejuvenators = {2: new Map(), 3: new Map()};
@@ -663,6 +666,8 @@ const nativeHudOptions = null;
             nativeFeedEvents = [];
             urnCarry = null;
         }
+        let newPickup = null;
+        let delivered = false;
         if (feed?.IsValid()) {
             const currentRows = new Map();
             const gameClock = labelText(top.FindChildTraverse('GameTime'));
@@ -676,9 +681,13 @@ const nativeHudOptions = null;
                 if (key === nativeFeedRows.get(row)) continue;
                 const event = {...entry, id: session + ':feed:' + ++nativeFeedSequence, at: now, gameClock};
                 if (entry.kind === 'urnPickup') {
+                    delivered = false;
+                    newPickup = sameFeed ? {name: entry.actor, side: entry.actorSide} : null;
                     urnCarry = sameFeed && entry.actor && entry.actorSide && seconds !== null
                         ? {name: entry.actor, side: entry.actorSide, seconds} : null;
                 } else if (entry.kind === 'urnDelivery') {
+                    newPickup = null;
+                    delivered = true;
                     if (urnCarry && seconds !== null && seconds >= urnCarry.seconds &&
                             urnCarry.name === entry.actor && urnCarry.side === entry.actorSide) {
                         event.durationSeconds = seconds - urnCarry.seconds;
@@ -689,6 +698,28 @@ const nativeHudOptions = null;
                 changed = true;
             }
             nativeFeedRows = currentRows;
+        }
+        if (readUrnCarrier) {
+            const clock = clockSeconds(labelText(top?.FindChildTraverse('GameTime')));
+            const seek = clock !== null && lastCarrierClock !== null && clock < lastCarrierClock;
+            lastCarrierClock = clock;
+            const canTrack = sameFeed && validPanel(feed) && !seek && !matchEnded && isSpectating(minimap);
+            const players = canTrack ? minimap.FindChildrenWithClassTraverse('map_button')
+                .filter(p => validPanel(p) && p.visible !== false && p.BHasClass('player')) : [];
+            const holders = players.filter(p => p.BHasClass('PlayerIsHoldingIdol') &&
+                validPanel(p.FindChildTraverse('HeldIdolImage')));
+            const marker = !delivered && holders.length === 1 ? holders[0] : null;
+            const team = marker && minimapMarkerTeam(marker);
+            const side = team === 'left' ? 2 : team === 'right' ? 3 : null;
+            let selected = null;
+            if (side && marker.BHasClass('spectate') && players.filter(p => p.BHasClass('spectate')).length === 1) {
+                const teamPanel = top.FindChildTraverse(side === 2 ? 'TeamFriendly' : 'TeamEnemy');
+                const targets = doaSpectatorCards(teamPanel).filter(card => card.BHasClass('SpectatorTarget'));
+                const name = labelText(firstLabel(activeHud(minimap).FindChildTraverse('spectate_target'), 'playerName'));
+                if (name && targets.length === 1 && labelText(firstLabel(targets[0], 'PlayerName')) === name)
+                    selected = {name, side};
+            }
+            activeUrnCarrier = readUrnCarrier(minimap, marker, side, newPickup, selected);
         }
         if (changed || nativeFeedEvents.length && now - lastFeedPacket >= 1500) {
             nativeFeedEvents = nativeFeedEvents.slice(-12);
@@ -1001,6 +1032,11 @@ const nativeHudOptions = null;
                 ...(structures ? {structures: structures[side]} : {}),
             };
         });
+        if (activeUrnCarrier) {
+            const matches = teams.find(team => team.side === activeUrnCarrier.side)?.players
+                .filter(player => player.name === activeUrnCarrier.name);
+            if (matches?.length === 1) matches[0].carryingUrn = true;
+        }
         const midBossTimer = midBossCountdown(top, minimap, gameClock);
         logTelemetry({
             version: 1,

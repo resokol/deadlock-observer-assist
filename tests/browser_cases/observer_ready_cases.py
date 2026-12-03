@@ -220,3 +220,84 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
     finally:
         capture.close()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_compositor_fades_ready_frames_and_reverses_rapid_toggles(hud):
+    view, page, _, server, _ = hud
+    server.set_observer_fade_ms(1000)
+    view.setUrl(QUrl(server.url + '/hud/graphics/'))
+    wait_for(lambda: js(page, """(() => {
+        window.a = document.querySelector('[data-graphic="/overview/"]');
+        window.b = document.querySelector('[data-graphic="/stats/"]');
+        return a?.contentDocument?.documentElement.dataset.graphicReady === '1' &&
+            b?.contentDocument?.documentElement.dataset.graphicReady === '1';
+    })()"""))
+    assert js(page, 'a.hidden && b.hidden')
+    server.set_observer_graphic('/overview/')
+    wait_for(lambda: js(page, '!a.hidden && +getComputedStyle(a).opacity > .05 && +getComputedStyle(a).opacity < .95'))
+    assert js(page, "a.contentDocument.querySelectorAll('.player-card').length === 12")
+    assert js(page, 'a.getBoundingClientRect().width === innerWidth && a.getBoundingClientRect().height === innerHeight')
+    server.set_observer_graphic('/stats/')
+    wait_for(lambda: js(page, '!b.hidden && +getComputedStyle(b).opacity > .05 && +getComputedStyle(b).opacity < .95'))
+    server.set_observer_graphic('/overview/')
+    wait_for(lambda: js(page, '!a.hidden && +getComputedStyle(a).opacity === 1 && b.hidden'))
+    server.set_observer_graphic(None)
+    wait_for(lambda: js(page, '!a.hidden && +getComputedStyle(a).opacity > .05 && +getComputedStyle(a).opacity < .95'))
+    server.set_observer_graphic('/overview/')
+    wait_for(lambda: js(page, '!a.hidden && +getComputedStyle(a).opacity === 1 && b.hidden'))
+    server.set_observer_fade_ms(0)
+    server.set_observer_graphic(None)
+    wait_for(lambda: js(page, 'a.hidden && a.getAnimations().length === 0'))
+    server.set_observer_graphic('/overview/')
+    wait_for(lambda: js(page, '!a.hidden && +getComputedStyle(a).opacity === 1 && a.getAnimations().length === 0'))
+
+
+def test_purchase_dock_fades_with_content_retained(hud):
+    _, page, _, server, sample = hud
+    server.set_observer_fade_ms(1000)
+    sample = deepcopy(sample)
+    sample['selected']['purchaseHistory'] = [{'name':'Extra Health', 'gameSeconds':120}]
+    server.telemetry = sample
+    assert server.toggle_purchase_history()
+    wait_for(lambda: js(page, """(() => {
+        window.dock = document.getElementById('purchase-history');
+        return !dock.hidden && +getComputedStyle(dock).opacity > .05 && +getComputedStyle(dock).opacity < .95;
+    })()"""))
+    assert js(page, "dock.querySelector('time').textContent") == '2:00'
+    wait_for(lambda: js(page, '+getComputedStyle(dock).opacity === 1'))
+    assert not server.toggle_purchase_history()
+    wait_for(lambda: js(page, '!dock.hidden && +getComputedStyle(dock).opacity > .05 && +getComputedStyle(dock).opacity < .95'))
+    assert js(page, "dock.querySelector('time').textContent") == '2:00'
+    assert server.toggle_purchase_history()
+    wait_for(lambda: js(page, '!dock.hidden && +getComputedStyle(dock).opacity === 1'))
+    assert js(page, "dock === document.getElementById('purchase-history')")
+    server.set_observer_fade_ms(0)
+    assert not server.toggle_purchase_history()
+    wait_for(lambda: js(page, 'dock.hidden && dock.getAnimations().length === 0'))
+
+
+def test_selected_cold_graphic_remains_hidden_until_ready(hud, monkeypatch):
+    view, page, _, server, _ = hud
+    server.set_observer_fade_ms(500)
+    server.set_observer_graphic('/overview/')
+    allow_art = Event()
+    original_route = server._route
+
+    def delayed_route(address):
+        if address.path == '/hud/packages/deadlock-default/icons.json':
+            allow_art.wait(4)
+        return original_route(address)
+
+    monkeypatch.setattr(server, '_route', delayed_route)
+    try:
+        view.setUrl(QUrl(server.url + '/hud/graphics/'))
+        wait_for(lambda: js(page, """(() => {
+            window.cold = document.querySelector('[data-graphic="/overview/"]');
+            return !!cold?.contentWindow?.DeadlockGraphic;
+        })()"""))
+        assert js(page, "cold.hidden && !cold.contentDocument.documentElement.dataset.graphicReady")
+        allow_art.set()
+        wait_for(lambda: js(page, '!cold.hidden'))
+        assert js(page, "cold.contentDocument.documentElement.dataset.graphicReady === '1' && cold.contentDocument.querySelectorAll('.player-card').length === 12")
+    finally:
+        allow_art.set()

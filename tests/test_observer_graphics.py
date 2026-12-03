@@ -348,3 +348,39 @@ def test_enabled_graphics_prepares_existing_bridge_only_once():
         controller.stop()
         owner.close()
     factory.return_value.close.assert_called_once()
+
+
+def test_fade_duration_persists_and_updates_live_graphics(tmp_path):
+    from PySide6.QtCore import QSettings
+    from observer_assist.live_stats_panel import LiveStatsPanel
+    from observer_assist.observer_fade import observer_fade_ms
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / 'fade.ini'), QSettings.Format.IniFormat)
+    bridge = Mock()
+    factory = Mock(return_value=bridge)
+    panel = LiveStatsPanel(settings, factory)
+    try:
+        assert panel.fade_enabled.isChecked()
+        assert panel.fade_ms.value() == 200
+        factory.assert_not_called()
+        panel.fade_ms.setValue(400)
+        bridge.set_observer_fade_ms.assert_called_with(400)
+        panel.fade_enabled.setChecked(False)
+        bridge.set_observer_fade_ms.assert_called_with(0)
+        assert observer_fade_ms(settings) == 0
+        assert not panel.fade_ms.isEnabled()
+    finally:
+        panel.stop()
+        panel.close()
+    second = LiveStatsPanel(settings, factory)
+    try:
+        assert not second.fade_enabled.isChecked()
+        assert second.fade_ms.value() == 400
+        second.fade_enabled.setChecked(True)
+        bridge.set_observer_fade_ms.assert_called_with(400)
+        second.fade_ms.setValue(0)
+        assert observer_fade_ms(settings) == 0
+        bridge.set_observer_fade_ms.assert_called_with(0)
+    finally:
+        second.stop()
+        second.close()

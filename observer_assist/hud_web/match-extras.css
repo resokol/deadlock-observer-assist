@@ -11,16 +11,58 @@
 .hud-side-2 { color: var(--hud-side-2, #efad45); }
 .hud-side-3 { color: var(--hud-side-3, #94b8ff); }
 
-/* A single actor next to an objective label is a compact notification,
-   not a two-player kill row. Fit the actor's name (and optional portrait)
-   instead of stretching the colored badge across the unused feed width.
-   Keep the event label readable; very long names may still ellipsize. */
-.event-feed[data-portraits] .event-participants > .event-player:first-child:has(+ .event-objective:last-child) {
-    flex: 0 1 auto;
+/* Anchor short pills to the feed edge. On narrow screens each name and
+   award can wrap inside its own pill, including unbroken player names. */
+#event-feed[data-portraits] {
+    width: max-content;
+    max-width: min(48vw, 100vw - 20px);
 }
-.event-feed[data-portraits] .event-participants > .event-player:first-child + .event-objective:last-child {
-    flex-shrink: 0;
-    max-width: 70%;
+#event-feed[data-portraits] .event-participants {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+#event-feed[data-portraits] :is(.event-player, .event-objective) {
+    flex: 0 1 auto;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+#event-feed[data-portraits] .event-objective {
+    height: auto;
+    min-height: var(--feed-icon);
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-block: 2px;
+}
+#event-feed :is(.event-player-name, .event-label, .event-awards, .event-names) {
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+}
+#event-feed .event-player-name {
+    display: grid;
+    align-content: center;
+    box-sizing: border-box;
+    line-height: 1.15;
+    padding-block: 2px;
+}
+#event-feed .event-label { flex-shrink: 1; }
+.urn-carrier {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 3;
+    background: #23201de6;
+    color: #ffe8ac;
+    font: bold clamp(8px, .7vw, 13px)/1.1 'Segoe UI', sans-serif;
+    padding: 1px 2px;
+    pointer-events: none;
+}
+.urn-carrier .art.urn-glyph, .event-objective .art.urn-glyph {
+    display: block;
+    width: 1.15em;
+    height: 1.15em;
+    flex: none;
 }
 
 /* Labeled comparative probability bar, 15% narrower than the score panel. */

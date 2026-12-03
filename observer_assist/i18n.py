@@ -1212,6 +1212,9 @@ URL живого предпросмотра скопирован.	Live preview U
 Мегасводка турнира	Tournament overview
 Режим мегасводки	Tournament overview mode
 Секунд на слайд	Seconds per slide
+Плавное появление и скрытие	Fade in and out
+Длительность анимации, мс	Transition duration, ms
+Недопустимая длительность анимации.	Invalid transition duration.
 Единая сводка	Unified overview
 Карусель	Carousel
 Экспорт JSON / CSV	Export JSON / CSV
@@ -1515,6 +1518,7 @@ TEMPLATES['Убрать команду «{name}» из активного сос
 TEMPLATES['Убрать игрока «{name}» из активного состава? Сыгранные матчи сохранятся.'] = 'Remove player “{name}” from the active roster? Played matches will be kept.'
 TEMPLATES['Новые игроки из матча: {count}.'] = 'New players imported from the match: {count}.'
 TEMPLATES['ID матча {match_id} · {clock}'] = 'Match ID {match_id} · {clock}'
+TEMPLATES['Размер ника: {percent}%'] = 'Nickname size: {percent}%'
 CATALOG.update({
     'Добавить игроков из текущего матча': 'Add players from the current match',
     'Создаёт недостающие команды и добавляет текущие составы по сторонам. Выбранные команды сохраняются, если их составы совпадают.': 'Creates missing teams and imports the current rosters by side. Selected teams are kept if their rosters match.',
@@ -1530,6 +1534,11 @@ CATALOG.update({
     'Загрузить / заменить логотип': 'Upload / replace logo',
     'Убрать логотип': 'Remove logo',
     'Изменить эфирный ник игрока': 'Edit player broadcast nickname',
+    'Размер ника игрока': 'Player nickname size',
+    'Размер ника, %': 'Nickname size, %',
+    'Масштаб только выбранного игрока в верхней панели и карточке наблюдения. 100% — как в настройках HUD.':
+        'Scale only this player in the roster and observed-player card. 100% uses HUD settings.',
+    'Размер ника должен быть от 60 до 150%.': 'Nickname size must be between 60 and 150%.',
     'Игровой ник и Steam ID остаются без изменений. Пустой эфирный ник возвращает исходное имя.': 'The game name and Steam ID stay unchanged. An empty broadcast nickname restores the original name.',
     'Эфирный ник (пусто — исходный игровой ник)': 'Broadcast nickname (empty restores the game name)',
     'Логотип команды': 'Team logo',

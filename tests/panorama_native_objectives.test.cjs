@@ -83,3 +83,21 @@ test('excludes non-player rows and keeps unreported actor and team unknown', () 
         kind: 'kill', actor: null, actorSide: null, target: 'Confirmed player', targetSide: null, souls: null,
     });
 });
+
+test('urn carrier requires a unique held player marker and a matching new pickup or stable spectator selection', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../observer_assist/panorama/native_objectives.js'), 'utf8');
+    const readCarrier = vm.runInNewContext(source + '\n;doaUrnCarrierReader()');
+    const a = {}, b = {}, map = {}, otherMap = {};
+    const pickup = {name:'A', side:2};
+    assert.equal(readCarrier(map, a, 2, null, null), null); // unowned observation after reconnect
+    assert.equal(readCarrier(map, a, 2, pickup, null).name, 'A');
+    assert.equal(readCarrier(map, a, 2, null, null).name, 'A');
+    assert.equal(readCarrier(map, b, 2, null, null), null); // same team, different marker
+    assert.equal(readCarrier(map, b, 2, {name:'Other', side:3}, null), null);
+    assert.equal(readCarrier(map, b, 2, null, pickup), null);
+    assert.equal(readCarrier(map, b, 2, null, pickup).name, 'A');
+    assert.equal(readCarrier(map, null, null, null, null), null); // drop
+    assert.equal(readCarrier(map, b, 2, null, null), null);
+    assert.equal(readCarrier(map, b, 2, pickup, null).name, 'A');
+    assert.equal(readCarrier(otherMap, b, 2, null, null), null);
+});

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, Q
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, ArchivedRosterError, TournamentHistory,
+                          DEFAULT_NICKNAME_SCALE, MIN_NICKNAME_SCALE, MAX_NICKNAME_SCALE,
                           can_import_match, validate_team_logo, validate_tournament, _account, _name, _observed_account)
 from .steam_profiles import lookup_steam_nickname
 from .i18n_qt import USER_TEXT_ROLE, ui_text
@@ -142,6 +143,11 @@ class TournamentPanel(QWidget):
         self.remove_player = QPushButton('Удалить игрока')
         self.remove_player.clicked.connect(self._remove_player)
         form.addRow(self.edit_nickname, self.remove_player)
+        self.edit_nickname_scale = QPushButton('Размер ника игрока')
+        self.edit_nickname_scale.setToolTip('Масштаб только выбранного игрока в верхней панели и карточке наблюдения. '
+                                            '100% — как в настройках HUD.')
+        self.edit_nickname_scale.clicked.connect(self._edit_nickname_scale)
+        form.addRow(self.edit_nickname_scale)
         self.player_name = QLineEdit(placeholderText='Игровой ник')
         self.player_account = QLineEdit(placeholderText='Steam Account ID / SteamID64')
         self.add_player = QPushButton('Добавить игрока')
@@ -208,7 +214,8 @@ class TournamentPanel(QWidget):
         self._editors = (self.tournament, self.name, self.create, self.team_name, self.add_team,
                          self.player_name, self.player_account, self.add_player, self.add_player_by_account, self.amber, self.sapphire,
                          self.winner, self.record, self.import_players, self.rename_team,
-                         self.upload_logo, self.clear_logo, self.edit_nickname, self.remove_team, self.remove_player, self.recover_result,
+                         self.upload_logo, self.clear_logo, self.edit_nickname, self.edit_nickname_scale,
+                         self.remove_team, self.remove_player, self.recover_result,
                          self.live_result, self.pending_attempts, self.retry_result, self.delete_result)
         self.tournament.currentIndexChanged.connect(self._select)
         self.team.currentIndexChanged.connect(self._show_players)
@@ -320,13 +327,18 @@ class TournamentPanel(QWidget):
     def _refresh_controls(self, *_):
         team = self._selected_team()
         available = not self._slave and team is not None
+        player = self._selected_player()
         self.rename_team.setEnabled(available)
         self.add_player_by_account.setEnabled(available)
         self.remove_team.setEnabled(available)
         self.remove_player.setEnabled(bool(available and self._selected_player()))
         self.upload_logo.setEnabled(available)
         self.clear_logo.setEnabled(bool(available and team.get('logo')))
-        self.edit_nickname.setEnabled(bool(available and self._selected_player()))
+        self.edit_nickname.setEnabled(bool(available and player))
+        self.edit_nickname_scale.setEnabled(bool(available and player))
+        self.edit_nickname_scale.setText(ui_text(self, 'Размер ника: {percent}%',
+                                                 percent=player.get('nicknameScale', DEFAULT_NICKNAME_SCALE))
+                                        if player else ui_text(self, 'Размер ника игрока'))
 
     def _show_players(self):
         selected = self.players.currentItem()
@@ -458,6 +470,17 @@ class TournamentPanel(QWidget):
         if accepted:
             self._action(lambda: self.store.set_player_nickname(self.tournament.currentData(), team['id'], player['id'],
                                                                  nickname))
+
+    def _edit_nickname_scale(self):
+        team, player = self._selected_team(), self._selected_player()
+        if self._slave or team is None or player is None:
+            return
+        tournament_id = self.tournament.currentData()
+        percent, accepted = QInputDialog.getInt(
+            self, ui_text(self, 'Размер ника игрока'), ui_text(self, 'Размер ника, %'),
+            player.get('nicknameScale', DEFAULT_NICKNAME_SCALE), MIN_NICKNAME_SCALE, MAX_NICKNAME_SCALE, 1)
+        if accepted:
+            self._action(lambda: self.store.set_player_nickname_scale(tournament_id, team['id'], player['id'], percent))
 
     def _upload_logo(self):
         team = self._selected_team()

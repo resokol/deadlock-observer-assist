@@ -39,3 +39,21 @@ function doaReadNativeObjectiveRow(row) {
         souls: Number.isSafeInteger(souls) ? souls : null,
     };
 }
+
+// A minimap marker has no player name. Pair it only with a witnessed pickup
+// or a spectator selection confirmed on two samples. Discard the association
+// on drop, ownership change or replacement of either the map or the marker.
+function doaUrnCarrierReader() {
+    let lastMap, lastMarker, lastSelected, carrier;
+    return function (map, marker, side, pickup, selected) {
+        const same = !!marker && map === lastMap && marker === lastMarker;
+        if (!same || !side || carrier?.side !== side || pickup) carrier = null;
+        if (marker && side && pickup?.side === side) carrier = pickup;
+        if (same && selected && selected.side === side && selected.name === lastSelected?.name &&
+                selected.side === lastSelected?.side) carrier = selected;
+        lastMap = map;
+        lastMarker = marker;
+        lastSelected = selected;
+        return carrier || null;
+    };
+}

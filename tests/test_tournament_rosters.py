@@ -78,6 +78,68 @@ def test_team_and_nickname_edits_preserve_results_and_resolve_renamed_steam_iden
         assert reset.player_display_name(2, {'name': 'Ada'}) is None
 
 
+def test_individual_nickname_scale_persists_by_player_identity(tmp_path):
+    from copy import deepcopy
+    from observer_assist.hud_nicknames import with_tournament_display_names
+
+    path = tmp_path / 'db.sqlite'
+    actual = {'matchId': '123', 'gameClock': '20:00', 'teams': [
+        {'side': 2, 'players': [{'name': 'Same', 'heroId': 1, '_accountId': 101}]},
+        {'side': 3, 'players': [{'name': 'Same', 'heroId': 2, '_accountId': 102}]},
+    ], 'selected': {'player': 'Same', 'heroId': 2}}
+    with TournamentStore(path) as db:
+        tid = db.create('Cup')
+        left, right, _ = db.import_match(tid, actual)
+        a = db.get(tid)['teams'][0]['players'][0]['id']
+        b = db.get(tid)['teams'][1]['players'][0]['id']
+        db.record(tid, left, right, 2, actual)
+        db.set_player_nickname(tid, left, a, 'A')
+        before = db.get(tid)['matches']
+        db.set_player_nickname_scale(tid, left, a, 70)
+        db.set_player_nickname_scale(tid, right, b, 140)
+        assert db.get(tid)['matches'] == before
+    with TournamentStore(path) as db:
+        data = validate_tournament(db.get(tid))
+        history = TournamentHistory(data, left, right)
+        # The public HUD receives names and sizes, never the private account IDs.
+        public = deepcopy(actual)
+        for team in public['teams']:
+            team['players'][0].pop('_accountId')
+        decorated = with_tournament_display_names(public, {}, history, actual)
+        assert decorated['teams'][0]['players'][0]['displayName'] == 'A'
+        assert [team['players'][0]['nicknameScale'] for team in decorated['teams']] == [70, 140]
+        assert decorated['selected']['nicknameScale'] == 140
+        assert all('_accountId' not in t['players'][0] for t in decorated['teams'])
+        assert all('nicknameScale' not in t['players'][0] for t in public['teams'])
+        # No identity guessing for the selected player or a different Steam account.
+        public['selected'].pop('heroId')
+        ambiguous = with_tournament_display_names(public, {}, history, actual)
+        assert 'nicknameScale' not in ambiguous['selected']
+        assert history.player_nickname_scale(2, {'name': 'Same', 'accountId': 999}) == 100
+        public['teams'][0]['players'][0]['accountId'] = 999
+        assert 'nicknameScale' not in with_tournament_display_names(public, {}, history, actual)['teams'][0]['players'][0]
+        db.set_player_nickname_scale(tid, left, a, 100)
+        assert 'nicknameScale' not in db.get(tid)['teams'][0]['players'][0]
+        history = TournamentHistory(db.get(tid), right, left)
+        assert history.player_nickname_scale(2, {'name': 'Changed', '_accountId': 102}) == 140
+        assert history.player_nickname_scale(3, {'name': 'Same', '_accountId': 101}) == 100
+
+
+@pytest.mark.parametrize('invalid', [True, 59, 151, '80', 80.0, None])
+def test_individual_nickname_scale_rejects_invalid_values(tmp_path, invalid):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left, _, _ = db.import_match(tid, frame())
+        data = db.get(tid)
+        player = data['teams'][0]['players'][0]
+        with pytest.raises(ValueError):
+            db.set_player_nickname_scale(tid, left, player['id'], invalid)
+        assert db.get(tid) == data
+        player['nicknameScale'] = invalid
+        with pytest.raises(ValueError):
+            validate_tournament(data)
+
+
 def test_import_conflict_rejects_without_moving_or_partially_writing(tmp_path):
     with TournamentStore(tmp_path / 'db.sqlite') as db:
         tid = db.create('Cup')

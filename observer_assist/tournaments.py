@@ -26,6 +26,14 @@ MAX_LOGO_DIMENSION = 512
 MAX_LOGOS_ENCODED_BYTES = 8 * 1024 * 1024
 LOGO_PREFIX = 'data:image/png;base64,'
 _MAX_GAME_NAMES = 16
+MIN_NICKNAME_SCALE, MAX_NICKNAME_SCALE = 60, 150
+DEFAULT_NICKNAME_SCALE = 100
+
+
+def validate_nickname_scale(value):
+    if type(value) is not int or not MIN_NICKNAME_SCALE <= value <= MAX_NICKNAME_SCALE:
+        raise ValueError('Размер ника должен быть от 60 до 150%.')
+    return value
 
 
 def validate_team_logo(value):
@@ -546,6 +554,20 @@ class TournamentStore:
                 player['displayName'] = nickname
             self._save(data)
 
+    def set_player_nickname_scale(self, tournament_id, team_id, player_id, percent):
+        """Store the presentation-only adjustment on the stable registered player."""
+        percent = validate_nickname_scale(percent)
+        with self._lock:
+            data = self._require(tournament_id)
+            player = next((p for p in _team(data, team_id)['players'] if p['id'] == player_id and not p.get('archived')), None)
+            if player is None:
+                raise ValueError('Выберите игрока команды.')
+            if percent == DEFAULT_NICKNAME_SCALE:
+                player.pop('nicknameScale', None)
+            else:
+                player['nicknameScale'] = percent
+            self._save(data)
+
     def set_team_logo(self, tournament_id, team_id, value):
         with self._lock:
             data = self._require(tournament_id)
@@ -988,6 +1010,8 @@ def validate_tournament(data):
             nickname = player.get('displayName')
             if nickname is not None and len(_name(nickname)) > 80:
                 raise ValueError('Эфирный ник не должен быть длиннее 80 символов.')
+            if 'nicknameScale' in player:
+                validate_nickname_scale(player['nicknameScale'])
             known = player.get('gameNames', [])
             if not isinstance(known, list) or len(known) > _MAX_GAME_NAMES:
                 raise ValueError('Некорректные игровые ники игрока.')
@@ -1084,6 +1108,14 @@ class TournamentHistory:
         team = self._side_team(side)
         player = _resolve(team['players'], observed) if team and isinstance(observed, dict) else None
         return player.get('displayName') if player else None
+
+    def player_nickname_scale(self, side, observed):
+        team = self._side_team(side)
+        player = _resolve(team['players'], observed) if team and isinstance(observed, dict) else None
+        try:
+            return validate_nickname_scale(player.get('nicknameScale', DEFAULT_NICKNAME_SCALE)) if player else DEFAULT_NICKNAME_SCALE
+        except ValueError:
+            return DEFAULT_NICKNAME_SCALE
 
     def display_aliases(self, telemetry):
         # The ordinary broadcast alias map is keyed by raw name, not ID or

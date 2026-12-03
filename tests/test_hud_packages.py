@@ -452,3 +452,35 @@ def test_exact_legacy_emd_theme_receives_current_palette_preserving_archive(tmp_
         assert emd.path.read_bytes() == stored
         assert packages.settings(emd.id)['leftColor'] == '#123456'
         assert packages.settings(emd.id)['teamNameScale'] == 115
+
+
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-stock', 'battle-report-emd'])
+def test_gold036_archives_refresh_stock_shared_renderer_without_reset(tmp_path, profile):
+    from observer_assist import hud_packages as hp
+    from runpy import run_path
+    old = Path(__file__).parent / 'fixtures' / 'battle-report-1.15.0-gold036-sources.zip'
+    library = HudPackages(tmp_path / 'library')
+    with ZipFile(old) as prior:
+        for name, (digests, _) in hp.STOCK_SHARED.items():
+            assert hp._source_digest(prior.read(name)) in digests, name
+    if profile == 'battle-report-stock':
+        package = library.install_stock_battle_report(old)
+    elif profile == 'battle-report-emd':
+        source = tmp_path / 'fresh-emd.zip'
+        run_path(str(hp.WEB_ROOT.parents[1] / 'hud-presets' / 'pack.py'))['pack'](profile, source)
+        legacy = tmp_path / 'gold036-emd.zip'
+        with ZipFile(source) as fresh, ZipFile(old) as prior, ZipFile(legacy, 'w') as target:
+            for name in fresh.namelist():
+                payload = prior.read(name) if name in hp.STOCK_SHARED else fresh.read(name)
+                target.writestr(name, payload)
+        package = library.install(legacy)
+    else:
+        package = library.install(old)
+    assert package.stock_center_vitals
+    original = package.path.read_bytes()
+    library.set_settings(package.id, {'leftColor': '#654321', 'teamLogoScale': 130})
+    for name, (_, shared) in hp.STOCK_SHARED.items():
+        assert library.asset(package.id, name) == (hp.WEB_ROOT / 'default' / shared).read_bytes(), name
+    assert package.path.read_bytes() == original
+    assert library.settings(package.id)['leftColor'] == '#654321'
+    assert library.settings(package.id)['teamLogoScale'] == 130

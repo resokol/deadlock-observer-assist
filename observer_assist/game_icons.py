@@ -20,6 +20,8 @@ import numpy as np
 
 METADATA_PATHS = ('scripts/heroes.vdata_c', 'scripts/abilities.vdata_c', 'scripts/generic_data.vdata_c')
 IMAGE_PREFIX = 'panorama/images/'
+# hud_minimap.css uses this texture on the player marker's HeldIdolImage.
+URN_MARKER = IMAGE_PREFIX + 'minimap/soul_jar_marker_psd.vtex_c'
 SHIELD_ICONS = {
     'bulletShield': IMAGE_PREFIX + 'hud/core/icon_damage_force.vsvg_c',
     'techShield': IMAGE_PREFIX + 'hud/core/icon_damage_mystic.vsvg_c',
@@ -59,7 +61,7 @@ def refresh(citadel):
         existing = json.loads((directory / 'catalog.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         existing = {}
-    if existing.get('fingerprint') == fingerprint and {'shieldAtlas', 'itemTiers', 'itemEconomy', 'abilityImages'} <= existing.keys():
+    if existing.get('fingerprint') == fingerprint and {'shieldAtlas', 'itemTiers', 'itemEconomy', 'abilityImages', 'urnIcon'} <= existing.keys():
         return
     tool = next(iter(sorted((app_data() / 'Tools').glob('Source2Viewer-*/Source2Viewer-CLI.exe'),
                             reverse=True)), None)
@@ -357,7 +359,7 @@ def build(citadel, tool, destination):
         _export(tool, index, work, METADATA_PATHS)
         assets = archive_assets(index)
         hero_images, icons, catalog = collect(citadel, work, assets)
-        paths = sorted(set(hero_images.values()) | set(icons.values()))
+        paths = sorted(set(hero_images.values()) | set(icons.values()) | ({URN_MARKER} & assets))
         for start in range(0, len(paths), 90):
             _export(tool, index, work, paths[start:start + 90])
         columns, cell = 20, 62
@@ -383,6 +385,7 @@ def build(citadel, tool, destination):
             'columns': columns, 'rows': rows, 'image': sheet, 'fingerprint': fingerprint,
             'heroIcons': {key: positions[path] for key, path in hero_images.items() if path in positions},
             'abilityIcons': {key: positions[path] for key, path in icons.items() if path in positions},
+            'urnIcon': positions.get(URN_MARKER),
             'shieldAtlas': build_shields(index, tool, destination, assets),
         })
         catalog['coverage']['renderedAssets'] = len(positions)

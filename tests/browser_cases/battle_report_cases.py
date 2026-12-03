@@ -172,8 +172,9 @@ def test_midboss_timer_stays_hidden_on_match_results(hud):
     wait_for(lambda: js(page, "!document.querySelector('#boss-timer').hidden"))
 
 
-def test_long_event_nicknames_preserve_their_beginning_inside_the_feed(hud):
-    _, page, _, server, sample = hud
+def test_long_kill_nicknames_fit_inside_the_feed_without_ellipsis(hud):
+    view, page, _, server, sample = hud
+    wait_for_viewport(view, page, 600, 480)
     sample['events'] = [{'id': 'test:kill:1', 'kind': 'kill', 'at': int(time() * 1000),
                          'actor': sample['selected']['player'], 'target': sample['teams'][0]['players'][0]['name'],
                          'actorSide': 3, 'targetSide': 2}]
@@ -184,15 +185,18 @@ def test_long_event_nicknames_preserve_their_beginning_inside_the_feed(hud):
         const text = document.createRange(); text.selectNodeContents(name);
         text.setEnd(name.firstChild, 1);
         return {nameLeft: name.getBoundingClientRect().left, firstLetter: text.getBoundingClientRect().left,
+                unclipped:name.scrollWidth<=name.clientWidth+1 && name.scrollHeight<=name.clientHeight+1 &&
+                    getComputedStyle(name).textOverflow!=='ellipsis',
                 left: panel.left, right: panel.right, nameRight: name.getBoundingClientRect().right};
     }))'''))
-    assert all(item['firstLetter'] >= item['left'] - 1 >= -1 and item['nameRight'] <= item['right'] + 1 for item in bounds), bounds
+    assert all(item['unclipped'] and item['firstLetter'] >= item['left'] - 1 >= -1 and item['nameRight'] <= item['right'] + 1 for item in bounds), bounds
 
 
 @pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
 def test_single_actor_objective_badge_fits_nickname_and_remains_right_aligned(hud, profile, tmp_path):
     view, page, packages, server, sample = hud
     if profile != 'battle-report':
+        server.set_language('en')
         archive = tmp_path / 'event-emd.zip'
         run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](profile, archive)
         packages.install(archive)
@@ -201,35 +205,84 @@ def test_single_actor_objective_badge_fits_nickname_and_remains_right_aligned(hu
         wait_for(lambda: js(page, "document.title === 'EMD.ONE' && !!document.querySelector('#event-feed')"))
     known = sample['teams'][0]['players'][0]
     known['displayName'] = 'Neo'
-    for width, height in ((1280, 720), (1920, 1080), (3440, 1440)):
+    for width, height in ((600, 480), (1280, 720), (1920, 1080), (3440, 1440)):
         wait_for_viewport(view, page, width, height)
         stamp = int(time() * 1000)
         sample['events'] = [
             {'id': f'urn-short:{width}', 'kind': 'urnPickup', 'at': stamp, 'actor': 'WISASTER', 'actorSide': 2},
             {'id': f'urn-known:{width}', 'kind': 'urnPickup', 'at': stamp - 1, 'actor': known['name'], 'actorSide': 2},
-            {'id': f'urn-long:{width}', 'kind': 'urnPickup', 'at': stamp - 2, 'actor': 'Very_long_player_name_' * 5, 'actorSide': 2},
+            {'id': f'urn-long:{width}', 'kind': 'urnDelivery', 'at': stamp - 2, 'actor': 'Very_long_player_name_' * 5, 'actorSide': 2, 'souls': 12905, 'durationSeconds': 76},
         ]
         server.telemetry = sample
         wait_for(lambda: js(page, f"!!document.querySelector('[data-event-id=\"urn-long:{width}\"]') && Array.from(document.styleSheets).some(s=>s.href?.endsWith('hud-match-extras.css'))"))
-        rows = settled_layout_measure(page, """JSON.stringify([...document.querySelectorAll('#event-feed [data-kind=urnPickup]')].map(row => {
+        rows = settled_layout_measure(page, """JSON.stringify([...document.querySelectorAll('#event-feed [data-kind^=urn]')].map(row => {
             const name=row.querySelector('.event-player-name'), badge=row.querySelector('.event-player');
             const box=name.getBoundingClientRect(), r=badge.getBoundingClientRect(), tag=row.querySelector('.event-objective').getBoundingClientRect();
             const label=row.querySelector('.event-label').getBoundingClientRect(), feed=document.querySelector('#event-feed').getBoundingClientRect();
             const range=document.createRange(); range.selectNodeContents(name);
+            const awards=row.querySelector('.event-awards');
+            const awardsBox=awards?.getBoundingClientRect();
             const css=getComputedStyle(name), padding=parseFloat(css.paddingLeft)+parseFloat(css.paddingRight);
             return {id:row.dataset.eventId, nameWidth:box.width, textWidth:range.getBoundingClientRect().width, padding,
-                clipped:name.scrollWidth>name.clientWidth+1, left:r.left, right:r.right, tagLeft:tag.left, tagRight:tag.right,
+                clipped:name.scrollWidth>name.clientWidth+1 || name.scrollHeight>name.clientHeight+1,
+                awards:awards?.textContent, fullAwards:!awards || (awards.scrollWidth <= awards.clientWidth+1 &&
+                    awards.scrollHeight <= awards.clientHeight+1 && awardsBox.left>=tag.left-1 && awardsBox.right<=tag.right+1), left:r.left, right:r.right, tagLeft:tag.left, tagRight:tag.right,
                 labelLeft:label.left, labelRight:label.right, feedLeft:feed.left, feedRight:feed.right};
         }))""")
         assert len(rows) == 3, rows
         for row in rows:
-            assert row['left'] >= row['feedLeft'] - 1 and row['right'] <= row['tagLeft'] + 1
+            assert row['left'] >= row['feedLeft'] - 1 and row['right'] <= row['feedRight'] + 1
             assert abs(row['tagRight'] - row['feedRight']) <= 1, row
             assert row['labelLeft'] >= row['tagLeft'] - 1 and row['labelRight'] <= row['tagRight'] + 1, row
             if 'urn-long' in row['id']:
-                assert row['clipped'] and row['nameWidth'] > row['padding'], row
+                assert not row['clipped'] and row['nameWidth'] > row['padding'], row
+                duration = '76 с в пути' if profile == 'battle-report' else '76 s in transit'
+                assert row['fullAwards'] and duration in row['awards'], row
             else:
                 assert not row['clipped'] and abs(row['nameWidth'] - row['textWidth'] - row['padding']) <= 2, row
+
+
+def test_native_urn_carrier_survives_log_and_public_hud_and_clears_on_drop(hud, tmp_path):
+    import cv2
+    import numpy as np
+    from observer_assist.panorama_health import PanoramaHealthLog
+
+    _, page, _, server, sample = hud
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+    player = next(p for team in sample['teams'] for p in team['players']
+                  if p['name'] == sample['selected']['player'])
+
+    def publish(held):
+        if held:
+            player['carryingUrn'] = True
+        else:
+            player.pop('carryingUrn', None)
+        with path.open('a') as log:
+            for packet in [dict(kind='roster', teams=sample['teams']),
+                           dict(kind='frame', selected=sample['selected'])]:
+                log.write('[DOA-TELEMETRY] ' + json.dumps(dict(
+                    version=1, stream='urn-test', gameClock='12:00', selection=1,
+                    sampledAt=int(time() * 1000), **packet)) + '\n')
+        reader.poll()
+        state = reader.telemetry()
+        assert bool(next(p for t in state['teams'] for p in t['players']
+                         if p['name'] == player['name']).get('carryingUrn')) == held
+        server.publish(state)
+
+    publish(True)
+    wait_for(lambda: js(page, "document.querySelectorAll('.urn-carrier').length === 2"))
+    # Before local game art is exported the verified carrier has a textual badge.
+    assert js(page, "document.querySelector('.urn-carrier').textContent") == 'Урна'
+    sheet = 'icons-0000000000000001.webp'
+    cv2.imwrite(str(tmp_path / sheet), np.full((16, 16, 4), 255, np.uint8))
+    (tmp_path / 'catalog.json').write_text(json.dumps(dict(image=sheet, columns=1, rows=1,
+        fingerprint='carrier-test', items=[], heroNames={}, heroIcons={}, abilityIcons={}, urnIcon=[0, 0])))
+    wait_for(lambda: js(page, "document.querySelectorAll('.urn-carrier .art.has-art').length === 2"))
+    assert js(page, "document.querySelector('.urn-glyph').style.backgroundImage.includes('icons-0000000000000001.webp')")
+    publish(False)
+    wait_for(lambda: js(page, "!document.querySelector('.urn-carrier')"))
 
 
 def test_all_roster_names_share_the_configurable_font_scale(hud):
@@ -628,6 +681,67 @@ def test_live_telemetry_inspector_preserves_expansion_and_scroll_across_updates(
         inspector.close()
         inspector.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize('package_id,variant', [
+    ('deadlock-default', ''), ('battle-report', ''), ('battle-report', 'center-vitals'), ('battle-report-emd', ''),
+])
+def test_player_nickname_size_changes_only_that_player_and_follows_selection(hud, package_id, variant, tmp_path):
+    from copy import deepcopy
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+
+    view, page, packages, server, sample = hud
+    if package_id == 'battle-report-emd':
+        archive = tmp_path / 'emd-nicknames.zip'
+        run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](package_id, archive)
+        packages.install(archive)
+    frame = deepcopy(sample)
+    frame['matchId'] = '12345'
+    names = ('Ada', 'Ben')
+    for team in frame['teams']:
+        for index, player in enumerate(team['players']):
+            player.pop('displayName', None)
+            player['_accountId'] = team['side'] * 100 + index
+            player['name'] = names[index] if team['side'] == 2 and index < 2 else f"P{team['side']}{index}"
+    first, second = frame['teams'][0]['players'][:2]
+    frame['selected'].update(player=first['name'], side=2, heroId=first.get('heroId'))
+    frame['selected'].pop('displayName', None)
+    with TournamentStore(tmp_path / 'size-test.sqlite') as db:
+        tid = db.create('Cup')
+        left, right, _ = db.import_match(tid, frame)
+        a, b = db.get(tid)['teams'][0]['players'][:2]
+        server.set_tournament_history(TournamentHistory(db.get(tid), left, right))
+        server.publish(frame, match_id='12345')
+        view.setUrl(QUrl(server.url + f'/hud/packages/{package_id}/' + (f'?variant={variant}' if variant else '')))
+        wait_for(lambda: js(page, "document.querySelector('#player-name')?.textContent === 'Ada'"))
+        script = """JSON.stringify((() => {
+            const roster = [...document.querySelectorAll('#left-roster .name')];
+            const pick = name => roster.find(n => n.textContent === name);
+            const font = n => parseFloat(getComputedStyle(n).fontSize);
+            return [font(pick('Ada')), font(pick('Ben')), font(pick('P22')),
+                    font(document.querySelector('#player-name'))];
+        })())"""
+        before = settled_layout_measure(page, script)
+        db.set_player_nickname_scale(tid, left, a['id'], 60)
+        db.set_player_nickname_scale(tid, left, b['id'], 140)
+        server.set_tournament_history(TournamentHistory(db.get(tid), left, right))
+        wait_for(lambda: float(json.loads(js(page, script))[0]) < before[0] * .7)
+        after = settled_layout_measure(page, script)
+        assert after[0] == pytest.approx(before[0] * .6, rel=.03)
+        assert after[1] == pytest.approx(before[1] * 1.4, rel=.03)
+        assert after[2] == pytest.approx(before[2], rel=.03)
+        assert after[3] == pytest.approx(before[3] * .6, rel=.05)
+
+        frame['selected'].update(player=second['name'], side=2, heroId=second.get('heroId'))
+        server.publish(frame, match_id='12345')
+        wait_for(lambda: js(page, "document.querySelector('#player-name')?.textContent === 'Ben'"))
+        assert settled_layout_measure(page, script)[3] > after[3] * 1.5
+        db.set_player_nickname_scale(tid, left, b['id'], 100)
+        server.set_tournament_history(TournamentHistory(db.get(tid), left, right))
+        wait_for(lambda: float(json.loads(js(page, script))[1]) < before[1] * 1.1)
+        reset = settled_layout_measure(page, script)
+        assert reset[1] == pytest.approx(before[1], rel=.03)
+        assert reset[3] == pytest.approx(before[3], rel=.05)
 
 
 def test_claims_expire_from_their_confirmed_time_and_preserve_the_full_nickname(hud):

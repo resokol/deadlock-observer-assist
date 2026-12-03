@@ -65,6 +65,13 @@ def test_import_edit_rosters_logo_and_slave_readonly(tmp_path, monkeypatch):
         monkeypatch.setattr(QInputDialog, 'getText', lambda *a, **kw: ('ON AIR', True))
         panel.edit_nickname.click()
         assert 'ON AIR' in panel.players.item(0).text()
+        assert panel.edit_nickname_scale.isEnabled()
+        assert '100%' in panel.edit_nickname_scale.text()
+        monkeypatch.setattr(QInputDialog, 'getInt', lambda *a, **kw: (75, True))
+        panel.edit_nickname_scale.click()
+        assert '75%' in panel.edit_nickname_scale.text()
+        assert 'ON AIR' in panel.players.currentItem().text()
+        assert panel.history.player_nickname_scale(2, snapshot['teams'][0]['players'][0]) == 75
         png = tmp_path / 'logo.png'
         img = QImage(320, 200, QImage.Format.Format_RGB32)
         img.fill(QColor('#225599'))
@@ -79,11 +86,13 @@ def test_import_edit_rosters_logo_and_slave_readonly(tmp_path, monkeypatch):
         assert not panel.import_players.isEnabled()
         assert not panel.rename_team.isEnabled()
         assert not panel.edit_nickname.isEnabled()
+        assert not panel.edit_nickname_scale.isEnabled()
         assert not panel.upload_logo.isEnabled()
         assert not panel.clear_logo.isEnabled()
         panel._import_match()
         panel._rename_team()
         panel._upload_logo()
+        panel._edit_nickname_scale()
         assert store.get(tid) == before
         assert panel.history.team_logo(2)
     finally:

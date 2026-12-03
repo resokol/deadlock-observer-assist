@@ -2,6 +2,7 @@
 
 import { inventory, createInventoryTracker, itemId } from '/hud-inventory.js';
 import { setRejuvenatorBadge } from '/hud-mid-boss.js';
+import { fadeVisibility } from '/hud-observer-fade.js';
 import { renderMatchExtras } from '/hud-match-extras.js';
 import { createPurchaseNotice, selectedRosterMember, createClaimWindow, createObservedReading, riftWarningState } from '/hud/packages/deadlock-default/signals.js';
 import { ACTIVE_KEYS, createAmmoReading, englishItemName, eventParticipant, heroPortraitState, meter, purchaseOrder, createEventChronology, recentPlayerPurchases,
@@ -95,6 +96,29 @@ function healthPercent(player) {
     return (meter(player.hpPercent, 100) ?? meter(player.hp, player.maxHp))?.percent;
 }
 
+function urnIcon(catalog) {
+    if (!catalog?.artReady || !catalog.urnIcon) return null;
+    const glyph = icon(undefined, '', catalog.urnIcon, catalog);
+    glyph.classList.add('urn-glyph');
+    glyph.setAttribute('aria-hidden', 'true');
+    return glyph;
+}
+
+function paintUrnCarrier(frame, carrying, catalog) {
+    const current = frame.querySelector(':scope > .urn-carrier');
+    if (carrying !== true) { current?.remove(); return; }
+    const key = catalog?.artReady && catalog.urnIcon ? catalog.image : '';
+    if (current?.dataset.sheet === key) return;
+    const glyph = urnIcon(catalog);
+    const badge = element('span', 'urn-carrier', glyph ? '' : 'Урна');
+    badge.dataset.sheet = key;
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('aria-label', 'Урна');
+    if (glyph) badge.append(glyph);
+    current?.remove();
+    frame.append(badge);
+}
+
 function rosterHealth(player, respawn, observedHealth) {
     const percent = fixedPlayerLayout && respawn ? 0 : observedHealth ?? healthPercent(player);
     if (percent === undefined && !fixedPlayerLayout) return null;
@@ -147,6 +171,7 @@ function playerRow(player, selected, catalog, observedHealth) {
     frame.toggleAttribute('data-critical-portrait', state === 'critical');
     const art = portrait(player, catalog, state);
     frame.append(art);
+    paintUrnCarrier(frame, player.carryingUrn, catalog);
     paintRejuvenator(fixedPlayerLayout ? frame : art, player.rejuvenator);
     if (respawn) {
         const timer = element('span', 'roster-respawn', respawn);
@@ -174,7 +199,9 @@ function playerRow(player, selected, catalog, observedHealth) {
         ['name', player.displayName || player.name || player.hero || '—'],
         ['record', [player.kills, player.deaths, player.assists].map(format).join('/')],
     ]) {
-        row.append(element('span', kind, text));
+        const label = element('span', kind, text);
+        if (kind === 'name') label.dataset.nicknameScale = String(nicknamePercent(player.nicknameScale));
+        row.append(label);
     }
     if (fixedPlayerLayout && ultimate) row.append(ultimate);
     return row;
@@ -202,6 +229,11 @@ function renderNameScales(settings) {
     }
     const logoScale = Number.isFinite(settings.teamLogoScale) ? Math.max(50, Math.min(180, settings.teamLogoScale)) : 100;
     document.documentElement.style.setProperty('--team-logo-scale', String(logoScale / 100));
+}
+
+// Invalid or missing per-player preferences retain the HUD default.
+function nicknamePercent(value) {
+    return Number.isInteger(value) && value >= 60 && value <= 150 ? value : 100;
 }
 
 // Fit labels into their actual slots rather than sacrificing whole nicknames
@@ -251,7 +283,8 @@ function fitPlayerName(name, kind) {
     const [width, height] = nameSpace(name, kind);
     if (width <= 0 || height <= 0) return;
     const requested = getComputedStyle(document.documentElement).getPropertyValue('--' + kind + '-name-scale');
-    const signature = JSON.stringify([kind, name.textContent, width, height, innerWidth, requested]);
+    const individual = kind === 'team' ? 100 : nicknamePercent(Number(name.dataset.nicknameScale));
+    const signature = JSON.stringify([kind, name.textContent, width, height, innerWidth, requested, individual]);
     if (nicknameFits.get(name) === signature) return;
     nicknameFits.set(name, signature);
     if (nameSizeCache.has(signature)) {
@@ -262,9 +295,16 @@ function fitPlayerName(name, kind) {
     name.style.removeProperty('font-size');
 
     const style = getComputedStyle(name);
-    const base = parseFloat(style.fontSize);
-    if (!(base > 0)) return;
-    const line = (parseFloat(style.lineHeight) || base * 1.08) / base;
+    const cssBase = parseFloat(style.fontSize);
+    if (!(cssBase > 0)) return;
+    const global = parseFloat(requested) || 1;
+    // 100% leaves the normal HUD typography unchanged. Keep the final
+    // product in the existing readable 50–150% range, even if the global
+    // and individual preferences both sit at an extreme.
+    const relative = individual === 100 ? 1 :
+        Math.max(.5, Math.min(1.5, global * individual / 100)) / global;
+    const base = cssBase * relative;
+    const line = (parseFloat(style.lineHeight) || cssBase * 1.08) / cssBase;
     const minimum = Math.min(base, kind === 'selected' ? 10 : 8);
     const text = style.textTransform === 'uppercase' ? name.textContent.toLocaleUpperCase() : name.textContent;
     const spacing = parseFloat(style.letterSpacing) || 0;
@@ -287,7 +327,7 @@ function fitPlayerName(name, kind) {
         return count;
     }
     if (lineCount(base) === 1) {
-        rememberNameFit(name, signature, {size: null, wrap: false});
+        rememberNameFit(name, signature, {size: relative !== 1 ? base : null, wrap: false});
         return;
     }
     let chosen = base;
@@ -312,7 +352,7 @@ function fitPlayerName(name, kind) {
     }
     // For exceptionally long labels the readable floor and the bounded
     // layout take precedence; the title always carries the entire name.
-    rememberNameFit(name, signature, {size: chosen < base ? chosen : null, wrap: count === 2});
+    rememberNameFit(name, signature, {size: chosen < base || relative !== 1 ? chosen : null, wrap: count === 2});
 }
 
 function fitBroadcastNames() {
@@ -661,16 +701,22 @@ function renderPurchase(item, enabled, catalog, hero) {
     purchaseTimer = setTimeout(hidePurchase, 4000);
 }
 
-function renderPurchaseHistory(items, catalog, visible = Boolean(items.length), hero) {
+function renderPurchaseHistory(items, catalog, visible = Boolean(items.length), hero, duration) {
     const region = node('purchase-history');
-    region.hidden = !visible;
+    if (!visible) {
+        fadeVisibility(region, false, duration);
+        return;
+    }
     const headingHero = node('purchase-hero');
     if (headingHero) {
         headingHero.hidden = !hero;
         if (headingHero.textContent !== (hero ?? '')) headingHero.textContent = hero ?? '';
     }
     const signature = JSON.stringify([items, catalog?.fingerprint, Boolean(atlas)]);
-    if (historySignature === signature) return;
+    if (historySignature === signature) {
+        fadeVisibility(region, true, duration);
+        return;
+    }
     historySignature = signature;
     const list = node('purchase-history-list');
     list.replaceChildren(...items.map(item => {
@@ -682,6 +728,7 @@ function renderPurchaseHistory(items, catalog, visible = Boolean(items.length), 
         row.append(purchaseIcon(item, caption, catalog), element('time', '', time), element('span', 'purchase-item-name', caption));
         return row;
     }));
+    fadeVisibility(region, true, duration);
 }
 
 function eventBadge(participant, catalog) {
@@ -723,7 +770,7 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
     feed.hidden = !cards.length && !activeClaims.length;
     const signature = JSON.stringify([cards, activeClaims, claimNames, claimIndex, mapped.map(([, who]) => who.map(({name, side, player}) =>
         [name, side, player?.heroId, player?.hero])), withPortraits && Boolean(atlas),
-        withPortraits && catalog?.fingerprint]);
+        withPortraits && catalog?.fingerprint, withPortraits && catalog?.image, withPortraits && catalog?.artReady]);
     if (eventSignature === signature) return;
     eventSignature = signature;
     const rows = mapped.map(([event, participants]) => {
@@ -759,6 +806,10 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
             if (compact && objective) {
                 const tag = element('span', 'event-objective');
                 tag.dataset.side = event.actorSide ?? participants[0]?.side ?? '';
+                if (event.kind === 'urnPickup' || event.kind === 'urnDelivery') {
+                    const glyph = urnIcon(catalog);
+                    if (glyph) tag.append(glyph);
+                }
                 tag.append(element('span', 'event-label', label));
                 if (awards.length) tag.append(element('span', 'event-awards', awards.join(' · ')));
                 names.append(tag);
@@ -815,6 +866,7 @@ function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, s
     displayedSelection = identity;
     const name = node('player-name');
     name.textContent = selected.displayName || player.displayName || selected.player;
+    name.dataset.nicknameScale = String(nicknamePercent(selected.nicknameScale ?? player.nicknameScale));
     name.title = name.textContent;
     node('hero-name').textContent = player.hero ?? '';
     node('player-stealth').hidden = selected.invisible !== true && player.invisible !== true;
@@ -828,6 +880,7 @@ function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, s
             frame.replaceChildren(portrait(player, catalog, state));
             frame.dataset.appearance = appearance;
         }
+        paintUrnCarrier(frame, player.carryingUrn, catalog);
         paintRejuvenator(fixedPlayerLayout ? frame : frame.firstElementChild, selected.rejuvenator ?? player.rejuvenator);
     }
     renderHealth(selected, changed);
@@ -836,7 +889,7 @@ function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, s
     renderPurchase(purchaseNotice, settings.showItemPurchases !== false, catalog, player.hero);
     const history = fixedPlayerLayout ? recentPlayerPurchases(selected, player) : recentPurchases(selected.purchaseHistory);
     const showHistory = settings.showPurchaseHistory === true;
-    renderPurchaseHistory(showHistory ? history : [], catalog, showHistory && history.length > 0, player.hero);
+    renderPurchaseHistory(history, catalog, showHistory && history.length > 0, player.hero, settings.observerFadeMs);
 }
 
 function render({ telemetry, settings = {}, preview }) {

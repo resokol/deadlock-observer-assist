@@ -54,7 +54,7 @@ def with_display_names(telemetry, aliases):
 
 
 def with_tournament_display_names(telemetry, aliases, history=None, identity_reference=None):
-    """Decorate labels, never rewrite the actual match identity or publish account IDs."""
+    """Decorate labels and size overrides without exposing private match identities."""
     view = with_display_names(telemetry, aliases)
     if view is None or history is None:
         return view
@@ -67,7 +67,7 @@ def with_tournament_display_names(telemetry, aliases, history=None, identity_ref
             player = dict(player)
             team['players'][index] = player
             observed = player
-            if not player.get('_accountId'):
+            if not player.get('_accountId') and not player.get('accountId'):
                 candidates = [raw for raw in reference.get(side, ())
                               if raw.get('name') == player.get('name') and
                               (not player.get('heroId') or raw.get('heroId') == player.get('heroId'))]
@@ -76,13 +76,23 @@ def with_tournament_display_names(telemetry, aliases, history=None, identity_ref
             display = history.player_display_name(side, observed)
             if display:
                 player['displayName'] = display
+            scale = history.player_nickname_scale(side, observed)
+            if scale != 100:
+                player['nicknameScale'] = scale
+            else:
+                player.pop('nicknameScale', None)
             roster.append((side, player))
     selected = view.get('selected')
     if isinstance(selected, dict):
+        selected = dict(selected)
+        view['selected'] = selected
+        selected.pop('nicknameScale', None)
         candidates = [(side, player) for side, player in roster
                       if player.get('name') == selected.get('player') and
                       (not selected.get('heroId') or selected.get('heroId') == player.get('heroId')) and
                       (selected.get('side') not in (2, 3) or selected['side'] == side)]
         if len(candidates) == 1:
             selected['displayName'] = candidates[0][1].get('displayName', selected.get('player'))
+            if 'nicknameScale' in candidates[0][1]:
+                selected['nicknameScale'] = candidates[0][1]['nicknameScale']
     return view

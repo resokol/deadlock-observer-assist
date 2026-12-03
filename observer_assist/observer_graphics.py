@@ -2,10 +2,12 @@
 import sys
 from ctypes import wintypes
 from contextlib import contextmanager
+from time import monotonic
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QObject
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from .observer_fade import observer_fade_ms
 from .hotkeys import HotkeyManager, parse_hotkey
 from .hud_desktop import DesktopHud
 from .win32 import WindowsApi
@@ -86,6 +88,7 @@ class ObserverGraphics(QObject):
         self.event_filter = None
         self.bindings = {}
         self.settings = settings
+        self._fade_out_until = 0.0
         self.configured_bindings = dict(DEFAULT_BINDINGS)
         if settings is not None:
             try:
@@ -207,7 +210,7 @@ class ObserverGraphics(QObject):
             raise
         self._prepared = overlay
         overlay.set_stack_above(lambda: getattr(getattr(self.owner, '_desktop_hud', None),
-                                               '_native_id', None) if self.route else None)
+                                               '_native_id', None) if (self.route or monotonic() < self._fade_out_until) else None)
         overlay.closed.connect(lambda: self._prepared_closed(overlay))
         return overlay
 
@@ -240,6 +243,8 @@ class ObserverGraphics(QObject):
     def raise_above_base(self):
         if self.overlay is not None:
             self.overlay.reassert_layer()
+        elif self._prepared is not None and monotonic() < self._fade_out_until:
+            self._prepared.reassert_layer()
 
     def set_analytics_mode(self):
         if self.route == ANALYTICS_ROUTE and self._bridge is not None:
@@ -250,6 +255,10 @@ class ObserverGraphics(QObject):
             self._prepared.set_monitor(monitor_id)
 
     def hide(self):
+        if self.route:
+            # Keep native graphics stacked above the base during the outgoing
+            # transition, including one multiplexed SSE delivery interval.
+            self._fade_out_until = monotonic() + observer_fade_ms(self.settings) / 1000 + 0.3
         self.overlay = None
         self.route = None
         if self._bridge is not None:

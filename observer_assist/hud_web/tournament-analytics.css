@@ -8,8 +8,12 @@
     --paper: #f9f1e2;
     --muted: #b8c5cd;
     --accent: #efc174;
-    --portrait-size: clamp(19px, min(2.6vw, 3.2vh), 38px);
-    --item-size: clamp(17px, min(1.7vw, 2.6vh), 32px);
+    /* Use each row's available broadcast height; the old 3.2vh portraits
+       and 2.6vh items were too small after downscaling to 720p. */
+    --portrait-size: clamp(27px, min(3.6vw, 5.8vh), 92px);
+    --build-portrait-size: clamp(25px, min(3.6vw, 5.5vh), 88px);
+    --item-size: clamp(20px, min(2.5vw, 3.6vh), 64px);
+    --lane-portrait-size: clamp(16px, min(2.1vw, 3.05vh), 52px);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -120,8 +124,8 @@ h1 {
     overflow: hidden;
     white-space: nowrap;
 }
-.identity-copy strong { font-size: 1.06rem; font-weight: 760; line-height: 1.15; }
-.identity-copy small, .value small { font-size: .78rem; color: var(--muted); line-height: 1.12; }
+.identity-copy strong { font-size: 1.1rem; font-weight: 760; line-height: 1.15; }
+.identity-copy small, .value small { font-size: .82rem; color: var(--muted); line-height: 1.12; }
 .value strong { font-size: 1.17rem; color: var(--accent); font-weight: 800; line-height: 1.12; }
 .hero-portrait, .team-logo {
     display: block;
@@ -134,19 +138,40 @@ h1 {
     background-repeat: no-repeat;
     border-radius: 3px;
 }
-.team-logo { padding: 2px; }
+.team-logo { padding: 1px; }
 .missing { display: grid; flex: 1 1 auto; align-content: center; color: var(--muted); padding: .8rem; text-align: center; }
 .build-entry {
     flex: 0 1 auto;
+    grid-template-columns: var(--build-portrait-size) minmax(0,1fr) auto;
     grid-template-rows: auto auto;
-    align-content: start;
-    gap: .24rem .35rem;
-    padding-block: .43rem;
+    align-content: center;
+    gap: .12rem .34rem;
+    padding-block: .15rem;
 }
-.build-entry .hero-portrait { width: min(var(--portrait-size), 2rem); height: min(var(--portrait-size), 2rem); }
+/* The larger hero portrait sits beside the complete item grid instead
+   of consuming a separate row. Hero name and wins stay on one line. */
+.build-entry .identity { display: contents; }
+.build-entry .hero-portrait {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    width: var(--build-portrait-size);
+    height: var(--build-portrait-size);
+}
+.build-entry:not(:has(.hero-portrait)) { grid-template-columns: 0 minmax(0,1fr) auto; }
+.build-entry .identity-copy {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    align-items: baseline;
+    gap: .35rem;
+}
+.build-entry .identity-copy strong { flex: 0 1 auto; }
+.build-entry .identity-copy small { flex: 1 0 auto; }
+.build-entry .value { grid-column: 3; grid-row: 1; }
 .build-entry .items {
     display: grid;
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
+    grid-row: 2;
     grid-template-columns: repeat(6, var(--item-size));
     gap: 2px;
     min-width: 0;
@@ -170,11 +195,15 @@ h1 {
 .lane-matchup { display: grid; gap: .13rem; min-width: 0; }
 .lane-pair { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .lane-pair .hero-portrait {
-    width: clamp(13px, min(1.5vw, 1.9vh), 26px);
-    height: clamp(13px, min(1.5vw, 1.9vh), 26px);
+    width: var(--lane-portrait-size);
+    height: var(--lane-portrait-size);
+    flex-shrink: 0;
 }
 .lane-pair small { margin-inline-start: .12rem; }
-@container analytics-card (min-width: 430px) {
+@container analytics-card (min-width: 900px) {
+    .build-entry {
+        --item-size: min(clamp(20px, 3.6vh, 64px), calc((100cqw - var(--build-portrait-size) - 3rem - 22px) / 12));
+    }
     .build-entry .items { grid-template-columns: repeat(12, var(--item-size)); }
 }
 footer {
@@ -197,18 +226,34 @@ footer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .carousel .identity-copy strong, .carousel .value strong { font-size: 1.55rem; }
 .carousel .identity-copy small, .carousel .value small { font-size: 1rem; }
 .carousel .hero-portrait, .carousel .team-logo {
-    --portrait-size: clamp(23px, min(3vw, 4.1vh), 50px);
+    --portrait-size: clamp(32px, min(4.6vw, 6.6vh), 100px);
 }
-.carousel .build-entry { flex: 1 1 0; }
-.carousel .build-entry .hero-portrait { width: min(var(--portrait-size), 1.9rem); height: min(var(--portrait-size), 1.9rem); }
-.carousel .build-entry .items { grid-template-columns: repeat(12, var(--item-size)); }
-.carousel .item { --item-size: clamp(18px, min(2vw, 2.8vh), 32px); }
-.carousel .build-entry { --item-size: clamp(18px, min(2vw, 2.8vh), 32px); }
-.carousel .lane-pair .hero-portrait { width: clamp(17px, 2.4vh, 32px); height: clamp(17px, 2.4vh, 32px); }
+.carousel .build-entry {
+    --build-portrait-size: clamp(32px, min(4.6vw, 6.6vh), 100px);
+    --item-size: clamp(24px, min(3.6vw, 5.4vh), 80px);
+    flex: 1 1 0;
+    grid-template-columns: var(--build-portrait-size) minmax(0,1fr) auto auto;
+    grid-template-rows: 1fr;
+    gap: .25rem .75rem;
+    padding-block: .22rem;
+}
+.carousel .build-entry:not(:has(.hero-portrait)) { grid-template-columns: 0 minmax(0,1fr) auto auto; }
+.carousel .build-entry .hero-portrait { grid-row: 1; width: var(--build-portrait-size); height: var(--build-portrait-size); }
+.carousel .build-entry .identity-copy { display: grid; }
+.carousel .build-entry .items { grid-column: 3; grid-row: 1; grid-template-columns: repeat(12, var(--item-size)); }
+.carousel .build-entry .value { grid-column: 4; }
+.carousel .lane-pair .hero-portrait { --lane-portrait-size: clamp(21px, 3.45vh, 52px); }
 .carousel #slide { color: var(--accent); }
 @media (max-aspect-ratio: 4/3) {
     :root { font-size: clamp(9px, min(.98vw,1.22vh), 16px); }
     .sections { grid-template: repeat(4,minmax(0,1fr)) / repeat(2,minmax(0,1fr)); }
     .section-head { padding-block: .22rem; }
-    .carousel .build-entry .items { grid-template-columns: repeat(6, var(--item-size)); }
+    :root { --portrait-size: clamp(18px, 2.85vh, 40px); --build-portrait-size: var(--portrait-size);
+        --item-size: clamp(16px, 2.5vh, 37px); --lane-portrait-size: clamp(12px, 1.8vh, 24px); }
+    .build-entry {
+        --item-size: min(clamp(15px, 2.7vh, 37px), calc((100cqw - var(--build-portrait-size) - 2rem - 22px) / 12));
+    }
+    .build-entry .items { grid-template-columns: repeat(12, var(--item-size)); }
+    .carousel .build-entry { --item-size: clamp(18px, min(3vw,4vh), 54px); }
+    .carousel .build-entry .items { grid-template-columns: repeat(12, var(--item-size)); }
 }

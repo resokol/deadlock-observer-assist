@@ -137,3 +137,10 @@ html.observer-overlay { font-size: clamp(8px, min(1.06vw, 1.3vh), 18px); }
 .observer-overlay td, .observer-overlay th { padding-block: .15rem; }
 .observer-overlay .title { padding-block: .42rem; }
 .observer-overlay .lanes { padding-block: .4rem; }
+
+/* The tournament table has two live team rails just like Alt+1. A brand
+   underline across both columns can falsely mark the opposing side purple. */
+html[data-hud-theme="emd"] main#board:has(> #lanes) > .title {
+    border-bottom-color: var(--rule);
+    box-shadow: none;
+}

@@ -47,66 +47,71 @@ h1 { font: 800 1.4rem/1.05 var(--face); letter-spacing: -.02em; margin-top: .1re
 #clock { min-width: 5ch; padding: .18em .42em; background: var(--ink); color: var(--paper); border: 1px solid var(--rule); border-radius: 4px; text-align: center; font: 800 1.45rem/1.05 var(--face); }
 .legend { justify-self: end; display: flex; gap: .4rem; align-items: center; color: var(--muted); font-size: .75rem; white-space: nowrap; }
 .legend b { border: 1px solid var(--rule); color: var(--paper); padding: .22em .4em; border-radius: 3px; }
-.teams { display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: .4rem; min-height: 0; min-width: 0; }
+.teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; min-height: 0; min-width: 0; }
 .team { --accent: var(--amber); display: grid; grid-template-rows: auto minmax(0, 1fr); gap: .25rem; min-height: 0; min-width: 0; }
 .team[data-side="3"] { --accent: var(--sapphire); }
-.team-head { display: flex; align-items: center; gap: .65rem; padding: .24rem .55rem; background: var(--panel); border-top: 2px solid var(--accent); min-width: 0; }
-.team-logo { flex: 0 0 auto; width: 1.35rem; height: 1.35rem; object-fit: contain; border-radius: 2px; }
+.team-head { display: flex; min-height: calc(2.2rem + .48rem + 2px); align-items: center; gap: .65rem; padding: .24rem .55rem; background: var(--panel); border-top: 2px solid var(--accent); min-width: 0; }
+.team-logo { flex: 0 0 auto; width: 2.2rem; height: 2.2rem; object-fit: contain; border-radius: 2px; }
 .team-head h2 { font-size: 1.05rem; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .team-head .worth { margin-left: auto; color: var(--muted); white-space: nowrap; }
 .team-head .score { font-weight: 900; color: var(--accent); font-size: 1.2rem; }
-.cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .35rem; min-height: 0; min-width: 0; }
+.cards { display: grid; grid-template-rows: repeat(6, minmax(0, 1fr)); gap: .22rem; min-height: 0; min-width: 0; }
 .player-card {
-    /* Sizing by the actual allocated card (not just window width) keeps
-       twelve square item slots and four abilities inside both team rows even
-       on a very wide monitor. */
+    /* Rows share an explicit four-column grid. The inventory gets the largest
+       share of width, and abilities occupy a square 2×2 block. */
     container-type: size;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1.38fr) minmax(0, 1.85fr) minmax(0, .86fr) minmax(0, .9fr);
+    align-items: center;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    gap: .24rem;
-    padding: .4rem;
+    gap: .28rem;
+    padding: .28rem;
     border: 1px solid var(--rule);
     border-radius: 4px;
-    border-top: 2px solid var(--accent);
+    border-inline-start: 2px solid var(--accent);
     background: var(--panel);
 }
-.player-card > * { flex: 0 0 auto; min-width: 0; }
+.player-card > * { min-width: 0; min-height: 0; }
 .player-card[data-observed] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.player-head { display: grid; grid-template-columns: min(3.4rem, 29cqw, 14cqh) minmax(0, 1fr); align-items: center; gap: .35rem; }
+.row-summary { display: grid; gap: .32rem; min-width: 0; }
+.player-head { display: grid; grid-template-columns: min(3.6rem, 9cqw, 48cqh) minmax(0, 1fr); align-items: center; gap: .35rem; }
+.row-group { display: grid; min-width: 0; align-content: center; gap: .2rem; }
+.row-group + .row-group { border-inline-start: 1px solid var(--rule); padding-inline-start: .23rem; }
 .portrait, .icon { display: grid; place-items: center; aspect-ratio: 1; background: var(--ink) no-repeat; overflow: hidden; min-width: 0; }
 .portrait { border: 1px solid var(--rule); border-radius: 3px; font-size: 1.1rem; font-weight: 800; color: var(--accent); }
 .identity { min-width: 0; }
 .identity h3, .identity p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.identity h3 { font-size: 1rem; }
+.identity h3 { font-size: 1rem; line-height: 1.08; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .identity p { margin-top: .15em; font-size: .76rem; color: var(--muted); }
-.stats { display: grid; grid-template-columns: 1.25fr 1fr .8fr; gap: .14rem; }
-.stats div { min-width: 0; padding: .22rem .1rem; background: var(--ink); text-align: center; border-bottom: 1px solid var(--rule); }
-.stats b { display: block; color: var(--muted); font-size: .64rem; line-height: 1; font-weight: 750; white-space: nowrap; }
-.stats span { display: block; margin-top: .18em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 800; font-size: .83rem; }
+.stats { display: grid; grid-template-columns: 1.3fr 1fr .8fr; gap: .12rem; }
+.stats div { min-width: 0; padding: .2rem .04rem; background: var(--ink); text-align: center; border-bottom: 1px solid var(--rule); }
+.stats b { display: block; color: var(--muted); font-size: .59rem; line-height: 1; font-weight: 750; white-space: nowrap; }
+.stats span { display: block; margin-top: .18em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 800; font-size: .78rem; }
 .stats .souls { color: var(--accent); }
 .loadout-label { font-size: .67rem; line-height: 1.1; color: var(--muted); font-weight: 750; }
 .inventory, .abilities {
     display: grid;
     align-content: start;
-    --slot-gap: .17rem;
+    justify-content: start;
+    --slot-gap: .13rem;
+    /* Limit by row height as well as width, preserving full square art. */
+    --item-size: min(calc((100cqw * .355 - 5 * var(--slot-gap)) / 6),
+                     calc((100cqh - 1.32rem - var(--slot-gap)) / 2), 3.35rem);
     gap: var(--slot-gap);
-    min-height: 1.1rem;
 }
 .inventory {
-    --item-size: min(calc((100cqw - 5 * var(--slot-gap)) / 6), 12.5cqh, 3.2rem);
     grid-template-columns: repeat(6, var(--item-size));
     min-height: calc(2 * var(--item-size) + var(--slot-gap));
 }
 .abilities {
-    --ability-size: min(calc((100cqw - 3 * var(--slot-gap)) / 4), 16cqh, 4rem);
-    grid-template-columns: repeat(4, var(--ability-size));
-    min-height: var(--ability-size);
+    --ability-size: var(--item-size);
+    grid-template-columns: repeat(2, var(--ability-size));
+    min-height: calc(2 * var(--ability-size) + var(--slot-gap));
 }
 .unknown { grid-column: 1 / -1; color: var(--muted); font-size: .84rem; }
-.item-slot, .ability-slot { position: relative; min-width: 0; border: 1px solid var(--rule); border-radius: 2px; overflow: hidden; }
+.item-slot, .ability-slot { position: relative; min-width: 0; aspect-ratio: 1; border: 1px solid var(--rule); border-radius: 2px; overflow: hidden; }
 .item-slot .icon, .ability-slot .icon { width: 100%; font-size: .75rem; font-weight: 800; color: var(--muted); }
 .item-slot[data-tier="1"] { --tier-color: #b9c5cf; --tier-bg: #384553; }
 .item-slot[data-tier="2"] { --tier-color: #a0df91; --tier-bg: #315337; }
@@ -119,24 +124,23 @@ h1 { font: 800 1.4rem/1.05 var(--face); letter-spacing: -.02em; margin-top: .1re
 .upgrade { display: flex; align-items: center; gap: 1px; color: var(--muted); background: var(--ink); }
 .pip { display: block; width: .33rem; height: .33rem; border: 1px solid var(--muted); }
 .pip[data-lit] { background: var(--accent); border-color: var(--accent); }
-.player-card > .loadout-label:last-of-type { margin-top: auto; }
-.progression { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .22rem; }
-.progression div { min-width: 0; font-size: .63rem; color: var(--muted); }
-.progression b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.progression span { display: block; white-space: nowrap; font-size: .78rem; color: var(--paper); }
-.progress-track { display: block; width: 100%; height: .25rem; background: var(--ink); margin-top: .1rem; }
+.row-investment .loadout-label { font-size: .6rem; }
+.progression { display: grid; grid-template-columns: minmax(0, 1fr); gap: .22rem; }
+.progression > div { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; gap: .08rem .13rem; min-width: 0; font-size: .63rem; color: var(--muted); }
+.progression b { display: block; white-space: nowrap; font-weight: 600; }
+.progression span { display: block; white-space: nowrap; font-size: .72rem; color: var(--paper); }
+.progress-track { display: block; grid-column: 1 / -1; width: 100%; height: .25rem; background: var(--ink); }
 .progress-fill { height: 100%; background: var(--category); }
 footer { display: flex; justify-content: space-between; font-size: .72rem; color: var(--muted); }
 @media (max-width: 1100px) {
     .legend { flex-direction: column; align-items: end; gap: .1rem; }
-    .player-card { padding: .32rem; gap: .2rem; }
-    .stats span { font-size: .75rem; }
+    .player-card { padding: .22rem; gap: .18rem; }
+    .stats span { font-size: .71rem; }
+    .row-group + .row-group { padding-inline-start: .12rem; }
+    .progression > div { font-size: .57rem; }
 }
 @media (max-aspect-ratio: 5/4) {
-    .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-    .player-card { gap: .15rem; padding: .25rem; }
-    .inventory { --item-size: min(calc((100cqw - 5 * var(--slot-gap)) / 6), 11cqh, 3.2rem); }
-    .abilities { --ability-size: min(calc((100cqw - 3 * var(--slot-gap)) / 4), 13cqh, 4rem); }
+    /* Smaller browser previews remain readable without hiding any data. */
+    .player-card { grid-template-columns: minmax(0,1.35fr) minmax(0,1.8fr) minmax(0,.8fr) minmax(0,.95fr); }
 }
-
 #preview { position: absolute; right: .9rem; top: .9rem; color: var(--muted); font-size: .72rem; }

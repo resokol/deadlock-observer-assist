@@ -318,6 +318,8 @@ def test_tournament_nicknames_and_logos_are_display_only_and_follow_team_side(tm
         b = store.add_player(tid, right, 'Same', 102)
         store.set_player_nickname(tid, left, a, 'Broadcast A')
         store.set_player_nickname(tid, right, b, 'Broadcast B')
+        store.set_player_nickname_scale(tid, left, a, 65)
+        store.set_player_nickname_scale(tid, right, b, 135)
         store.set_team_logo(tid, left, logo)
         server = PanoramaTelemetryServer(port=0, packages=HudPackages(tmp_path))
         try:
@@ -328,16 +330,23 @@ def test_tournament_nicknames_and_logos_are_display_only_and_follow_team_side(tm
             assert state['settings']['rightLogo'] is None
             teams = state['telemetry']['teams']
             assert [team['players'][0]['displayName'] for team in teams] == ['Broadcast A', 'Broadcast B']
+            assert [team['players'][0]['nicknameScale'] for team in teams] == [65, 135]
             assert [team['players'][0]['name'] for team in teams] == ['Same','Same']
             assert all('_accountId' not in team['players'][0] for team in teams)
             assert state['telemetry']['selected']['displayName'] == 'Broadcast B'
+            assert state['telemetry']['selected']['nicknameScale'] == 135
+            preview = server._state('deadlock-default', True)['telemetry']
+            assert all('nicknameScale' not in player for team in preview['teams'] for player in team['players'])
+            assert 'nicknameScale' not in preview['selected']
             assert server.tournament_match()['teams'][0]['players'][0]['_accountId'] == 101
             assert server.stats()['teamLogos']['2'] == logo
             assert server.hero_stats()['teams'][0]['players'][0]['displayName'] == 'Broadcast A'
             store.set_team_logo(tid, left, None)
             store.set_player_nickname(tid, left, a, 'Changed')
+            store.set_player_nickname_scale(tid, left, a, 100)
             server.set_tournament_history(TournamentHistory(store.get(tid), left, right))
             assert server._state('deadlock-default', False)['settings']['leftLogo'] is None
+            assert 'nicknameScale' not in server._state('deadlock-default', False)['telemetry']['teams'][0]['players'][0]
             assert server.stats()['teams'][0]['players'][0]['displayName'] == 'Changed'
         finally:
             server.close()

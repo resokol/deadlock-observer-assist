@@ -1,4 +1,5 @@
 'use strict';
+import { fadeVisibility } from '/hud-observer-fade.js';
 // Render all operator graphics ahead of time. Managed pages share one local
 // EventSource, avoiding limits on HTTP/1.1 streams in OBS/Qt Chromium.
 const definitions = [
@@ -11,7 +12,7 @@ const definitions = [
     ['/tournament-analytics/', 'tournament-analytics', '?managed=1&mode=carousel', 'carousel'],
 ];
 const frames = new Map();
-let latest = null, selected = null, disconnectTimer, generation = 0;
+let latest = null, selected = null, displayed = null, disconnectTimer, selectionTimer;
 const waiting = [];
 let loading = 0;
 function mount(entry) {
@@ -21,7 +22,11 @@ function mount(entry) {
     entry.frame.src = entry.url;
     document.body.append(entry.frame);
     // A failed document must not hold all the remaining preparation hostage.
-    entry.mountTimer = setTimeout(() => loaded(entry), 7000);
+    entry.mountTimer = setTimeout(() => {
+        if (entry.revealed === undefined) entry.revealed = false;
+        loaded(entry);
+        applyVisibility();
+    }, 7000);
 }
 function loaded(entry) {
     if (!entry.mounting) return;
@@ -82,29 +87,51 @@ function dispatch(entry, force = false) {
     entry.lastSent = now;
     post(entry, {type:'deadlock-graphic-frame', snapshot});
 }
-function choose(key) {
-    key = frames.has(key) ? key : null;
-    if (key === selected) return;
-    selected = key;
-    const nextGeneration = ++generation;
-    if (key) {
-        const entry = frames.get(key);
-        mount(entry); // A requested but not yet prepared card takes priority.
-        dispatch(entry, true);
-        post(entry, {type:'deadlock-graphic-activate'});
-        // The warm iframe receives the latest state before it becomes visible.
-        requestAnimationFrame(() => {
-            if (nextGeneration !== generation) return;
-            for (const [name, item] of frames) item.frame.hidden = name !== key;
-        });
-    } else {
-        for (const entry of frames.values()) entry.frame.hidden = true;
+function applyVisibility() {
+    const duration = latest?.fadeMs;
+    const target = frames.get(selected);
+    if (!target || target.revealed === false) displayed = null;
+    else if (target.revealed) displayed = selected;
+    // While a cold target is preparing, leave the previous populated
+    // graphic on air. If it reports no data, close rather than show a shell.
+    for (const [key, entry] of frames) {
+        if (!entry.mounted) continue;
+        const wanted = key === displayed && entry.revealed === true;
+        entry.frame.style.zIndex = wanted ? '2' : '1';
+        fadeVisibility(entry.frame, wanted, duration);
     }
 }
+function choose(key) {
+    key = frames.has(key) ? key : null;
+    if (key !== selected) {
+        selected = key;
+        clearTimeout(selectionTimer);
+        if (key) {
+            const entry = frames.get(key);
+            mount(entry); // A requested but not yet prepared card takes priority.
+            dispatch(entry, true);
+            post(entry, {type:'deadlock-graphic-activate'});
+            // A broken child must not keep an unrelated graphic on air
+            // indefinitely; normal warm switches need no such grace period.
+            if (entry.revealed === undefined) selectionTimer = setTimeout(() => {
+                if (selected === key && entry.revealed === undefined) {
+                    entry.revealed = false;
+                    applyVisibility();
+                }
+            }, 7000);
+        }
+    }
+    applyVisibility();
+}
 window.addEventListener('message', event => {
-    if (event.origin !== location.origin || !['deadlock-graphic-warm', 'deadlock-graphic-prepared'].includes(event.data?.type)) return;
+    if (event.origin !== location.origin || !['deadlock-graphic-warm', 'deadlock-graphic-prepared', 'deadlock-graphic-availability'].includes(event.data?.type)) return;
     const entry = [...frames.values()].find(item => item.frame.contentWindow === event.source);
     if (!entry) return;
+    if (event.data.type === 'deadlock-graphic-availability') {
+        entry.revealed = event.data.available === true;
+        applyVisibility();
+        return;
+    }
     if (event.data.type === 'deadlock-graphic-prepared') {
         loaded(entry);
         return;
@@ -138,6 +165,7 @@ stream.onerror = () => {
             clearTimeout(entry.pendingTimer);
             entry.pendingTimer = undefined;
             entry.sent = null;
+            entry.revealed = undefined;
             entry.lastSent = -Infinity;
             post(entry, {type:'deadlock-graphic-disconnected'});
         }

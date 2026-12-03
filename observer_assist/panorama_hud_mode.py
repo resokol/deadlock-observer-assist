@@ -23,6 +23,7 @@ from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE,
 from .match_analytics import player_rates, win_estimate
 from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, OVERLAYS_ROUTE, FINAL_MATCHES_ROUTE, final_match_cursor, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
+from .observer_fade import DEFAULT_FADE_MS, valid_fade_ms
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
 from .tournament_analytics import (tournament_analytics as build_tournament_analytics,
                                    CAROUSEL_DEFAULT_SECONDS, valid_carousel_seconds)
@@ -34,6 +35,7 @@ WEB_FILES = {
     '/hud/': ('active.html', 'text/html; charset=utf-8'),
     '/hud-active.js': ('active.js', 'text/javascript; charset=utf-8'),
     '/hud/graphics/': ('observer-graphics.html', 'text/html; charset=utf-8'),
+    '/hud-observer-fade.js': ('observer-fade.js', 'text/javascript; charset=utf-8'),
     '/hud-observer-graphics.js': ('observer-graphics.js', 'text/javascript; charset=utf-8'),
     '/hud-client.js': ('client.js', 'text/javascript; charset=utf-8'),
     '/hud-player-status.css': ('player-status.css', 'text/css; charset=utf-8'),
@@ -125,6 +127,7 @@ class PanoramaTelemetryServer:
         self._tournament_provider = tournament_provider
         self._analytics = build_tournament_analytics(None)
         self._carousel_seconds = CAROUSEL_DEFAULT_SECONDS
+        self._observer_fade_ms = DEFAULT_FADE_MS
         self._observer_route = None
         self._observer_mode = 'summary'
         self.language = 'ru'
@@ -471,6 +474,15 @@ class PanoramaTelemetryServer:
         with self._updates:
             return {**self._analytics, **self._overlay_context(), 'language': self.language, 'carouselSeconds': self._carousel_seconds}
 
+    def set_observer_fade_ms(self, duration):
+        if not valid_fade_ms(duration):
+            raise ValueError('Недопустимая длительность анимации.')
+        with self._updates:
+            if duration != self._observer_fade_ms:
+                self._observer_fade_ms = duration
+                self._revision += 1
+                self._updates.notify_all()
+
     def set_observer_graphic(self, route, mode='summary'):
         """Operator selection shared by the desktop and composited OBS source."""
         allowed = ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/',
@@ -498,6 +510,7 @@ class PanoramaTelemetryServer:
             }
             # All frames carry the same palette; send large team-logo data once.
             return {'route': self._observer_route, 'mode': self._observer_mode,
+                    'fadeMs': self._observer_fade_ms,
                     'context': context,
                     'frames': {name: {key: value for key, value in frame.items() if key not in context}
                                for name, frame in frames.items()}}
@@ -599,6 +612,10 @@ class PanoramaTelemetryServer:
         settings = self._display_settings(package_id)
         if settings is None:
             return None
+        # Only the shipped renderers consume this manager-wide preference;
+        # never change a third-party HUD's declared settings schema.
+        if package_id in STOCK_PACKAGES or is_battle_report_id(package_id):
+            settings = {**settings, 'observerFadeMs': self._observer_fade_ms}
         if not preview and 'showPurchaseHistory' in settings:
             settings = {**settings, 'showPurchaseHistory': self._purchase_setting(package_id, settings)}
         if self._series is not None:

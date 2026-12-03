@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
 from .match_stats import StatsLanServer, is_lan_address
 from .observer_graphics import ObserverGraphics, PANELS, canonical_hotkey, ANALYTICS_ROUTE, analytics_mode, analytics_interval, analytics_url
+from .observer_fade import MAX_FADE_MS, observer_fade_ms, saved_fade_duration
 from .tournament_analytics import CAROUSEL_MIN_SECONDS, CAROUSEL_MAX_SECONDS
 from .hero_stats import PLAYER_CARD_FIELDS
 
@@ -142,6 +143,34 @@ class LiveStatsPanel(QGroupBox):
         interval_row.addWidget(self.analytics_interval_controls, 1)
         self.analytics_interval_controls.setEnabled(self.analytics_mode.currentData() == 'carousel')
         layout.addLayout(interval_row)
+        self.fade_enabled = QCheckBox('Плавное появление и скрытие')
+        self.fade_enabled.setChecked(settings.value('observerFadeEnabled', True, type=bool))
+        layout.addWidget(self.fade_enabled)
+        fade_row = QHBoxLayout()
+        fade_row.addWidget(QLabel('Длительность анимации, мс'))
+        self.fade_ms = QSpinBox()
+        self.fade_ms.setAccessibleName('Длительность анимации, мс')
+        self.fade_ms.setRange(0, MAX_FADE_MS)
+        self.fade_ms.setSingleStep(50)
+        self.fade_ms.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.fade_ms.setValue(saved_fade_duration(settings))
+        self.fade_controls = QWidget()
+        fade_steps = QHBoxLayout(self.fade_controls)
+        fade_steps.setContentsMargins(0, 0, 0, 0)
+        fade_steps.setSpacing(3)
+        slower, faster = QPushButton('−'), QPushButton('+')
+        for button, name, callback in ((slower, 'seriesMinus', self.fade_ms.stepDown), (faster, 'seriesPlus', self.fade_ms.stepUp)):
+            button.setObjectName(name)
+            button.setFixedWidth(32)
+            button.clicked.connect(callback)
+        fade_steps.addWidget(slower)
+        fade_steps.addWidget(self.fade_ms, 1)
+        fade_steps.addWidget(faster)
+        self.fade_controls.setEnabled(self.fade_enabled.isChecked())
+        fade_row.addWidget(self.fade_controls, 1)
+        layout.addLayout(fade_row)
+        self.fade_enabled.toggled.connect(self._save_fade_settings)
+        self.fade_ms.valueChanged.connect(self._save_fade_settings)
         section = QWidget()
         fields = QVBoxLayout(section)
         fields.setContentsMargins(12, 0, 0, 0)
@@ -302,6 +331,16 @@ class LiveStatsPanel(QGroupBox):
             self.preview_buttons[action] = preview
             row.addWidget(preview)
         layout.addLayout(row)
+
+    def _save_fade_settings(self, *_):
+        self.fade_controls.setEnabled(self.fade_enabled.isChecked())
+        self.settings.setValue('observerFadeEnabled', self.fade_enabled.isChecked())
+        self.settings.setValue('observerFadeMs', self.fade_ms.value())
+        self.settings.sync()
+        try:
+            self.start_server().set_observer_fade_ms(observer_fade_ms(self.settings))
+        except (OSError, ValueError) as error:
+            self._status(f'Графика недоступна. {error}')
 
     def _save_analytics_interval(self, seconds):
         self.settings.setValue('tournamentCarouselSeconds', seconds)
