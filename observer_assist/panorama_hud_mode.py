@@ -33,6 +33,8 @@ STATS_READERS = {STATS_ROUTE: 'stats', HERO_STATS_ROUTE: 'hero_stats', FIGHT_REC
 WEB_FILES = {
     '/hud/': ('active.html', 'text/html; charset=utf-8'),
     '/hud-active.js': ('active.js', 'text/javascript; charset=utf-8'),
+    '/hud/graphics/': ('observer-graphics.html', 'text/html; charset=utf-8'),
+    '/hud-observer-graphics.js': ('observer-graphics.js', 'text/javascript; charset=utf-8'),
     '/hud-client.js': ('client.js', 'text/javascript; charset=utf-8'),
     '/hud-player-status.css': ('player-status.css', 'text/css; charset=utf-8'),
     '/hud-rift.js': ('rift.js', 'text/javascript; charset=utf-8'),
@@ -123,6 +125,8 @@ class PanoramaTelemetryServer:
         self._tournament_provider = tournament_provider
         self._analytics = build_tournament_analytics(None)
         self._carousel_seconds = CAROUSEL_DEFAULT_SECONDS
+        self._observer_route = None
+        self._observer_mode = 'summary'
         self.language = 'ru'
         self.explicit_team_names = set()
         self._updates = Condition()
@@ -167,6 +171,9 @@ class PanoramaTelemetryServer:
                         preview = parse_qs(path.query).get('preview') == ['1']
                         read = getattr(self, stats_reader)
                         self.events(request, lambda: read(preview))
+                        return
+                    if path.path == '/api/v1/observer-graphics/events':
+                        self.events(request, self.observer_graphics_state, minimum_interval=0.15)
                         return
                     if path.path == '/hud-editor/events' and self.packages:
                         preview = parse_qs(path.query).get('preview') == ['1']
@@ -458,6 +465,37 @@ class PanoramaTelemetryServer:
         with self._updates:
             return {**self._analytics, **self._overlay_context(), 'language': self.language, 'carouselSeconds': self._carousel_seconds}
 
+    def set_observer_graphic(self, route, mode='summary'):
+        """Operator selection shared by the desktop and composited OBS source."""
+        allowed = ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/',
+                   '/overview/', '/tournament-analytics/')
+        if route is not None and route not in allowed:
+            raise ValueError('Unknown observer graphic.')
+        if mode not in ('summary', 'carousel'):
+            raise ValueError('Unknown observer graphic mode.')
+        with self._updates:
+            if (route, mode) != (self._observer_route, self._observer_mode):
+                self._observer_route, self._observer_mode = route, mode
+                self._revision += 1
+                self._updates.notify_all()
+
+    def observer_graphics_state(self):
+        """One multiplexed SSE for prepared pages (not six browser sockets)."""
+        with self._updates:
+            context = self._overlay_context()
+            frames = {
+                'stats': self.stats(),
+                'hero-stats': self.hero_stats(),
+                'player-card': self.player_card(),
+                'fight-recap': self.fight_recap(),
+                'tournament-analytics': self.tournament_analytics(),
+            }
+            # All frames carry the same palette; send large team-logo data once.
+            return {'route': self._observer_route, 'mode': self._observer_mode,
+                    'context': context,
+                    'frames': {name: {key: value for key, value in frame.items() if key not in context}
+                               for name, frame in frames.items()}}
+
     def _overlay_export_data(self, scope):
         if scope == 'stats':
             return self.stats()
@@ -578,7 +616,7 @@ class PanoramaTelemetryServer:
             return self._route(urlsplit(path))
         return None
 
-    def events(self, request, state, *, stopped=lambda: False):
+    def events(self, request, state, *, stopped=lambda: False, minimum_interval=0):
         if state() is None:
             request.send_error(404)
             return
@@ -609,7 +647,12 @@ class PanoramaTelemetryServer:
             except OSError:
                 return
             with self._updates:
-                self._updates.wait_for(lambda: self._closing or stopped() or revision != self._revision, timeout=0.2)
+                if minimum_interval:
+                    # Prepared graphics are deliberately coalesced to a bounded
+                    # 6.7 Hz, even if Panorama emits many telemetry revisions.
+                    self._updates.wait_for(lambda: self._closing or stopped(), timeout=minimum_interval)
+                else:
+                    self._updates.wait_for(lambda: self._closing or stopped() or revision != self._revision, timeout=0.2)
 
     def set_language(self, language):
         self.language = 'en' if language == 'en' else 'ru'
@@ -630,6 +673,8 @@ class PanoramaTelemetryServer:
             return self.export_data(scope[0], fmt[0])
         if path == OVERLAYS_ROUTE:
             return self._json(self.overlay_snapshots())
+        if path == '/api/v1/observer-graphics':
+            return self._json(self.observer_graphics_state())
         if path == ALL_STATS_ROUTE:
             return self._json(data_query(self.all_stats(), address.query))
         if path == POV_MATCH_ROUTE:

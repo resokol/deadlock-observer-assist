@@ -50,6 +50,4 @@ function render(snapshot) {
     card.hidden = !name && !identity && !shown.some(Boolean);
 }
 
-const events = new EventSource(endpoint);
-events.onmessage = event => render(JSON.parse(event.data));
-events.onerror = () => { card.hidden = true; };
+window.DeadlockGraphic.subscribe(endpoint, render, () => { card.hidden = true; });

@@ -1,369 +1,137 @@
-/*
- * EMD match graphics — a tournament broadcast identity for Battle Report.
- * This is a paint layer only. Stock metrics, geometry, variants and all
- * [hidden]/data-hide switches remain owned by the original stylesheet.
- * --left, --right and --player-accent are supplied by the HUD at runtime.
- */
+/* EMD.ONE — flat paint layer over the original Battle Report.
+   All stock geometry, typography and hidden/settings behavior remain
+   authoritative. Use opaque surfaces and restrained brand color only. */
 :root {
-    color-scheme: dark;
     --emd-charcoal: #192427;
-    --emd-panel: #192427f7;
-    --emd-panel-raised: #243337;
+    --emd-panel: #192427;
+    --emd-panel-raised: #26353a;
     --emd-paper: #ead8cd;
     --emd-muted: #c6bcb6;
     --emd-orange: #fba632;
     --emd-violet: #8b38d5;
     --emd-violet-light: #c598f4;
-    --emd-line: #d2b9a29c;
-    --emd-rule: #dbc4b33e;
-    --emd-corner: #e5c7b6b0;
+    --emd-line: #536468;
+    --emd-rule: #45565b;
     --paper: var(--emd-paper);
     --muted: var(--emd-muted);
-    --ink: #111916;
-    --dark-ink: #111916;
+    --ink: #151f23;
+    --dark-ink: #151f23;
     --line: var(--emd-line);
     --rule: var(--emd-rule);
     --surface: var(--emd-panel);
-    --health: #b2e5cb;
-    --stamina: #ada6f5;
-    --warning: #ffad8c;
-    --timer-shadow: 0 1px 3px #090f0c, 0 0 2px #090f0c;
     --print: none;
-    /* Fine double corner construction: an inner hairline and four
-       separate L-corner registrations. No extra DOM or occupied space. */
-    --emd-corner-size: clamp(9px, .83vw, 16px);
-    --emd-corner-inset: 2px;
-    --emd-inner-size: clamp(5px, .48vw, 9px);
-    --emd-inner-inset: 5px;
-    --emd-purple-corner: #b67ae8;
-    --emd-orange-corner: #fba632;
-    /* A quiet warm paper-light pass on the dark graphite stock. It is
-       intentionally low-contrast so digits and hero silhouettes lead. */
-    --emd-stock: linear-gradient(117deg, #ead8cd0a, transparent 34%, #0b171b18 100%);
-    --emd-outline: inset 0 0 0 1px #cdb1a18c;
 }
-:where([data-team-plates] .team, #player-details, .hud-midboss-card,
-       .hud-claims, .purchase, #purchase-history, .field-plates > div, .report,
-       .objectives, .hud-outlook, .hud-boss-clock, .hud-rift-card, .shield-status) {
-    /* Two offset strokes per corner, like the tournament's printed frame.
-       The outside corners carry EMD violet/orange; inside corners inherit
-       the selected team accent where meaningful. Drawn only as backgrounds. */
-    --emd-corners:
-        linear-gradient(var(--emd-purple-corner), var(--emd-purple-corner)) left var(--emd-corner-inset) top var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-purple-corner), var(--emd-purple-corner)) left var(--emd-corner-inset) top var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-orange-corner), var(--emd-orange-corner)) right var(--emd-corner-inset) top var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-orange-corner), var(--emd-orange-corner)) right var(--emd-corner-inset) top var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-orange-corner), var(--emd-orange-corner)) left var(--emd-corner-inset) bottom var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-orange-corner), var(--emd-orange-corner)) left var(--emd-corner-inset) bottom var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-purple-corner), var(--emd-purple-corner)) right var(--emd-corner-inset) bottom var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-purple-corner), var(--emd-purple-corner)) right var(--emd-corner-inset) bottom var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-inner-inset) top var(--emd-inner-inset) / var(--emd-inner-size) 1px no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-inner-inset) top var(--emd-inner-inset) / 1px var(--emd-inner-size) no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-inner-inset) top var(--emd-inner-inset) / var(--emd-inner-size) 1px no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-inner-inset) top var(--emd-inner-inset) / 1px var(--emd-inner-size) no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-inner-inset) bottom var(--emd-inner-inset) / var(--emd-inner-size) 1px no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-inner-inset) bottom var(--emd-inner-inset) / 1px var(--emd-inner-size) no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-inner-inset) bottom var(--emd-inner-inset) / var(--emd-inner-size) 1px no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-inner-inset) bottom var(--emd-inner-inset) / 1px var(--emd-inner-size) no-repeat;
-}
-::selection { background: var(--emd-orange); color: var(--ink); }
+::selection { background-color: var(--emd-orange); color: var(--ink); }
 
-/* Match header: clean tournament title plates, with team colors rather than
-   hard-coded EMD colors on the score and team-series indicators. */
+/* Team colors and BO segments come from the existing HUD settings. */
 [data-team-plates] .team {
-    --emd-corner: color-mix(in srgb, var(--accent) 56%, var(--paper));
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
-    box-shadow: var(--emd-outline);
+    background-color: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-line);
     border-block-start-color: var(--accent);
 }
-.team b { color: var(--paper); letter-spacing: .04em; }
-.team-emblem {
-    background: var(--accent);
-    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%, 50% 0, 50% 22%, 22% 50%, 50% 78%, 78% 50%, 50% 22%);
-}
-.team-logo { border-color: var(--emd-rule); }
 [data-team-plates] .series-segment {
-    background: color-mix(in srgb, var(--accent) 18%, var(--emd-charcoal));
+    background-color: color-mix(in srgb, var(--accent) 18%, var(--emd-charcoal));
     border-color: color-mix(in srgb, var(--accent) 48%, var(--emd-charcoal));
 }
 [data-team-plates] .series-segment[data-won] {
-    background: var(--accent);
+    background-color: var(--accent);
     border-color: var(--accent);
 }
 [data-team-plates] .team-series[data-unknown] .series-segment {
-    background: transparent;
+    background-color: transparent;
     border-color: var(--line);
 }
-
 .match-clock {
     color: var(--paper);
-    background: var(--surface);
-    box-shadow: var(--emd-outline), inset 0 -2px 0 #d6b9aa8c;
-    letter-spacing: .025em;
+    background-color: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-line),
+                inset 2px 0 0 var(--emd-violet), inset -2px 0 0 var(--emd-orange);
 }
 .economy {
-    background:
-        linear-gradient(125deg, #ead8cd0a, transparent 45%),
-        color-mix(in srgb, var(--accent) 31%, var(--emd-charcoal));
+    background-color: color-mix(in srgb, var(--accent) 28%, var(--emd-charcoal));
     color: var(--paper);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 82%, var(--paper)),
-                inset 0 2px 0 var(--accent), inset 0 -1px 0 #ead8cd62;
+    box-shadow: inset 0 0 0 1px var(--accent), inset 0 2px 0 var(--accent);
 }
-.match-kills {
-    background: var(--emd-charcoal);
-    box-shadow: var(--emd-outline);
-}
-.match-kills strong {
-    color: color-mix(in srgb, var(--accent) 68%, var(--paper));
-    border-top-color: var(--accent);
-}
+.match-kills { background-color: var(--emd-charcoal); }
+.match-kills strong { color: color-mix(in srgb, var(--accent) 62%, var(--paper)); }
 .series {
+    background-color: var(--surface);
     color: var(--paper);
-    background:
-        linear-gradient(90deg, var(--emd-violet), var(--emd-violet)) left bottom / 34% 1px no-repeat,
-        linear-gradient(90deg, var(--emd-orange), var(--emd-orange)) right bottom / 34% 1px no-repeat,
-        var(--emd-stock), var(--surface);
-    box-shadow: inset 0 1px 0 var(--emd-rule);
+    box-shadow: inset 0 -1px var(--emd-brand-frame, #9d6bcb);
 }
 
-/* Twelve portrait stacks — use thin, compact details at broadcast scale. */
-.roster .name, .roster .record, .roster-facts {
-    background: var(--emd-stock), var(--surface);
-    box-shadow: inset 1px 0 var(--emd-rule), inset -1px 0 var(--emd-rule), inset 0 -1px var(--emd-rule);
-}
-.roster .name { color: var(--paper); }
+/* Preserve original fonts, portraits, HP/status semantics and slot layout. */
+.roster .name, .roster .record, .roster-facts { background-color: var(--surface); }
 .roster .observed .name {
+    background-color: color-mix(in srgb, var(--accent) 72%, var(--paper));
     color: var(--ink);
-    background: color-mix(in srgb, var(--accent) 77%, var(--paper));
-    box-shadow: inset 0 -1px var(--accent);
 }
-.roster-facts { color: color-mix(in srgb, var(--accent) 70%, var(--paper)); }
+.roster-facts { color: color-mix(in srgb, var(--accent) 62%, var(--paper)); }
 .roster-portrait > .art:not(.critical-art, .gloat-art) { background-color: var(--emd-panel-raised); }
-.roster-portrait > .art::after {
-    box-shadow: inset 0 0 0 1px #e5c6b5bf, inset 0 0 0 3px #19242786, inset 0 -2px var(--accent);
-}
-.roster .observed .art::after {
-    box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 3px #111916b0;
-}
-.roster-hp { background-color: #435048; }
-.roster-hp[data-health="unknown"] { background-color: var(--emd-charcoal); }
 .roster-ultimate[data-state="ready"] { color: var(--emd-orange); }
-.roster-ultimate[data-state="ready"]::before {
-    background: var(--emd-orange);
-    border-color: var(--paper);
-    box-shadow: 0 0 0 1px var(--emd-charcoal);
-}
-.roster-ultimate[data-state="locked"] { color: #958e7d; }
-.roster-ultimate[data-state="locked"]::before { background: var(--emd-charcoal); }
+.roster-ultimate[data-state="ready"]::before { background-color: var(--emd-orange); }
 
-/* Local objectives, win outlook, towers and map events. The inserted common
-   stylesheet can load after this file, so keep these presentation rules scoped. */
-.objectives {
-    --emd-corner-size: 6px;
-    --emd-inner-size: 3px;
-    --emd-inner-inset: 4px;
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
-    box-shadow: var(--emd-outline);
-}
-.objective strong, #boss-time { color: var(--paper); }
-#rift-status strong { color: var(--emd-violet-light); }
-html[data-custom-entry] #hud :is(.hud-outlook, .hud-boss-clock) {
+/* Dynamic common stylesheet loads after the package, so scope literal
+   backgrounds to the existing HUD; no font/size or display overrides. */
+html[data-custom-entry] #hud :is(.hud-outlook, .hud-boss-clock, .hud-structures) {
+    background-color: var(--surface);
     border-color: var(--emd-line);
-    border-radius: 0;
-    --emd-corner-size: 6px;
-    --emd-inner-size: 3px;
-    --emd-inner-inset: 4px;
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
-    box-shadow: var(--emd-outline);
-    color: var(--paper);
 }
-html[data-custom-entry] #hud .hud-live-extras { color: var(--paper); font-family: var(--face); }
 html[data-custom-entry] #hud .hud-outlook-label { color: var(--muted); }
-html[data-custom-entry] #hud .hud-outlook-bar { background: var(--emd-charcoal); }
-html[data-custom-entry] #hud .hud-structures {
-    background: var(--surface);
-    border-color: var(--emd-line);
-    box-shadow: inset 0 0 0 2px var(--emd-charcoal);
-}
-html[data-custom-entry] #hud .hud-rift-card, html[data-custom-entry] .hud-rift-floating {
+html[data-custom-entry] #hud .hud-outlook-bar { background-color: var(--emd-charcoal); }
+.objectives { background-color: var(--surface); }
+#rift-status strong { color: var(--emd-violet-light); }
+html[data-custom-entry] .hud-rift-card {
+    background-color: var(--surface);
     color: var(--paper);
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
     border-color: var(--emd-violet);
-    border-radius: 0;
-    box-shadow: var(--emd-outline);
 }
-html[data-custom-entry] #hud .hud-rift-glyph, html[data-custom-entry] .hud-rift-glyph {
-    color: var(--emd-violet-light);
-}
-html[data-custom-entry] .hud-rift-floating:not([hidden]),
-html[data-custom-entry] .hud-midboss-floating .hud-midboss-card:not([hidden]) { animation: none; }
+html[data-custom-entry] .hud-rift-glyph { color: var(--emd-violet-light); }
 html[data-custom-entry] .hud-midboss-card {
-    --emd-corner: var(--objective-accent, var(--emd-orange));
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
-    border-color: var(--emd-line);
-    border-radius: 0;
+    background-color: var(--surface);
     color: var(--paper);
+    border-color: var(--emd-line);
 }
 html[data-custom-entry] .hud-midboss-card[data-team="2"] { --objective-accent: var(--left); }
 html[data-custom-entry] .hud-midboss-card[data-team="3"] { --objective-accent: var(--right); }
 
-/* Kill feed: keep portraits, arrows and team-based distinctions. A pale mix
-   gives the names adequate legibility even for a saturated violet team. */
+/* Event chips keep their team color while gaining enough contrast for text. */
 .event-player-name, .event-objective {
-    background: color-mix(in srgb, var(--event-tint, var(--emd-paper)) 75%, var(--paper));
+    background-color: color-mix(in srgb, var(--event-tint, var(--paper)) 72%, var(--paper));
     color: var(--ink);
-    box-shadow: inset 0 0 0 1px var(--event-tint, var(--emd-line)),
-                inset 0 -3px #19242725;
 }
-.event-player .art { border-color: var(--event-tint, var(--emd-line)); background-color: var(--emd-charcoal); }
-.event-arrow { color: var(--paper); }
-.event-feed strong, .event-feed small { color: var(--muted); }
 #hud .event-feed li.hud-claims[data-kind="rejuvenatorClaimed"] {
-    --emd-corner: var(--emd-orange);
+    background-color: var(--surface);
     border-color: var(--emd-orange);
-    border-inline-end-width: 1px;
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
     color: var(--paper);
 }
 #hud .hud-claims .rejuvenator-feed-title { color: var(--emd-orange); }
 #hud .hud-claims .hud-claim {
-    background: color-mix(in srgb, var(--claim-team) 76%, var(--paper));
+    background-color: color-mix(in srgb, var(--claim-team) 72%, var(--paper));
     color: var(--ink);
 }
-.team-rejuvenator { color: var(--emd-orange); }
-.team-rejuvenator::before { border-color: var(--emd-orange); background: var(--health); }
 
-/* Observer card: dark green graphite, an inner outline, the selected
-   player's team rail, then separate field rows using one hairline. */
+/* Observer and item plates: opaque dark stock surface, inherited sizing. */
 #player-details {
-    --emd-corner: color-mix(in srgb, var(--player-accent) 54%, var(--paper));
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
-    box-shadow: var(--emd-outline);
+    background-color: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--emd-line);
     border-top-color: var(--player-accent);
 }
-.player-portrait {
-    border-color: var(--player-accent);
-    background: var(--emd-charcoal);
-    box-shadow: inset 0 0 0 1px var(--emd-paper);
-}
-.player-identity { color: var(--paper); }
-#hero-name, #player-level { color: var(--muted); }
-#health { box-shadow: inset 0 1px var(--emd-rule); }
-.health-bar { background: #54645a; }
-.health-bar::after {
-    background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px),
-        #1119168c calc(10% - 1px) 10%);
-}
-.stamina-bar > span { border-color: #a6a2c786; background: #303a37; }
-.stamina-bar > span[data-ready] { background: var(--stamina); }
-.vitals-dock > div { background-color: var(--surface); box-shadow: var(--emd-outline); }
-.soul-counters dt { color: var(--muted); }
-.soul-counters dd { color: var(--paper); }
-#insecure { color: var(--health); }
-.protection dd { color: #c4dfd1; }
-html[data-custom-entry] #hud .hud-investment-track { background: #5b665b50; border-color: var(--emd-line); }
-html[data-custom-entry] #hud .hud-investment-cell[data-state="known"] .hud-investment-track,
-html[data-custom-entry] #hud .hud-investment-cell[data-state="unknown"] .hud-investment-track { border-color: currentColor; }
-html[data-custom-entry] #hud .hud-investment-cell[data-state="unknown"] .hud-investment-track { background: transparent; }
-html[data-custom-entry] #hud .hud-investment-cell.weapon { color: var(--emd-orange); }
-html[data-custom-entry] #hud .hud-investment-cell.vitality { color: #a7d98b; }
-html[data-custom-entry] #hud .hud-investment-cell.spirit { color: var(--emd-violet-light); }
-
-/* Abilities / items. Keep inventory tier borders and category semantics
-   unchanged; only the base slot, count plates and ability rings are restyled. */
-#ability-slots li {
-    background: var(--surface);
-    border-color: var(--emd-paper);
-    box-shadow: inset 0 0 0 1px var(--emd-line), 0 2px 4px #0b110d88;
-}
-#ability-slots li.recharging { border-color: var(--player-accent); }
-#ability-slots li.empty-slot { border-color: var(--emd-line); box-shadow: none; }
-:is(#items, #active-items) .slots li:not([data-tier]) { background-color: var(--surface); }
-.slots .empty-slot { background-color: var(--emd-charcoal); border-color: var(--emd-line); }
-.slots .slot-count, .slots .binding, .slots .slot-level { background-color: var(--emd-charcoal); color: var(--paper); }
-.slots .cooldown { color: #ffe1b4; text-shadow: var(--timer-shadow); }
-.upgrade-pip {
-    background: #29352f;
-    border-color: var(--emd-line);
-}
-.upgrade-pip[data-lit] { background: var(--player-accent); border-color: var(--player-accent); }
-
-/* Purchases, shields and operator-selected telemetry fields. */
+.vitals-dock > div { background-color: var(--surface); }
 html[data-custom-entry] #hud .purchase, #purchase-history {
-    --emd-corner: color-mix(in srgb, var(--player-accent) 57%, var(--paper));
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
+    background-color: var(--surface);
     border-color: var(--emd-line);
     border-top-color: var(--player-accent);
-    border-radius: 0;
-    box-shadow: var(--emd-outline);
 }
 .purchase small { color: var(--emd-orange); }
-#purchase-hero, #purchase-history time { color: var(--muted); }
-#purchase-art { border-color: var(--emd-line); }
-.shield-status {
-    --emd-corner-size: 5px;
-    --emd-inner-size: 3px;
-    --emd-inner-inset: 4px;
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
-    box-shadow: var(--emd-outline);
-}
-.shield-status dt { color: var(--emd-orange); }
-.shield-status [data-shield="techShield"] dt { color: var(--emd-violet-light); }
-.field-plates > div {
-    --emd-corner: var(--emd-line);
-    border-color: var(--emd-orange);
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
-    box-shadow: var(--emd-outline);
-}
+.field-plates > div { background-color: var(--surface); border-color: var(--emd-line); }
 
-/* Minimap is an actual transparent game-aligned full-viewport canvas. Never
-   tint/filter it or add a full-screen decorative background/border. */
-.custom-minimap { background: transparent; }
-.preview { background: var(--surface); color: var(--paper); border-color: var(--emd-orange); }
-
-/* The interactive telemetry variant is the same EMD world at reading scale. */
-.report {
-    --emd-corner-size: clamp(14px, 1.25vw, 24px);
-    --emd-corner-inset: 5px;
-    --emd-inner-size: clamp(8px, .8vw, 15px);
-    --emd-inner-inset: 9px;
-    background: var(--emd-corners), var(--emd-stock), var(--surface);
-    border-color: var(--emd-orange);
-    box-shadow: var(--emd-outline);
-    scrollbar-color: var(--emd-line) var(--emd-charcoal);
-}
-.report-head { border-color: var(--emd-line); }
-.report-head h1, .report-pane h2 { font-family: var(--face); }
-.report-mode { color: var(--emd-orange); }
-.report-filter input { background: var(--emd-charcoal); border-color: var(--emd-line); color: var(--paper); }
+/* The minimap remains transparent; do not tint native lines or markers.
+   The telemetry viewer keeps its original serif headings and numbering. */
+.report { background-color: var(--surface); border-color: var(--emd-line); }
+.report-head, .report-pane h2 { border-color: var(--emd-line); }
+.report-filter input { background-color: var(--emd-charcoal); border-color: var(--emd-line); }
 .report-filter input::placeholder { color: var(--muted); }
 .report :focus-visible { outline-color: var(--emd-orange); }
-.report-pane h2 { border-color: var(--emd-line); }
-.report-pane.left h2 { color: color-mix(in srgb, var(--left) 64%, var(--paper)); }
-.report-pane.right h2 { color: color-mix(in srgb, var(--right) 64%, var(--paper)); }
 .report-pane dl > div, .report-pane details { border-color: var(--emd-rule); }
 .report-pane dd { color: var(--paper); }
-
-/* Small vector motif derived from the tournament's supplied insignia.
-   The clock retains its original dimensions and readable centered digits. */
-.match-clock {
-    position: relative;
-    background:
-        url("emd-mark.svg") left .15em center / .78em 1.02em no-repeat,
-        linear-gradient(90deg, var(--emd-violet), var(--emd-orange)) center top / 100% 2px no-repeat,
-        var(--emd-stock), var(--surface);
-}
-.match-clock::after {
-    content: "EMD";
-    position: absolute;
-    inset: 50% .35em auto auto;
-    transform: translateY(-50%);
-    color: var(--emd-paper);
-    font: 900 .39em/1 var(--face);
-    letter-spacing: .065em;
-    pointer-events: none;
-}
-@media (max-width: 960px) {
-    /* At small capture scales the diamond alone remains recognizable. */
-    .match-clock::after { content: none; }
-}

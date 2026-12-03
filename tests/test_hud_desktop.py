@@ -320,3 +320,29 @@ def test_persistent_native_z_order_fault_does_not_raise_every_timer_tick(monkeyp
         view.reload.assert_not_called()
     finally:
         overlay.close()
+
+
+def test_prepared_graphical_layer_keeps_above_base_without_reloading(monkeypatch):
+    owner, view, page, api, game = overlay_fixture(monkeypatch)
+    now = [100.]
+    monkeypatch.setattr(hud_desktop, 'monotonic', lambda: now[0])
+    overlay = hud_desktop.DesktopHud('http://127.0.0.1:53557', owner, api=api,
+                                     route='/hud/graphics/', preview_when_idle=False)
+    try:
+        overlay.start()
+        overlay.set_stack_above(lambda: 40)
+        api.reassert_overlay.reset_mock()
+        api.overlay_needs_restore.side_effect = lambda hwnd, other: other == 40
+        overlay.refresh()
+        api.reassert_overlay.assert_called_once_with(30)
+        now[0] += .35
+        overlay.refresh()
+        api.reassert_overlay.assert_called_once_with(30)
+        api.overlay_needs_restore.side_effect = lambda *_: False
+        now[0] += .35
+        overlay.refresh()
+        api.reassert_overlay.assert_called_once_with(30)
+        view.reload.assert_not_called()
+        view.activateWindow.assert_not_called()
+    finally:
+        overlay.close()

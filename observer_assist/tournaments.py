@@ -526,6 +526,35 @@ class TournamentStore:
                 raise ValueError('Достигнут общий лимит логотипов турнира.')
             self._save(data)
 
+    def known_match_teams(self, tournament_id, snapshot):
+        """Identify both sides from existing unambiguous roster identities.
+
+        This is only a suggestion for a new match. Never move a registration
+        or override a conflicting assignment made for the current match.
+        """
+        sides = _live_rosters(snapshot)
+        with self._lock:
+            data = self._require(tournament_id)
+            teams = [team for team in data['teams'] if not team.get('archived')]
+            detected = {}
+            for side, (_, roster) in sides.items():
+                ids = set()
+                for observed in roster:
+                    account = observed['_accountId']
+                    candidates = [(team, player) for team in teams for player in team['players']
+                                  if account and player['accountId'] == account and not player.get('archived')]
+                    if not candidates:
+                        candidates = [(team, player) for team in teams
+                                      for player in _matches(team['players'], observed)]
+                    if len(candidates) > 1:
+                        return None
+                    if candidates:
+                        ids.add(candidates[0][0]['id'])
+                if len(ids) != 1:
+                    return None
+                detected[side] = ids.pop()
+            return (detected[2], detected[3]) if detected[2] != detected[3] else None
+
     def import_match(self, tournament_id, snapshot, *, left=None, right=None):
         """Import the actual two side lineups in one atomic change.
 

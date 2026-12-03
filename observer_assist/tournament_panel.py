@@ -66,6 +66,7 @@ class TournamentPanel(QWidget):
         self._recovered = None
         self._slave = False
         self._remote = None
+        self._import_status_match = None
         self.history = TournamentHistory(None)
         self.result_service = TournamentResultService(store, self.remote_result.emit, self.remote_failure.emit)
         self.remote_result.connect(self._remote_result, Qt.ConnectionType.QueuedConnection)
@@ -84,6 +85,10 @@ class TournamentPanel(QWidget):
                                        'Выбранные команды сохраняются, если их составы совпадают.')
         self.import_players.clicked.connect(self._import_match)
         form.addRow(self.import_players)
+        self.import_status = QLabel()
+        self.import_status.setWordWrap(True)
+        self.import_status.setTextFormat(Qt.TextFormat.PlainText)
+        form.addRow(self.import_status)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         form.addRow(self.summary)
@@ -257,6 +262,8 @@ class TournamentPanel(QWidget):
         self.settings.setValue('tournament/active', self.tournament.currentData() or '')
         self.settings.remove('tournament/amber')
         self.settings.remove('tournament/sapphire')
+        self.settings.remove('tournament/sideMatchId')
+        self.import_status.clear()
         self._display(self.store.get(self.tournament.currentData()))
 
     def _select_sides(self):
@@ -265,6 +272,8 @@ class TournamentPanel(QWidget):
         left, right = self.amber.currentData(), self.sapphire.currentData()
         self.settings.setValue('tournament/amber', left or '')
         self.settings.setValue('tournament/sapphire', right or '')
+        live = self._recovered if self._recovered is not None else (self.current_match() or {})
+        self.settings.setValue('tournament/sideMatchId', str(live.get('matchId') or ''))
         self.history = TournamentHistory(self.history.data, left, right)
         self._refresh_winner()
         self._refresh_match()
@@ -339,16 +348,41 @@ class TournamentPanel(QWidget):
         if self._slave:
             return
         snapshot = self._recovered if self._recovered is not None else self.current_match()
-        count = 0
+        count, assigned = 0, (None, None)
+        match_id = str(snapshot.get('matchId') or '') if isinstance(snapshot, dict) else ''
         def operation():
-            nonlocal count
-            left, right, count = self.store.import_match(self.tournament.currentData(), snapshot,
-                                                         left=self.amber.currentData(), right=self.sapphire.currentData())
+            nonlocal count, assigned
+            tid = self.tournament.currentData()
+            left, right = self.amber.currentData(), self.sapphire.currentData()
+            # A selection persisted from a previous match must not block a
+            # confirmed reversal of the same registered rosters on the map.
+            if self.settings.value('tournament/sideMatchId', '', type=str) != match_id:
+                known = self.store.known_match_teams(tid, snapshot)
+                if known is not None:
+                    left, right = known
+            left, right, count = self.store.import_match(tid, snapshot, left=left, right=right)
+            assigned = left, right
             self.settings.setValue('tournament/amber', left)
             self.settings.setValue('tournament/sapphire', right)
+            self.settings.setValue('tournament/sideMatchId', match_id)
             self.winner.setCurrentIndex(0)
+        self._import_status_match = match_id
         if self._action(operation):
-            self.status.setText(ui_text(self, 'Новые игроки из матча: {count}.', count=count))
+            if self.team.currentData() not in assigned:
+                self.team.setCurrentIndex(self.team.findData(assigned[0]))
+            names = (self.amber.currentText(), self.sapphire.currentText())
+            if count:
+                text = ui_text(self, 'Добавлено игроков: {count}. Составы: {left} — {right}.',
+                               count=count, left=names[0], right=names[1])
+            else:
+                text = ui_text(self, 'Составы уже зарегистрированы: {left} — {right}. Данные проверены.',
+                               left=names[0], right=names[1])
+            self.import_status.setText(text)
+            self.status.setText(text)
+        else:
+            # The roster action lives above a long scroll area. Its failure
+            # must be visible next to the clicked control, not only at bottom.
+            self.import_status.setText(self.status.text())
 
     def _rename_team(self):
         team = self._selected_team()
@@ -428,6 +462,7 @@ class TournamentPanel(QWidget):
             self.settings.setValue('tournament/active', ident)
             self.settings.remove('tournament/amber')
             self.settings.remove('tournament/sapphire')
+            self.settings.remove('tournament/sideMatchId')
         if self._action(create):
             self.name.clear()
 
@@ -473,6 +508,9 @@ class TournamentPanel(QWidget):
                                         self.history.right, live.get('matchId'))
         snap = self._recovered if self._recovered is not None else live
         ident = snap.get('matchId')
+        if self._import_status_match is not None and str(ident or '') != self._import_status_match:
+            self._import_status_match = None
+            self.import_status.clear()
         template = 'Восстановленный матч #{match_id} · {clock}' if self._recovered is not None else 'ID матча {match_id} · {clock}'
         text = (ui_text(self, template, match_id=ident, clock=snap.get('gameClock') or '—')
                 if ident else ui_text(self, 'Нет данных текущего матча'))

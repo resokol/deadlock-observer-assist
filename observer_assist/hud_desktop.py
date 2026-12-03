@@ -204,6 +204,8 @@ class DesktopHud(QObject):
         self._last_game = None
         self._game_foreground = False
         self._native_id = None
+        self._stack_above = lambda: None
+        self._last_stack_repair = float('-inf')
         self._reassert_pending = False
         self._last_native_fault_repair = float('-inf')
         self._next_reassert_retry = 0.0
@@ -273,6 +275,14 @@ class DesktopHud(QObject):
             self._reload_pending = False
             self._last_reload = monotonic()
             self.view.reload()
+
+    def set_stack_above(self, native_id):
+        """Optional higher graphics layer: check real z-order, not every tick."""
+        self._stack_above = native_id
+
+    def reassert_layer(self):
+        if self._started and not self._closing and self.view.isVisible():
+            self._ensure_visible(True)
 
     def set_monitor(self, monitor_id):
         if monitor_id != self._monitor_id:
@@ -384,4 +394,10 @@ class DesktopHud(QObject):
             self._preview = preview
             reactivate = True
         if self._started:
+            lower = self._stack_above()
+            if self.api is not None and self._native_id and lower and self.api.overlay_needs_restore(self._native_id, lower):
+                now = monotonic()
+                if now - self._last_stack_repair >= 0.5:
+                    self._last_stack_repair = now
+                    reactivate = True
             self._ensure_visible(reactivate)

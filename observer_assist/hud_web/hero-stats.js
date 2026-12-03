@@ -141,26 +141,26 @@ function render(snapshot) {
 }
 
 function loadAtlas(url, update) {
-    fetch(url).then(response => response.ok && response.json()).then(data => {
-        if (data && update(data) && latest) {
+    return fetch(url, {signal: AbortSignal.timeout(3500)}).then(response => response.ok && response.json()).then(async data => {
+        if (!data || !update(data)) return;
+        await window.DeadlockGraphic.image(url.endsWith('catalog.json') ? catalog?.uri : fallback?.uri);
+        if (latest) {
             lastRows = undefined;
             render(latest);
         }
     }).catch(() => {});
 }
 const builtIn = '/hud/packages/deadlock-default/';
-loadAtlas(builtIn + 'icons.json', data => {
+window.DeadlockGraphic.track(loadAtlas(builtIn + 'icons.json', data => {
     fallback = { ...data, uri: builtIn + 'icons.webp' };
     return true;
-});
+}));
 if (!preview) {
-    loadAtlas('/game-icons/catalog.json', data => {
+    window.DeadlockGraphic.track(loadAtlas('/game-icons/catalog.json', data => {
         if (!/^icons-[0-9a-f]{16}\.webp$/.test(data.image)) return false;
         catalog = { ...data, uri: '/game-icons/' + data.image };
         return true;
-    });
+    }));
 }
 const query = token !== null ? '?' + new URLSearchParams({ token }) : (preview ? '?preview=1' : '');
-const stream = new EventSource('/api/v1/hero-stats/events' + query);
-stream.onmessage = ({ data }) => render(JSON.parse(data));
-stream.onerror = () => { node('board').hidden = true; };
+window.DeadlockGraphic.subscribe('/api/v1/hero-stats/events' + query, render, () => { node('board').hidden = true; });

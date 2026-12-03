@@ -257,19 +257,21 @@ function render(snapshot) {
 }
 
 function refreshAtlas(url, update) {
-    fetch(url).then(response => response.ok && response.json()).then(data => {
-        if (data && update(data) && latest) {
+    return fetch(url, {signal: AbortSignal.timeout(3500)}).then(response => response.ok && response.json()).then(async data => {
+        if (!data || !update(data)) return;
+        await window.DeadlockGraphic.image(url.endsWith('catalog.json') ? catalog?.uri : fallback?.uri);
+        if (latest) {
             lastTeams = undefined;
             render(latest);
         }
     }).catch(() => {});
 }
-refreshAtlas(builtIn + 'icons.json', data => {
+window.DeadlockGraphic.track(refreshAtlas(builtIn + 'icons.json', data => {
     fallback = {...data, uri: builtIn + 'icons.webp'};
     return true;
-});
+}));
 function refreshNative() {
-    refreshAtlas('/game-icons/catalog.json', data => {
+    return refreshAtlas('/game-icons/catalog.json', data => {
         if (!/^icons-[0-9a-f]{16}\.webp$/.test(data.image) ||
             JSON.stringify(data) === catalog?.catalogKey) return false;
         catalog = {...data, catalogKey: JSON.stringify(data), uri: '/game-icons/' + data.image};
@@ -283,9 +285,7 @@ function refreshNative() {
         return true;
     });
 }
-refreshNative();
+window.DeadlockGraphic.track(refreshNative());
 setInterval(refreshNative, 1500);
 const query = token !== null ? '?' + new URLSearchParams({token}) : (preview ? '?preview=1' : '');
-const stream = new EventSource('/api/v1/stats/events' + query);
-stream.onmessage = ({data}) => render(JSON.parse(data));
-stream.onerror = () => { backdrop.hidden = board.hidden = true; };
+window.DeadlockGraphic.subscribe('/api/v1/stats/events' + query, render, () => { backdrop.hidden = board.hidden = true; });

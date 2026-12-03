@@ -109,6 +109,12 @@ STOCK_PANEL_DIGESTS = {
 BATTLE_COPY_SLUG = re.compile(r'battle-report-stock(?:-[0-9]{1,8})?')
 BATTLE_COPY_NAME = 'Боевая сводка (стандартная копия)'
 EMD_ID = 'battle-report-emd'
+# Exact EMD.ONE paint layers shipped before the flat, geometry-neutral theme.
+# Keep all operator-edited theme CSS byte-for-byte intact.
+STOCK_EMD_CSS_DIGESTS = frozenset((
+    'bb182e913583a316d1b510b8615284d9ff9134c8f965c9c1a2fab53423d1a021',
+    '97320e24e95867be1ef02949b66cc38c7f28a9a610807b35f290d5b031c0df23',
+))
 
 
 def is_battle_report_id(package_id):
@@ -583,6 +589,9 @@ class HudPackages:
             try:
                 with ZipFile(package.path) as archive:
                     payload = archive.read(name)
+                    if (package_id == EMD_ID and name == 'emd.css'
+                            and _source_digest(payload) in STOCK_EMD_CSS_DIGESTS):
+                        return (WEB_ROOT / 'battle-report-emd.css').read_bytes()
                     # Existing official Battle Report 1.8.0 archives are shipped
                     # with the same shared renderer. Refresh only unedited stock
                     # files so local customizations and settings stay intact.

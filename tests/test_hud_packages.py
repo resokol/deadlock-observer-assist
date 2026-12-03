@@ -424,3 +424,30 @@ def test_existing_026_archives_gain_logo_control_without_losing_palette_or_editi
     packages.set_settings(profile, {'teamLogoScale': 190, 'leftColor': '#234567'})
     assert packages.settings(profile)['teamLogoScale'] == 180
     assert packages.settings(profile)['leftColor'] == '#234567'
+
+
+def test_exact_legacy_emd_theme_receives_flat_palette_preserving_archive(tmp_path):
+    from runpy import run_path
+    from observer_assist import hud_packages as hp
+
+    original = (Path(__file__).parent / 'fixtures' / 'emd-theme-1.0.css').read_bytes()
+    assert hp._source_digest(original) in hp.STOCK_EMD_CSS_DIGESTS
+    pack = run_path(str(hp.WEB_ROOT.parents[1] / 'hud-presets' / 'pack.py'))['pack']
+    source = tmp_path / 'emd.zip'
+    pack('battle-report-emd', source)
+    current = (hp.WEB_ROOT / 'battle-report-emd.css').read_bytes()
+    assert current == (hp.WEB_ROOT.parents[1] / 'hud-presets' / 'battle-report-emd' / 'emd.css').read_bytes()
+    for edited in (False, True):
+        old = tmp_path / f'old-{edited}.zip'
+        theme = original + (b'\n/* user customized */' if edited else b'')
+        with ZipFile(source) as base, ZipFile(old, 'w') as archive:
+            for name in base.namelist():
+                archive.writestr(name, theme if name == 'emd.css' else base.read(name))
+        packages = HudPackages(tmp_path / f'installed-{edited}')
+        emd = packages.install(old)
+        stored = emd.path.read_bytes()
+        packages.set_settings(emd.id, {'leftColor': '#123456', 'teamNameScale': 115})
+        assert packages.asset(emd.id, 'emd.css') == (theme if edited else current)
+        assert emd.path.read_bytes() == stored
+        assert packages.settings(emd.id)['leftColor'] == '#123456'
+        assert packages.settings(emd.id)['teamNameScale'] == 115

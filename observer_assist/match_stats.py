@@ -26,6 +26,9 @@ EXPORT_PROFILE_ID = re.compile(r'[A-Za-z0-9_-]+')
 EXPORT_PROFILE_ROUTE = re.compile(EXPORTS_ROUTE + rf'/({EXPORT_PROFILE_ID.pattern})\.(json|csv)')
 STATS_PORT = 53558
 LAN_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
+LAN_HOST_DENIED = 'Use the LAN address copied from the export panel.'
+LAN_PEER_DENIED = 'Client is outside the permitted LAN scope.'
+LAN_TOKEN_DENIED = 'Missing or invalid access token. Copy the full URL from LAN export.'
 ANALYTICS_ROUTE = '/api/v1/tournament-analytics'
 TOURNAMENT_SYNC_ROUTE = '/api/v1/tournament-sync'
 STATS_PAGES = ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/', '/tournament-analytics/')
@@ -67,6 +70,21 @@ def is_stats_asset(path):
 
 def is_lan_address(address):
     return any(address in network for network in LAN_NETWORKS)
+
+
+def lan_client_allowed(interface, peer, *, routed=False):
+    """An explicit DSM LAN export can serve token-authenticated private peers.
+
+    Binding still selects one private address. Do not equate that adapter's
+    prefix (often /32 for a routed/VPN adapter) with the studio LAN: clients
+    on another private subnet can legitimately reach it. Loopback-only binds
+    stay this-machine-only and ordinary HUD exports retain their prefix scope.
+    """
+    if interface.ip.is_loopback:
+        return peer.is_loopback and peer in interface.network
+    if routed:
+        return peer.is_loopback or is_lan_address(peer)
+    return peer in interface.network
 
 
 def validate_profile_id(identifier):
@@ -121,7 +139,8 @@ class StatsLanServer:
     def __init__(self, address, token, snapshot, port=STATS_PORT, *, hero_snapshot=None,
                  fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None,
                  allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None,
-                 analytics_snapshot=None, tournament_snapshot=None, overlay_snapshot=None, manual_response=None):
+                 analytics_snapshot=None, tournament_snapshot=None, overlay_snapshot=None, manual_response=None,
+                 allow_routed_lan=False):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -158,9 +177,11 @@ class StatsLanServer:
                 super().setup()
 
             def do_GET(request):
-                if (request.headers.get('Host') != f'{self.address}:{self.port}' or
-                        IPv4Address(request.client_address[0]) not in interface.network):
-                    request.send_error(403)
+                if request.headers.get_all('Host') != [f'{self.address}:{self.port}']:
+                    request.send_error(403, LAN_HOST_DENIED)
+                    return
+                if not lan_client_allowed(interface, IPv4Address(request.client_address[0]), routed=allow_routed_lan):
+                    request.send_error(403, LAN_PEER_DENIED)
                     return
                 try:
                     address = urlsplit(request.path)
@@ -181,7 +202,7 @@ class StatsLanServer:
                 if read is not None or events is not None or profile is not None or manual is not None or path in STATS_PAGES:
                     keys = parse_qs(address.query).get('token', [])
                     if len(keys) != 1 or not keys[0].isascii() or not compare_digest(keys[0], self._token):
-                        request.send_error(403)
+                        request.send_error(403, LAN_TOKEN_DENIED)
                         return
                 if events is not None:
                     stream(request, events, stopped=self._closing.is_set)

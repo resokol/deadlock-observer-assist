@@ -112,18 +112,17 @@ function render(snapshot) {
 
 async function loadArt(url, setArt) {
     try {
-        const response = await fetch(url);
+        const response = await fetch(url, {signal: AbortSignal.timeout(3500)});
         if (!response.ok) return;
         setArt(await response.json());
+        await window.DeadlockGraphic.image(url.endsWith('catalog.json') ? native?.uri : baked?.uri);
         if (latest?.recap) render(latest);
     } catch {}
 }
 
-loadArt(standard + 'icons.json', data => { baked = { ...data, uri: standard + 'icons.webp' }; });
-if (!preview) loadArt('/game-icons/catalog.json', data => {
+window.DeadlockGraphic.track(loadArt(standard + 'icons.json', data => { baked = { ...data, uri: standard + 'icons.webp' }; }));
+if (!preview) window.DeadlockGraphic.track(loadArt('/game-icons/catalog.json', data => {
     if (/^icons-[0-9a-f]{16}\.webp$/.test(data.image)) native = { ...data, uri: '/game-icons/' + data.image };
-});
+}));
 const options = token !== null ? new URLSearchParams({ token }) : new URLSearchParams(preview ? { preview: '1' } : {});
-const stream = new EventSource('/api/v1/fight-recap/events?' + options);
-stream.onmessage = ({ data }) => render(JSON.parse(data));
-stream.onerror = () => render(null);
+window.DeadlockGraphic.subscribe('/api/v1/fight-recap/events?' + options, render, () => render(null));

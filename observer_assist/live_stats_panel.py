@@ -315,9 +315,7 @@ class LiveStatsPanel(QGroupBox):
         self.analytics_interval_controls.setEnabled(self.analytics_mode.currentData() == 'carousel')
         self.settings.setValue('tournamentAnalyticsMode', self.analytics_mode.currentData())
         self.settings.sync()
-        if self.graphics.route == ANALYTICS_ROUTE:
-            self.graphics.hide()
-            self.graphics.handle(ANALYTICS_ROUTE)
+        self.graphics.set_analytics_mode()
 
     def _live_preview_url(self, route):
         if route not in PANELS:

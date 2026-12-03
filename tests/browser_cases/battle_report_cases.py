@@ -1151,3 +1151,41 @@ def test_battle_team_plates_reach_safe_edges_without_moving_rosters(hud, profile
         assert abs(measure['boardWidth']-.96041667) <= .001
         assert all(abs(g-measure['gap']) <= 1 for g in measure['innerGaps']), (width, measure)
         assert measure['barInside']
+
+
+@pytest.mark.parametrize('variant', ['', 'center-vitals', 'telemetry'])
+def test_emd_paint_layer_preserves_stock_geometry_and_font_metrics(hud, variant, tmp_path):
+    view, page, packages, server, _ = hud
+    archive = tmp_path / 'emd-geometry.zip'
+    run_path(str(ROOT / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
+    emd = packages.install(archive)
+    packages.activate(emd.id)
+    view.setUrl(QUrl(server.url + '/hud/packages/battle-report-emd/?preview=1&variant=' + variant))
+    wait_for(lambda: js(page, "document.title === 'EMD.ONE' && "
+        "Array.from(document.styleSheets).some(s=>s.href?.endsWith('/emd.css')) && " +
+        ("!document.querySelector('#report').hidden && document.querySelectorAll('.report-pane dl>div').length>0"
+        if variant == 'telemetry' else
+        "!document.querySelector('#player').hidden && document.querySelector('#player-name').textContent.length>0 && "
+        "Array.from(document.styleSheets).some(s=>s.href?.endsWith('hud-match-extras.css'))")))
+    measure = """JSON.stringify([...document.querySelectorAll(
+        '#scoreboard,.team,.team b,.match-seal,#clock,.roster,.roster li,.roster .name,.player,.player-line,.player-name-line,'
+        +'#health,#stamina,.vitals-dock,#shield-status,.purchase-stack,#item-slots,#abilities,'
+        +'#report,.report-head,.report-head h1,.report-pane,.report-pane h2,.report-filter,.report-pane dl>div'
+    )].filter(e=>e.getBoundingClientRect().width>0 && e.getBoundingClientRect().height>0).map(e=>{
+        const r=e.getBoundingClientRect(), c=getComputedStyle(e);
+        return [e.id||e.className,...[r.left,r.top,r.width,r.height].map(v=>Math.round(v*16)/16),
+            c.fontFamily,c.fontSize,c.fontWeight,c.letterSpacing,c.lineHeight,c.position,c.display];
+    }))"""
+    for width, height in ((1280,720),(1920,1080),(3440,1440)):
+        view.resize(width,height)
+        js(page, "Array.from(document.styleSheets).find(s=>s.href?.endsWith('/emd.css')).disabled=true")
+        QTest.qWait(90)
+        baseline = json.loads(js(page, measure))
+        js(page, "Array.from(document.styleSheets).find(s=>s.href?.endsWith('/emd.css')).disabled=false")
+        QTest.qWait(90)
+        themed = json.loads(js(page, measure))
+        assert themed == baseline, (variant,width,
+            [(a,b) for a,b in zip(themed,baseline) if a != b][:5],len(themed),len(baseline))
+        assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--surface').trim()") == '#192427'
+        visible = '#report' if variant == 'telemetry' else '#player-details'
+        assert js(page, f"getComputedStyle(document.querySelector('{visible}')).backgroundColor.startsWith('rgb(')")

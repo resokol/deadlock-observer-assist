@@ -227,3 +227,52 @@ def test_add_player_by_steam_id_without_nickname_and_disable_on_slave(tmp_path):
         panel.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         store.close()
+
+
+def test_import_confirms_existing_rosters_and_reselects_visible_team_on_side_swap(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path / 'db.sqlite')
+    tid = store.create('Cup')
+    snapshot = {'matchId': '123', 'teams': [
+        {'side': 2, 'players': [{'name': 'Ada', '_accountId': 101}]},
+        {'side': 3, 'players': [{'name': 'Ben', '_accountId': 102}]},
+    ]}
+    left, right, _ = store.import_match(tid, snapshot)
+    unused = store.add_team(tid, 'Unused')
+    store.record(tid, left, right, 2, snapshot)
+    settings = QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active', tid)
+    settings.setValue('tournament/amber', left)
+    settings.setValue('tournament/sapphire', right)
+    settings.setValue('tournament/sideMatchId', '123')
+    snapshot.update(matchId='124')
+    snapshot['teams'][0]['side'], snapshot['teams'][1]['side'] = 3, 2
+    panel = TournamentPanel(store, settings, lambda: snapshot)
+    try:
+        panel.team.setCurrentIndex(panel.team.findData(unused))
+        assert panel.players.count() == 0
+        panel.import_players.click()
+        assert panel.amber.currentData() == right
+        assert panel.sapphire.currentData() == left
+        assert panel.team.currentData() in (left, right)
+        assert panel.players.count() == 1
+        assert 'уже' in panel.import_status.text().lower()
+        assert len(store.get(tid)['matches']) == 1
+        assert len(store.get(tid)['teams'][0]['players']) == 1
+        assert len(store.get(tid)['teams'][1]['players']) == 1
+        # Repeated clicks are an explicit successful confirmation, not a silent no-op.
+        panel.import_players.click()
+        assert 'уже' in panel.import_status.text().lower()
+        snapshot.update(matchId='125')
+        snapshot['teams'][1]['players'].append({'name': 'Cyd', '_accountId': 103})
+        panel.import_players.click()
+        assert 'Добавлено игроков: 1' in panel.import_status.text()
+        confirmed = store.get(tid)
+        assert {p['accountId'] for t in confirmed['teams'] if t['id'] == right for p in t['players']} == {102, 103}
+        assert len(confirmed['matches']) == 1
+    finally:
+        panel.stop()
+        panel.close()
+        panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()

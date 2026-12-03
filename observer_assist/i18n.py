@@ -1672,6 +1672,15 @@ TEMPLATES.update({
     'Команд: {teams}': 'Teams: {teams}',
 })
 CATALOG.update({'Незавершённые': 'Incomplete', 'Ср.': 'Avg.'})
+CATALOG.update({
+    'DSM ответил HTTP 403: адрес сервера не совпадает. Скопируйте актуальный URL из LAN-выдачи.': 'DSM returned HTTP 403: server address mismatch. Copy the current URL from LAN export.',
+    'DSM ответил HTTP 403: клиент вне разрешённой локальной сети. Проверьте сетевой интерфейс.': 'DSM returned HTTP 403: client outside the permitted LAN. Check the network interface.',
+    'DSM ответил HTTP 403: ключ доступа отсутствует или неверен. Скопируйте ссылку целиком.': 'DSM returned HTTP 403: missing or invalid access key. Copy the complete link.',
+})
+TEMPLATES.update({
+    'Добавлено игроков: {count}. Составы: {left} — {right}.': 'Players added: {count}. Rosters: {left} — {right}.',
+    'Составы уже зарегистрированы: {left} — {right}. Данные проверены.': 'Rosters already registered: {left} — {right}. Data verified.',
+})
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}
 _SOURCE_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[0]), reverse=True)

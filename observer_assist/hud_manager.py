@@ -71,7 +71,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -469,6 +469,13 @@ class HudManager(QWidget):
             self._telemetry.set_tournament_history(self.tournaments.history)
             if not self.settings.contains('heroHistoryEnabled'):
                 self._telemetry.set_hero_history_enabled(True)
+            # The game feed already exists; warm the observer graphics only
+            # when the operator enabled their global shortcuts.
+            if (hasattr(self, 'live_stats') and self.live_stats.graphics.event_filter is not None):
+                try:
+                    self.live_stats.graphics.prepare(self._telemetry)
+                except (OSError, RuntimeError, ValueError) as error:
+                    self.live_stats._status(f'Графика недоступна. {error}')
         return self._telemetry
 
     def _change_series(self):
@@ -667,6 +674,7 @@ class HudManager(QWidget):
                 self._desktop_hud = DesktopHud(self._start_overlay_server().url, self,
                                                monitor_id=self.hud_library.desktop_monitor.currentData() or '')
                 self._desktop_hud.start()
+                self.live_stats.graphics.raise_above_base()
             except (OSError, RuntimeError, ValueError) as exc:
                 self.hud_library.desktop_overlay.setChecked(False)
                 self.hud_library.show_message(f'Не удалось открыть оверлей. {exc}')

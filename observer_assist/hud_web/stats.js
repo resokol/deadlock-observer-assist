@@ -119,23 +119,22 @@ function render(snapshot) {
 }
 
 function loadArt(url, update) {
-    fetch(url).then(response => response.ok ? response.json() : null).then(data => {
+    return fetch(url, {signal: AbortSignal.timeout(3500)}).then(response => response.ok ? response.json() : null).then(async data => {
         if (!data || !update(data)) return;
+        await window.DeadlockGraphic.image(url.endsWith("catalog.json") ? native?.uri : baked?.uri);
         for (const table of tables) table.key = undefined;
         if (latest) render(latest);
     }).catch(() => {});
 }
-loadArt(builtIn + 'icons.json', data => {
+window.DeadlockGraphic.track(loadArt(builtIn + 'icons.json', data => {
     baked = {...data, uri: builtIn + 'icons.webp'};
     return true;
-});
-if (!preview) loadArt('/game-icons/catalog.json', data => {
+}));
+if (!preview) window.DeadlockGraphic.track(loadArt('/game-icons/catalog.json', data => {
     if (!/^icons-[0-9a-f]{16}\.webp$/.test(data.image)) return false;
     native = {...data, uri: '/game-icons/' + data.image};
     return true;
-});
+}));
 const endpoint = '/api/v1/stats';
 const query = token !== null ? '?' + new URLSearchParams({ token }) : (preview ? '?preview=1' : '');
-const stream = new EventSource(endpoint + '/events' + query);
-stream.onmessage = ({ data }) => render(JSON.parse(data));
-stream.onerror = () => { node('board').hidden = true; };
+window.DeadlockGraphic.subscribe(endpoint + '/events' + query, render, () => { node('board').hidden = true; });

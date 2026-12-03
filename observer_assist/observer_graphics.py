@@ -79,6 +79,8 @@ class ObserverGraphics(QObject):
         self.monitor = monitor
         self.overlay_factory = overlay_factory
         self.overlay = None
+        self._prepared = None
+        self._bridge = None
         self.route = None
         self.hotkeys = HotkeyManager(backend or WindowsApi()) if backend or sys.platform == 'win32' else None
         self.event_filter = None
@@ -163,6 +165,14 @@ class ObserverGraphics(QObject):
         self._register(self.configured_bindings)
         self.event_filter = GraphicsHotkeys(self.hotkeys, self.handle)
         QApplication.instance().installNativeEventFilter(self.event_filter)
+        bridge = getattr(self.owner, '_telemetry', None)
+        if bridge is not None:
+            try:
+                self.prepare(bridge)
+            except (OSError, ValueError, RuntimeError):
+                # A failed background preparation cannot disable hotkeys;
+                # an operator toggle will retry and surface the error.
+                pass
         return self.bindings
 
     def handle(self, action):
@@ -175,44 +185,82 @@ class ObserverGraphics(QObject):
         except (OSError, RuntimeError, ValueError) as error:
             QMessageBox.warning(self.owner, 'Графика наблюдателя', str(error))
 
-    def toggle(self, route):
-        if route not in PANELS:
-            raise ValueError('Неизвестная графика.')
-        if route == '/purchases/':
-            # The purchase dock belongs to the base HUD. Its visibility is an
-            # independent setting rather than another desktop web window.
-            self.start_server().toggle_purchase_history()
-            return
-        previous = self.route
-        self.hide()
-        if route == previous:
-            return
+    def prepare(self, bridge):
+        """Load a single transparent host once, not a cold page per keypress."""
+        if self._prepared is not None and self._bridge is bridge:
+            return self._prepared
+        if self._prepared is not None:
+            previous, self._prepared = self._prepared, None
+            if self._bridge is not None:
+                self._bridge.set_observer_graphic(None)
+            previous.close()
+        self._bridge = bridge
         overlay = self.overlay_factory(
-            self.start_server().url, self.owner, monitor_id=self.monitor(),
-            route=route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/') else analytics_url(route, self.settings),
-            preview_when_idle=False, exclude_capture=False,
+            bridge.url, self.owner, monitor_id=self.monitor(),
+            route='/hud/graphics/', preview_when_idle=False, exclude_capture=False,
         )
         try:
             overlay.start()
         except Exception:
             overlay.close()
+            self._bridge = None
             raise
-        self.overlay = overlay
+        self._prepared = overlay
+        overlay.set_stack_above(lambda: getattr(getattr(self.owner, '_desktop_hud', None),
+                                               '_native_id', None) if self.route else None)
+        overlay.closed.connect(lambda: self._prepared_closed(overlay))
+        return overlay
+
+    def _prepared_closed(self, overlay):
+        if overlay is not self._prepared:
+            return
+        prepared, self._prepared = self._prepared, None
+        if self._bridge is not None:
+            self._bridge.set_observer_graphic(None)
+        self.overlay = None
+        self.route = None
+        if prepared is not None:
+            prepared.close()
+
+    def toggle(self, route):
+        if route not in PANELS:
+            raise ValueError('Неизвестная графика.')
+        if route == '/purchases/':
+            self.start_server().toggle_purchase_history()
+            return
+        if route == self.route:
+            self.hide()
+            return
+        bridge = self.start_server()
+        self.overlay = self.prepare(bridge)
         self.route = route
-        overlay.closed.connect(self.hide)
+        bridge.set_observer_graphic(route, analytics_mode(self.settings))
+        self.raise_above_base()
+
+    def raise_above_base(self):
+        if self.overlay is not None:
+            self.overlay.reassert_layer()
+
+    def set_analytics_mode(self):
+        if self.route == ANALYTICS_ROUTE and self._bridge is not None:
+            self._bridge.set_observer_graphic(self.route, analytics_mode(self.settings))
 
     def update_monitor(self, monitor_id):
-        if self.overlay is not None:
-            self.overlay.set_monitor(monitor_id)
+        if self._prepared is not None:
+            self._prepared.set_monitor(monitor_id)
 
     def hide(self):
-        overlay, self.overlay = self.overlay, None
+        self.overlay = None
         self.route = None
-        if overlay is not None:
-            overlay.close()
+        if self._bridge is not None:
+            self._bridge.set_observer_graphic(None)
 
     def stop(self):
         self.hide()
+        prepared, self._prepared = self._prepared, None
+        self._bridge = None
+        if prepared is not None:
+            prepared.close()
         if self.event_filter is not None:
             QApplication.instance().removeNativeEventFilter(self.event_filter)
             self.event_filter = None

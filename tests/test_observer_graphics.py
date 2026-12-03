@@ -23,21 +23,30 @@ def test_global_graphics_switch_and_release():
             previous = controller.overlay
             controller.toggle(route)
             if previous:
-                previous.close.assert_called_once()
+                assert controller.overlay is previous
+                previous.close.assert_not_called()
             assert controller.route == route
-            assert factory.call_args.kwargs['route'] == (route + '?observer=1' if route in ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/') else route)
+            assert factory.call_args.kwargs['route'] == '/hud/graphics/'
             assert factory.call_args.kwargs['preview_when_idle'] is False
             assert factory.call_args.kwargs['exclude_capture'] is False
+            server.set_observer_graphic.assert_called_with(route, 'summary')
+        factory.assert_called_once()
         controller.handle('refresh')
         controller.overlay.view.reload.assert_called_once()
         previous = controller.overlay
-        controller.toggle(controller.route)
-        previous.close.assert_called_once()
+        route = controller.route
+        controller.toggle(route)
+        previous.close.assert_not_called()
         assert controller.overlay is None
+        server.set_observer_graphic.assert_called_with(None)
+        controller.toggle(route)
+        assert controller.overlay is previous
+        factory.assert_called_once()
     finally:
         controller.stop()
         owner.close()
     assert backend.unregister.call_count == len(PANELS) + 1
+    previous.close.assert_called_once()
 
 
 def test_occupied_refresh_uses_fallback_without_disabling_panels():
@@ -315,3 +324,27 @@ def test_carousel_duration_is_persistent_and_updates_existing_server(tmp_path):
     finally:
         second.stop()
         second.close()
+
+
+def test_enabled_graphics_prepares_existing_bridge_only_once():
+    app = QApplication.instance() or QApplication([])
+    owner = QWidget()
+    owner._telemetry = Mock(url='http://127.0.0.1:53557')
+    backend = Mock()
+    backend.register.return_value = True
+    factory = Mock(return_value=Mock())
+    controller = ObserverGraphics(owner, lambda: owner._telemetry, lambda: '',
+                                  backend=backend, overlay_factory=factory)
+    try:
+        controller.enable()
+        factory.assert_called_once()
+        assert controller.route is None and controller.overlay is None
+        controller.prepare(owner._telemetry)
+        controller.toggle('/stats/')
+        factory.assert_called_once()
+        controller.hide()
+        factory.return_value.close.assert_not_called()
+    finally:
+        controller.stop()
+        owner.close()
+    factory.return_value.close.assert_called_once()

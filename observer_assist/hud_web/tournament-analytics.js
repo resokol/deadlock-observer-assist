@@ -282,31 +282,38 @@ function render(data, disconnected = false) {
     scheduleCarousel(data, changed);
 }
 
-render(null);
-const events = new EventSource('/api/v1/tournament-analytics/events?' + options);
-events.onmessage = ({data}) => {
-    if (data === serialized) return;
-    try {
-        const snapshot = JSON.parse(data);
-        serialized = data;
-        render(snapshot?.analytics ?? snapshot);
-    } catch {}
-};
-// Confirmed tournament results remain valid during a transient reconnect.
-events.onerror = () => { serialized = null; if (!latest) render(null, true); };
-
-fetch('/game-icons/catalog.json').then(response => response.ok ? response.json() : null).then(data => {
-    if (data && /^icons-[0-9a-f]{16}\.webp$/.test(data.image) && Number.isFinite(data.columns) &&
-        Number.isFinite(data.rows) && data.columns > 0 && data.rows > 0) {
-        catalog = {...data, uri: '/game-icons/' + data.image};
-        if (latest) render(latest);
-    }
-}).catch(() => {});
-
+// Warm both available sprite atlases before the first visible report.
+window.DeadlockGraphic.track(fetch('/game-icons/catalog.json', {signal: AbortSignal.timeout(3500)})
+    .then(response => response.ok ? response.json() : null).then(async data => {
+        if (data && /^icons-[0-9a-f]{16}\.webp$/.test(data.image) && Number.isFinite(data.columns) &&
+            Number.isFinite(data.rows) && data.columns > 0 && data.rows > 0) {
+            catalog = {...data, uri: '/game-icons/' + data.image};
+            await window.DeadlockGraphic.image(catalog.uri);
+        }
+    }).catch(() => {}));
 const standard = '/hud/packages/deadlock-default/';
-fetch(standard + 'icons.json').then(response => response.ok ? response.json() : null).then(data => {
-    if (data?.positions && Number.isFinite(data.columns) && Number.isFinite(data.rows) && data.columns > 0 && data.rows > 0) {
-        baked = {...data, uri: standard + 'icons.webp'};
-        if (latest) render(latest);
-    }
-}).catch(() => {});
+window.DeadlockGraphic.track(fetch(standard + 'icons.json', {signal: AbortSignal.timeout(3500)})
+    .then(response => response.ok ? response.json() : null).then(async data => {
+        if (data?.positions && Number.isFinite(data.columns) && Number.isFinite(data.rows) && data.columns > 0 && data.rows > 0) {
+            baked = {...data, uri: standard + 'icons.webp'};
+            await window.DeadlockGraphic.image(baked.uri);
+        }
+    }).catch(() => {}));
+window.DeadlockGraphic.subscribe('/api/v1/tournament-analytics/events?' + options, snapshot => {
+    const data = JSON.stringify(snapshot);
+    if (data === serialized) return;
+    serialized = data;
+    render(snapshot?.analytics ?? snapshot);
+}, () => { serialized = null; /* Confirmed results remain valid while reconnecting. */ });
+
+// A carousel starts from its first slide when the operator activates it,
+// not from whichever slide happened to be prepared in the background.
+if (query.get('managed') === '1' && carousel && window.parent !== window)
+    window.addEventListener('message', event => {
+        if (event.origin === location.origin && event.source === window.parent &&
+                event.data?.type === 'deadlock-graphic-activate' && latest) {
+            slideIndex = 0;
+            showSlide();
+            scheduleCarousel(latest, true);
+        }
+    });

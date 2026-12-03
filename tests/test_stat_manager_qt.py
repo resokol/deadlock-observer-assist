@@ -226,7 +226,9 @@ def test_lan_serves_raw_default_and_active_profile_without_restarting(window, ap
     links = {key: field.text() for key, field in window.lan_links.items()}
     with urlopen(links['raw'], timeout=2) as response:
         assert json.load(response)['table'] == [['Player'], ['Slate']]
-    with urlopen(links['players'], timeout=2) as response:
+    window.lan_copy['players'].click()
+    assert app.clipboard().text() == links['players']
+    with urlopen(app.clipboard().text(), timeout=2) as response:
         assert json.load(response)[0]['Ник'] == 'Slate'
     with urlopen(links['json'], timeout=2) as response:
         assert json.load(response) == [{'Player': 'Slate'}]

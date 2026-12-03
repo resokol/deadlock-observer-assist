@@ -7,7 +7,8 @@ from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Interface
 from urllib.parse import urlsplit
 
-from observer_assist.match_stats import StatsLanServer, data_value, is_lan_address
+from observer_assist.match_stats import (LAN_HOST_DENIED, LAN_PEER_DENIED, LAN_TOKEN_DENIED,
+                                         StatsLanServer, data_value, is_lan_address)
 
 
 PORT = 53559
@@ -51,6 +52,7 @@ def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, 
 
     return StatsLanServer(address, token, lambda: snapshot()['sources'].get('match'),
                           port=port, all_snapshot=snapshot, allow_all_trailing_slash=True,
+                          allow_routed_lan=True,
                           players_snapshot=players_snapshot, manual_response=manual_response,
                           profile_response=profile_response if profiles_snapshot or history_profile else None)
 
@@ -119,7 +121,14 @@ def probe_json(link, initial):
         connection.request('GET', f'{url.path}?{url.query}')
         with connection.getresponse() as response:
             if response.status != 200:
-                raise ValueError(f'DSM ответил HTTP {response.status}. Смените интерфейс и откройте доступ снова.')
+                # Only use known server reasons, never reflect a URL or a token
+                # from an arbitrary HTTP response into the operator notice.
+                reason = {
+                    LAN_HOST_DENIED: 'DSM ответил HTTP 403: адрес сервера не совпадает. Скопируйте актуальный URL из LAN-выдачи.',
+                    LAN_PEER_DENIED: 'DSM ответил HTTP 403: клиент вне разрешённой локальной сети. Проверьте сетевой интерфейс.',
+                    LAN_TOKEN_DENIED: 'DSM ответил HTTP 403: ключ доступа отсутствует или неверен. Скопируйте ссылку целиком.',
+                }.get(response.reason) if response.status == 403 else None
+                raise ValueError(reason or f'DSM ответил HTTP {response.status}. Смените интерфейс и откройте доступ снова.')
             if response.headers.get_content_type() != 'application/json' or response.read(1) != initial:
                 raise ValueError('DSM не вернул ожидаемый JSON. Закройте доступ и откройте его снова.')
     except (OSError, HTTPException):

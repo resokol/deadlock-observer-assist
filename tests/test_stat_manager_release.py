@@ -155,6 +155,11 @@ def test_lan_export_verifies_its_port_and_route():
     server = start_export('127.0.0.1/8', 'stat-key', lambda: current, port=0)
     try:
         assert verify_export(server) == server.data_url()
+        original = server.data_url
+        server.data_url = lambda pointer=None: original(pointer).replace('stat-key', 'wrong-key')
+        with pytest.raises(ValueError, match='ключ доступа отсутствует или неверен') as error:
+            verify_export(server)
+        assert 'stat-key' not in str(error.value)
         server.data_url = lambda pointer=None: server.url.replace('/stats?', '/wrong-path?')
         with pytest.raises(ValueError, match='HTTP 404') as error:
             verify_export(server)
@@ -305,3 +310,98 @@ def test_all_seven_hud_overlay_snapshots_are_available_locally_and_in_lan():
     finally:
         lane.close()
         bridge.close()
+
+
+def test_dsm_lan_peer_policy_supports_private_routed_adapters_without_public_access():
+    """A private VPN /32 cannot reject every other legitimate private LAN peer."""
+    from ipaddress import IPv4Interface, IPv4Address
+    from observer_assist.match_stats import lan_client_allowed
+
+    selected = IPv4Interface('192.168.20.12/32')
+    for source in ('192.168.20.12', '192.168.20.13', '10.12.0.2', '172.20.42.3', '127.0.0.1'):
+        assert lan_client_allowed(selected, IPv4Address(source), routed=True), source
+    for source in ('8.8.8.8', '100.64.0.1', '169.254.12.2', '224.0.0.1'):
+        assert not lan_client_allowed(selected, IPv4Address(source), routed=True), source
+    # A public bind is refused before any listening socket is created.
+    with pytest.raises(ValueError):
+        start_export('8.8.8.8/24', 'test-secret', lambda: snapshot_payload({}, []), port=0)
+    # HUD keeps the previous same-interface scope, and a loopback export
+    # remains this-machine-only regardless of the DSM policy.
+    assert not lan_client_allowed(selected, IPv4Address('192.168.20.13'))
+    assert not lan_client_allowed(IPv4Interface('10.0.0.12/1'),
+                                  IPv4Address('8.8.8.8'), routed=True)
+    assert not lan_client_allowed(IPv4Interface('127.0.0.1/8'),
+                                  IPv4Address('192.168.20.13'), routed=True)
+
+
+def test_lan_rejections_report_reason_without_leaking_key():
+    from urllib.request import Request
+
+    server = start_export('127.0.0.1/8', 'test-secret', lambda: snapshot_payload({}, []), port=0)
+    try:
+        for target, expected in (
+            (Request(server.data_url(), headers={'Host': 'other.example'}), 'LAN address'),
+            (server.data_url().replace('test-secret', 'wrong-key'), 'access token'),
+            (server.data_url().split('?')[0], 'access token'),
+        ):
+            with pytest.raises(HTTPError) as error:
+                urlopen(target, timeout=2)
+            assert error.value.code == 403
+            body = error.value.read().decode('utf-8')
+            assert expected in body
+            assert 'test-secret' not in body
+        with urlopen(server.data_url(), timeout=2) as response:
+            assert json.load(response) == snapshot_payload({}, [])
+    finally:
+        server.close()
+
+
+def test_dsm_accepts_own_private_adapter_url_from_another_local_address():
+    """Exercise the real HTTP listener, not only a mocked request validator."""
+    import socket
+    from http.client import HTTPConnection
+    from ipaddress import IPv4Address
+    from urllib.parse import urlsplit
+    from observer_assist.match_stats import is_lan_address
+
+    try:
+        addresses = [ip for ip in socket.gethostbyname_ex(socket.gethostname())[2]
+                     if is_lan_address(IPv4Address(ip))]
+    except OSError:
+        pytest.skip('Cannot resolve local machine IPv4 addresses')
+    if not addresses:
+        pytest.skip('No local private IPv4 adapter to exercise')
+    private = addresses[0]
+    try:
+        server = start_export(private + '/32', 'test-secret', lambda: snapshot_payload({}, []), port=0)
+    except OSError:
+        pytest.skip('Local private adapter is not bindable')
+    try:
+        # Windows/browser clients may use another source interface, despite the
+        # destination being this computer's selected private adapter address.
+        source = next((ip for ip in addresses[1:] if ip != private), '127.0.0.1')
+        url = urlsplit(server.data_url())
+        conn = HTTPConnection(url.hostname, url.port, source_address=(source, 0), timeout=2)
+        try:
+            try:
+                conn.request('GET', f'{url.path}?{url.query}')
+                response = conn.getresponse()
+            except OSError:
+                pytest.skip('OS route does not allow this local source interface')
+            try:
+                assert response.status == 200
+                assert json.load(response) == snapshot_payload({}, [])
+            finally:
+                response.close()
+        finally:
+            conn.close()
+        # Existing URLs remain protected even if the peer is on another LAN.
+        wrong = HTTPConnection(url.hostname, url.port, source_address=(source, 0), timeout=2)
+        try:
+            wrong.request('GET', f'{url.path}?token=wrong')
+            with wrong.getresponse() as response:
+                assert response.status == 403
+        finally:
+            wrong.close()
+    finally:
+        server.close()

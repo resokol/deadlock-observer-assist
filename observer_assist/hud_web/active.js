@@ -6,6 +6,14 @@ const preview = params.get('preview') === '1';
 const packageId = params.get('package');
 const variant = params.get('variant');
 const desktop = params.get('desktop') === '1';
+// Browser and OBS window capture get the same operator graphic above the
+// active HUD. Desktop has its own prepared native layer; previews stay pure.
+const observer = document.getElementById('observer-layer');
+if (observer?.id === 'observer-layer' && !desktop && !preview &&
+        variant !== 'telemetry' && params.get('graphics') !== '0') {
+    observer.src = '/hud/graphics/';
+    observer.hidden = false;
+}
 const endpoint = '/api/v1/huds/active' + (packageId ? '?package=' + encodeURIComponent(packageId) : '');
 let activeUrl;
 let failedSince = null;

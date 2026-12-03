@@ -3,222 +3,108 @@
 #card[data-side="2"], main[data-side="2"] { --accent: var(--amber, #efad45); }
 #card[data-side="3"], main[data-side="3"] { --accent: var(--sapphire, #94b8ff); }
 
-/* The installed EMD package already contains the licensed condensed family
-   used for the live scoreboards; reuse the same face on broadcast reports. */
-@font-face {
-    font-family: "EMD Condensed";
-    src: url("/hud/packages/battle-report-emd/latin.woff2") format("woff2");
-    font-weight: 100 900;
-    font-display: swap;
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20A0-20AB, U+20AD-20C0, U+2212, U+2215;
-}
-@font-face {
-    font-family: "EMD Condensed";
-    src: url("/hud/packages/battle-report-emd/cyrillic.woff2") format("woff2");
-    font-weight: 100 900;
-    font-display: swap;
-    unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
-}
-
-/* EMD.ONE broadcast identity. Paint only: the original overlay geometry,
-   live team accents, inventory tiers and data states remain authoritative. */
+/* EMD.ONE is a paint-only palette. Keep the base overlay's fonts, line
+   heights, tracking, grid/flex geometry, positions and responsive metrics.
+   Solid graphite surfaces keep small text readable over the actual game. */
 :root[data-hud-theme="emd"] {
-    --face: "EMD Condensed", "Arial Narrow", "Segoe UI", sans-serif;
-    font-family: var(--face);
     --emd-purple: #8b38d5;
     --emd-orange: #fba632;
     --emd-brand-frame: #9d6bcb;
-    --emd-frame: #a99d7e83;
+    --emd-frame: #536468;
     --emd-charcoal: #192427;
-    --emd-cream: #dfcaab;
-    --emd-deep-purple: #532a72;
-    --emd-mark: url('/hud/packages/battle-report-emd/emd-mark.svg');
+    --emd-cream: #ead8cd;
     --paper: #ead8cd;
     --muted: #c6bcb6;
-    --ink: #192427;
-    --bg: #192427f7;
-    --surface: #243337;
-    --sheet: #243337;
-    --panel: #243337;
-    --rule: #766c624f;
+    --ink: #151f23;
+    --bg: #192427;
+    --surface: #202d31;
+    --sheet: #202d31;
+    --panel: #26353a;
+    --rule: #45565b;
     --accent: #fba632;
-    --emd-corner-size: clamp(5px, .53vw, 10px);
-    --emd-registration:
-        linear-gradient(var(--emd-purple), var(--emd-orange)) left 5px top 5px / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-purple), var(--emd-orange)) left 5px top 5px / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-orange), var(--emd-purple)) right 5px top 5px / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-orange), var(--emd-purple)) right 5px top 5px / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-purple), var(--emd-orange)) left 5px bottom 5px / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-purple), var(--emd-orange)) left 5px bottom 5px / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-orange), var(--emd-purple)) right 5px bottom 5px / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-orange), var(--emd-purple)) right 5px bottom 5px / 1px var(--emd-corner-size) no-repeat;
-    /* Sparse trace-and-node pattern, deliberately confined to the background
-       of major panels and never superimposed on item or hero artwork. */
-    --emd-circuit:
-        radial-gradient(circle at 1px 1px, #a3929a30 0 1px, transparent 1.6px) 28px 13px / 86px 52px,
-        linear-gradient(90deg, transparent 0 68px, #a3929a16 68px 69px, transparent 69px) 28px 13px / 86px 52px,
-        linear-gradient(0deg, transparent 0 32px, #a3929a12 32px 33px, transparent 33px) 28px 13px / 86px 52px;
     color: var(--paper);
 }
 
-/* Frame registration is overlaid, not an additional border in the box model.
-   Restrict positioning to the static standalone variants; observer views,
-   purchase history and the overview retain their fixed positioning. */
-html[data-hud-theme="emd"]:not(.observer-overlay) :is(
-    main#board:has(> .matchbar), main#board:has(> .title), main#board:has(> .top), main#card
-) { position: relative; }
+/* No extra generated content or positioning: outlines are paint-only
+   inset shadows, so the themed board occupies exactly its original box. */
 html[data-hud-theme="emd"] :is(main#board, main#report, main#card) {
-    border-radius: 0;
-    box-shadow: 0 6px 20px #0b121655;
+    background-color: var(--bg);
+    background-image: none;
+    box-shadow: inset 0 0 0 1px var(--emd-frame);
 }
-html[data-hud-theme="emd"] :is(main#board, main#report, main#card)::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    pointer-events: none;
-    background: var(--emd-registration);
-    box-shadow: inset 0 0 0 1px var(--emd-brand-frame),
-                inset 0 0 0 3px #192427ba,
-                inset 0 0 0 4px #fba63280;
-}
-/* The team-colored top rails in match stats, purchases and player-card must
-   remain unobscured by the decorative frame. */
-html[data-hud-theme="emd"] :is(main#card, main#board:has(> .matchbar), main#board:has(> #history))::after {
-    inset-block-start: 3px;
-}
-html[data-hud-theme="emd"] :is(main#report, main#card, main#board) {
-    background: var(--emd-circuit), var(--bg);
-}
-
-/* Major report headers: warm paper, graphite lettering, and a small violet
-   rule. Header spacing and font metrics stay on the original stylesheet. */
-html[data-hud-theme="emd"] :is(main#board > .title, main#board > .masthead, main#report > .masthead) {
-    background-color: var(--emd-cream);
-    background-image: linear-gradient(102deg, #f7e8ce3b, transparent 56%, #9d6bcb13 100%);
-    color: var(--emd-charcoal);
-    border-bottom-color: var(--emd-purple);
-    box-shadow: inset 0 -1px var(--emd-frame), inset 0 1px #f9e3b8;
-}
-html[data-hud-theme="emd"] :is(main#board > .title, main#board > .masthead, main#report > .masthead) h1 {
-    color: var(--emd-charcoal);
-    letter-spacing: .025em;
-}
-html[data-hud-theme="emd"] :is(main#board > .title, main#board > .masthead) time {
-    color: var(--paper);
-    background: var(--emd-charcoal);
-    border-radius: 0;
-    box-shadow: inset 0 0 0 1px #a99d7e9c;
-}
-html[data-hud-theme="emd"] main#report > .masthead .eyebrow { color: #554c48; }
-html[data-hud-theme="emd"] main#report > .masthead .total strong { color: var(--emd-deep-purple); }
-html[data-hud-theme="emd"] main#report > .masthead .total small { color: #4d4646; }
-
-/* The overview header already has a vacant third grid cell for the full
-   emblem. In tighter headers the same mark is an unobtrusive watermark,
-   behind the text, with no reserved width or additional rows. */
-html[data-hud-theme="emd"] main#board > .masthead::after {
-    content: '';
-    grid-column: 3;
-    justify-self: end;
-    width: 1.3rem;
-    height: 1.6rem;
-    background: var(--emd-mark) center / contain no-repeat;
-    pointer-events: none;
-}
-html[data-hud-theme="emd"] :is(main#board > .title, main#report > .masthead,
-    main#board > .top, main#board:has(> #history) > header,
-    main#card > header, main#board .matchbar > .summary.amber) {
-    position: relative;
-    isolation: isolate;
-}
-html[data-hud-theme="emd"] :is(main#board > .title, main#report > .masthead,
-    main#board > .top, main#board:has(> #history) > header,
-    main#card > header, main#board .matchbar > .summary.amber)::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    pointer-events: none;
-    inset: 2px 0;
-    background: var(--emd-mark) 62% center / auto min(100%, 2.4rem) no-repeat;
-    opacity: .19;
-}
-html[data-hud-theme="emd"] :is(main#board > .title, main#report > .masthead)::before { opacity: .16; }
-html[data-hud-theme="emd"] main#card > header::before { background-position: right .55rem center; }
-
-/* Small-format reports favor dark, clean headings. The top borders and
-   score figures preserve the selected teams' colors. */
-html[data-hud-theme="emd"] :is(main#board > .top, main#board:has(> #history) > header, main#card > header) {
+html[data-hud-theme="emd"] :is(main#board > .title, main#board > .masthead,
+    main#report > .masthead, main#board > .top,
+    main#board:has(> #history) > header, main#card > header) {
     background-color: var(--panel);
-    box-shadow: inset 0 -1px var(--emd-frame);
+    background-image: none;
+    color: var(--paper);
+    border-bottom-color: var(--emd-brand-frame);
+    box-shadow: inset 0 -1px var(--emd-brand-frame);
 }
-html[data-hud-theme="emd"] :is(main#board > .top, main#board:has(> #history) > header, main#card > header) h1 {
-    color: var(--emd-cream);
-    letter-spacing: .025em;
+html[data-hud-theme="emd"] :is(main#board > .title, main#board > .masthead,
+    main#report > .masthead, main#board > .top,
+    main#board:has(> #history) > header, main#card > header) h1 {
+    color: var(--paper);
 }
+html[data-hud-theme="emd"] :is(main#board > .title, main#board > .masthead) time,
+html[data-hud-theme="emd"] main#board .matchbar > time {
+    color: var(--paper);
+    background-color: var(--ink);
+    box-shadow: inset 0 -1px var(--emd-orange);
+}
+html[data-hud-theme="emd"] main#report > .masthead .eyebrow,
+html[data-hud-theme="emd"] main#report > .masthead .total small { color: var(--muted); }
+html[data-hud-theme="emd"] main#report > .masthead .total strong { color: var(--emd-orange); }
 html[data-hud-theme="emd"] main#card > dl > div { border-top-color: var(--rule); }
 html[data-hud-theme="emd"] #card :is(dt, footer) { color: var(--muted); }
 html[data-hud-theme="emd"] main#board:has(> #history) #history > li {
     background-color: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-frame);
 }
 
-/* Match/tournament tables, recap and overview: keep team identities, observed
-   player outlines and every inventory/status color, only finish the surfaces. */
 html[data-hud-theme="emd"] :is(main#board .matchbar > .summary, main#board table.team) {
+    background-color: var(--ink);
     box-shadow: inset 0 0 0 1px var(--emd-frame);
-}
-html[data-hud-theme="emd"] main#board .matchbar > time {
-    color: var(--emd-charcoal);
-    background: var(--emd-cream);
-    box-shadow: inset 0 -1px var(--emd-purple);
 }
 html[data-hud-theme="emd"] :is(main#board .team-head, main#board .teams > .team > h2) {
     background-color: var(--panel);
     box-shadow: inset 0 -1px var(--emd-frame);
 }
-html[data-hud-theme="emd"] main#board thead .history-band { background-color: #344042; }
-html[data-hud-theme="emd"] main#board .timeline h2 { color: var(--emd-cream); }
+html[data-hud-theme="emd"] main#board thead .history-band { background-color: var(--surface); }
+html[data-hud-theme="emd"] main#board .timeline h2 { color: var(--paper); }
 html[data-hud-theme="emd"] main#board .player-card {
-    border-radius: 0;
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-frame);
+    background-color: var(--surface);
 }
 html[data-hud-theme="emd"] main#board .player-card[data-observed] {
     box-shadow: inset 0 0 0 1px var(--accent);
 }
-html[data-hud-theme="emd"] main#board .matchup { border-radius: 0; }
 
-/* Mega-summary tiles keep their table/list density and carousel dimensions.
-   Both views inherit the same masthead and geometric sectional framing. */
+/* Megasummary — same card/row dimensions and typography, darker flat
+   panels instead of the former repeated circuit pattern. */
 html[data-hud-theme="emd"] main#report .section {
-    border-radius: 0;
     border-color: var(--emd-frame);
-    background: var(--emd-circuit), #202b2c;
-    box-shadow: inset 0 0 0 1px #947c914d;
+    background-color: var(--surface);
+    background-image: none;
 }
 html[data-hud-theme="emd"] main#report .section-head {
     background-color: var(--panel);
     border-top-color: var(--emd-brand-frame);
     border-bottom-color: var(--emd-frame);
-    box-shadow: inset 0 1px #fba63269;
 }
-html[data-hud-theme="emd"] main#report .section-head h2 { color: var(--emd-cream); }
+html[data-hud-theme="emd"] main#report .section-head h2 { color: var(--paper); }
 html[data-hud-theme="emd"] main#report .section-head p { color: var(--muted); }
-html[data-hud-theme="emd"] main#report .section .entry:last-child { border-bottom-color: transparent; }
 
-/* The colored team rails and fills retain the operator's exact colors;
-   small text is mixed with the paper tone for legibility on graphite. */
+/* Team rails and fills keep the exact operator-selected colors; only
+   small colored text is mixed with cream for contrast against graphite. */
 html[data-hud-theme="emd"] main#board .summary :is(b,strong),
 html[data-hud-theme="emd"] main#board table.team td:nth-child(6) {
-    color: color-mix(in srgb, var(--team) 68%, var(--paper));
+    color: color-mix(in srgb, var(--team) 62%, var(--paper));
 }
 html[data-hud-theme="emd"] main#board :is(.team-head h2, .teams > .team > h2, .score, td.live-value, .stats .souls, .timeline .label),
 html[data-hud-theme="emd"] :is(main#card, main#board:has(> #history)) #identity {
-    color: color-mix(in srgb, var(--accent) 68%, var(--paper));
+    color: color-mix(in srgb, var(--accent) 62%, var(--paper));
 }
-html[data-hud-theme="emd"] .duos .amber { color: color-mix(in srgb, var(--amber) 68%, var(--paper)); }
-html[data-hud-theme="emd"] .duos .sapphire { color: color-mix(in srgb, var(--sapphire) 68%, var(--paper)); }
+html[data-hud-theme="emd"] .duos .amber { color: color-mix(in srgb, var(--amber) 62%, var(--paper)); }
+html[data-hud-theme="emd"] .duos .sapphire { color: color-mix(in srgb, var(--sapphire) 62%, var(--paper)); }
 
 /* Compact real team marks in broadcast reports, without changing the table
    rows or expanding the fight-recap area. */
