@@ -55,7 +55,7 @@ def test_tournament_report_live_layout_and_empty_state(hud):
     wait_for(lambda: js(page, "document.documentElement.dataset.graphicReady === '1' && "
         "document.querySelectorAll('.hero-portrait[data-art]').length > 0 && document.querySelectorAll('.item[data-art]').length >= 12"))
     assert not js(page, "(/n=|игровые замеры|#1(?:\\D|$)|Совпадения инвентаря|замеров/i).test(document.querySelector('#report').textContent)")
-    assert js(page, "getComputedStyle(document.querySelector('#backdrop')).backdropFilter === 'none' && !getComputedStyle(document.querySelector('#backdrop')).filter.includes('blur(')")
+    assert js(page, "!document.querySelector('#backdrop') && getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)'")
     for width, height in ((1280,720), (1920,1080), (3440,1440)):
         wait_for_viewport(view, page, width, height)
         size = settled_layout_measure(page, """JSON.stringify((() => {

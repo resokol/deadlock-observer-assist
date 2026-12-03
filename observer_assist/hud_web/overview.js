@@ -2,7 +2,6 @@
 
 const node = id => document.getElementById(id);
 const board = node('board');
-const backdrop = node('backdrop');
 const params = new URLSearchParams(location.search);
 const token = params.get('token');
 const preview = token === null && params.get('preview') === '1';
@@ -243,7 +242,7 @@ function render(snapshot) {
     latest = snapshot;
     const { status, selected } = snapshot;
     const teams = snapshot.teams ?? [];
-    backdrop.hidden = board.hidden = status !== 'live';
+    board.hidden = status !== 'live';
     if (board.hidden) return;
     node('clock').textContent = shown(snapshot.gameClock);
     node('preview').hidden = !preview;
@@ -288,4 +287,4 @@ function refreshNative() {
 window.DeadlockGraphic.track(refreshNative());
 setInterval(refreshNative, 1500);
 const query = token !== null ? '?' + new URLSearchParams({token}) : (preview ? '?preview=1' : '');
-window.DeadlockGraphic.subscribe('/api/v1/stats/events' + query, render, () => { backdrop.hidden = board.hidden = true; });
+window.DeadlockGraphic.subscribe('/api/v1/stats/events' + query, render, () => { board.hidden = true; });

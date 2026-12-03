@@ -23,12 +23,6 @@ body {
     color: var(--paper);
     background: transparent;
 }
-#backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(12,15,18,.52);
-    pointer-events: none;
-}
 #report {
     position: relative;
     display: grid;
@@ -40,7 +34,6 @@ body {
     background: var(--bg);
     border: 1px solid var(--rule);
     border-radius: 7px;
-    box-shadow: 0 1rem 3rem #080c1185;
     overflow: hidden;
 }
 .masthead {

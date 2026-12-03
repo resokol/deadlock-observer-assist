@@ -1,5 +1,5 @@
 :root {
-    color-scheme: dark;
+    color-scheme: normal;
     /* The same neutral surfaces, borders and default accents as Fight Recap.
        overlay-palette.js supplies the operator's actual team colors. */
     --bg: #171a20f5;
@@ -18,13 +18,6 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
-#backdrop {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    /* Dim only; keep gameplay and the underlying HUD sharp. */
-    background: #10162070;
-}
 main {
     position: fixed;
     inset: 7.5vh 7.5vw;
@@ -35,7 +28,6 @@ main {
     background: var(--bg);
     border: 1px solid var(--rule);
     border-radius: 7px;
-    box-shadow: 0 .45rem 2rem #090c1270;
     pointer-events: none;
     overflow: hidden;
 }

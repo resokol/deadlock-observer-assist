@@ -4,6 +4,7 @@ from threading import Event
 
 import pytest
 from PySide6.QtCore import QUrl
+from PySide6.QtTest import QTest
 
 from battle_report_cases import hud, qt_application, js, wait_for
 from tournament_analytics_cases import data
@@ -93,9 +94,16 @@ def test_composite_shares_operator_selection_and_reuses_prepared_frames(hud):
         return Number(getComputedStyle(layer).zIndex) > Number(getComputedStyle(base).zIndex === 'auto' ? 0 : getComputedStyle(base).zIndex)
             && preparedOverview.hidden && preparedOverview.contentDocument.querySelectorAll('.player-card').length === 12;
     })()""")
+    QTest.qWait(100)
+    # The top center contains the static clock, outside the overview board and animated portraits.
+    # Pixel comparison catches a full-screen tint or browser canvas even if
+    # the CSS itself contains no backdrop-filter.
+    before = view.grab().toImage().copy(view.width() * 2 // 5, 0, view.width() // 5, 25)
     server.set_observer_graphic('/overview/')
     wait_for(lambda: js(page, "!preparedOverview.hidden"))
     assert js(page, "preparedOverview.contentDocument.querySelectorAll('.player-card').length === 12")
+    QTest.qWait(100)
+    assert view.grab().toImage().copy(view.width() * 2 // 5, 0, view.width() // 5, 25) == before
     sample = deepcopy(sample)
     sample['gameClock'] = '15:42'
     server.telemetry = sample
@@ -183,6 +191,16 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
                 })};
         })())"""
         assert js(capture.page, metric) == js(desktop_page, metric)
+        # Test the actual window capture surface, not just the standalone URL.
+        wait_for(lambda: js(capture.page, "document.querySelector('#observer-layer')?.contentDocument?.querySelector('[data-graphic=\"/overview/\"]')?.contentDocument?.documentElement?.dataset.graphicReady === '1'"))
+        QTest.qWait(100)
+        before = capture.view.grab().toImage().copy(capture.view.width() * 2 // 5, 0, capture.view.width() // 5, 25)
+        server.set_observer_graphic('/overview/')
+        wait_for(lambda: js(capture.page, "document.querySelector('#observer-layer').contentDocument.querySelector('[data-graphic=\"/overview/\"]').hidden === false"))
+        QTest.qWait(100)
+        assert capture.view.grab().toImage().copy(capture.view.width() * 2 // 5, 0, capture.view.width() // 5, 25) == before
+        server.set_observer_graphic(None)
+        wait_for(lambda: js(capture.page, "document.querySelector('#observer-layer').contentDocument.querySelector('[data-graphic=\"/overview/\"]').hidden === true"))
         # The native widget may stop publishing while the match continues.
         # The capture must not suddenly lose the entire block as a result.
         gap = deepcopy(sample)

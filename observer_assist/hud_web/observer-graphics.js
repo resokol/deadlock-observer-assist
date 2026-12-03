@@ -43,8 +43,7 @@ for (const [route, source, query, mode] of definitions) {
     frame.dataset.graphic = key;
     // Chromium otherwise synthesizes an opaque frame canvas when the
     // embedded and embedding color schemes differ.
-    frame.style.colorScheme = route === '/fight-recap/' || route === '/tournament-analytics/'
-        ? 'normal' : 'dark';
+    frame.style.colorScheme = 'normal';
     frame.hidden = true;
     const entry = {frame, source, url: route + query, sent: null, ready: false, lastSent: -Infinity};
     frames.set(key, entry);

@@ -247,7 +247,7 @@ def test_broadcast_graphics_follow_live_hud_palette(hud, route):
     assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--sapphire').trim()") == '#6542cb'
 
 
-def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(hud, tmp_path):
+def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(hud, tmp_path):
     view, page, _, server, sample = hud
     from PySide6.QtTest import QTest
     from PySide6.QtCore import QByteArray, QBuffer, QIODevice
@@ -327,9 +327,8 @@ def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(
                 }),
                 noVerticalOverflow: cards.every(card => card.scrollHeight <= card.clientHeight + 1),
                 backdrop: (() => {
-                    const scrim = document.querySelector('#backdrop');
-                    const style = scrim && getComputedStyle(scrim);
-                    return scrim && !scrim.hidden && style.backgroundColor !== 'rgb(0, 0, 0)' &&
+                    const style = getComputedStyle(document.body);
+                    return !document.querySelector('#backdrop') && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
                         style.backdropFilter === 'none' && !style.filter.includes('blur(');
                 })(),
             };
@@ -343,7 +342,7 @@ def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(
     wait_for(lambda: js(page, "!document.querySelector('.team-logo')"))
     server.telemetry = None
     wait_for(lambda: js(page, "document.querySelector('#board').hidden"))
-    assert js(page, "document.querySelector('#backdrop').hidden")
+    assert js(page, "!document.querySelector('#backdrop')")
 
 
 @pytest.mark.parametrize('route', ['/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/', '/tournament-analytics/', '/tournament-analytics/?mode=carousel'])
@@ -444,3 +443,47 @@ def test_viewer_statistics_show_real_team_logo_and_hero_portrait(hud, route, tmp
     wait_for(lambda: js(page, "[...document.querySelectorAll('.portrait')].some(p=>p.style.backgroundImage.includes('icons.webp'))"))
     server.set_tournament_history(no_logo)
     wait_for(lambda: js(page, "!document.querySelector('.broadcast-team-logo')"))
+
+
+@pytest.mark.parametrize('route', ['/stats/', '/hero-stats/', '/player-card/', '/fight-recap/',
+                                  '/purchases/', '/overview/', '/tournament-analytics/',
+                                  '/tournament-analytics/?mode=carousel'])
+def test_broadcast_overlay_leaves_pixels_outside_its_board_unchanged(hud, route):
+    """An OBS source must not dim, blur or paint the scene outside its board."""
+    from PySide6.QtGui import QColor
+    from PySide6.QtTest import QTest
+    from tournament_analytics_cases import data
+    from observer_assist.tournaments import TournamentHistory
+
+    view, page, _, server, sample = hud
+    server.set_tournament_history(TournamentHistory(data()))
+    sample = deepcopy(sample)
+    sample['selected']['purchaseHistory'] = [{'name':'Extra Health','gameSeconds':10}]
+    server.telemetry = sample
+    background = QColor('#ff00ff')
+    page.setBackgroundColor(background)
+    wait_for_viewport(view, page, 1280, 720)
+    view.setUrl(QUrl(server.url + route + ('&' if '?' in route else '?') + 'preview=1'))
+    wait_for(lambda: js(page, f"location.pathname === {json.dumps(route.split('?')[0])} && "
+        "document.documentElement?.dataset.graphicReady === '1' && !document.querySelector('main').hidden"))
+    QTest.qWait(100)
+    frame = view.grab().toImage()
+    points = json.loads(js(page, """JSON.stringify((() => {
+        const r=document.querySelector('main').getBoundingClientRect();
+        return [[4,4],[innerWidth-5,4],[4,innerHeight-5],[innerWidth-5,innerHeight-5],
+            [Math.floor(r.left)-2,Math.round((r.top+r.bottom)/2)],
+            [Math.ceil(r.right)+2,Math.round((r.top+r.bottom)/2)],
+            [Math.round((r.left+r.right)/2),Math.floor(r.top)-2],
+            [Math.round((r.left+r.right)/2),Math.ceil(r.bottom)+2]]
+            .filter(([x,y])=>x>=0 && x<innerWidth && y>=0 && y<innerHeight &&
+                (x<r.left || x>=r.right || y<r.top || y>=r.bottom));
+    })())"""))
+    assert len(points) >= 4
+    ratio = frame.devicePixelRatio()
+    for x, y in points:
+        actual = frame.pixelColor(round(x*ratio), round(y*ratio))
+        assert actual == background, (route, x, y, actual.name())
+    assert js(page, """[...document.querySelectorAll('*')].every(e => {
+        const s=getComputedStyle(e); return s.backdropFilter==='none' && !s.filter.includes('blur(') &&
+            (s.boxShadow==='none' || s.boxShadow.includes('inset'));
+    })""")
