@@ -344,7 +344,7 @@ def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(
     assert js(page, "document.querySelector('#backdrop').hidden")
 
 
-@pytest.mark.parametrize('route', ['/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/', '/tournament-analytics/'])
+@pytest.mark.parametrize('route', ['/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/', '/tournament-analytics/', '/tournament-analytics/?mode=carousel'])
 def test_emd_theme_follows_active_profile_on_external_graphics(hud, route, tmp_path):
     from pathlib import Path
     from runpy import run_path
@@ -354,9 +354,33 @@ def test_emd_theme_follows_active_profile_on_external_graphics(hud, route, tmp_p
     run_path(str(root / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
     emd = packages.install(archive)
     packages.activate(emd.id)
-    view.setUrl(QUrl(server.url + route + '?preview=1'))
-    wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme === 'emd'"))
+    if route.startswith('/tournament-analytics/'):
+        from tournament_analytics_cases import data
+        from observer_assist.tournaments import TournamentHistory
+        server.set_tournament_history(TournamentHistory(data('EMD.ONE CUP 2026')))
+    view.setUrl(QUrl(server.url + route + ('&' if '?' in route else '?') + 'preview=1'))
+    wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme === 'emd' && !document.querySelector('main').hidden"))
+    if route.startswith('/tournament-analytics/'):
+        wait_for(lambda: js(page, "document.querySelectorAll('.section').length === 8"))
     assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()") == '#ead8cd'
     assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--amber').trim()") == '#8b38d5'
+    # A real rendered decorative frame, not only a palette switch.
+    assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--emd-brand-frame').trim()") == '#9d6bcb'
+    assert js(page, "getComputedStyle(document.querySelector('main'), '::after').backgroundImage.includes('gradient')")
+    from PySide6.QtTest import QTest
+    for width, height in ((1280, 720), (1920, 1080), (3440, 1440)):
+        view.resize(width, height)
+        QTest.qWait(60)
+        geometry = json.loads(js(page, '''JSON.stringify((() => {
+            const r = document.querySelector('main').getBoundingClientRect();
+            return {left:r.left, top:r.top, right:r.right, bottom:r.bottom,
+                width:innerWidth, height:innerHeight,
+                cardsFit:[...document.querySelectorAll('.section:not([hidden]), .player-card')].every(card =>
+                    card.scrollHeight <= card.clientHeight + 1 && card.scrollWidth <= card.clientWidth + 1)};
+        })())'''))
+        assert 0 <= geometry['left'] < geometry['right'] <= geometry['width'] + 1, geometry
+        assert 0 <= geometry['top'] < geometry['bottom'] <= geometry['height'] + 1, geometry
+        assert geometry['cardsFit'], geometry
     packages.activate('battle-report')
     wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme !== 'emd'"))
+    assert not js(page, "getComputedStyle(document.documentElement).getPropertyValue('--emd-brand-frame').trim()")

@@ -1,5 +1,5 @@
 /*
- * EMD match graphics — a restrained tournament skin for Battle Report.
+ * EMD match graphics — a tournament broadcast identity for Battle Report.
  * This is a paint layer only. Stock metrics, geometry, variants and all
  * [hidden]/data-hide switches remain owned by the original stylesheet.
  * --left, --right and --player-accent are supplied by the HUD at runtime.
@@ -14,9 +14,9 @@
     --emd-orange: #fba632;
     --emd-violet: #8b38d5;
     --emd-violet-light: #c598f4;
-    --emd-line: #a99d7e83;
-    --emd-rule: #c7bca833;
-    --emd-corner: #ad9d7c9c;
+    --emd-line: #d2b9a29c;
+    --emd-rule: #dbc4b33e;
+    --emd-corner: #e5c7b6b0;
     --paper: var(--emd-paper);
     --muted: var(--emd-muted);
     --ink: #111916;
@@ -31,20 +31,40 @@
     --print: none;
     /* Fine double corner construction: an inner hairline and four
        separate L-corner registrations. No extra DOM or occupied space. */
-    --emd-corner-size: clamp(5px, .48vw, 9px);
-    --emd-corner-inset: 3px;
+    --emd-corner-size: clamp(9px, .83vw, 16px);
+    --emd-corner-inset: 2px;
+    --emd-inner-size: clamp(5px, .48vw, 9px);
+    --emd-inner-inset: 5px;
+    --emd-purple-corner: #b67ae8;
+    --emd-orange-corner: #fba632;
+    /* A quiet warm paper-light pass on the dark graphite stock. It is
+       intentionally low-contrast so digits and hero silhouettes lead. */
+    --emd-stock: linear-gradient(117deg, #ead8cd0a, transparent 34%, #0b171b18 100%);
+    --emd-outline: inset 0 0 0 1px #cdb1a18c;
 }
 :where([data-team-plates] .team, #player-details, .hud-midboss-card,
-       .hud-claims, .purchase, #purchase-history, .field-plates > div, .report) {
+       .hud-claims, .purchase, #purchase-history, .field-plates > div, .report,
+       .objectives, .hud-outlook, .hud-boss-clock, .hud-rift-card, .shield-status) {
+    /* Two offset strokes per corner, like the tournament's printed frame.
+       The outside corners carry EMD violet/orange; inside corners inherit
+       the selected team accent where meaningful. Drawn only as backgrounds. */
     --emd-corners:
-        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-corner-inset) top var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-corner-inset) top var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-corner-inset) top var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-corner-inset) top var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-corner-inset) bottom var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-corner-inset) bottom var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-corner-inset) bottom var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
-        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-corner-inset) bottom var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat;
+        linear-gradient(var(--emd-purple-corner), var(--emd-purple-corner)) left var(--emd-corner-inset) top var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
+        linear-gradient(var(--emd-purple-corner), var(--emd-purple-corner)) left var(--emd-corner-inset) top var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
+        linear-gradient(var(--emd-orange-corner), var(--emd-orange-corner)) right var(--emd-corner-inset) top var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
+        linear-gradient(var(--emd-orange-corner), var(--emd-orange-corner)) right var(--emd-corner-inset) top var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
+        linear-gradient(var(--emd-orange-corner), var(--emd-orange-corner)) left var(--emd-corner-inset) bottom var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
+        linear-gradient(var(--emd-orange-corner), var(--emd-orange-corner)) left var(--emd-corner-inset) bottom var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
+        linear-gradient(var(--emd-purple-corner), var(--emd-purple-corner)) right var(--emd-corner-inset) bottom var(--emd-corner-inset) / var(--emd-corner-size) 1px no-repeat,
+        linear-gradient(var(--emd-purple-corner), var(--emd-purple-corner)) right var(--emd-corner-inset) bottom var(--emd-corner-inset) / 1px var(--emd-corner-size) no-repeat,
+        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-inner-inset) top var(--emd-inner-inset) / var(--emd-inner-size) 1px no-repeat,
+        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-inner-inset) top var(--emd-inner-inset) / 1px var(--emd-inner-size) no-repeat,
+        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-inner-inset) top var(--emd-inner-inset) / var(--emd-inner-size) 1px no-repeat,
+        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-inner-inset) top var(--emd-inner-inset) / 1px var(--emd-inner-size) no-repeat,
+        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-inner-inset) bottom var(--emd-inner-inset) / var(--emd-inner-size) 1px no-repeat,
+        linear-gradient(var(--emd-corner), var(--emd-corner)) left var(--emd-inner-inset) bottom var(--emd-inner-inset) / 1px var(--emd-inner-size) no-repeat,
+        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-inner-inset) bottom var(--emd-inner-inset) / var(--emd-inner-size) 1px no-repeat,
+        linear-gradient(var(--emd-corner), var(--emd-corner)) right var(--emd-inner-inset) bottom var(--emd-inner-inset) / 1px var(--emd-inner-size) no-repeat;
 }
 ::selection { background: var(--emd-orange); color: var(--ink); }
 
@@ -52,8 +72,8 @@
    hard-coded EMD colors on the score and team-series indicators. */
 [data-team-plates] .team {
     --emd-corner: color-mix(in srgb, var(--accent) 56%, var(--paper));
-    background: var(--emd-corners), var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
+    box-shadow: var(--emd-outline);
     border-block-start-color: var(--accent);
 }
 .team b { color: var(--paper); letter-spacing: .04em; }
@@ -78,18 +98,20 @@
 .match-clock {
     color: var(--paper);
     background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-line), inset 0 2px 0 var(--emd-orange);
+    box-shadow: var(--emd-outline), inset 0 -2px 0 #d6b9aa8c;
     letter-spacing: .025em;
 }
 .economy {
-    background: color-mix(in srgb, var(--accent) 31%, var(--emd-charcoal));
+    background:
+        linear-gradient(125deg, #ead8cd0a, transparent 45%),
+        color-mix(in srgb, var(--accent) 31%, var(--emd-charcoal));
     color: var(--paper);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, var(--emd-charcoal)),
-                inset 0 2px 0 var(--accent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 82%, var(--paper)),
+                inset 0 2px 0 var(--accent), inset 0 -1px 0 #ead8cd62;
 }
 .match-kills {
     background: var(--emd-charcoal);
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    box-shadow: var(--emd-outline);
 }
 .match-kills strong {
     color: color-mix(in srgb, var(--accent) 68%, var(--paper));
@@ -97,14 +119,17 @@
 }
 .series {
     color: var(--paper);
-    background: var(--surface);
-    box-shadow: inset 0 -1px 0 var(--emd-line), inset 0 1px 0 var(--emd-rule);
+    background:
+        linear-gradient(90deg, var(--emd-violet), var(--emd-violet)) left bottom / 34% 1px no-repeat,
+        linear-gradient(90deg, var(--emd-orange), var(--emd-orange)) right bottom / 34% 1px no-repeat,
+        var(--emd-stock), var(--surface);
+    box-shadow: inset 0 1px 0 var(--emd-rule);
 }
 
 /* Twelve portrait stacks — use thin, compact details at broadcast scale. */
 .roster .name, .roster .record, .roster-facts {
-    background: var(--surface);
-    box-shadow: inset 0 -1px var(--emd-rule);
+    background: var(--emd-stock), var(--surface);
+    box-shadow: inset 1px 0 var(--emd-rule), inset -1px 0 var(--emd-rule), inset 0 -1px var(--emd-rule);
 }
 .roster .name { color: var(--paper); }
 .roster .observed .name {
@@ -115,7 +140,7 @@
 .roster-facts { color: color-mix(in srgb, var(--accent) 70%, var(--paper)); }
 .roster-portrait > .art:not(.critical-art, .gloat-art) { background-color: var(--emd-panel-raised); }
 .roster-portrait > .art::after {
-    box-shadow: inset 0 0 0 1px var(--emd-line), inset 0 -2px var(--accent);
+    box-shadow: inset 0 0 0 1px #e5c6b5bf, inset 0 0 0 3px #19242786, inset 0 -2px var(--accent);
 }
 .roster .observed .art::after {
     box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 3px #111916b0;
@@ -134,16 +159,22 @@
 /* Local objectives, win outlook, towers and map events. The inserted common
    stylesheet can load after this file, so keep these presentation rules scoped. */
 .objectives {
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    --emd-corner-size: 6px;
+    --emd-inner-size: 3px;
+    --emd-inner-inset: 4px;
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
+    box-shadow: var(--emd-outline);
 }
 .objective strong, #boss-time { color: var(--paper); }
 #rift-status strong { color: var(--emd-violet-light); }
 html[data-custom-entry] #hud :is(.hud-outlook, .hud-boss-clock) {
     border-color: var(--emd-line);
     border-radius: 0;
-    background: var(--surface);
-    box-shadow: inset 0 -1px 0 var(--emd-rule);
+    --emd-corner-size: 6px;
+    --emd-inner-size: 3px;
+    --emd-inner-inset: 4px;
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
+    box-shadow: var(--emd-outline);
     color: var(--paper);
 }
 html[data-custom-entry] #hud .hud-live-extras { color: var(--paper); font-family: var(--face); }
@@ -156,9 +187,10 @@ html[data-custom-entry] #hud .hud-structures {
 }
 html[data-custom-entry] #hud .hud-rift-card, html[data-custom-entry] .hud-rift-floating {
     color: var(--paper);
-    background-color: var(--surface);
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
     border-color: var(--emd-violet);
     border-radius: 0;
+    box-shadow: var(--emd-outline);
 }
 html[data-custom-entry] #hud .hud-rift-glyph, html[data-custom-entry] .hud-rift-glyph {
     color: var(--emd-violet-light);
@@ -167,7 +199,7 @@ html[data-custom-entry] .hud-rift-floating:not([hidden]),
 html[data-custom-entry] .hud-midboss-floating .hud-midboss-card:not([hidden]) { animation: none; }
 html[data-custom-entry] .hud-midboss-card {
     --emd-corner: var(--objective-accent, var(--emd-orange));
-    background: var(--emd-corners), var(--surface);
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
     border-color: var(--emd-line);
     border-radius: 0;
     color: var(--paper);
@@ -180,7 +212,8 @@ html[data-custom-entry] .hud-midboss-card[data-team="3"] { --objective-accent: v
 .event-player-name, .event-objective {
     background: color-mix(in srgb, var(--event-tint, var(--emd-paper)) 75%, var(--paper));
     color: var(--ink);
-    box-shadow: inset 0 -1px var(--event-tint, var(--emd-line));
+    box-shadow: inset 0 0 0 1px var(--event-tint, var(--emd-line)),
+                inset 0 -3px #19242725;
 }
 .event-player .art { border-color: var(--event-tint, var(--emd-line)); background-color: var(--emd-charcoal); }
 .event-arrow { color: var(--paper); }
@@ -189,7 +222,7 @@ html[data-custom-entry] .hud-midboss-card[data-team="3"] { --objective-accent: v
     --emd-corner: var(--emd-orange);
     border-color: var(--emd-orange);
     border-inline-end-width: 1px;
-    background: var(--emd-corners), var(--surface);
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
     color: var(--paper);
 }
 #hud .hud-claims .rejuvenator-feed-title { color: var(--emd-orange); }
@@ -204,13 +237,14 @@ html[data-custom-entry] .hud-midboss-card[data-team="3"] { --objective-accent: v
    player's team rail, then separate field rows using one hairline. */
 #player-details {
     --emd-corner: color-mix(in srgb, var(--player-accent) 54%, var(--paper));
-    background: var(--emd-corners), var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
+    box-shadow: var(--emd-outline);
     border-top-color: var(--player-accent);
 }
 .player-portrait {
     border-color: var(--player-accent);
     background: var(--emd-charcoal);
+    box-shadow: inset 0 0 0 1px var(--emd-paper);
 }
 .player-identity { color: var(--paper); }
 #hero-name, #player-level { color: var(--muted); }
@@ -222,7 +256,7 @@ html[data-custom-entry] .hud-midboss-card[data-team="3"] { --objective-accent: v
 }
 .stamina-bar > span { border-color: #a6a2c786; background: #303a37; }
 .stamina-bar > span[data-ready] { background: var(--stamina); }
-.vitals-dock > div { background-color: var(--surface); box-shadow: inset 0 0 0 1px var(--emd-line); }
+.vitals-dock > div { background-color: var(--surface); box-shadow: var(--emd-outline); }
 .soul-counters dt { color: var(--muted); }
 .soul-counters dd { color: var(--paper); }
 #insecure { color: var(--health); }
@@ -257,23 +291,29 @@ html[data-custom-entry] #hud .hud-investment-cell.spirit { color: var(--emd-viol
 /* Purchases, shields and operator-selected telemetry fields. */
 html[data-custom-entry] #hud .purchase, #purchase-history {
     --emd-corner: color-mix(in srgb, var(--player-accent) 57%, var(--paper));
-    background: var(--emd-corners), var(--surface);
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
     border-color: var(--emd-line);
     border-top-color: var(--player-accent);
     border-radius: 0;
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    box-shadow: var(--emd-outline);
 }
 .purchase small { color: var(--emd-orange); }
 #purchase-hero, #purchase-history time { color: var(--muted); }
 #purchase-art { border-color: var(--emd-line); }
-.shield-status { background: var(--surface); box-shadow: inset 0 0 0 1px var(--emd-line); }
+.shield-status {
+    --emd-corner-size: 5px;
+    --emd-inner-size: 3px;
+    --emd-inner-inset: 4px;
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
+    box-shadow: var(--emd-outline);
+}
 .shield-status dt { color: var(--emd-orange); }
 .shield-status [data-shield="techShield"] dt { color: var(--emd-violet-light); }
 .field-plates > div {
     --emd-corner: var(--emd-line);
     border-color: var(--emd-orange);
-    background: var(--emd-corners), var(--surface);
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
+    box-shadow: var(--emd-outline);
 }
 
 /* Minimap is an actual transparent game-aligned full-viewport canvas. Never
@@ -283,11 +323,13 @@ html[data-custom-entry] #hud .purchase, #purchase-history {
 
 /* The interactive telemetry variant is the same EMD world at reading scale. */
 .report {
-    --emd-corner-size: clamp(9px, .9vw, 16px);
+    --emd-corner-size: clamp(14px, 1.25vw, 24px);
     --emd-corner-inset: 5px;
-    background: var(--emd-corners), var(--surface);
+    --emd-inner-size: clamp(8px, .8vw, 15px);
+    --emd-inner-inset: 9px;
+    background: var(--emd-corners), var(--emd-stock), var(--surface);
     border-color: var(--emd-orange);
-    box-shadow: inset 0 0 0 1px var(--emd-line);
+    box-shadow: var(--emd-outline);
     scrollbar-color: var(--emd-line) var(--emd-charcoal);
 }
 .report-head { border-color: var(--emd-line); }
@@ -305,5 +347,23 @@ html[data-custom-entry] #hud .purchase, #purchase-history {
 /* Small vector motif derived from the tournament's supplied insignia.
    The clock retains its original dimensions and readable centered digits. */
 .match-clock {
-    background: url("emd-mark.svg") left .23em center / .65em .91em no-repeat, var(--surface);
+    position: relative;
+    background:
+        url("emd-mark.svg") left .15em center / .78em 1.02em no-repeat,
+        linear-gradient(90deg, var(--emd-violet), var(--emd-orange)) center top / 100% 2px no-repeat,
+        var(--emd-stock), var(--surface);
+}
+.match-clock::after {
+    content: "EMD";
+    position: absolute;
+    inset: 50% .35em auto auto;
+    transform: translateY(-50%);
+    color: var(--emd-paper);
+    font: 900 .39em/1 var(--face);
+    letter-spacing: .065em;
+    pointer-events: none;
+}
+@media (max-width: 960px) {
+    /* At small capture scales the diamond alone remains recognizable. */
+    .match-clock::after { content: none; }
 }

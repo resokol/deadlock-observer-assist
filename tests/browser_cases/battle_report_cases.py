@@ -913,3 +913,30 @@ def test_emd_live_hud_has_themed_blocks_and_preserves_data_and_visibility(hud, t
     view.setUrl(QUrl(server.url + '/hud/packages/battle-report/'))
     wait_for(lambda: js(page, "document.title !== 'EMD.ONE' && document.querySelector('#player-name')?.textContent?.startsWith('Начало')"))
     assert js(page, "getComputedStyle(document.querySelector('#player-details')).display !== 'none'")
+
+
+@pytest.mark.parametrize('variant', ['scoreboard', 'player', 'telemetry', 'minimap', 'center-vitals'])
+def test_emd_variants_keep_battle_report_layout_and_all_named_views(hud, variant, tmp_path):
+    view, page, packages, server, _ = hud
+    archive = tmp_path / 'emd.zip'
+    run_path(str(ROOT / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
+    emd = packages.install(archive)
+    packages.activate(emd.id)
+    view.setUrl(QUrl(server.url + '/hud/packages/battle-report-emd/?preview=1&variant=' + variant))
+    wait_for(lambda: js(page, "document.title === 'EMD.ONE'"))
+    ready = {
+        'scoreboard': "!document.querySelector('#scoreboard').hidden && document.querySelector('#clock').textContent !== '—'",
+        'player': "!document.querySelector('#player').hidden && document.querySelector('#player-name').textContent.length > 0",
+        'telemetry': "!document.querySelector('#report').hidden && document.querySelectorAll('#report-match dl>div').length > 0",
+        'minimap': "!document.querySelector('#custom-minimap').hidden",
+        'center-vitals': "!document.querySelector('#player').hidden && !!document.querySelector('.vitals-dock #health')",
+    }[variant]
+    wait_for(lambda: js(page, ready))
+    assert js(page, "Array.from(document.styleSheets).some(s => s.href?.endsWith('/emd.css') && s.cssRules.length > 0)")
+    if variant == 'scoreboard':
+        assert js(page, "document.querySelector('#player').hidden")
+    elif variant == 'player':
+        assert js(page, "document.querySelector('#scoreboard').hidden")
+    elif variant in ('telemetry', 'minimap'):
+        assert js(page, "document.querySelector('#hud').hidden")
+    assert js(page, "getComputedStyle(document.body).backgroundColor") == 'rgba(0, 0, 0, 0)'
