@@ -55,8 +55,9 @@ def settled_layout_measure(page, script):
     # on every poll, including the shared styles inserted by the HUD client.
     # Do not retain a one-shot promise across a document replacement.
     wait_for(lambda: js(page, """(() => {
-        if (!document.body || document.readyState !== 'complete' ||
-            document.querySelector('#hud')?.hidden === true) return false;
+        if (!document.body || document.readyState !== 'complete') return false;
+        const variant = new URLSearchParams(location.search).get('variant');
+        if (document.querySelector('#hud')?.hidden === true && !['telemetry', 'minimap'].includes(variant)) return false;
         if ([...document.querySelectorAll('link[rel=stylesheet]')].some(link => !link.sheet)) return false;
         document.body.getBoundingClientRect();
         return document.fonts.status === 'loaded';
