@@ -37,7 +37,7 @@ let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
 // Keep the confirmed lane layout for the current match, but never turn
 // missing tower state into a live/dead assertion.
-let structureMatch, structureSeconds, structureLanes, structureHasTitan = false;
+let structureMatch, structureSeconds, structureLanes;
 let previousInvestment;
 const element = (tag, className, text) => {
     const el = document.createElement(tag);
@@ -126,7 +126,6 @@ function paintStructures(telemetry, settings) {
     if (!hasTeams || identity !== structureMatch ||
             Number.isFinite(seconds) && Number.isFinite(structureSeconds) && seconds < structureSeconds) {
         structureLanes = undefined;
-        structureHasTitan = false;
         structureSeconds = undefined;
         lastStructures = undefined;
     }
@@ -137,7 +136,6 @@ function paintStructures(telemetry, settings) {
     const laneSizes = new Set(data.flatMap(t => ['guardians', 'walkers'].map(group => t?.[group])
         .filter(values => Array.isArray(values) && [3, 4].includes(values.length)).map(values => values.length)));
     if (laneSizes.size === 1) structureLanes = [...laneSizes][0];
-    if (data.some(team => typeof team?.titan === 'boolean')) structureHasTitan = true;
     const lanes = structureLanes;
 
     // The native badge is part of the game window, not this transparent HUD
@@ -161,7 +159,7 @@ function paintStructures(telemetry, settings) {
     }
     const labels = wordsFor();
     const names = [2, 3].map(side => teamName(side, settings, labels));
-    const key = JSON.stringify([lanes, structureHasTitan, data, language(), names]);
+    const key = JSON.stringify([lanes, data, language(), names]);
     if (lastStructures === key) return;
     lastStructures = key;
     const map = element('div', 'hud-structure-map');
@@ -169,10 +167,8 @@ function paintStructures(telemetry, settings) {
     map.setAttribute('aria-label', labels.structures);
     map.style.setProperty('--hud-lanes', lanes);
     map.dataset.lanes = String(lanes);
-    // Both base bars are part of the topology; use the unknown state
-    // unless there is actual base evidence. Titan is optional, and after
-    // its first observation keeps its position through incomplete packets.
-    const showTitan = structureHasTitan;
+    // Base bars and Titan square are fixed parts of the diagram. Unknown
+    // means no evidence; it must never look like a confirmed alive tower.
     structures.title = labels.structures;
     structures.setAttribute('aria-label', labels.structures);
     // Preserve the reference map orientation: right/side 3 above,
@@ -195,7 +191,7 @@ function paintStructures(telemetry, settings) {
             columns.append(column);
         }
         row.append(structureMarker('base', team?.base, names[index] + ' · ' + labels.base));
-        if (showTitan) row.append(structureMarker('titan', team?.titan, names[index] + ' · ' + labels.titan));
+        row.append(structureMarker('titan', team?.titan, names[index] + ' · ' + labels.titan));
         row.append(columns);
         map.append(row);
     }

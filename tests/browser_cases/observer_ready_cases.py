@@ -96,6 +96,10 @@ def test_composite_shares_operator_selection_and_reuses_prepared_frames(hud):
     server.set_observer_graphic('/overview/')
     wait_for(lambda: js(page, "!preparedOverview.hidden"))
     assert js(page, "preparedOverview.contentDocument.querySelectorAll('.player-card').length === 12")
+    sample = deepcopy(sample)
+    sample['gameClock'] = '15:42'
+    server.telemetry = sample
+    wait_for(lambda: js(page, "preparedOverview.contentDocument.querySelector('#clock').textContent === '15:42'"))
     server.set_observer_graphic('/stats/')
     wait_for(lambda: js(page, """preparedOverview.hidden &&
         !document.querySelector('#observer-layer').contentDocument.querySelector('[data-graphic="/stats/"]').hidden"""))

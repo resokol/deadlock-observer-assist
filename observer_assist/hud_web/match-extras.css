@@ -47,7 +47,7 @@
 
 /* Two mirrored halves of the compact circular objective diagram. Keep
    the user's approved readable overall diameter, but use the original
-   tighter topology: base bars, tiny squares, shifted outside lanes and
+   tighter topology: base bars, tiny squares, angled outside lanes and
    a clear central space. This is the same drawing in HUD and OBS. */
 .hud-structures {
     box-sizing: border-box;
@@ -58,7 +58,7 @@
     display: grid;
     place-items: center;
     border-radius: 50%;
-    background: #151b20b8;
+    background: #273139ad;
     border: 1px solid transparent;
     box-shadow: none;
 }
@@ -69,7 +69,7 @@ html[data-custom-entry] #hud .hud-structures {
        About four viewport-percent keeps this circle at ~0.8 of their
        width rather than the oversized badge from the previous release. */
     --structure-diameter: clamp(55px, 3.95vw, 132px);
-    background: #151b20b8;
+    background: #273139ad;
     border-color: transparent;
     box-shadow: none;
 }
@@ -78,9 +78,9 @@ html[data-custom-entry] #hud .hud-structures {
     font-size: clamp(17px, 2vh, 28px);
 }
 .hud-structure-map {
-    --tower-mark: clamp(4.5px, calc(var(--structure-diameter) * .086), 10px);
-    --tower-gap: calc(var(--structure-diameter) * .030);
-    --lane-stagger: calc(var(--structure-diameter) * .045);
+    --tower-mark: clamp(4px, calc(var(--structure-diameter) * .074), 10px);
+    --tower-gap: calc(var(--structure-diameter) * .036);
+    --lane-slant: calc(var(--structure-diameter) * .04);
     width: 100%;
     height: 100%;
     display: grid;
@@ -94,16 +94,16 @@ html[data-custom-entry] #hud .hud-structures {
 .hud-structure-lanes {
     position: absolute;
     left: 50%;
-    top: 43%;
+    top: 59%;
     transform: translateX(-50%);
-    width: 58%;
+    width: 45%;
     display: grid;
     grid-template-columns: repeat(var(--hud-lanes, 3), minmax(0, 1fr));
     align-items: start;
 }
 .hud-structure-team[data-half="bottom"] .hud-structure-lanes {
     top: auto;
-    bottom: 43%;
+    bottom: 59%;
     align-items: end;
 }
 .hud-structure-lane {
@@ -111,17 +111,18 @@ html[data-custom-entry] #hud .hud-structures {
     flex-direction: column;
     align-items: center;
     gap: var(--tower-gap);
-    margin-top: var(--lane-stagger);
 }
 .hud-structure-team[data-half="bottom"] .hud-structure-lane {
     flex-direction: column-reverse;
-    margin-top: 0;
-    margin-bottom: var(--lane-stagger);
 }
-/* Centre lane(s) stay closer to their own base in both halves. */
-.hud-structure-map[data-lanes="3"] .hud-structure-lane:nth-child(2),
-.hud-structure-map[data-lanes="4"] .hud-structure-lane:is(:nth-child(2), :nth-child(3)) {
-    margin-block: 0;
+.hud-structure-map[data-lanes="4"] .hud-structure-lanes { width: 58%; }
+/* Outside lanes lean out toward the middle of the match, rather than
+   moving their entire pair vertically. The centre pair stays aligned. */
+.hud-structure-lane:first-child .hud-tower.guardians {
+    transform: translateX(calc(-1 * var(--lane-slant)));
+}
+.hud-structure-lane:last-child .hud-tower.guardians {
+    transform: translateX(var(--lane-slant));
 }
 .hud-tower {
     display: block;
@@ -133,30 +134,27 @@ html[data-custom-entry] #hud .hud-structures {
     border-radius: 1.5px;
     background: currentColor;
 }
-.hud-tower.guardians, .hud-tower.walkers {
-    transform: none;
-}
 .hud-tower.base, .hud-tower.titan {
     position: absolute;
     left: 50%;
-    top: 19%;
+    top: 24%;
     transform: translate(-50%, -50%);
 }
 .hud-tower.base {
-    width: calc(var(--structure-diameter) * .21);
+    width: calc(var(--structure-diameter) * .22);
     height: calc(var(--structure-diameter) * .035);
     border-radius: 1px;
 }
-.hud-tower.titan { top: 32%; }
+.hud-tower.titan { top: 46%; }
 .hud-structure-team[data-half="bottom"] :is(.hud-tower.base, .hud-tower.titan) {
     top: auto;
-    bottom: 19%;
+    bottom: 24%;
     transform: translate(-50%, 50%);
 }
-.hud-structure-team[data-half="bottom"] .hud-tower.titan { bottom: 32%; }
+.hud-structure-team[data-half="bottom"] .hud-tower.titan { bottom: 46%; }
 .hud-tower.destroyed {
-    background: #12171bb8;
-    border-color: color-mix(in srgb, currentColor 24%, #151b20);
+    background: #11171bc9;
+    border-color: transparent;
 }
 .hud-tower.unknown {
     background: transparent;

@@ -60,13 +60,28 @@ function dispatch(entry, force = false) {
     if (!source) return;
     const snapshot = {...source, ...latest.context};
     const now = performance.now();
-    if (!force && entry.frame.hidden && now - entry.lastSent < 500) return;
     const signature = JSON.stringify(snapshot);
-    if (force || signature !== entry.sent) {
-        entry.sent = signature;
-        entry.lastSent = now;
-        post(entry, {type:'deadlock-graphic-frame', snapshot});
+    if (!force && signature === entry.sent) {
+        clearTimeout(entry.pendingTimer);
+        entry.pendingTimer = undefined;
+        return;
     }
+    if (!force && entry.frame.hidden && now - entry.lastSent < 500) {
+        // A static/paused match can send only one changed SSE payload. Do
+        // not drop that last update when it arrives inside the throttle.
+        if (entry.pendingTimer === undefined) {
+            entry.pendingTimer = setTimeout(() => {
+                entry.pendingTimer = undefined;
+                dispatch(entry);
+            }, 500 - (now - entry.lastSent));
+        }
+        return;
+    }
+    clearTimeout(entry.pendingTimer);
+    entry.pendingTimer = undefined;
+    entry.sent = signature;
+    entry.lastSent = now;
+    post(entry, {type:'deadlock-graphic-frame', snapshot});
 }
 function choose(key) {
     key = frames.has(key) ? key : null;
@@ -113,7 +128,14 @@ stream.onerror = () => {
     if (disconnectTimer !== undefined) return;
     disconnectTimer = setTimeout(() => {
         choose(null);
-        for (const entry of frames.values()) post(entry, {type:'deadlock-graphic-disconnected'});
+        latest = null;
+        for (const entry of frames.values()) {
+            clearTimeout(entry.pendingTimer);
+            entry.pendingTimer = undefined;
+            entry.sent = null;
+            entry.lastSent = -Infinity;
+            post(entry, {type:'deadlock-graphic-disconnected'});
+        }
         disconnectTimer = undefined;
     }, 5000);
 };
