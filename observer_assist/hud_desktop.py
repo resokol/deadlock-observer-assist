@@ -98,7 +98,6 @@ class TelemetryInspector(QDialog):
 
 
 OBS_CAPTURE_TITLE = 'Deadlock HUD — OBS Capture'
-OBS_CAPTURE_BACKGROUNDS = ('#00ff00', '#ff00ff')
 OBS_CAPTURE_SIZES = ((1280, 720), (1920, 1080))
 
 
@@ -107,18 +106,21 @@ class ObsCaptureWindow(QObject):
 
     closed = Signal()
 
-    def __init__(self, server_url, owner, *, background=OBS_CAPTURE_BACKGROUNDS[0], size=OBS_CAPTURE_SIZES[0]):
+    def __init__(self, server_url, owner, *, size=OBS_CAPTURE_SIZES[0]):
         super().__init__(owner)
         self._closing = False
         # No parent widget, Tool/exclusion/always-on-top flags, or click-through.
         # Keep a stable title and HWND while the active HUD switches in its iframe.
         self.view = QWebEngineView()
-        self.view.setWindowFlags(Qt.WindowType.Window)
+        self.view.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        # Create a translucent native surface before the HWND is realized.
+        # Modern OBS Windows Graphics Capture composites its alpha channel.
+        self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.view.setWindowTitle(OBS_CAPTURE_TITLE)
         self.view.titleChanged.connect(self._keep_title)
         self.page = HudPage(server_url, self.view)
         self.view.setPage(self.page)
-        self.set_background(background)
+        self.page.setBackgroundColor(QColor(Qt.GlobalColor.transparent))
         self.set_size(size)
         self.view.installEventFilter(self)
         self._retry = QTimer(self, interval=2000, singleShot=True)
@@ -137,13 +139,6 @@ class ObsCaptureWindow(QObject):
         if not self._closing:
             self.view.show()
             self.view.raise_()
-
-    def set_background(self, color):
-        # Window Capture cannot reliably preserve an alpha channel. Use a
-        # solid canvas behind the transparent HUD, with no page or URL changes.
-        if color not in OBS_CAPTURE_BACKGROUNDS:
-            raise ValueError('Invalid OBS capture background')
-        self.page.setBackgroundColor(QColor(color))
 
     def set_size(self, size):
         if size not in OBS_CAPTURE_SIZES:

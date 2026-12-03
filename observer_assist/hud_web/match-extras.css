@@ -152,3 +152,61 @@
     opacity: .65;
     border-top: 1px dashed #fff;
 }
+
+/* Shield values are a pair of small, ability-style rings, not a separate
+   full-width panel. Put the ring on the caption rather than its masked
+   atlas glyph so the native mask cannot erase the outline. Scoped to the
+   existing BR shield markup: no added rows or changed protection state. */
+#hud .shield-status {
+    --shield-diameter: clamp(19px, 1.9vw, 32px);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 3px clamp(5px, .65vw, 12px);
+    min-width: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+}
+#hud .shield-status > div {
+    display: inline-flex;
+    align-items: center;
+    gap: clamp(4px, .34vw, 6px);
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+}
+#hud .shield-status dt {
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    flex: 0 0 var(--shield-diameter);
+    width: var(--shield-diameter);
+    height: var(--shield-diameter);
+    margin: 0;
+    border: clamp(1px, .12vw, 2px) solid currentColor;
+    border-radius: 50%;
+    background: var(--surface, #171a20f5);
+    box-shadow: inset 0 0 0 1px #101619, 0 1px 3px #0009;
+}
+#hud .shield-status dt > i {
+    /* An inner field preserves both the native shield mask and its fallback
+       symbol. The ring and glyph inherit the bullet/tech colors from the HUD. */
+    width: 66%;
+    height: 66%;
+    line-height: 1;
+    font-size: clamp(12px, 1.15vw, 21px);
+}
+#hud .shield-status dd {
+    min-width: 0;
+    margin: 0;
+    padding: 2px 4px;
+    border-radius: 2px;
+    color: var(--paper, #f9f1e2);
+    background: var(--surface, #171a20f5);
+    font: 800 clamp(11px, 1.02vw, 19px)/1.1 var(--face, sans-serif);
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px #000;
+    overflow-wrap: anywhere;
+}

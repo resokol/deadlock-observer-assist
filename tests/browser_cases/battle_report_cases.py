@@ -1062,3 +1062,49 @@ def test_killfeed_order_stays_stable_when_packets_shuffle_and_rejuvenator_is_one
     server.telemetry = deepcopy(sample)
     QTest.qWait(250)
     assert json.loads(js(page,ids)) == final
+
+
+@pytest.mark.parametrize('package_id', ['battle-report','battle-report-emd'])
+@pytest.mark.parametrize('variant', ['', 'center-vitals'])
+def test_shields_use_circular_icons_and_keep_values_in_both_player_layouts(hud, package_id, variant, tmp_path):
+    view, page, packages, server, _ = hud
+    if package_id == 'battle-report-emd':
+        archive = tmp_path / 'emd-shields.zip'
+        run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](package_id, archive)
+        packages.install(archive)
+    packages.activate(package_id)
+    settings = packages.settings(package_id)
+    settings['showProtection'] = True
+    packages.set_settings(package_id, settings)
+    view.setUrl(QUrl(server.url + f'/hud/packages/{package_id}/?preview=1&variant={variant}'))
+    wait_for(lambda: js(page, """!document.querySelector('#shield-status')?.hidden &&
+        document.querySelectorAll('#shield-status > div').length === 2 &&
+        Array.from(document.styleSheets).some(s => s.href?.endsWith('hud-match-extras.css'))"""))
+    if variant:
+        assert js(page, "!!document.querySelector('.vitals-dock #health')")
+    for width, height in ((1280, 720), (1920, 1080)):
+        view.resize(width, height)
+        QTest.qWait(60)
+        measure = json.loads(js(page, """JSON.stringify((() => {
+            const root = document.querySelector('#shield-status'), bounds = root.getBoundingClientRect();
+            return Array.from(root.children).map(row => {
+                const ring = row.querySelector('dt'), num = row.querySelector('dd');
+                const r = ring.getBoundingClientRect(), n = num.getBoundingClientRect();
+                return {key: row.dataset.shield, radius:getComputedStyle(ring).borderRadius,
+                    color:getComputedStyle(ring).color, width:r.width, height:r.height,
+                    text:num.textContent, label:ring.getAttribute('aria-label'),
+                    transparent:getComputedStyle(root).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+                        getComputedStyle(root).backgroundImage === 'none',
+                    fit:n.left >= r.right - 1 && r.left >= bounds.left - 1 &&
+                        n.right <= bounds.right+1 && n.bottom <= bounds.bottom+1 &&
+                        r.bottom <= bounds.bottom+1};
+            });
+        })())"""))
+        assert {row['key']: row['text'] for row in measure} == {'bulletShield':'190','techShield':'125'}
+        assert measure[0]['color'] != measure[1]['color']
+        assert all(row['radius'] == '50%' and row['width'] >= 18 and
+                   abs(row['width'] - row['height']) <= 1 and row['fit'] and
+                   row['transparent'] and row['label'] for row in measure), measure
+    settings['showProtection'] = False
+    packages.set_settings(package_id, settings)
+    wait_for(lambda: js(page, "document.querySelector('#shield-status').hidden && getComputedStyle(document.querySelector('#shield-status')).display === 'none'"))

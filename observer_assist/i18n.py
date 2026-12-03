@@ -174,11 +174,8 @@ SourceTV отключён.	SourceTV disconnected.
 Копировать URL OBS	Copy OBS URL
 Открыть окно захвата OBS	Open OBS capture window
 Закрыть окно захвата OBS	Close OBS capture window
-Фон захвата	Capture background
-Зелёный (#00FF00)	Green (#00FF00)
-Пурпурный (#FF00FF)	Magenta (#FF00FF)
 Размер захвата	Capture size
-В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Добавьте фильтр «Хромакей» выбранного цвета. Не сворачивайте окно.	In OBS, add Window Capture → Deadlock HUD — OBS Capture. Add a Chroma Key filter matching the selected color. Keep the window open.
+В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.	In OBS, add Window Capture → Deadlock HUD — OBS Capture. Select the modern Windows capture method (WGC). Transparency is built in; no filters needed. Keep the window open.
 URL по сети	LAN URL
 История игроков через Deadlock API	Player history via Deadlock API
 Отправляет Steam Account ID и ID героев для запроса истории на выбранном герое.	Sends Steam Account IDs and hero IDs to request history for the selected heroes.
