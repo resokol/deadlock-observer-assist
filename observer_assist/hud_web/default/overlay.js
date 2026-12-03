@@ -20,6 +20,8 @@ let artLoading = false;
 let battleAssets;
 let latest;
 let displayedSelection;
+let healthSample;
+let healthLossTimer;
 let purchaseTimer;
 let purchaseMatch, purchaseClock;
 let eventSignature;
@@ -119,6 +121,39 @@ function paintUrnCarrier(frame, carrying, catalog) {
     frame.append(badge);
 }
 
+// Powerups are only rendered from the authoritative per-player modifier feed.
+const bridgeBuffTypes = Object.freeze({
+    gun: ['Оружие', 'О'], casting: ['Духовная сила', 'Д'],
+    movement: ['Скорость', 'С'], survival: ['Выживаемость', 'В'],
+});
+
+function bridgeBuffBadges(frame, buffs, catalog) {
+    if (!Array.isArray(buffs)) return;
+    const entries = new Map();
+    for (const entry of buffs) {
+        if (!Object.hasOwn(bridgeBuffTypes, entry?.kind) ||
+            !Number.isFinite(entry?.secondsRemaining) || entry.secondsRemaining <= 0) continue;
+        entries.set(entry.kind, Math.max(entries.get(entry.kind) ?? 0, Math.ceil(entry.secondsRemaining)));
+    }
+    if (!entries.size) return;
+    const badges = element('span', 'hud-bridge-buffs');
+    for (const [kind, remaining] of entries) {
+        const [label, short] = bridgeBuffTypes[kind];
+        const badge = element('span', 'hud-bridge-buff');
+        badge.dataset.kind = kind;
+        badge.title = label + ': ' + remaining + ' с';
+        badge.setAttribute('role', 'img');
+        badge.setAttribute('aria-label', badge.title);
+        const tile = catalog?.artReady && catalog.bridgeBuffIcons?.[kind];
+        const glyph = tile ? icon(undefined, '', tile, catalog) : element('span', '', short);
+        glyph.classList.add('hud-bridge-icon');
+        glyph.setAttribute('aria-hidden', 'true');
+        badge.append(glyph, element('span', 'hud-bridge-time', String(remaining)));
+        badges.append(badge);
+    }
+    frame.append(badges);
+}
+
 function rosterHealth(player, respawn, observedHealth) {
     const percent = fixedPlayerLayout && respawn ? 0 : observedHealth ?? healthPercent(player);
     if (percent === undefined && !fixedPlayerLayout) return null;
@@ -173,6 +208,7 @@ function playerRow(player, selected, catalog, observedHealth) {
     frame.append(art);
     paintUrnCarrier(frame, player.carryingUrn, catalog);
     paintRejuvenator(fixedPlayerLayout ? frame : art, player.rejuvenator);
+    bridgeBuffBadges(frame, player.bridgeBuffs, catalog);
     if (respawn) {
         const timer = element('span', 'roster-respawn', respawn);
         timer.setAttribute('aria-label', 'Возрождение через ' + respawn + ' с');
@@ -630,10 +666,60 @@ function renderLoadout(selected, preview, player, catalog) {
     renderSlots(node('item-slots'), bag, 'item', elapsed, undefined, catalog);
 }
 
-function renderHealth(selected, changed) {
+function clearHealthLoss(reset = false, fade = false) {
+    clearTimeout(healthLossTimer);
+    healthLossTimer = undefined;
+    const track = node('health-bar');
+    track?.removeAttribute('data-recent-loss');
+    if (!fade && track) {
+        // On heal, camera swap, or discontinuity, discard the old interval
+        // immediately instead of fading a different player's stale damage.
+        track.style.removeProperty('--health-loss-from');
+        track.style.removeProperty('--health-loss-to');
+    }
+    if (reset) healthSample = undefined;
+}
+
+// A damage chip represents the exact interval between consecutive verified
+// readings of the same living camera target, not an inferred hit or a timer
+// refreshed by repeated copies of the same telemetry packet.
+function paintHealthLoss(selected, health, exact, identity, sampledAt, changed) {
+    if (!fixedPlayerLayout) return !changed;
+    const max = exact ? selected.maxHp : 100;
+    const raw = exact ? selected.hp : selected.hpPercent;
+    const verified = health && Number.isFinite(raw) && raw > 0 && raw <= max &&
+        !(Number(selected.respawn) > 0);
+    if (!verified) {
+        clearHealthLoss(true);
+        return false;
+    }
+    const stamped = Number.isFinite(sampledAt);
+    const at = stamped ? sampledAt : performance.now();
+    const previous = healthSample;
+    const coherent = !changed && previous?.identity === identity &&
+        previous.max === max && previous.exact === Boolean(exact) &&
+        previous.stamped === stamped && at >= previous.at && at - previous.at <= 1500;
+    healthSample = {identity, max, exact: Boolean(exact), stamped, at, value:health.value, percent:health.percent};
+    if (!coherent || health.value > previous.value) {
+        clearHealthLoss();
+        return coherent;
+    }
+    if (health.value < previous.value) {
+        const track = node('health-bar');
+        track.style.setProperty('--health-loss-from', health.percent + '%');
+        track.style.setProperty('--health-loss-to', previous.percent + '%');
+        track.setAttribute('data-recent-loss', '');
+        clearTimeout(healthLossTimer);
+        healthLossTimer = setTimeout(() => clearHealthLoss(false, true), 700);
+    }
+    return true;
+}
+
+function renderHealth(selected, changed, identity, sampledAt) {
     const exact = meter(selected.hp, selected.maxHp);
     const health = exact ?? meter(selected.hpPercent, 100);
     node('health').hidden = !health;
+    const continuous = paintHealthLoss(selected, health, exact, identity, sampledAt, changed);
     if (!health) return;
     const max = exact ? selected.maxHp : 100;
     node('health-value').textContent = exact ? quantity.format(health.value) + ' / ' + quantity.format(max) + ' HP' :
@@ -643,8 +729,9 @@ function renderHealth(selected, changed) {
     node('health-bar').setAttribute('aria-valuenow', String(health.value));
     const width = health.percent + '%';
     const bar = node('health-fill');
-    if (changed) {
-        // Commit the new player's HP before re-enabling animation for damage and healing.
+    if (!continuous) {
+        // Rebaselining a new target or a discontinuous sample must not look
+        // like damage or healing from the previous player.
         bar.style.transition = 'none';
         bar.style.width = width;
         bar.getBoundingClientRect();
@@ -731,13 +818,61 @@ function renderPurchaseHistory(items, catalog, visible = Boolean(items.length), 
     fadeVisibility(region, true, duration);
 }
 
-function eventBadge(participant, catalog) {
+function eventBadge(participant, catalog, role = null) {
     const badge = element('span', 'event-player', '');
     badge.dataset.side = participant.side ?? '';
+    if (role) badge.dataset.role = role;
     if (participant.player?.hero || participant.player?.heroId != null) badge.append(portrait(participant.player, catalog));
     badge.append(element('span', 'event-player-name', participant.name));
     badge.title = [participant.name, participant.player?.hero].filter(Boolean).join(' · ');
     return badge;
+}
+
+
+function killParticipant(teams, name, side, heroId) {
+    const who = eventParticipant(teams, name, side);
+    if (!who) return null;
+    if (Number.isSafeInteger(heroId) && heroId > 0)
+        who.player = {...who.player, heroId};
+    return who;
+}
+
+function killAssists(event, teams, killer) {
+    if (!killer || !Array.isArray(event.assists)) return [];
+    return event.assists.slice(0, 5)
+        .filter(who => who && who.side === killer.side && who.name !== event.actor && who.name !== event.target)
+        .map(who => killParticipant(teams, who.name, who.side, who.heroId)).filter(Boolean);
+}
+
+function killParticipants(event, killer, victim, assists, catalog) {
+    const names = element('span', 'event-participants kill-duel');
+    names.dataset.layout = killer && victim ? 'pair' : killer ? 'killer' : 'victim';
+    if (killer) names.append(eventBadge(killer, catalog, 'killer'));
+    if (killer && victim) {
+        const join = element('span', 'event-arrow', '→');
+        join.setAttribute('aria-hidden', 'true');
+        names.append(join);
+    }
+    if (!killer && victim) names.append(element('span', 'kill-world', 'Выбытие'));
+    if (victim) names.append(eventBadge(victim, catalog, 'victim'));
+    if (killer) {
+        const extras = element('span', 'kill-extras');
+        extras.dataset.side = killer.side ?? '';
+        for (const helper of assists) {
+            if (!helper.player?.hero && helper.player?.heroId == null) continue;
+            const art = portrait(helper.player, catalog);
+            // Keep actual portraits; do not manufacture hero initials as art.
+            if (!art.classList.contains('has-art')) continue;
+            art.classList.add('kill-assist');
+            art.title = 'Помощь' + ' · ' + helper.name;
+            art.setAttribute('aria-label', art.title);
+            extras.append(art);
+        }
+        if (Number.isSafeInteger(event.souls) && event.souls > 0 && event.souls <= 1000000)
+            extras.append(element('span', 'kill-reward', '+' + quantity.format(event.souls) + ' душ'));
+        if (extras.children.length) names.append(extras);
+    }
+    return names;
 }
 
 const objectiveLabels = {
@@ -761,19 +896,22 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
     const claimNames = activeClaims.map(claim => selectedRosterMember({player: claim.player, side: claim.side}, teams)?.player?.displayName || claim.player || '—');
     const withPortraits = feed.hasAttribute('data-portraits');
     const mapped = cards.map(event => {
-        const participants = withPortraits ? [
-            eventParticipant(teams, event.actor, event.actorSide),
-            eventParticipant(teams, event.target, event.targetSide),
-        ].filter(Boolean) : [];
-        return [event, participants];
+        const pair = withPortraits ? [
+            killParticipant(teams, event.actor, event.actorSide, event.actorHeroId),
+            killParticipant(teams, event.target, event.targetSide, event.targetHeroId),
+        ] : [];
+        const participants = pair.filter(Boolean);
+        const helpers = event.kind === 'kill' ? killAssists(event, teams, pair[0]) : [];
+        return [event, participants, pair, helpers];
     });
     feed.hidden = !cards.length && !activeClaims.length;
-    const signature = JSON.stringify([cards, activeClaims, claimNames, claimIndex, mapped.map(([, who]) => who.map(({name, side, player}) =>
+    const signature = JSON.stringify([cards, activeClaims, claimNames, claimIndex,
+        mapped.map(([, who, , helpers]) => [...who, ...helpers].map(({name, side, player}) =>
         [name, side, player?.heroId, player?.hero])), withPortraits && Boolean(atlas),
         withPortraits && catalog?.fingerprint, withPortraits && catalog?.image, withPortraits && catalog?.artReady]);
     if (eventSignature === signature) return;
     eventSignature = signature;
-    const rows = mapped.map(([event, participants]) => {
+    const rows = mapped.map(([event, participants, pair, helpers]) => {
         const row = element('li', '');
         row.dataset.kind = event.kind;
         row.dataset.eventId = event.id;
@@ -789,7 +927,10 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
             row.title = [label, names, ...details].filter(Boolean).join(' · ');
             row.setAttribute('aria-label', row.title);
         } else row.append(element('strong', '', label));
-        if (participants.length || compact && objective) {
+        if (withPortraits && event.kind === 'kill' && participants.length) {
+            row.classList.add('kill-event');
+            row.append(killParticipants(event, pair[0], pair[1], helpers, catalog));
+        } else if (participants.length || compact && objective) {
             const names = element('span', 'event-participants');
             if (participants.length) names.append(eventBadge(participants[0], catalog));
             else if (event.teamName) {
@@ -883,7 +1024,7 @@ function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, s
         paintUrnCarrier(frame, player.carryingUrn, catalog);
         paintRejuvenator(fixedPlayerLayout ? frame : frame.firstElementChild, selected.rejuvenator ?? player.rejuvenator);
     }
-    renderHealth(selected, changed);
+    renderHealth({...selected, respawn:selected.respawn ?? player.respawn}, changed, identity, sampledAt);
     paintVitals(selected, identity, sampledAt);
     renderLoadout(selected, preview, player, catalog);
     renderPurchase(purchaseNotice, settings.showItemPurchases !== false, catalog, player.hero);
@@ -896,13 +1037,17 @@ function render({ telemetry, settings = {}, preview }) {
     renderNameScales(settings);
     const parts = /^(\d{1,4}):([0-5]\d)$/.exec(telemetry?.gameClock ?? '');
     const seconds = parts ? Number(parts[1])*60 + Number(parts[2]) : null;
-    if (telemetry?.matchId !== purchaseMatch || (seconds !== null && Number.isFinite(purchaseClock) && seconds < purchaseClock)) hidePurchase();
+    if (telemetry?.matchId !== purchaseMatch || (seconds !== null && Number.isFinite(purchaseClock) && seconds < purchaseClock)) {
+        hidePurchase();
+        clearHealthLoss(true);
+    }
     purchaseMatch = telemetry?.matchId;
     purchaseClock = seconds;
     const purchaseNotice = observePurchase(telemetry);
     node('hud').hidden = !telemetry;
     if (!telemetry) {
         displayedSelection = undefined;
+        clearHealthLoss(true);
         insecureReading();
         observeClaims();
         orderFeed();
@@ -934,6 +1079,7 @@ function render({ telemetry, settings = {}, preview }) {
     if (showPlayer && selected?.player) renderPlayer(selected, teams, preview, catalog, telemetry.selection, telemetry.sampledAt, settings, purchaseNotice);
     else {
         displayedSelection = undefined;
+        clearHealthLoss(true);
         insecureReading();
         trackInventory([], null, undefined, {});
         ammoReading();

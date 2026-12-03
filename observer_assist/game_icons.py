@@ -26,6 +26,13 @@ SHIELD_ICONS = {
     'bulletShield': IMAGE_PREFIX + 'hud/core/icon_damage_force.vsvg_c',
     'techShield': IMAGE_PREFIX + 'hud/core/icon_damage_mystic.vsvg_c',
 }
+# Native hud_minimap.css defines distinct art for these four bridge powerups.
+BRIDGE_BUFF_ICONS = {
+    'gun': IMAGE_PREFIX + 'minimap/powerup_weapon.vsvg_c',
+    'survival': IMAGE_PREFIX + 'minimap/powerup_health.vsvg_c',
+    'casting': IMAGE_PREFIX + 'minimap/powerup_magic.vsvg_c',
+    'movement': IMAGE_PREFIX + 'minimap/powerup_movement.vsvg_c',
+}
 SECTION = re.compile(r'^\t([^\s=]+)\s*=\s*(?=\n\t\{)', re.MULTILINE)
 FIELD = re.compile(r'^\t\t(\w+)\s*=\s*(?:panorama:)?"([^"\r\n]+)"', re.MULTILINE)
 SIGNATURE = re.compile(r'^\t\t\tESlot_Signature_([1-4]) = "([^"]+)"', re.MULTILINE)
@@ -61,7 +68,7 @@ def refresh(citadel):
         existing = json.loads((directory / 'catalog.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         existing = {}
-    if existing.get('fingerprint') == fingerprint and {'shieldAtlas', 'itemTiers', 'itemEconomy', 'abilityImages', 'urnIcon'} <= existing.keys():
+    if existing.get('fingerprint') == fingerprint and {'shieldAtlas', 'itemTiers', 'itemEconomy', 'abilityImages', 'urnIcon', 'bridgeBuffIcons'} <= existing.keys():
         return
     tool = next(iter(sorted((app_data() / 'Tools').glob('Source2Viewer-*/Source2Viewer-CLI.exe'),
                             reverse=True)), None)
@@ -359,7 +366,7 @@ def build(citadel, tool, destination):
         _export(tool, index, work, METADATA_PATHS)
         assets = archive_assets(index)
         hero_images, icons, catalog = collect(citadel, work, assets)
-        paths = sorted(set(hero_images.values()) | set(icons.values()) | ({URN_MARKER} & assets))
+        paths = sorted(set(hero_images.values()) | set(icons.values()) | (({URN_MARKER} | set(BRIDGE_BUFF_ICONS.values())) & assets))
         for start in range(0, len(paths), 90):
             _export(tool, index, work, paths[start:start + 90])
         columns, cell = 20, 62
@@ -386,6 +393,7 @@ def build(citadel, tool, destination):
             'heroIcons': {key: positions[path] for key, path in hero_images.items() if path in positions},
             'abilityIcons': {key: positions[path] for key, path in icons.items() if path in positions},
             'urnIcon': positions.get(URN_MARKER),
+            'bridgeBuffIcons': {key: positions[path] for key, path in BRIDGE_BUFF_ICONS.items() if path in positions},
             'shieldAtlas': build_shields(index, tool, destination, assets),
         })
         catalog['coverage']['renderedAssets'] = len(positions)

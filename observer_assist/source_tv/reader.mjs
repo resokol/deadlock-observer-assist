@@ -1,7 +1,8 @@
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, ParserConfiguration } from '@deademx/deadlock';
-import { MatchEvents } from './match_events.mjs';
+import { MatchEvents, SnapshotGate } from './match_events.mjs';
+import { bridgeEffects, midBossHealth } from './objectives.mjs';
 import { readLoadout, readOwnedItems } from './player_upgrades.mjs';
 
 const emit = record => process.stdout.write(`${JSON.stringify(record)}\n`);
@@ -129,7 +130,7 @@ function accountId(controller) {
     return id > 0n && id <= 0xffffffffn ? Number(id) : null;
 }
 
-function readPlayers(demo, streaks, events) {
+function readPlayers(demo, streaks, events, buffs) {
     return demo.getEntitiesByClassName('CCitadelPlayerController').flatMap(controller => {
         const team = controller.getField('m_iTeamNum');
         if (team !== 2 && team !== 3) return [];
@@ -158,6 +159,7 @@ function readPlayers(demo, streaks, events) {
             loadout: readLoadout(demo, hero, controller),
             ownedItems: readOwnedItems(controller),
             purchaseHistory: events.purchasesFor(controller),
+            bridgeBuffs: buffs.get(handle) || [],
         }];
     }).sort((left, right) => left.team - right.team);
 }
@@ -236,7 +238,7 @@ async function follow(input, historySeconds) {
     const streaks = new Map();
     const matchId = /\/([0-9]{1,20})_[0-9]+$/.exec(base.pathname)?.[1] ?? 'match';
     const events = new MatchEvents(matchId);
-    let nextSampleTick = 0;
+    const gate = new SnapshotGate();
     parser.registerPostInterceptor(InterceptorStage.MESSAGE_PACKET, (packet, message) => {
         if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_KILL_STREAK)) {
             const { playerPawn, numKills, streakEnded } = message.data;
@@ -245,7 +247,7 @@ async function follow(input, historySeconds) {
             else if (Number.isSafeInteger(numKills) && numKills > 0) streaks.set(playerPawn, numKills);
         } else if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_HERO_KILLED)) {
             const demo = parser.getDemo();
-            events.record(demo, packet.tick, gameClock(demo, packet.tick, sync.tps), 'kill', message.data);
+            if (events.record(demo, packet.tick, gameClock(demo, packet.tick, sync.tps), 'kill', message.data)) gate.urgent();
             const { entindexVictim } = message.data;
             if (!Number.isInteger(entindexVictim) || entindexVictim < 0) return;
             const victim = demo.getEntity(entindexVictim);
@@ -256,13 +258,13 @@ async function follow(input, historySeconds) {
         }
     });
     parser.registerPostInterceptor(InterceptorStage.DEMO_PACKET, packet => {
-        if (packet.tick <= 0 || packet.tick < nextSampleTick) return;
+        if (!gate.wants(packet.tick)) return;
         const demo = parser.getDemo();
-        const players = readPlayers(demo, streaks, events);
+        const players = readPlayers(demo, streaks, events, bridgeEffects(demo, sync.tps));
         if (!players.length) return;
-        nextSampleTick = packet.tick + sync.tps;
+        gate.sent(packet.tick, sync.tps);
         emit({ type: 'snapshot', tick: packet.tick, gameSeconds: gameClock(demo, packet.tick, sync.tps),
-               players, events: events.kills });
+               players, midBossHealth: midBossHealth(demo), events: events.kills });
     });
     try {
         await parser.parse(Readable.from(fragments()), DemoSource.HTTP_BROADCAST);

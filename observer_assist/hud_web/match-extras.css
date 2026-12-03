@@ -47,6 +47,125 @@
     padding-block: 2px;
 }
 #event-feed .event-label { flex-shrink: 1; }
+/* Killfeed: two team-colored plates with a connected, angled central join.
+   Unlike objective notices, kills keep actor/victim in one row; long names
+   wrap inside their respective plates rather than changing event order. */
+#event-feed[data-portraits] .kill-event {
+    --kill-slant: clamp(4px, .48vw, 9px);
+    --kill-join: clamp(17px, 1.55vw, 30px);
+    text-shadow: none;
+    box-shadow: none;
+}
+#event-feed[data-portraits] .kill-duel {
+    display: grid;
+    grid-template-columns: minmax(0, max-content);
+    grid-template-rows: auto auto;
+    gap: 0;
+    align-items: stretch;
+    justify-content: end;
+    width: max-content;
+    max-width: 100%;
+    margin-inline-start: auto;
+}
+#event-feed[data-portraits] .kill-duel[data-layout="pair"] {
+    grid-template-columns: minmax(0, max-content) calc(var(--kill-join) - 2 * var(--kill-slant)) minmax(0, max-content);
+}
+#event-feed[data-portraits] .kill-duel .event-player {
+    min-width: 0;
+    max-width: 100%;
+    align-items: stretch;
+}
+#event-feed[data-portraits] .kill-duel .event-player[data-role="killer"] { grid-column: 1; grid-row: 1; }
+#event-feed[data-portraits] .kill-duel[data-layout="pair"] .event-player[data-role="victim"] { grid-column: 3; grid-row: 1; }
+#event-feed .kill-duel .event-player .art {
+    width: var(--feed-icon);
+    height: var(--feed-icon);
+    align-self: center;
+    flex: 0 0 var(--feed-icon);
+}
+#event-feed .kill-duel .event-player[data-role="killer"] .art { order: 0; }
+#event-feed .kill-duel .event-player[data-role="victim"] .art { order: 2; }
+#event-feed .kill-duel .event-player-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 800;
+    align-self: stretch;
+}
+#event-feed .kill-duel[data-layout="pair"] .event-player[data-role="killer"] .event-player-name {
+    clip-path: polygon(0 0, 100% 0, calc(100% - var(--kill-slant)) 100%, 0 100%);
+    padding-inline-end: calc(var(--kill-slant) + .35em);
+}
+#event-feed .kill-duel[data-layout="pair"] .event-player[data-role="victim"] .event-player-name {
+    clip-path: polygon(var(--kill-slant) 0, 100% 0, 100% 100%, 0 100%);
+    padding-inline-start: calc(var(--kill-slant) + .35em);
+}
+#event-feed .kill-duel .event-arrow {
+    grid-column: 2;
+    grid-row: 1;
+    display: grid;
+    place-items: center;
+    width: var(--kill-join);
+    min-height: var(--feed-icon);
+    margin-inline: calc(-1 * var(--kill-slant));
+    clip-path: polygon(var(--kill-slant) 0, 100% 0, calc(100% - var(--kill-slant)) 100%, 0 100%);
+    background: #192528;
+    color: #f9f1e2;
+    text-shadow: none;
+    font-weight: 800;
+    line-height: 1;
+}
+#event-feed .kill-duel[data-layout="victim"] {
+    display: flex;
+    align-items: stretch;
+    justify-content: flex-end;
+}
+#event-feed .kill-world {
+    display: grid;
+    align-items: center;
+    padding-inline: .42em;
+    background: #192528;
+    color: #f9f1e2;
+    font-weight: 700;
+}
+#event-feed .kill-extras {
+    grid-column: 1;
+    grid-row: 2;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: end;
+    align-items: center;
+    min-width: 0;
+    gap: 2px;
+    margin-block-start: 2px;
+    padding-inline-end: var(--kill-slant);
+    --kill-assist: max(12px, calc(var(--feed-icon) * .66));
+    --event-tint: #d8c7ae;
+}
+#event-feed .kill-extras[data-side="2"] { --event-tint: var(--left); }
+#event-feed .kill-extras[data-side="3"] { --event-tint: var(--right); }
+#event-feed .kill-assist {
+    box-sizing: border-box;
+    flex: 0 0 var(--kill-assist);
+    width: var(--kill-assist);
+    height: var(--kill-assist);
+    border: 1px solid var(--event-tint);
+    border-radius: 50%;
+    overflow: hidden;
+    background-color: #192528;
+}
+#event-feed .kill-reward {
+    display: grid;
+    place-items: center;
+    min-height: var(--kill-assist);
+    padding: 1px .42em;
+    border-inline-start: 2px solid var(--event-tint);
+    background: #192528;
+    color: #f9f1e2;
+    font-size: .83em;
+    font-weight: 800;
+    line-height: 1.12;
+    white-space: nowrap;
+}
 .urn-carrier {
     position: absolute;
     top: 0;
@@ -348,4 +467,38 @@ html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-lega
 }
 html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-legacy-team-plates]) > .team.right {
     margin-right: calc(-1 * var(--team-edge-extension));
+}
+
+.hud-boss-hp[hidden], .hud-spawn-notice[hidden] { display: none; }
+.hud-boss-hp {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: start;
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 3px 9px;
+    padding: 5px 8px;
+    background: #1d2030ed;
+    color: #f9f1e2;
+    font: 700 clamp(10px, .87vw, 17px)/1.15 Bahnschrift, 'Segoe UI', sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+.hud-boss-meter { grid-column: 1 / -1; height: 5px; background: #494851; }
+.hud-boss-meter i { display: block; height: 100%; background: #bda2ff; }
+.hud-spawn-notice {
+    position: fixed;
+    top: 24vh;
+    left: 50%;
+    transform: translateX(-50%);
+    justify-self: center;
+    width: max-content;
+    max-width: 90vw;
+    padding: .3em .85em;
+    border-block: 2px solid #d6bd8b;
+    background: #16191ff0;
+    color: #fff3dc;
+    font: 800 clamp(18px, 2.15vw, 48px)/1.15 Bahnschrift, 'Segoe UI', sans-serif;
+    text-align: center;
+    pointer-events: none;
+    z-index: 4;
 }

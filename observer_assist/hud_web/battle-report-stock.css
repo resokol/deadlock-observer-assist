@@ -50,6 +50,7 @@
     --inventory-slot: min(clamp(15px, 2.22vw, 41px),
         calc((var(--left-width) - 2 * var(--inventory-padding) - 5 * var(--spacing)) / 6));
     --active-slot: clamp(23px, 2.98vw, 53px);
+    --health-block-height: calc(clamp(29px, 2.34vw, 45px) + clamp(7px, .68vw, 13px));
     --roster-health-height: clamp(7px, .66vw, 12px);
     --roster-ultimate-height: clamp(15px, 1.55vw, 27px);
     --skill-slot: clamp(27px, 4.55vw, 88px);
@@ -78,7 +79,7 @@ html[data-hide-playerhero] #hero-name,
 html[data-hide-playerlevel] #player-level,
 html[data-hide-health] #health,
 html[data-hide-regen] #regen,
-html[data-hide-stamina] #stamina,
+#stamina,
 html[data-hide-playersouls] .soul-counters,
 html[data-hide-items] #items,
 html[data-hide-abilities] .ability-dock,
@@ -87,7 +88,6 @@ html[data-hide-protection] :is(#shield-status, #protection, #player-stealth),
 html[data-hide-riftnotice] .hud-rift-card,
 html[data-hide-bossnotices] .hud-midboss-feed { display: none !important; }
 html[data-hide-health] .player { --health-row: 0px; }
-html[data-hide-stamina] .player { --stamina-row: 0px; }
 html[data-hide-playersouls] .player { --souls-row: 0px; }
 html[data-hide-items] .player { --inventory-row: 0px; }
 .purchase-stack { grid-column: 2; }
@@ -493,8 +493,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     --inventory-row: calc(2 * var(--inventory-slot) + var(--spacing) + 2 * var(--inventory-padding));
     grid-template:
         "identity" var(--identity-row)
-        "health" var(--health-row, clamp(29px, 2.34vw, 45px))
-        "stamina" var(--stamina-row, clamp(7px, .68vw, 13px))
+        "health" var(--health-row, var(--health-block-height))
         "souls" var(--souls-row)
         "inventory" var(--inventory-row) / minmax(0, 1fr);
 }
@@ -514,11 +513,9 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     box-sizing: border-box;
     background: var(--surface);
 }
-.vitals-dock #health { height: clamp(29px, 2.34vw, 45px); }
-.vitals-dock #stamina { height: clamp(7px, .68vw, 13px); }
+.vitals-dock #health { height: var(--health-block-height); }
 .player-line { grid-area: identity; }
 #health { grid-area: health; }
-#stamina { grid-area: stamina; }
 .soul-counters {
     grid-area: souls;
     display: grid;
@@ -587,19 +584,33 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     font-weight: 700;
 }
 #health { padding: clamp(4px, .42vw, 8px) clamp(5px, .53vw, 10px) 0; box-shadow: inset 0 1px var(--rule); }
-#stamina { padding-inline: clamp(5px, .53vw, 10px); }
 .health-line { font-size: clamp(13px, 1.24vw, 23px); line-height: 1; font-weight: 850; }
 .health-bar {
     position: relative;
-    height: clamp(6px, .57vw, 10px);
+    height: clamp(10px, 1.1vw, 21px);
     border: 0;
     background: #f4ead13b;
     clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
 }
+/* Real previous sample, visible behind the current health fill. */
+.health-bar::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: var(--health-loss-from, 0%);
+    width: max(0px, calc(var(--health-loss-to, 0%) - var(--health-loss-from, 0%)));
+    background: #ed7a69;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms linear;
+}
+.health-bar[data-recent-loss]::before { opacity: 1; transition: none; }
+#health-fill { position: relative; z-index: 1; }
 .health-bar::after {
     content: '';
     position: absolute;
     inset: 0;
+    z-index: 2;
     background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), #17181980 calc(10% - 1px) 10%);
 }
 .stamina-bar {
@@ -941,13 +952,10 @@ html[data-critical] #health-fill { background: var(--warning); }
     .purchase-stack { margin-block-end: calc(var(--action-height) + var(--dock-gap)); }
     .center-vitals .purchase-stack {
         margin-block-end: calc(var(--action-height) + var(--dock-gap) + var(--spacing)
-            + var(--center-health, 0px) + var(--center-stamina, 0px));
+            + var(--center-health, 0px));
     }
     .center-vitals:not([data-hide-playercard], [data-hide-health]):has(.vitals-dock #health:not([hidden])) {
-        --center-health: clamp(29px, 2.34vw, 45px);
-    }
-    .center-vitals:not([data-hide-playercard], [data-hide-stamina]):has(.vitals-dock #stamina:not([hidden])) {
-        --center-stamina: clamp(7px, .68vw, 13px);
+        --center-health: var(--health-block-height);
     }
 }
 @media (max-width: 620px) {

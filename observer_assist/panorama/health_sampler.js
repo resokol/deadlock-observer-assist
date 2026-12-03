@@ -15,6 +15,9 @@ const nativeHudOptions = null;
     let nextHudRefresh = 0;
     let lastRoster = 0;
     let bossCountdown = null;
+    let bossAvailable = false;
+    let bossSpawnedAt = null;
+    let bossAvailableMap = null;
     let matchEnded = false;
     let matchMap = null;
     let matchHud = null;
@@ -39,6 +42,8 @@ const nativeHudOptions = null;
     let lastBossPacket = 0;
     let bossFeedEntries = new Map();
     let nativeFeed = null;
+    let nativeFeedHud = null;
+    let nativeFeedClock = null;
     let nativeFeedRows = new Map();
     let nativeFeedSequence = 0;
     let nativeFeedEvents = [];
@@ -47,6 +52,7 @@ const nativeHudOptions = null;
     let lastCarrierClock = null;
     const readUrnCarrier = typeof doaUrnCarrierReader === 'function' && doaUrnCarrierReader();
     let nextFeedCheck = 0;
+    let nextCarrierCheck = 0;
     let lastFeedPacket = 0;
     const spentRejuvenators = {2: new Map(), 3: new Map()};
     const spentBadgeLifetime = 8000;
@@ -508,8 +514,8 @@ const nativeHudOptions = null;
 
     function updateMidBoss(minimap, top, now) {
         if (now < nextBossCheck) return;
-        nextBossCheck = now + 100;
-        const feed = top && minimap?.IsValid() && isSpectating(minimap) ? root.FindChildTraverse('DataFeed') : null;
+        nextBossCheck = now + 50;
+        const feed = top && minimap?.IsValid() && isSpectating(minimap) ? activeHud(minimap).FindChildTraverse('DataFeed') : null;
         const sameFeed = !!feed && feed === dataFeed;
         let changed = !sameFeed && !!midBoss;
         if (!sameFeed) {
@@ -655,30 +661,81 @@ const nativeHudOptions = null;
 
     function updateNativeFeed(minimap, top, now) {
         if (typeof doaReadNativeObjectiveRow !== 'function' || now < nextFeedCheck) return;
-        nextFeedCheck = now + 100;
-        const feed = top && minimap?.IsValid() && isSpectating(minimap)
-            ? root.FindChildTraverse('DataFeed')?.FindChildTraverse('EventFeed') : null;
+        nextFeedCheck = now + 50;
+        const hud = top && minimap?.IsValid() && isSpectating(minimap) ? activeHud(minimap) : null;
+        const candidate = hud?.FindChildTraverse('DataFeed')?.FindChildTraverse('EventFeed');
+        const feed = validPanel(candidate) ? candidate : null;
+        // Brief HUD/layout gaps are not new events. Leave the old journal
+        // at its original TTL; never renew it while the source is missing.
+        if (!feed && (hud === nativeFeedHud || !hud)) {
+            activeUrnCarrier = readUrnCarrier ? readUrnCarrier(minimap, null, null, null, null) : null;
+            return;
+        }
         const sameFeed = !!feed && feed === nativeFeed;
-        let changed = !sameFeed && nativeFeedEvents.length > 0;
-        if (!sameFeed) {
+        const gameClock = labelText(top?.FindChildTraverse('GameTime'));
+        const seconds = clockSeconds(gameClock);
+        const seek = sameFeed && seconds !== null && nativeFeedClock !== null && seconds < nativeFeedClock;
+        if (seconds !== null || !sameFeed) nativeFeedClock = seconds;
+        const canWitness = !seek && (sameFeed || (hud && hud === nativeFeedHud && !nativeFeed && !!feed));
+        nativeFeedHud = hud;
+        let changed = (!sameFeed || seek) && nativeFeedEvents.length > 0;
+        if (!sameFeed || seek) {
             nativeFeed = feed;
             nativeFeedRows.clear();
             nativeFeedEvents = [];
+            lastFeedPacket = 0;
             urnCarry = null;
+            // A feed replacement is a new baseline. Existing rows in the
+            // new tree cannot be timestamped as newly witnessed kills.
+            if (changed) logTelemetry({version: 1, kind: 'world-feed', stream: session, events: []});
         }
         let newPickup = null;
         let delivered = false;
         if (feed?.IsValid()) {
             const currentRows = new Map();
-            const gameClock = labelText(top.FindChildTraverse('GameTime'));
-            const seconds = clockSeconds(gameClock);
+            const send = event => {
+                // Each witnessed event goes straight to the log; do not
+                // retransmit a large journal before the new kill is visible.
+                logTelemetry({version: 1, kind: 'world-feed-delta', stream: session, events: [event]});
+                if (!lastFeedPacket) lastFeedPacket = now;
+                changed = true;
+            };
             for (let index = 0; index < feed.GetChildCount(); index += 1) {
                 const row = feed.GetChild(index);
+                const prior = nativeFeedRows.get(row);
                 const entry = doaReadNativeObjectiveRow(row);
-                if (!entry) continue;
-                const key = JSON.stringify(entry);
-                currentRows.set(row, key);
-                if (key === nativeFeedRows.get(row)) continue;
+                if (!entry) {
+                    if (prior) currentRows.set(row, prior);
+                    else if (!canWitness) currentRows.set(row, {entry: null, event: null});
+                    continue;
+                }
+                if (prior && !prior.entry) {
+                    currentRows.set(row, {entry, event: null});
+                    continue;
+                }
+                const same = prior && prior.entry.kind === entry.kind &&
+                    ['actor', 'target', 'actorSide', 'targetSide'].every(key =>
+                        prior.entry[key] == null || entry[key] == null || prior.entry[key] === entry[key]);
+                if (same) {
+                    // Late label/reward details enrich a witnessed row, not
+                    // a second kill or a longer display lifetime.
+                    const merged = {...prior.entry};
+                    for (const [key, value] of Object.entries(entry)) if (value != null) merged[key] = value;
+                    const event = prior.event ? {...prior.event, ...merged} : null;
+                    currentRows.set(row, {entry: merged, event});
+                    if (event && JSON.stringify(event) !== JSON.stringify(prior.event)) {
+                        const at = nativeFeedEvents.findIndex(old => old.id === event.id);
+                        if (at >= 0) {
+                            nativeFeedEvents[at] = event;
+                            send(event);
+                        }
+                    }
+                    continue;
+                }
+                if (!canWitness) {
+                    currentRows.set(row, {entry, event: null});
+                    continue;
+                }
                 const event = {...entry, id: session + ':feed:' + ++nativeFeedSequence, at: now, gameClock};
                 if (entry.kind === 'urnPickup') {
                     delivered = false;
@@ -694,12 +751,15 @@ const nativeHudOptions = null;
                     }
                     urnCarry = null;
                 }
+                currentRows.set(row, {entry, event});
                 nativeFeedEvents.push(event);
-                changed = true;
+                nativeFeedEvents = nativeFeedEvents.slice(-12);
+                send(event);
             }
             nativeFeedRows = currentRows;
         }
-        if (readUrnCarrier) {
+        if (readUrnCarrier && (changed || now >= nextCarrierCheck)) {
+            nextCarrierCheck = now + 100;
             const clock = clockSeconds(labelText(top?.FindChildTraverse('GameTime')));
             const seek = clock !== null && lastCarrierClock !== null && clock < lastCarrierClock;
             lastCarrierClock = clock;
@@ -721,9 +781,14 @@ const nativeHudOptions = null;
             }
             activeUrnCarrier = readUrnCarrier(minimap, marker, side, newPickup, selected);
         }
-        if (changed || nativeFeedEvents.length && now - lastFeedPacket >= 1500) {
-            nativeFeedEvents = nativeFeedEvents.slice(-12);
-            logTelemetry({version: 1, kind: 'world-feed', stream: session, events: nativeFeedEvents});
+        if (nativeFeedEvents.length && now - lastFeedPacket >= 1500) {
+            // Periodic journal recovery remains bounded. Very long Unicode
+            // names can exceed the native console packet limit even at 12
+            // rows; recover each row separately rather than losing the lot.
+            const packet = {version: 1, kind: 'world-feed', stream: session, events: nativeFeedEvents};
+            if (encode(packet).length <= 650 * 36) logTelemetry(packet);
+            else for (const event of nativeFeedEvents)
+                logTelemetry({version: 1, kind: 'world-feed-delta', stream: session, events: [event]});
             lastFeedPacket = now;
         }
     }
@@ -938,7 +1003,11 @@ const nativeHudOptions = null;
 
     function midBossCountdown(top, minimap, gameClock) {
         const clock = clockSeconds(gameClock);
+        if (bossAvailableMap !== minimap) bossSpawnedAt = null;
+        bossAvailableMap = minimap;
+        bossAvailable = false;
         if (matchEnded || clock === null || !minimap?.IsValid() || !isSpectating(minimap)) {
+            bossSpawnedAt = null;
             bossCountdown = null;
             return null;
         }
@@ -946,9 +1015,14 @@ const nativeHudOptions = null;
         const marker = minimap.FindChildrenWithClassTraverse('mid_boss')
             .find(panel => panel.IsValid() && panel.BHasClass('map_button'));
         if (topTimer?.BHasClass('midboss_available') || marker?.BHasClass('midboss_spawned')) {
+            bossAvailable = true;
+            if (bossCountdown?.map === minimap && bossCountdown.deadline !== null &&
+                clock >= bossCountdown.clock && clock - bossCountdown.clock <= 3 &&
+                Math.abs(clock - bossCountdown.deadline) <= 3) bossSpawnedAt = Date.now();
             bossCountdown = null;
             return null;
         }
+        bossSpawnedAt = null;
         if (bossCountdown?.map !== minimap || clock < bossCountdown.clock || clock - bossCountdown.clock > 10) {
             bossCountdown = {map: minimap, clock, deadline: null, mapSeconds: null};
         }
@@ -1038,6 +1112,8 @@ const nativeHudOptions = null;
             if (matches?.length === 1) matches[0].carryingUrn = true;
         }
         const midBossTimer = midBossCountdown(top, minimap, gameClock);
+        const midBossPercent = bossAvailable && typeof doaMidBossPercent === 'function'
+            ? doaMidBossPercent(activeHud(minimap)) : null;
         logTelemetry({
             version: 1,
             kind: 'roster',
@@ -1045,6 +1121,9 @@ const nativeHudOptions = null;
             paused: nativePaused(),
             gameClock,
             midBossTimer,
+            ...(bossAvailable ? {midBossAvailable: true} : {}),
+            ...(midBossPercent !== null ? {midBossPercent} : {}),
+            ...(bossAvailable && bossSpawnedAt !== null ? {midBossSpawnedAt: bossSpawnedAt} : {}),
             matchEnded,
             ...(nativeObjectivesVisible ? {nativeObjectivesVisible: true} : {}),
             midBossRespawnAt: midBossTimer ? bossCountdown.deadline : null,
@@ -1107,10 +1186,10 @@ const nativeHudOptions = null;
             const hp = readNumber(firstLabel(health, 'currentHealthLabel'));
             const maxHp = readNumber(firstLabel(health, 'totalHealthLabel'));
             const top = minimap && activeTopBar(minimap, hud) || hud.FindChildTraverse('TopBar');
+            updateNativeFeed(minimap, top, now);
+            updateMidBoss(minimap, top, now);
             updateSpectatorMinimap(minimap, now);
             updateRift(minimap, top, now);
-            updateMidBoss(minimap, top, now);
-            updateNativeFeed(minimap, top, now);
             updateHud(minimap, !!player || nativeHudOptions && minimap?.IsValid() && isSpectating(minimap), now);
             const spectating = minimap?.IsValid() && isSpectating(minimap);
             // A disappearing target label alone is not a camera change while

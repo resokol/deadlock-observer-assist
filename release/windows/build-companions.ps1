@@ -69,14 +69,14 @@ try {
         } else {
             Copy-Item -LiteralPath $Node -Destination "$runtime\node.exe"
             Copy-Item -LiteralPath $nodeLicense -Destination "$runtime\NODE-LICENSE.txt"
-            Copy-Item -LiteralPath "$sourceTV\reader.mjs", "$sourceTV\match_events.mjs", "$sourceTV\player_upgrades.mjs" -Destination $runtime
+            Copy-Item -LiteralPath "$sourceTV\reader.mjs", "$sourceTV\match_events.mjs", "$sourceTV\player_upgrades.mjs", "$sourceTV\objectives.mjs" -Destination $runtime
             $modules = Join-Path $runtime 'node_modules'
             New-Item -ItemType Directory -Force -Path $modules | Out-Null
             Get-ChildItem (Join-Path $sourceTV 'node_modules') | Where-Object {$_.Name -ne '.bin'} |
                 Copy-Item -Destination $modules -Recurse -Force
             Push-Location $runtime
             try {
-                & (Join-Path $runtime 'node.exe') --input-type=module -e "await import('@deademx/deadlock')"
+                & (Join-Path $runtime 'node.exe') --input-type=module -e "await import('@deademx/deadlock'); await import('./objectives.mjs')"
                 if ($LASTEXITCODE -ne 0) { throw 'Bundled Stat Manager SourceTV parser check failed' }
             } finally { Pop-Location }
         }

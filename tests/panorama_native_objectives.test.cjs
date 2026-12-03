@@ -101,3 +101,26 @@ test('urn carrier requires a unique held player marker and a matching new pickup
     assert.equal(readCarrier(map, b, 2, pickup, null).name, 'A');
     assert.equal(readCarrier(otherMap, b, 2, null, null), null);
 });
+
+test('awaits a confirmed player identity instead of logging an incomplete kill', () => {
+    const actor = {name:'A', classes:['team_1']}, target = {name:'B', classes:['team_2']};
+    assert.equal(read(feedRow(['enemyDied'], {actor})), null);
+    assert.equal(read(feedRow(['enemyDied'], {target})), null);
+    assert.equal(read(feedRow(['enemyDied'], {actor:{name:'{s:killer_name}'}, target})), null);
+    assert.equal(read(feedRow(['killedSelf'], {target})).target, 'B');
+});
+
+test('reads HP only from the active neutral roar-threshold health bar and not its shield or damage animation', () => {
+    const file = path.join(__dirname, '../observer_assist/panorama/native_objectives.js');
+    const read = vm.runInNewContext(fs.readFileSync(file, 'utf8') + '\ndoaMidBossPercent');
+    const fill = panel('Panel',['ProgressBarLeft'],[],{actuallayoutwidth:96});
+    const progress = panel('ProgressBarWithMiddle',[],[fill,panel('Panel',['ProgressBarMiddle'])],
+        {id:'healthbar_progress',actuallayoutwidth:240});
+    const tags = ['objective','is_active','show_roar_threshold'];
+    const objective = panel('Panel', tags, [progress]);
+    const hud = panel('Hud',[],[panel('TeamObjectiveHealthPanel',[],[panel('Panel',['neutral'],[objective],
+        {id:'team_neutral_container'})],{id:'objectives_health_friendly'})]);
+    assert.equal(read(hud),40);
+    fill.actuallayoutwidth=250; assert.equal(read(hud),null);
+    fill.actuallayoutwidth=96; tags.pop(); assert.equal(read(hud),null);
+});

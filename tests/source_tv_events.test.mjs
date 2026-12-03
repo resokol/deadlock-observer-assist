@@ -49,3 +49,19 @@ test('uses the credited scorer and does not invent an unavailable soul award', (
         killed: { team: 3, name: 'Victim', heroId: 7 }, assists: [], firstBlood: true, souls: undefined,
     });
 });
+
+test('confirmed kill triggers a full snapshot at the next completed demo packet, not one second later', async () => {
+    const { SnapshotGate } = await import('../observer_assist/source_tv/match_events.mjs');
+    const gate = new SnapshotGate();
+    assert.equal(gate.wants(100), true);
+    gate.sent(100,64);
+    assert.equal(gate.wants(103), false);
+    const events = new MatchEvents('42');
+    assert.equal(events.record(demo, 104, 2.2, 'kill', {entindexVictim:99999}), false);
+    assert.equal(gate.wants(104), false);
+    if (events.record(demo, 104, 2.2, 'kill', {entindexVictim:2047, entindexScorer:2167})) gate.urgent();
+    assert.equal(gate.wants(104), true);
+    gate.sent(104,64);
+    assert.equal(gate.wants(105), false);
+    assert.equal(gate.wants(168), true);
+});

@@ -484,3 +484,28 @@ def test_gold036_archives_refresh_stock_shared_renderer_without_reset(tmp_path, 
     assert package.path.read_bytes() == original
     assert library.settings(package.id)['leftColor'] == '#654321'
     assert library.settings(package.id)['teamLogoScale'] == 130
+
+
+@pytest.mark.parametrize('profile', ['battle-report','battle-report-stock','battle-report-emd'])
+def test_gold038_archives_refresh_health_track_without_touching_custom_primary(tmp_path, profile):
+    from observer_assist import hud_packages as hp
+    fixtures = Path(__file__).parent/'fixtures'
+    old = fixtures/('battle-report-emd-1.0-gold038-sources.zip' if profile == 'battle-report-emd' else 'battle-report-1.15.0-gold038-sources.zip')
+    library = HudPackages(tmp_path/'library')
+    package = library.install_stock_battle_report(old) if profile == 'battle-report-stock' else library.install(old)
+    assert package.stock_center_vitals
+    original=package.path.read_bytes()
+    library.set_settings(package.id, {'leftColor':'#345678','selectedNameScale':115})
+    assert library.asset(package.id,'overlay.css') == (hp.WEB_ROOT/'battle-report-stock.css').read_bytes()
+    assert library.asset(package.id,'overlay.js') == (hp.WEB_ROOT/'default/overlay.js').read_bytes()
+    assert package.path.read_bytes() == original
+    assert library.settings(package.id)['leftColor'] == '#345678'
+    custom_source=tmp_path/'custom.zip'
+    with ZipFile(old) as prior, ZipFile(custom_source,'w') as target:
+        for name in prior.namelist():
+            content=prior.read(name)
+            target.writestr(name,content+b'\n/* custom HP geometry */' if name=='overlay.css' else content)
+    custom_library=HudPackages(tmp_path/'custom-library')
+    custom=custom_library.install_stock_battle_report(custom_source) if profile=='battle-report-stock' else custom_library.install(custom_source)
+    assert not custom.stock_center_vitals
+    assert custom_library.asset(custom.id,'overlay.css').endswith(b'/* custom HP geometry */')

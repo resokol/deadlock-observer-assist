@@ -130,7 +130,9 @@ def tournament_analytics(data):
                 if value is not None:
                     values['metrics'][field].append(value)
                     metric_heroes[player_id, field].add(hero if _identity(hero) else None)
-            record_row = {**person, **match_context, 'hero': hero if _identity(hero) else None}
+            historical_team = teams[match['left' if p['side'] == 2 else 'right']]
+            record_row = {**person, **match_context, 'teamId': historical_team['id'],
+                          'teamName': historical_team['name'], 'hero': hero if _identity(hero) else None}
             for field in ('heroDamage', 'heroHealing', 'objectiveDamage', 'kills', 'kda'):
                 _record(records, field, measurements[field], record_row)
             _record(records, 'souls', souls, record_row)

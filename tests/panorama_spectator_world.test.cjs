@@ -171,3 +171,121 @@ test('retains the existing native ObjectivesMap and its container in selective H
     assert.equal(nextIcon.style.backgroundColor,'#aa2211');
     assert.equal(objectives.style.visibility,'collapse');
 });
+
+test('native kill is forwarded without the roster interval and later souls enrich the same event', () => {
+    const time = panel('GameTime','Label'); time.text = '12:00';
+    const top = panel('TopBar','CitadelHudTopBar',[],[time]);
+    const minimap = panel('minimap_persp','Panel',['TeamSpectator']);
+    const feed = panel('EventFeed','Panel');
+    const root = panel('Hud','Panel',[],[top,minimap,panel('DataFeed','Panel',[],[feed])]);
+    const killerName = panel('','Label',['killerInfo']); killerName.text = 'A';
+    const gold = panel('','Label',['gold']); gold.text = '—';
+    const victimName = panel('','Label',['victimInfo']); victimName.text = '{s:victim}';
+    const row = panel('kill','CitadelHudInfoFeed',['enemyDied','hasGold'],[
+        panel('KillerContainer','Panel',['team_1'],[killerName,gold]),
+        panel('VictimContainer','Panel',['team_2'],[victimName]),
+    ]);
+    let tick, now=2000;
+    const chunks = new Map(), packets = [];
+    vm.runInNewContext(source,{Date:{now:()=>now},$:{
+        GetContextPanel:()=>root, Schedule:(_,fn)=>{tick=fn;},
+        Msg(text) {
+            const prefix='[DOA-TELEMETRY-PART] ';
+            if (!text.startsWith(prefix)) return;
+            const p=JSON.parse(text.slice(prefix.length));
+            if (!chunks.has(p.sequence)) chunks.set(p.sequence,[]);
+            const parts=chunks.get(p.sequence); parts[p.index]=p.part;
+            if (parts.filter(Boolean).length===p.total) packets.push(JSON.parse(parts.join('')));
+        },
+    }});
+    const advance = ms => {now+=ms; tick();};
+    const deltas = () => packets.filter(p=>p.kind==='world-feed-delta');
+    tick(); // Empty active feed, not an old reconnect row.
+    feed.children.push(row); row.parent=feed;
+    advance(25);
+    assert.equal(deltas().length, 0);
+    victimName.text='B';
+    advance(25);
+    assert.equal(deltas().length, 1, 'confirmed kill emitted in <=50 ms');
+    const first = deltas()[0].events[0];
+    assert.equal(first.actor,'A');
+    assert.equal(first.target,'B');
+    assert.equal(first.at,now);
+    assert.equal(packets.filter(p=>p.kind==='roster').length,1,'does not wait for or force full roster');
+    gold.text = '125';
+    advance(50);
+    assert.equal(deltas().length,2);
+    const enriched=deltas()[1].events[0];
+    assert.equal(enriched.id,first.id);
+    assert.equal(enriched.at,first.at);
+    assert.equal(enriched.souls,125);
+    row.visible=false;
+    advance(50);
+    row.visible=true;
+    advance(50);
+    assert.equal(deltas().length,2,'transient visibility never adds duplicate or renews expiry');
+    const second = panel('kill2','CitadelHudInfoFeed',['enemyDied'],[
+        panel('KillerContainer','Panel',['team_1'],[killerName]),
+        panel('VictimContainer','Panel',['team_2'],[victimName]),
+    ]);
+    feed.children.push(second);second.parent=feed;
+    advance(50);
+    assert.equal(deltas().length,3);
+    assert.notEqual(deltas()[2].events[0].id,first.id,'distinct native row remains a distinct event');
+});
+
+test('native world feed follows the current spectator HUD and clears old events on replay seek', () => {
+    const row = (actor,target) => {
+        const a=panel('','Label',['killerInfo']); a.text=actor;
+        const b=panel('','Label',['victimInfo']); b.text=target;
+        return panel('kill','CitadelHudInfoFeed',['enemyDied'],[
+            panel('KillerContainer','Panel',['team_1'],[a]),
+            panel('VictimContainer','Panel',['team_2'],[b]),
+        ]);
+    };
+    const make = () => {
+        const time=panel('GameTime','Label'); time.text='12:00';
+        const feed=panel('EventFeed','Panel');
+        const minimap=panel('minimap_persp','Panel',['TeamSpectator']);
+        const hud=panel('Hud','Panel',[],[panel('TopBar','Panel',[],[time]),minimap,panel('DataFeed','Panel',[],[feed])]);
+        return {hud,feed,time};
+    };
+    const old=make(), fresh=make();
+    const root=panel('Base','Panel',[],[old.hud]);
+    let tick, now=2000;
+    const chunks=new Map(), packets=[];
+    vm.runInNewContext(source,{Date:{now:()=>now},$:{
+        GetContextPanel:()=>root,Schedule:(_,fn)=>{tick=fn;},
+        Msg(text) {
+            const prefix='[DOA-TELEMETRY-PART] ';
+            if (!text.startsWith(prefix)) return;
+            const p=JSON.parse(text.slice(prefix.length));
+            if (!chunks.has(p.sequence)) chunks.set(p.sequence,[]);
+            const parts=chunks.get(p.sequence);parts[p.index]=p.part;
+            if (parts.filter(Boolean).length===p.total) packets.push(JSON.parse(parts.join('')));
+        },
+    }});
+    const add=(feed,entry)=>{feed.children.push(entry);entry.parent=feed;};
+    const advance=ms=>{now+=ms;tick();};
+    const deltas=()=>packets.filter(p=>p.kind==='world-feed-delta');
+    tick();
+    add(old.feed,row('Old','Old target'));advance(50);
+    assert.equal(deltas().length,1);
+    old.hud.visible=false;
+    // Old stock row from the new HUD initial state must never acquire a fresh timestamp.
+    add(fresh.feed,row('Already rendered','Target'));
+    root.children.push(fresh.hud);fresh.hud.parent=root;
+    advance(200);
+    assert.equal(packets.findLast(p=>p.kind==='world-feed').events.length,0);
+    assert.equal(deltas().length,1);
+    add(old.feed,row('Ignored','Other'));add(fresh.feed,row('Live','Target'));
+    advance(50);
+    assert.equal(deltas().length,2);
+    assert.equal(deltas()[1].events[0].actor,'Live');
+    fresh.time.text='11:00';advance(50);
+    assert.equal(packets.findLast(p=>p.kind==='world-feed').events.length,0);
+    assert.equal(deltas().length,2);
+    add(fresh.feed,row('After seek','Target'));advance(50);
+    assert.equal(deltas().length,3);
+    assert.equal(deltas()[2].events[0].actor,'After seek');
+});

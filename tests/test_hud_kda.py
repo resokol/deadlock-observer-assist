@@ -212,3 +212,88 @@ def test_relay_event_carries_precise_occurrence_clock_despite_wall_timestamp_jit
     assert first['at'] != second['at']
     assert first['id'] == second['id'] == events[0]['id']
     assert first['gameSeconds'] == second['gameSeconds'] == 309.25
+
+
+def test_native_kills_get_only_unambiguous_source_assists_and_unmatched_relay_is_not_suppressed():
+    teams = [{'side': side, 'players': [{'name': f'{side}-{i}', 'heroId': side*10+i} for i in range(4)]}
+             for side in (2, 3)]
+    players = [{'team': t['side'], 'name': p['name'], 'kills': 0, 'deaths': 0, 'assists': 0}
+               for t in teams for p in t['players']]
+    native = {'id': 'native:1', 'kind': 'kill', 'at': 99900, 'gameClock': '05:10',
+              'actor': '2-0', 'actorSide': 2, 'target': '3-0', 'targetSide': 3}
+    objective = {'id': 'urn:1', 'kind': 'urnPickup', 'at': 99800}
+    observed = {'id': 'relay:1', 'kind': 'kill', 'gameSeconds': 309.25,
+                'killer': {'team': 2, 'name': '2-0', 'heroId': 20},
+                'victim': {'team': 3, 'name': '3-0', 'heroId': 30},
+                'assists': [{'team': 2, 'name': '2-1', 'heroId': 21},
+                            {'team': 2, 'name': '2-1', 'heroId': 21},
+                            {'team': 2, 'name': '2-0', 'heroId': 20}],
+                'souls': 325}
+    distinct = {**observed, 'id':'relay:2', 'victim': {'team':3,'name':'3-1','heroId':31},
+                'assists': [], 'souls': 800}
+    snapshot = {'teams':teams, 'gameClock':'05:10','sampledAt':100000,'events':[native,objective]}
+    source = {'players':players,'gameSeconds':309.75,'events':[observed,distinct]}
+    final = fill_kda(snapshot, [source])
+    assert [row['id'] for row in final['events']] == ['native:1','urn:1','relay:2']
+    enriched = final['events'][0]
+    assert enriched['at'] == native['at'] and enriched['souls'] == 325
+    assert enriched['assists'] == [{'side':2,'name':'2-1','heroId':21}]
+    assert enriched['actorHeroId'] == 20 and enriched['targetHeroId'] == 30
+    # Native reward is authoritative if already present.
+    snapshot['events'][0]['souls'] = 500
+    assert fill_kda(snapshot, [source])['events'][0]['souls'] == 500
+
+
+def test_relay_first_native_later_keeps_first_feed_identity_and_detail():
+    teams = [{'side': side, 'players': [{'name': f'{side}-{i}'} for i in range(4)]} for side in (2,3)]
+    players = [{'team': t['side'], 'name': p['name'], 'kills': 0, 'deaths': 0, 'assists': 0}
+               for t in teams for p in t['players']]
+    relay = {'id':'relay:1','kind':'kill','gameSeconds':309.25,
+             'killer':{'team':2,'name':'2-0','heroId':11},'victim':{'team':3,'name':'3-0','heroId':12},
+             'assists':[{'team':2,'name':'2-1','heroId':13}],'souls':400}
+    source = {'gameSeconds':309.75,'players':players,'events':[relay]}
+    snapshot = {'teams':teams,'gameClock':'05:10','sampledAt':100000}
+    memory = {}
+    first = fill_kda(snapshot,[source],feed_memory=memory)['events'][0]
+    native = {'id':'native:5','kind':'kill','at':100100,'gameClock':'05:10','actor':'2-0',
+              'actorSide':2,'target':'3-0','targetSide':3}
+    updated = {**snapshot,'events':[native],'sampledAt':100500}
+    enriched = fill_kda(updated,[source],feed_memory=memory)['events']
+    assert len(enriched) == 1 and enriched[0]['id'] == first['id'] and enriched[0]['at'] == first['at']
+    assert enriched[0]['souls'] == 400
+    # The already verified details must not disappear on a temporary relay gap.
+    cached = fill_kda(updated,[],feed_memory=memory)['events'][0]
+    assert cached['id'] == first['id'] and cached['assists'] == first['assists']
+
+
+def test_confirmed_relay_only_kill_keeps_its_original_expiry_through_short_packet_gap():
+    teams = [{'side':side, 'players':[{'name':f'{side}-{i}'} for i in range(4)]} for side in (2,3)]
+    players = [{'team':t['side'],'name':p['name'],'kills':0,'deaths':0,'assists':0}
+               for t in teams for p in t['players']]
+    event = {'id':'relay:1','kind':'kill','gameSeconds':309.25,
+             'killer':{'team':2,'name':'2-0'},'victim':{'team':3,'name':'3-0'}}
+    source = {'players':players,'gameSeconds':309.75,'events':[event]}
+    memory = {}
+    snapshot = {'teams':teams,'gameClock':'05:10','sampledAt':100000}
+    first = fill_kda(snapshot,[source],feed_memory=memory)['events'][0]
+    held = fill_kda({**snapshot,'sampledAt':101000},[],feed_memory=memory)
+    assert held['events'] == [first]
+    expired = fill_kda({**snapshot,'sampledAt':113000,'gameClock':'05:23'},[],feed_memory=memory)
+    assert expired.get('events',[]) == []
+
+
+def test_measured_world_values_require_fresh_compatible_relay_and_native_boss_availability():
+    teams = [{'side': side, 'players': [{'name': f'{side}-{i}'} for i in range(6)]} for side in (2, 3)]
+    rows = [dict(team=team['side'], name=p['name'], kills=0, deaths=0, assists=0)
+            for team in teams for p in team['players']]
+    rows[0]['bridgeBuffs'] = [{'kind': 'movement', 'secondsRemaining': 21}, {'kind': 'gun', 'secondsRemaining': 1}]
+    source = {'gameSeconds': 230, 'players': rows, 'midBossHealth': {'current': 216, 'maximum': 13000}}
+    state = {'teams': teams, 'gameClock': '3:51', 'midBossAvailable': True}
+    live = fill_kda(state, [source])
+    assert live['midBossHealth'] == source['midBossHealth']
+    assert live['teams'][0]['players'][0]['bridgeBuffs'] == [{'kind': 'movement', 'secondsRemaining': 20}]
+    assert 'midBossHealth' not in fill_kda({**state, 'midBossAvailable': False}, [source])
+    for change in ({'gameClock': '3:53'}, {'matchEnded': True}, {'teams': teams[:1]}):
+        result = fill_kda({**state, **change}, [source])
+        assert 'midBossHealth' not in result
+        assert 'bridgeBuffs' not in result['teams'][0]['players'][0]

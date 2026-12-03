@@ -198,6 +198,16 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
                 })};
         })())"""
         assert js(capture.page, metric) == js(desktop_page, metric)
+        from time import time
+        sample.update(midBossAvailable=True, midBossHealth={'current': 6300, 'maximum': 13000},
+                      midBossSpawnedAt=int(time() * 1000))
+        server.telemetry = sample
+        for surface in (capture.page, desktop_page):
+            wait_for(lambda: js(surface, """(() => {
+                const doc = document.querySelector('#overlay').contentDocument;
+                return !doc.querySelector('.hud-spawn-notice')?.hidden &&
+                    doc.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow') === '6300';
+            })()"""))
         # Test the actual window capture surface, not just the standalone URL.
         wait_for(lambda: js(capture.page, "document.querySelector('#observer-layer')?.contentDocument?.querySelector('[data-graphic=\"/overview/\"]')?.contentDocument?.documentElement?.dataset.graphicReady === '1'"))
         QTest.qWait(100)
@@ -401,3 +411,46 @@ def test_composite_reloads_only_changed_shipped_graphic_revision(hud):
             f.contentDocument.querySelector('#clock').textContent === '12:01';
     })()"""))
     assert js(page, "baseDoc === document.querySelector('#overlay').contentDocument")
+
+
+def test_native_kill_log_delta_reaches_live_browser_before_next_roster(hud, tmp_path):
+    """A real console packet traverses the incremental reader, receiver SSE,
+    and HUD render callback without waiting for the periodic roster frame."""
+    import json
+    from pathlib import Path
+    from time import monotonic, time_ns
+    from observer_assist.panorama_health import PanoramaHealthLog
+    _, page, _, server, sample = hud
+    log_path = tmp_path / 'console.log'
+    log_path.touch()
+    reader = PanoramaHealthLog(log_path)
+
+    def publish(kind, **payload):
+        packet = {'version': 1, 'kind': kind, 'stream': 'feed-latency', **payload}
+        # Use the same chunk encoding and line limit as the native sampler.
+        encoded = json.dumps(packet, ensure_ascii=True, separators=(',', ':'))
+        chunks = [encoded[pos:pos+650] for pos in range(0,len(encoded),650)]
+        with log_path.open('a', encoding='utf-8') as log:
+            for index, chunk in enumerate(chunks):
+                log.write('[DOA-TELEMETRY-PART] ' + json.dumps({
+                    'session':'feed-latency','sequence':sequences[kind],
+                    'total':len(chunks),'index':index,'part':chunk,
+                }) + '\n')
+        reader.poll()
+        server.publish(reader.telemetry(), match_id='123456789')
+
+    sequences = {'roster':1,'frame':2,'world-feed-delta':3}
+    publish('roster', gameClock='12:00', teams=sample['teams'])
+    publish('frame', gameClock='12:00', selected=sample['selected'], sampledAt=time_ns()//1_000_000, selection=1)
+    wait_for(lambda: js(page, "document.querySelector('#clock').textContent === '12:00'"))
+    assert js(page, "!document.querySelector('[data-event-id=\"feed-latency:feed:1\"]')")
+    started = monotonic()
+    publish('world-feed-delta', events=[{'id':'feed-latency:feed:1','kind':'kill','at':time_ns()//1_000_000,
+        'gameClock':'12:00','actor':sample['teams'][0]['players'][0]['name'],'actorSide':2,
+        'target':sample['teams'][1]['players'][0]['name'],'targetSide':3}])
+    wait_for(lambda: js(page, "Boolean(document.querySelector('[data-event-id=\"feed-latency:feed:1\"]'))"))
+    elapsed_ms = round((monotonic()-started)*1000)
+    print(f'Native log delta -> SSE -> rendered event: {elapsed_ms} ms')
+    # The test deliberately publishes no intervening roster/frame. The
+    # 750ms native roster interval cannot be a prerequisite for live kills.
+    assert js(page, "document.querySelector('#clock').textContent === '12:00'")

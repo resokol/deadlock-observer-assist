@@ -21,6 +21,7 @@ from uuid import uuid4
 
 
 MAX_MATCHES = 1000
+MAX_TEAM_HISTORY = 1024
 MAX_LOGO_BYTES = 1152 * 1024
 MAX_LOGO_DIMENSION = 512
 MAX_LOGOS_ENCODED_BYTES = 8 * 1024 * 1024
@@ -349,6 +350,18 @@ class ArchivedRosterError(ValueError):
         super().__init__('Игрок или команда находится в архиве. Добавьте вручную для восстановления.')
 
 
+class RosterTransferError(ValueError):
+    """Existing registrations cross side/team assignments; no changes were applied."""
+
+    def __init__(self):
+        super().__init__('Игроки текущей стороны зарегистрированы в разных командах.')
+
+
+def player_team_chain(player, current_team):
+    """Ordered membership history; match sides remain immutable."""
+    return [*player.get('teamHistory', []), current_team]
+
+
 def _team(data, team_id, *, include_archived=False):
     found = next((team for team in data['teams'] if team['id'] == team_id and
                   (include_archived or not team.get('archived'))), None)
@@ -614,12 +627,81 @@ class TournamentStore:
                 detected[side] = ids.pop()
             return (detected[2], detected[3]) if detected[2] != detected[3] else None
 
-    def import_match(self, tournament_id, snapshot, *, left=None, right=None, restore_archived=False):
+    @staticmethod
+    def _roster_transfer_plan(data, sides, chosen):
+        if any(t is None for t in chosen.values()) or chosen[2] is chosen[3] or any(t.get('archived') for t in chosen.values()):
+            raise ValueError('Выберите две действующие команды для текущих сторон.')
+        by_account = {}
+        for team in data['teams']:
+            for player in team['players']:
+                account = _account(player.get('accountId'))
+                if account:
+                    if account in by_account:
+                        raise ValueError('Такой Steam Account ID уже зарегистрирован в турнире.')
+                    by_account[account] = (team, player)
+        moves = []
+        for side, (_, roster) in sides.items():
+            target = chosen[side]
+            for observed in roster:
+                account = observed['_accountId']
+                if account is None:
+                    raise ValueError('Для перехода игроков дождитесь подтверждённых Steam ID обеих сторон.')
+                registered = by_account.get(account)
+                if registered and registered[0] is not target:
+                    origin, player = registered
+                    moves.append({'side': side, 'accountId': account, 'playerId': player['id'],
+                                  'name': observed['name'], 'fromTeamId': origin['id'],
+                                  'fromTeamName': origin['name'], 'toTeamId': target['id'],
+                                  'toTeamName': target['name']})
+        return sorted(moves, key=lambda move: (move['side'], move['accountId']))
+
+    def plan_roster_transfers(self, tournament_id, snapshot, *, left, right):
+        """Preview exact-account changes without touching the database."""
+        sides = _live_rosters(snapshot)
+        with self._lock:
+            data = self._require(tournament_id)
+            chosen = {2: _team(data, left) if left else None, 3: _team(data, right) if right else None}
+            return self._roster_transfer_plan(data, sides, chosen)
+
+    def _apply_roster_transfers(self, tournament_id, data, moves):
+        # An uncommitted older result must still be recoverable under its old
+        # team assignment. Ask the operator to recover that result first.
+        departing = {move['playerId'] for move in moves}
+        for attempt in self.pending_results(tournament_id):
+            for raw_team in attempt['snapshot'].get('teams') or []:
+                if not isinstance(raw_team, dict) or raw_team.get('side') not in (2, 3):
+                    continue
+                origin = attempt['left' if raw_team['side'] == 2 else 'right']
+                old_team = _team(data, origin, include_archived=True)
+                if any(p['id'] in departing for observed in (raw_team.get('players') or [])
+                       if isinstance(observed, dict)
+                       for p in _matches(old_team['players'], observed, include_archived=True)):
+                    raise ValueError('Сначала восстановите несохранённый результат матча со старым составом.')
+        changes = []
+        for move in moves:
+            origin = _team(data, move['fromTeamId'], include_archived=True)
+            target = _team(data, move['toTeamId'])
+            player = next(p for p in origin['players'] if p['id'] == move['playerId'])
+            history = player.setdefault('teamHistory', [])
+            if len(history) >= MAX_TEAM_HISTORY:
+                raise ValueError('Достигнут лимит истории переходов игрока.')
+            history.append(origin['id'])
+            player['archived'] = False
+            origin['players'].remove(player)
+            changes.append((target, player))
+        for target, player in changes:
+            if len(target['players']) >= 64:
+                raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
+            target['players'].append(player)
+
+    def import_match(self, tournament_id, snapshot, *, left=None, right=None, restore_archived=False,
+                     confirmed_transfers=None):
         """Import the actual two side lineups in one atomic change.
 
         Match known identities before inventing a label for a new team; an
-        explicitly chosen team is respected but cannot own someone registered
-        to the other team. Never move players and invalidate old results.
+        explicitly chosen team is respected. Cross-team registrations move
+        only after an exact, operator-confirmed transfer plan; previous match
+        sides and their stable player IDs never change.
         """
         sides = _live_rosters(snapshot)
         with self._lock:
@@ -631,8 +713,16 @@ class TournamentStore:
                 raise ValueError('Выберите две разные команды.')
             if not restore_archived and any(team and team.get('archived') for team in chosen.values()):
                 raise ArchivedRosterError()
+            moved = 0
+            if confirmed_transfers is not None:
+                plan = self._roster_transfer_plan(data, sides, chosen)
+                if not plan or plan != confirmed_transfers or not restore_archived:
+                    raise ValueError('Состав изменился. Подтвердите переходы игроков заново.')
+                self._apply_roster_transfers(tournament_id, data, plan)
+                moved = len(plan)
             # Check archived registrations even with manually selected teams.
             # An exact account outranks nickname matches across all teams.
+            requires_archive = False
             for side, (_, roster) in sides.items():
                 matches = set()
                 for observed in roster:
@@ -642,7 +732,7 @@ class TournamentStore:
                     if not candidates:
                         candidates = [(t, p) for t in teams for p in _matches(t['players'], observed, include_archived=True)]
                     if exact and chosen[side] is not None and any(t is not chosen[side] for t, _ in candidates):
-                        raise ValueError('Игроки текущей стороны зарегистрированы в разных командах.')
+                        raise RosterTransferError()
                     # An explicit side assignment disambiguates nickname-only
                     # matches within that team, not an account in another team.
                     if restore_archived and chosen[side] is not None and not exact:
@@ -652,8 +742,8 @@ class TournamentStore:
                         candidates = local
                     if any(t.get('archived') or p.get('archived') for t, p in candidates):
                         if not restore_archived:
-                            raise ArchivedRosterError()
-                        if len(candidates) != 1:
+                            requires_archive = True
+                        elif len(candidates) != 1:
                             raise ValueError('Неоднозначный ник игрока. Укажите команды и Steam ID.')
                     if chosen[side] is not None:
                         continue
@@ -662,11 +752,13 @@ class TournamentStore:
                     if candidates:
                         matches.add(candidates[0][0]['id'])
                 if len(matches) > 1:
-                    raise ValueError('Игроки текущей стороны зарегистрированы в разных командах.')
+                    raise RosterTransferError()
                 if matches:
-                    chosen[side] = _team(data, next(iter(matches)), include_archived=restore_archived)
+                    chosen[side] = _team(data, next(iter(matches)), include_archived=True)
             if chosen[2] is not None and chosen[2] is chosen[3]:
-                raise ValueError('Выберите две разные команды.')
+                raise RosterTransferError()
+            if requires_archive and not restore_archived:
+                raise ArchivedRosterError()
             for side, (given_name, _) in sides.items():
                 if chosen[side] is not None:
                     continue
@@ -699,7 +791,7 @@ class TournamentStore:
                 for team in chosen.values():
                     if team.get('archived'):
                         team['archived'] = False
-            total = 0
+            total = moved
             seen = set()
             for side, (_, roster) in sides.items():
                 team = chosen[side]
@@ -715,7 +807,7 @@ class TournamentStore:
                 for observed in roster:
                     account, name = observed['_accountId'], observed['name']
                     if account and any(p['accountId'] == account for t in teams if t is not team for p in t['players']):
-                        raise ValueError('Игроки текущей стороны зарегистрированы в разных командах.')
+                        raise RosterTransferError()
                     matches = _matches(team['players'], observed, include_archived=restore_archived)
                     if len(matches) > 1:
                         raise ValueError('Неоднозначный ник игрока. Укажите Steam ID.')
@@ -746,6 +838,8 @@ class TournamentStore:
                     if player['id'] in seen:
                         raise ValueError('Один игрок присутствует в матче дважды.')
                     seen.add(player['id'])
+            if moved:
+                validate_tournament(data)
             self._save(data)
             return chosen[2]['id'], chosen[3]['id'], total
 
@@ -1058,7 +1152,17 @@ def validate_tournament(data):
                 raise ValueError('Некорректные игровые ники игрока.')
             for name in known:
                 _name(name)
-            players.add(player['id']); player_teams[player['id']] = team['id']
+            memberships = player.get('teamHistory', [])
+            if (not isinstance(memberships, list) or len(memberships) > MAX_TEAM_HISTORY or
+                    (memberships and not account) or
+                    any(not isinstance(ident, str) for ident in memberships)):
+                raise ValueError('Некорректная история переходов игрока.')
+            chain = player_team_chain(player, team['id'])
+            if any(previous == current for previous, current in zip(chain, chain[1:])):
+                raise ValueError('Некорректная история переходов игрока.')
+            players.add(player['id']); player_teams[player['id']] = chain
+    if any(ident not in ids for chain in player_teams.values() for ident in chain):
+        raise ValueError('Некорректная история переходов игрока.')
     seen = set()
     for match in matches:
         if (not isinstance(match, dict) or not isinstance(match.get('id'), str) or match['id'] in seen or
@@ -1086,7 +1190,7 @@ def validate_tournament(data):
         match_players = set()
         for row_number, p in enumerate(entries, 1):
             if (not isinstance(p, dict) or p.get('side') not in (2, 3) or p.get('playerId') not in players or
-                    p['playerId'] in match_players or player_teams[p['playerId']] != match['left' if p['side'] == 2 else 'right'] or
+                    p['playerId'] in match_players or match['left' if p['side'] == 2 else 'right'] not in player_teams[p['playerId']] or
                     (p.get('hero') is not None and type(p['hero']) not in (str, int))):
                 raise ValueError('Некорректный игрок матча.')
             match_players.add(p['playerId'])

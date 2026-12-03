@@ -16,6 +16,19 @@ function participantAt(demo, index) {
     return Number.isInteger(handle) ? participant(demo.getEntityByHandle(handle)) : null;
 }
 
+// Periodic roster samples remain once per game second, while a confirmed
+// kill is forwarded with the first complete demo packet that contains it.
+export class SnapshotGate {
+    #next = 0;
+    #urgent = false;
+    wants(tick) { return tick > 0 && (this.#urgent || tick >= this.#next); }
+    urgent() { this.#urgent = true; }
+    sent(tick, tps) {
+        this.#next = tick + tps;
+        this.#urgent = false;
+    }
+}
+
 export class MatchEvents {
     #purchases = new Map();
     #kills = [];
@@ -27,7 +40,7 @@ export class MatchEvents {
     }
 
     record(demo, tick, gameSeconds, kind, data) {
-        if (!Number.isSafeInteger(tick) || tick < 0 || !Number.isFinite(gameSeconds)) return;
+        if (!Number.isSafeInteger(tick) || tick < 0 || !Number.isFinite(gameSeconds)) return false;
         if (tick !== this.#lastTick) {
             this.#lastTick = tick;
             this.#ordinal = 0;
@@ -37,17 +50,18 @@ export class MatchEvents {
         if (kind === 'purchase') {
             const { purchaserPlayerSlot, abilityId: itemId, change } = data;
             if (change !== 0 || !Number.isInteger(purchaserPlayerSlot) || purchaserPlayerSlot < 0 ||
-                !Number.isInteger(itemId) || itemId <= 0 || itemId > 0xffffffff) return;
+                !Number.isInteger(itemId) || itemId <= 0 || itemId > 0xffffffff) return false;
             // Network player slots are zero-based controller indices, unlike lobby slots.
             const controller = demo.getEntity(purchaserPlayerSlot + 1);
-            if (!participant(controller)) return;
+            if (!participant(controller)) return false;
             const history = this.#purchases.get(controller.handle) ?? [];
             history.push({ id, itemId, gameSeconds });
             if (history.length > 96) history.shift();
             this.#purchases.set(controller.handle, history);
+            return true;
         } else if (kind === 'kill') {
             const victim = participantAt(demo, data.entindexVictim);
-            if (!victim) return;
+            if (!victim) return false;
             const killer = participantAt(demo, data.entindexScorer) ?? participantAt(demo, data.entindexAttacker);
             const assists = (data.entindexAssisters ?? []).map(index => participantAt(demo, index)).filter(Boolean);
             const firstBlood = data.firstBlood === true;
@@ -58,7 +72,9 @@ export class MatchEvents {
                 ...(Number.isSafeInteger(souls) && souls > 0 && { souls }),
             });
             if (this.#kills.length > 32) this.#kills.shift();
+            return true;
         }
+        return false;
     }
 
     purchasesFor(controller) {

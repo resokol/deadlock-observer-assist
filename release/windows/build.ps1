@@ -81,7 +81,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Bundled SourceTV reader check failed' }
     Push-Location $runtime
     try {
-        & $bundledNode --input-type=module -e "await import('@deademx/deadlock')"
+        & $bundledNode --input-type=module -e "await import('@deademx/deadlock'); await import('./objectives.mjs')"
         if ($LASTEXITCODE -ne 0) { throw 'Bundled SourceTV parser check failed' }
     } finally { Pop-Location }
     $setupArchitecture = @()

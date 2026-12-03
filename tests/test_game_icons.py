@@ -61,3 +61,15 @@ def test_economy_uses_installed_item_category_and_price_per_tier():
     prices = '\tm_nItemPricePerTier = \n\t[\n\t\t0, 300, 920,\n\t]'
     assert item_economy(defs, prices) == {str(string_token('upgrade_alpha')): {'category': 'vitality', 'cost': 920}}
     assert item_economy(defs, '') == {}
+
+
+def test_bridge_powerup_art_uses_four_stock_minimap_vectors():
+    # Native hud_minimap.css supplies these distinct icons; the modifier HUD
+    # uses one generic powerup icon for all four kinds.
+    from observer_assist.game_icons import BRIDGE_BUFF_ICONS
+    assert BRIDGE_BUFF_ICONS == {
+        'gun': 'panorama/images/minimap/powerup_weapon.vsvg_c',
+        'survival': 'panorama/images/minimap/powerup_health.vsvg_c',
+        'casting': 'panorama/images/minimap/powerup_magic.vsvg_c',
+        'movement': 'panorama/images/minimap/powerup_movement.vsvg_c',
+    }

@@ -152,6 +152,15 @@ def _boss_countdown(roster, game_clock=None, *, match_ended=False):
         if abs(frame_at - roster_at) > 10:
             # A frame from a replay seek can arrive before its matching roster.
             fields.update(midBossTimer=None, midBossRespawnAt=None)
+            return fields
+    if roster.get('midBossAvailable') is True:
+        fields['midBossAvailable'] = True
+        percent = roster.get('midBossPercent')
+        if type(percent) is int and 0 < percent <= 100:
+            fields['midBossPercent'] = percent
+        stamp = roster.get('midBossSpawnedAt')
+        if type(stamp) is int and 0 < stamp < 2**53:
+            fields['midBossSpawnedAt'] = stamp
     return fields
 
 
@@ -530,6 +539,9 @@ class PanoramaHealthLog:
             snapshot = {**(snapshot or {'version': 1, 'teams': [], 'selected': {},
                                         'sampledAt': self._native_end_stamp}),
                         'matchEnded': True, 'midBossTimer': None, 'midBossRespawnAt': None}
+        if snapshot and (snapshot.get('matchEnded') or self._roster_time is None or now - self._roster_time > NATIVE_ROSTER_GRACE):
+            snapshot = {key: value for key, value in snapshot.items()
+                        if key not in ('midBossAvailable', 'midBossSpawnedAt', 'midBossPercent')}
         # Saved objective samples also survive a brief log stall during an
         # active roster; standalone objective packets retain their normal TTL.
         # They never extend frame or roster lifetimes.
@@ -571,7 +583,7 @@ class PanoramaHealthLog:
 
     def _accept(self, packet, now):
         kind = packet.get('kind')
-        if kind not in ('frame', 'roster', 'rift', 'midboss', 'world-feed', 'match-end'):
+        if kind not in ('frame', 'roster', 'rift', 'midboss', 'world-feed', 'world-feed-delta', 'match-end'):
             self._camera_switch_since = None
             self._telemetry, self._telemetry_time = packet, now
             return
@@ -602,9 +614,24 @@ class PanoramaHealthLog:
                     self._mid_boss = state
                     self._mid_boss_time = now if state is not None else None
             return
-        if kind == 'world-feed':
+        if kind in ('world-feed', 'world-feed-delta'):
             events = _world_feed(packet.get('events'))
             if events is not None:
+                if kind == 'world-feed-delta':
+                    # Preserve the first confirmed event identity/time while
+                    # accepting late verified details from the same native row.
+                    journal = {event['id']: event for event in (self._world_events or [])}
+                    for event in events:
+                        prior = journal.get(event['id'])
+                        if prior is not None:
+                            if any(key in prior and key in event and prior[key] != event[key]
+                                   for key in ('kind', 'actor', 'target', 'actorSide', 'targetSide')):
+                                continue
+                            event = {**prior, **event, 'at': prior['at']}
+                            if 'gameClock' in prior:
+                                event['gameClock'] = prior['gameClock']
+                        journal[event['id']] = event
+                    events = list(journal.values())[-12:]
                 self._world_events = events
                 self._world_feed_time = now if events else None
             return

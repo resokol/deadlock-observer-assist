@@ -35,6 +35,8 @@ let latestCatalog, latestAssets;
 let styleReady = false;
 let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
+let bossHp, spawnNotice, lastWorldMatch, worldInitialized = false;
+let lastSpawn = {}, displayed = new Map();
 // Keep the confirmed lane layout for the current match, but never turn
 // missing tower state into a live/dead assertion.
 let structureMatch, structureSeconds, structureLanes;
@@ -57,6 +59,12 @@ function attach() {
     ownTimer = element('div', 'hud-boss-clock');
     ownTimer.hidden = true;
     root.append(outlook, structures, ownTimer);
+    bossHp = element('div', 'hud-boss-hp');
+    spawnNotice = element('aside', 'hud-spawn-notice');
+    spawnNotice.setAttribute('role', 'status');
+    bossHp.hidden = spawnNotice.hidden = true;
+    const notices = node('scoreboard')?.querySelector('.match-notices') || node('scoreboard');
+    notices?.append(bossHp, spawnNotice);
     const score = seal.querySelector('.match-score');
     if (score) score.after(root);
     else seal.append(root);
@@ -269,8 +277,63 @@ function paintInvestment(telemetry, settings, catalog, assets) {
     investment.setAttribute('aria-label', investment.title);
     investment.replaceChildren(row);
 }
+function paintWorld(state) {
+    const t = state?.telemetry, settings = state?.settings;
+    const enabled = !!t && !t.matchEnded && settings?.showObjectives !== false;
+    const h = t?.midBossHealth;
+    const measured = Number.isSafeInteger(h?.current) && Number.isSafeInteger(h?.maximum) &&
+        h.current > 0 && h.current <= h.maximum;
+    const percent = Number.isInteger(t?.midBossPercent) && t.midBossPercent > 0 && t.midBossPercent <= 100;
+    bossHp.hidden = !enabled || t?.midBossAvailable !== true || (!measured && !percent);
+    if (!bossHp.hidden) {
+        const value = measured ? h.current : t.midBossPercent, max = measured ? h.maximum : 100;
+        const caption = measured ? numbers[language()].format(value) + ' / ' + numbers[language()].format(max) : value + '%';
+        const signature = [value,max,measured,language()].join('|');
+        if (bossHp.dataset.reading !== signature) {
+            bossHp.dataset.reading = signature;
+            const meter = element('span', 'hud-boss-meter');
+            meter.setAttribute('role','meter');
+            meter.setAttribute('aria-label', wordsFor().boss + ' HP');
+            meter.setAttribute('aria-valuemin','0');
+            meter.setAttribute('aria-valuenow',value);
+            meter.setAttribute('aria-valuemax',max);
+            const fill = element('i');
+            fill.style.width = (100 * value / max) + '%';
+            meter.append(fill);
+            bossHp.replaceChildren(element('b','',wordsFor().boss), element('span','',caption), meter);
+        }
+    }
+    const match = t?.matchId;
+    const baseline = !worldInitialized || match !== lastWorldMatch || !enabled;
+    if (baseline) displayed.clear();
+    if (match !== lastWorldMatch) lastSpawn = {};
+    const stamps = {boss: t?.midBossAvailable && t.midBossSpawnedAt, rift: t?.rift?.phase === 'spawned' && t.rift.spawnedAt};
+    const now = Date.now();
+    for (const [kind, stamp] of Object.entries(stamps)) {
+        const allowed = kind === 'boss' ? settings?.showBossNotices !== false
+            : settings?.showRiftTimer !== false || settings?.showRiftNotice === true;
+        if (!enabled || !allowed || !stamp) displayed.delete(kind);
+        if (Number.isSafeInteger(stamp) && stamp > (lastSpawn[kind] || 0)) {
+            lastSpawn[kind] = stamp;
+            if (!baseline && allowed && now >= stamp && now - stamp < 4500) displayed.set(kind, stamp);
+        }
+    }
+    lastWorldMatch = match;
+    worldInitialized = enabled;
+    paintSpawn(now);
+}
+function paintSpawn(now) {
+    for (const [kind, stamp] of displayed) if (now - stamp >= 4500) displayed.delete(kind);
+    spawnNotice.hidden = !displayed.size;
+    if (!displayed.size) return;
+    const text = [...displayed.keys()].map(kind => kind === 'boss'
+        ? (english() ? 'Mid Boss spawned' : 'Появился Мид-босс')
+        : (english() ? 'Rift opened' : 'Рифт открыт')).join(' · ');
+    if (spawnNotice.textContent !== text) spawnNotice.textContent = text;
+}
 function updateTimer() {
     if (!root || !latest || !styleReady) return;
+    paintSpawn(Date.now());
     const enabled = latest.settings?.showObjectives !== false && latest.settings?.showMidBossTimer !== false;
     const text = enabled ? clock.text() : null;
     const existing = node('boss-time');
@@ -294,6 +357,7 @@ export function renderMatchExtras(state, catalog, assets) {
     root.setAttribute('aria-label', wordsFor().extras);
     const telemetry = state?.telemetry;
     clock.observe(telemetry);
+    paintWorld(state);
     for (const side of [2,3]) root.style.setProperty('--hud-side-' + side, teamColor(side, state?.settings));
     paintOutlook(telemetry?.winEstimate, state?.settings);
     paintStructures(telemetry, state?.settings);

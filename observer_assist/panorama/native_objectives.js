@@ -30,11 +30,19 @@ function doaReadNativeObjectiveRow(row) {
     const souls = gold && /^(?:\d+|\d{1,3}(?:[ ,\u00a0\u202f]\d{3})+)$/.test(gold)
         ? Number(gold.replace(/[ ,\u00a0\u202f]/g, '')) : null;
 
+    const actor = text(killer, 'killerInfo');
+    const target = text(victim, 'victimInfo');
+    // The native panel can exist for a layout frame before its labels are
+    // populated. A player kill is not a confirmed event without the victim,
+    // or without the killer unless the stock row explicitly reports no killer.
+    if (kind === 'kill' && (!target ||
+            !row.BHasClass('noKiller') && !row.BHasClass('killedSelf') && !actor)) return null;
+
     return {
         kind,
-        actor: text(killer, 'killerInfo'),
+        actor,
         actorSide: side(killer),
-        target: text(victim, 'victimInfo'),
+        target,
         targetSide: side(victim),
         souls: Number.isSafeInteger(souls) ? souls : null,
     };
@@ -56,4 +64,19 @@ function doaUrnCarrierReader() {
         lastSelected = selected;
         return carrier || null;
     };
+}
+
+function doaMidBossPercent(hud) {
+    // Stock hud_team_objective_health.xml groups all neutral objectives together.
+    // The enabled roar threshold is specific to Mid Boss (hud_objective_health.xml).
+    const neutral = hud?.FindChildTraverse('objectives_health_friendly')?.FindChildTraverse('team_neutral_container');
+    const active = neutral?.FindChildrenWithClassTraverse('objective').filter(p => p.IsValid() &&
+        p.visible !== false && p.BHasClass('is_active') && p.BHasClass('show_roar_threshold') && !p.BHasClass('is_dead'));
+    if (active?.length !== 1) return null;
+    const bar = active[0].FindChildTraverse('healthbar_progress');
+    if (!bar?.IsValid() || bar.paneltype !== 'ProgressBarWithMiddle') return null;
+    const filled = bar.FindChildrenWithClassTraverse('ProgressBarLeft');
+    const width = bar.actuallayoutwidth, current = filled.length === 1 ? filled[0].actuallayoutwidth : null;
+    if (!Number.isFinite(width) || !Number.isFinite(current) || width <= 0 || current <= 0 || current > width) return null;
+    return Math.max(1, Math.round(100 * current / width));
 }

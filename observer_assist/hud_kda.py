@@ -105,6 +105,19 @@ def _purchases(replay, clock, item_names):
     return result
 
 
+def _kill_person(value):
+    if not isinstance(value, dict) or type(value.get('team')) is not int or value['team'] not in (2, 3):
+        return None
+    name = _name(value.get('name'))
+    if not name or len(name) > 256:
+        return None
+    result = {'name': name, 'side': value['team']}
+    hero = value.get('heroId')
+    if type(hero) is int and 0 < hero < 2**32:
+        result['heroId'] = hero
+    return result
+
+
 def _relay_kills(source, current, snapshot):
     sampled_at = snapshot.get('sampledAt')
     if type(sampled_at) is not int or sampled_at <= 0:
@@ -112,39 +125,148 @@ def _relay_kills(source, current, snapshot):
     result = []
     for row in _timed_events(source.get('events'), current, 12):
         age = current - row['gameSeconds']
-        victim = row.get('victim')
-        if row.get('kind') != 'kill' or age > 12 or not isinstance(victim, dict) or not victim.get('name'):
+        victim = _kill_person(row.get('victim'))
+        if row.get('kind') != 'kill' or age > 12 or not victim:
             continue
         event = {'id': row['id'], 'kind': 'kill', 'target': victim['name'],
-                 'targetSide': victim.get('team'), 'at': sampled_at - round(age * 1000),
+                 'targetSide': victim['side'], 'at': sampled_at - round(age * 1000),
                  'gameSeconds': row['gameSeconds'], 'source': 'sourcetv'}
-        killer = row.get('killer')
-        if isinstance(killer, dict) and killer.get('name'):
-            event.update(actor=killer['name'], actorSide=killer.get('team'))
-        if type(row.get('souls')) is int and row['souls'] >= 0:
-            event['souls'] = row['souls']
+        if 'heroId' in victim:
+            event['targetHeroId'] = victim['heroId']
+        killer = _kill_person(row.get('killer'))
+        if killer:
+            event.update(actor=killer['name'], actorSide=killer['side'])
+            if 'heroId' in killer:
+                event['actorHeroId'] = killer['heroId']
+            known = {(killer['side'], killer['name']), (victim['side'], victim['name'])}
+            assists = []
+            for raw in (row.get('assists') if isinstance(row.get('assists'), list) else [])[:12]:
+                person = _kill_person(raw)
+                if not person or person['side'] != killer['side'] or (identity := (person['side'], person['name'])) in known:
+                    continue
+                known.add(identity)
+                assists.append(person)
+            if assists:
+                event['assists'] = assists[:5]
+            if type(row.get('souls')) is int and 0 <= row['souls'] <= 1_000_000:
+                event['souls'] = row['souls']
         result.append(event)
     return result
 
 
-def fill_kda(snapshot, history, item_names=None, item_economy=None):
+def _same_kill(native, relay):
+    # Match the two actual names and sides, never only a timestamp or victim.
+    if native.get('kind') != 'kill' or native.get('id') == relay.get('id'):
+        return False
+    for key in ('actor', 'target'):
+        if _name(native.get(key)) != _name(relay.get(key)):
+            return False
+        if _name(native.get(key)) and native.get(key + 'Side') != relay.get(key + 'Side'):
+            return False
+    clock = native.get('gameSeconds')
+    if type(clock) not in (int, float) or not math.isfinite(clock):
+        clock = _clock(native.get('gameClock'))
+    # Native text uses whole game-clock seconds; SourceTV uses exact fractions.
+    # Never merge distinct deaths based on a broad time-only heuristic.
+    if clock is not None:
+        return abs(clock - relay['gameSeconds']) <= 1.5
+    at = native.get('at')
+    return type(at) is int and abs(at - relay['at']) <= 1500
+
+
+def _merge_feed(native, relay, memory=None, now=None):
+    """Keep first-visible identity/order; supplement only one-to-one kills."""
+    memory = {} if memory is None else memory
+    native = native if isinstance(native, list) else []
+    native = [row for row in native if isinstance(row, dict)]
+    candidates = {i: [j for j, row in enumerate(relay) if _same_kill(event, row)]
+                  for i, event in enumerate(native) if event.get('kind') == 'kill'}
+    reverse = {j: [i for i, js in candidates.items() if j in js] for j in range(len(relay))}
+    fields = ('souls', 'assists', 'actorHeroId', 'targetHeroId', 'gameSeconds')
+
+    def remember(event, *other_ids):
+        ident = event.get('id')
+        if event.get('kind') != 'kill' or not isinstance(ident, str) or not ident:
+            return event
+        aliases = [ident, *other_ids]
+        previous = next((row for key, row in memory.items() if key in aliases), None)
+        if previous is not None:
+            event = {**event}
+            for field in fields:
+                if event.get(field) is None and previous.get(field) is not None:
+                    event[field] = previous[field]
+            event['id'], event['at'] = previous['id'], previous['at']
+        for key in [*aliases, event['id']]:
+            memory[key] = event
+        return event
+
+    merged, used = [], set()
+    for i, event in enumerate(native):
+        choices = candidates.get(i, [])
+        if len(choices) == 1 and len(reverse[choices[0]]) == 1:
+            j = choices[0]
+            extra = relay[j]
+            enriched = {**event}
+            for field in fields:
+                if enriched.get(field) is None and extra.get(field) is not None:
+                    enriched[field] = extra[field]
+            merged.append(remember(enriched, extra['id']))
+            used.add(j)
+        else:
+            merged.append(remember(event))
+    merged.extend(remember(event) for j, event in enumerate(relay) if j not in used)
+    # A previously matched relay may already have the same canonical ID. Do
+    # not display its duplicate or let a retransmission renew its lifetime.
+    unique = {}
+    for event in merged:
+        ident = event.get('id')
+        if ident and ident not in unique:
+            unique[ident] = event
+    # A brief relay gap must not remove an already confirmed card early.
+    # The original timestamp is never renewed, and the renderer still
+    # enforces the same 12-second expiry against its current wall clock.
+    if type(now) is int and now > 0:
+        for event in memory.values():
+            at = event.get('at')
+            if type(at) is int and -1500 <= now - at < 12000:
+                unique.setdefault(event['id'], event)
+    events = list(unique.values())
+    if len(events) > 12:
+        latest = {event['id'] for event in sorted(events, key=lambda e: e.get('at', 0), reverse=True)[:12]}
+        events = [event for event in events if event['id'] in latest]
+    while len(memory) > 256:
+        memory.pop(next(iter(memory)))
+    return events
+
+
+def _native_feed(snapshot, memory):
+    if memory is None:
+        return snapshot
+    original = snapshot.get('events') or []
+    events = _merge_feed(original, [], memory, snapshot.get('sampledAt'))
+    return {**snapshot, 'events': events} if events != original else snapshot
+
+
+def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None):
     current = _clock(snapshot.get('gameClock'))
     if current is None:
-        return snapshot
+        return _native_feed(snapshot, feed_memory)
     source = next((row for row in reversed(history) if 0 <= current - row['gameSeconds'] <= 7), None)
     if source is None:
-        return snapshot
+        return _native_feed(snapshot, feed_memory)
     identities = {}
     for player in source['players']:
         name = _name(player.get('name'))
         key = player.get('team'), name
         if not name or key in identities or any(type(player.get(field)) is not int for field in STATS):
-            return snapshot
+            return _native_feed(snapshot, feed_memory)
         identities[key] = player
     native = [(team['side'], _name(player.get('name'))) for team in snapshot['teams'] for player in team['players']]
     if len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities):
-        return snapshot
+        return _native_feed(snapshot, feed_memory)
 
+    age = current - source['gameSeconds']
+    world_fresh = age <= 2 and snapshot.get('matchEnded') is not True
     changed = False
     enriched = False
     item_names = item_names or {}
@@ -165,6 +287,13 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None):
             # roster- and clock-validated replay sample above.
             if number(player.get('souls')) is None and 'netWorth' in profile:
                 profile['souls'] = profile['netWorth']
+            if world_fresh and isinstance(replay.get('bridgeBuffs'), list):
+                buffs = [{'kind': buff['kind'], 'secondsRemaining': math.ceil(buff['secondsRemaining'] - age)}
+                         for buff in replay['bridgeBuffs'] if isinstance(buff, dict)
+                         and buff.get('kind') in ('gun', 'movement', 'casting', 'survival')
+                         and type(buff.get('secondsRemaining')) is int and buff['secondsRemaining'] > age]
+                if buffs:
+                    profile['bridgeBuffs'] = buffs
             account = replay.get('accountId')
             if type(account) is int and 0 < account <= 0xffffffff:
                 profile['_accountId'] = account
@@ -197,15 +326,20 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None):
         changed |= kills != team.get('kills')
         teams.append({**team, 'kills': kills, 'players': players})
     result = {**snapshot, 'teams': teams} if changed or enriched else snapshot
+    boss = source.get('midBossHealth')
+    if (world_fresh and snapshot.get('midBossAvailable') is True and isinstance(boss, dict)
+            and type(boss.get('current')) is int and type(boss.get('maximum')) is int
+            and 0 < boss['current'] <= boss['maximum']):
+        result = {**result, 'midBossHealth': {'current': boss['current'], 'maximum': boss['maximum']}}
     if changed:
         result['kdaSource'] = 'panorama+sourcetv'
     if source.get('events') or any('heroDamage' in player for player in source['players']):
         result = {**result, '_fightSource': {'gameSeconds': source['gameSeconds'], 'events': source.get('events') or []}}
     native_events = snapshot.get('events') or []
-    if not any(event.get('kind') == 'kill' for event in native_events if isinstance(event, dict)):
-        kills = _relay_kills(source, current, snapshot)
-        if kills:
-            result = {**result, 'events': [*native_events, *kills][-12:]}
+    kills = _relay_kills(source, current, snapshot)
+    events = _merge_feed(native_events, kills, feed_memory, snapshot.get('sampledAt'))
+    if events != native_events:
+        result = {**result, 'events': events}
     selected = snapshot.get('selected') or {}
     selected_name = _name(selected.get('player'))
     selected_side = selected.get('side', selected.get('team'))
@@ -260,6 +394,8 @@ class BroadcastKda(QObject):
         self._item_economy = {}
         self._item_catalog_stamp = None
         self._item_catalog_check = 0
+        self._feed_memory = {}
+        self._feed_clock = None
 
     def _refresh_item_catalog(self, force=False):
         now = monotonic()
@@ -279,6 +415,8 @@ class BroadcastKda(QObject):
         if source != self.source:
             self.source, self._retry_at = source, 0
             self.history.clear()
+            self._feed_memory.clear()
+            self._feed_clock = None
             if source:
                 self._refresh_item_catalog(force=True)
             else:
@@ -298,7 +436,13 @@ class BroadcastKda(QObject):
         if source:
             self._refresh_item_catalog()
         snapshot = use_current_team_kills(snapshot)
-        return fill_kda(snapshot, self.history, self._item_names, self._item_economy)
+        clock = _clock(snapshot.get('gameClock'))
+        if clock is not None:
+            if self._feed_clock is not None and clock < self._feed_clock:
+                self._feed_memory.clear()
+            self._feed_clock = clock
+        return fill_kda(snapshot, self.history, self._item_names, self._item_economy,
+                        feed_memory=self._feed_memory)
 
     def _read(self):
         while self.process.canReadLine():

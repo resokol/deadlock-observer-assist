@@ -590,3 +590,24 @@ def test_native_end_signal_without_any_topbar_or_health(tmp_path):
     assert reader.telemetry()['teams'] == []
     append({'kind': 'roster', 'matchEnded': False, 'gameClock': '1:00', 'teams': []})
     assert reader.telemetry().get('matchEnded') is not True
+
+
+def test_world_feed_delta_upserts_one_event_and_preserves_other_confirmed_rows(tmp_path):
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+    a = {'id':'sampler:feed:1','kind':'kill','at':1800000000000,'actor':'A','target':'B'}
+    b = {'id':'sampler:feed:2','kind':'kill','at':1800000000050,'actor':'C','target':'D'}
+
+    def append(kind, events):
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps(dict(version=1, kind=kind, stream='sampler', events=events)) + '\n')
+        reader.poll()
+
+    append('world-feed', [a])
+    append('world-feed-delta', [b])
+    assert reader.telemetry()['events'] == [a,b]
+    append('world-feed-delta', [{**a,'at':a['at']+1,'souls':123}])
+    assert reader.telemetry()['events'] == [{**a,'souls':123},b]
+    append('world-feed', [])
+    assert not reader.telemetry()

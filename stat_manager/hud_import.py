@@ -15,7 +15,7 @@ import sqlite3
 from time import time
 
 from observer_assist.hud_export import SCHEMA, VERSION
-from observer_assist.tournaments import validate_tournament
+from observer_assist.tournaments import player_team_chain, validate_tournament
 from .history import METRICS, PLAYER_FIELDS, _numeric, _duration
 from .history import _account as _source_account
 
@@ -374,32 +374,42 @@ def _merge_tournament(old, new):
     result = deepcopy(old)
     result.update({k: deepcopy(v) for k, v in new.items() if k not in ('teams', 'matches')})
     teams = {t['id']: t for t in result['teams']}
-    player_teams = {p['id']: t['id'] for t in result['teams'] for p in t['players']}
+    registrations = {p['id']: (t, p) for t in result['teams'] for p in t['players']}
+    # Resolve team metadata first so swaps and transfers into a new team are
+    # independent of archive ordering.
     for team in new['teams']:
         if team['id'] not in teams:
-            teams[team['id']] = deepcopy(team)
+            teams[team['id']] = {**deepcopy(team), 'players': []}
             result['teams'].append(teams[team['id']])
-            for player in team['players']:
-                if player['id'] in player_teams:
-                    _conflict('HUD roster player moved to another team: ' + player['id'])
-                player_teams[player['id']] = team['id']
-            continue
-        saved = teams[team['id']]
-        saved.update({k: deepcopy(v) for k, v in team.items() if k != 'players'})
-        players = {p['id']: p for p in saved['players']}
+        else:
+            teams[team['id']].update({k: deepcopy(v) for k, v in team.items() if k != 'players'})
+    for team in new['teams']:
+        target = teams[team['id']]
         for player in team['players']:
-            if player['id'] in player_teams and player_teams[player['id']] != team['id']:
-                _conflict('HUD roster player moved to another team: ' + player['id'])
-            player_teams[player['id']] = team['id']
-            if player['id'] in players:
-                prior = players[player['id']]
-                if _account(prior.get('accountId')) and _account(player.get('accountId')) and _account(prior['accountId']) != _account(player['accountId']):
-                    _conflict('HUD player Steam identity changed: ' + player['id'])
-                account = prior.get('accountId') or player.get('accountId')
-                prior.update(deepcopy(player))
-                prior['accountId'] = account
-            else:
-                saved['players'].append(deepcopy(player))
+            registered = registrations.get(player['id'])
+            if registered is None:
+                target['players'].append(deepcopy(player))
+                continue
+            origin, prior = registered
+            old_account, account = _account(prior.get('accountId')), _account(player.get('accountId'))
+            if old_account and account and old_account != account:
+                _conflict('HUD player Steam identity changed: ' + player['id'])
+            old_chain = player_team_chain(prior, origin['id'])
+            new_chain = player_team_chain(player, target['id'])
+            if old_chain != new_chain:
+                if not old_account or old_account != account:
+                    _conflict('HUD roster player moved without matching Steam identity: ' + player['id'])
+                if len(new_chain) < len(old_chain) and old_chain[:len(new_chain)] == new_chain:
+                    # Replaying an earlier export cannot roll back a confirmed move.
+                    continue
+                if len(old_chain) >= len(new_chain) or new_chain[:len(old_chain)] != old_chain:
+                    _conflict('HUD roster player moved to another team without matching membership history: ' + player['id'])
+            account_id = prior.get('accountId') or player.get('accountId')
+            prior.update(deepcopy(player))
+            prior['accountId'] = account_id
+            if origin is not target:
+                origin['players'].remove(prior)
+                target['players'].append(prior)
     matches = {m['id']: m for m in result['matches']}
     for match in new['matches']:
         if match['id'] not in matches:
@@ -473,7 +483,9 @@ def _team_mapping(db, tournament, local_id):
                     row = _one(db, f'SELECT {column} FROM tournament_matches WHERE match_id=?', (match['id'],))
                     if row and row[column] is not None:
                         candidates.add(row[column])
-        accounts = {_account(p.get('accountId')) for p in team['players']} - {None}
+        # A transferred player's old DSM roster is not evidence that the
+        # destination team and the old team are identical.
+        accounts = {_account(p.get('accountId')) for p in team['players'] if not p.get('teamHistory')} - {None}
         for account in accounts:
             row = _one(db, 'SELECT team_id FROM tournament_rosters WHERE tournament_id=? AND account_id=?',
                        (local_id, account))
@@ -492,16 +504,29 @@ def _team_mapping(db, tournament, local_id):
             local = db.execute('INSERT INTO tournament_teams(tournament_id,name) VALUES (?,?)',
                                (local_id, _unique_name(db, 'tournament_teams', team['name'], team_id, local_id))).lastrowid
         db.execute('INSERT OR IGNORE INTO hud_gold_teams VALUES (?,?,?)', (ident, team_id, local))
-        # Keep the historical team mapping and stable identities, but exclude
-        # retired registrations from native roster-based match inference.
-        active_accounts = {_account(p.get('accountId')) for p in team['players']
-                           if not team.get('archived') and not p.get('archived')} - {None}
-        for account in accounts - active_accounts:
-            db.execute('DELETE FROM tournament_rosters WHERE tournament_id=? AND team_id=? AND account_id=?',
-                       (local_id, local, account))
-        for account in active_accounts:
-            db.execute('INSERT OR IGNORE INTO tournament_rosters VALUES (?,?,?)', (local_id, local, account))
         teams[team_id] = local
+    # Every team has a stable mapping now. Allow a roster move only from an
+    # explicitly recorded former team, never an unrelated native DSM team.
+    for team in tournament['teams']:
+        local = teams[team['id']]
+        for player in team['players']:
+            account = _account(player.get('accountId'))
+            if account is None:
+                continue
+            current = _one(db, 'SELECT team_id FROM tournament_rosters WHERE tournament_id=? AND account_id=?',
+                           (local_id, account))
+            active = not team.get('archived') and not player.get('archived')
+            if current and current['team_id'] != local:
+                former = {teams[previous] for previous in player.get('teamHistory', [])}
+                if current['team_id'] not in former:
+                    _conflict('HUD roster membership conflicts with an unrelated local team: ' + player['id'])
+                db.execute('DELETE FROM tournament_rosters WHERE tournament_id=? AND account_id=?',
+                           (local_id, account))
+            if active:
+                db.execute('INSERT OR IGNORE INTO tournament_rosters VALUES (?,?,?)', (local_id, local, account))
+            else:
+                db.execute('DELETE FROM tournament_rosters WHERE tournament_id=? AND team_id=? AND account_id=?',
+                           (local_id, local, account))
     return teams
 
 

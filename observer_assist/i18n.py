@@ -1558,6 +1558,18 @@ CATALOG.update({
     'Выберите игрока команды.': 'Select a player in the team.',
     'Эфирный ник не должен быть длиннее 80 символов.': 'The broadcast nickname must not exceed 80 characters.',
     'Некорректные игровые ники игрока.': 'Invalid game nicknames for the player.',
+    'Подтвердить переходы игроков': 'Confirm player transfers',
+    'Выберите команды текущего матча. Переносятся только совпавшие Steam ID. Старые матчи, результаты и эфирные ники сохраняются; архивные игроки текущего состава восстанавливаются.':
+        'Choose the current match teams. Only matching Steam IDs are transferred. Previous matches, results and broadcast nicknames are preserved; matching archived players are restored.',
+    'Перенести игроков': 'Transfer players',
+    'Выберите две действующие команды для текущих сторон.': 'Select two active teams for the current sides.',
+    'Для перехода игроков дождитесь подтверждённых Steam ID обеих сторон.': 'Wait for confirmed Steam IDs on both sides before transferring players.',
+    'Состав изменился. Подтвердите переходы игроков заново.': 'The roster changed. Confirm player transfers again.',
+    'Сначала восстановите несохранённый результат матча со старым составом.': 'Recover the unsaved match result with its previous roster first.',
+    'Достигнут лимит истории переходов игрока.': 'Player transfer history limit reached.',
+    'Некорректная история переходов игрока.': 'Invalid player transfer history.',
+    'Нет подтверждённых переходов между выбранными командами.': 'No confirmed transfers between the selected teams.',
+    'Импорт отменён. Составы не изменены.': 'Import cancelled. Rosters were not changed.',
     'Достигнут лимит игровых ников игрока.': 'Player game nickname limit reached.',
     'Выберите две разные команды.': 'Select two different teams.',
 })
@@ -1724,6 +1736,8 @@ CATALOG.update({
 })
 TEMPLATES.update({
     'Добавлено игроков: {count}. Составы: {left} — {right}.': 'Players added: {count}. Rosters: {left} — {right}.',
+    'Перенесено игроков: {moved}. Добавлено или восстановлено: {count}. Составы: {left} — {right}.':
+        'Players transferred: {moved}. Added or restored: {count}. Rosters: {left} — {right}.',
     'Составы уже зарегистрированы: {left} — {right}. Данные проверены.': 'Rosters already registered: {left} — {right}. Data verified.',
     'Восстановить состав из архива': 'Restore archived roster',
     'В текущем матче найдены архивные игроки или команды. Восстановить только совпавшие регистрации и добавить новых игроков? История и эфирные ники сохранятся.':

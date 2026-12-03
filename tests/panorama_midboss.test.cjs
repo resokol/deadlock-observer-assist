@@ -313,3 +313,23 @@ test('never recreates the boss countdown from reset game labels on the result sc
     assert.equal(sampler.sample('1:00', '8:00'), '8:00');
     assert.equal(sampler.roster.matchEnded, false);
 });
+
+test('announces only witnessed availability after a live countdown, never initial or retained availability', () => {
+    const s = countdownSampler();
+    s.timerClasses.splice(0,1,'midboss_available');
+    s.sample('12:00','');
+    assert.equal(s.roster.midBossAvailable,true);
+    assert.equal(s.roster.midBossSpawnedAt,undefined);
+    s.timerClasses.splice(0,1,'midboss_cooldown');
+    s.sample('13:00','0:02');
+    s.sample('13:01','0:01');
+    s.timerClasses.splice(0,1,'midboss_available');
+    s.sample('13:02','');
+    const stamp = s.roster.midBossSpawnedAt;
+    assert.ok(stamp>0);
+    s.sample('13:03','');
+    assert.equal(s.roster.midBossSpawnedAt,stamp);
+    s.nextMatch();
+    s.sample('12:00','');
+    assert.equal(s.roster.midBossSpawnedAt,undefined);
+});

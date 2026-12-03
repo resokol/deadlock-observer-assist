@@ -478,31 +478,30 @@ def test_compact_extras_localize_tooltips_from_document_language(hud):
     assert js(page, "document.querySelector('.hud-tower.unknown').title.includes('no data')")
 
 
-def test_center_vitals_variant_moves_original_meters_above_the_unchanged_ability_bar(hud):
+def test_center_vitals_variant_moves_thick_health_above_unchanged_ability_bar_without_duplicate_stamina(hud):
     view, page, packages, server, sample = hud
     sample['selected'].update(stamina=2, maxStamina=4)
     server.telemetry = sample
-    wait_for(lambda: js(page, "document.querySelector('#stamina-bar').getAttribute('aria-valuenow') === '2'"))
+
     def bounds(url, size, meter_parent):
         view.setUrl(QUrl(url))
-        # A previous document can still answer JavaScript while the next page
-        # loads. Check navigation, telemetry and geometry in one DOM read.
-        query = f"""JSON.stringify((() => {{
+        query = f'''JSON.stringify((() => {{
             if (location.href !== {json.dumps(url)} || innerWidth !== {size[0]} ||
                 innerHeight !== {size[1]} || document.readyState !== 'complete' ||
                 document.fonts.status !== 'loaded' ||
-                document.querySelector('{meter_parent} #stamina-bar')?.getAttribute('aria-valuenow') !== '2')
+                !document.querySelector('{meter_parent} #health-bar')?.hasAttribute('aria-valuenow'))
                 return null;
             const result = {{width:innerWidth}};
             for (const [key, selector] of Object.entries({{
-                health:'#health', stamina:'#stamina', abilities:'.ability-dock', items:'#items', identity:'.player-line'
+                health:'#health', healthBar:'#health-bar', abilities:'.ability-dock', items:'#items', identity:'.player-line'
             }})) {{
                 const rect = document.querySelector(selector)?.getBoundingClientRect();
                 if (!rect || !rect.width || !rect.height) return null;
                 result[key] = [rect.x, rect.y, rect.width, rect.height];
             }}
+            result.staminaHidden = document.querySelector('#stamina').getBoundingClientRect().height === 0;
             return result;
-        }})())"""
+        }})())'''
         return wait_for(lambda: json.loads(js(page, query) or 'null'))
 
     for size in [(1920, 1080), (1280, 720), (700, 500)]:
@@ -513,17 +512,87 @@ def test_center_vitals_variant_moves_original_meters_above_the_unchanged_ability
         assert centered['abilities'] == original['abilities']
         assert centered['items'] == original['items'], (original, centered)
         assert centered['identity'][0] == original['identity'][0]
-        hp, stamina, abilities = (centered[k] for k in ('health', 'stamina', 'abilities'))
-        for x, y, width, height in (hp, stamina):
-            assert height > 0 and width > 0
-            assert abs(x + width / 2 - centered['width'] / 2) < 1
-        assert hp[1] + hp[3] <= stamina[1] + 1
-        assert stamina[1] + stamina[3] < abilities[1]
+        assert original['staminaHidden'] and centered['staminaHidden']
+        hp, abilities = (centered[k] for k in ('health', 'abilities'))
+        x, y, width, height = hp
+        assert height > 0 and width > 0
+        assert abs(x + width / 2 - centered['width'] / 2) < 1
+        assert hp[1] + hp[3] < abilities[1]
+        assert centered['healthBar'][3] >= (14 if size[0] >= 1280 else 10)
     settings = packages.settings('battle-report')
     packages.set_settings('battle-report', {**settings, 'showHealth': False, 'showStamina': True})
     server.telemetry = {**sample, 'gameClock': '12:02'}
     wait_for(lambda: js(page, "document.querySelector('#health').getBoundingClientRect().height === 0"))
-    assert js(page, "document.querySelector('#stamina').getBoundingClientRect().height > 0")
+    assert js(page, "document.querySelector('#stamina').getBoundingClientRect().height === 0")
+
+
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
+def test_selected_health_reports_only_recent_verified_damage_without_duplicate_stamina(hud, tmp_path, profile):
+    from copy import deepcopy
+    view, page, packages, server, sample = hud
+    if profile == 'battle-report-emd':
+        archive = tmp_path/'emd-health.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile, archive)
+        packages.install(archive)
+        packages.activate(profile)
+    sample = deepcopy(sample)
+    sample.update(matchId='health-trail', selection=1, gameClock='12:01')
+    sample['selected'].update(hp=1000, maxHp=1000, hpPercent=100, stamina=3, maxStamina=5)
+    server.telemetry = sample
+    view.setUrl(QUrl(server.url + f'/hud/packages/{profile}/'))
+    wait_for(lambda: js(page, f"location.pathname.includes('{profile}/') && document.querySelector('#health-bar')?.getAttribute('aria-valuenow') === '1000'"))
+    def update(hp, maximum=1000, **telemetry):
+        nonlocal sample
+        sample = deepcopy(sample)
+        sample.update(telemetry)
+        sample['selected'].update(hp=hp, maxHp=maximum, hpPercent=None)
+        server.telemetry = sample
+        wait_for(lambda: js(page, f"document.querySelector('#health-bar')?.getAttribute('aria-valuenow') === '{hp}'"))
+    query = "document.querySelector('#health-bar')"
+    no_trail = lambda: js(page, f"!{query}.hasAttribute('data-recent-loss')")
+    assert no_trail()
+    assert js(page, "document.querySelector('#stamina').getBoundingClientRect().height === 0")
+    for width,height in ((1280,720),(1920,1080)):
+        wait_for_viewport(view,page,width,height)
+        update(1000)
+        original = js(page, "document.querySelector('#player-details').getBoundingClientRect().height")
+        update(650)
+        wait_for(lambda: js(page, query + ".hasAttribute('data-recent-loss')"))
+        assert js(page, query + ".style.getPropertyValue('--health-loss-from')") == '65%'
+        assert js(page, query + ".style.getPropertyValue('--health-loss-to')") == '100%'
+        assert js(page, "document.querySelector('#health-fill').style.width") == '65%'
+        assert js(page, "document.querySelector('#health-bar').getBoundingClientRect().height") >= 14
+        assert js(page, "parseFloat(getComputedStyle(document.querySelector('#health-bar'),'::before').width)>0")
+        assert js(page, "document.querySelector('#player-details').getBoundingClientRect().height") == original
+        QTest.qWait(150)
+        assert view.grab().save(str(tmp_path/f'health-{profile}-{width}.png'))
+        wait_for(no_trail)
+        update(500)
+        wait_for(lambda: js(page, query + ".hasAttribute('data-recent-loss')"))
+        update(750)
+        assert no_trail()
+        assert js(page, query + ".style.getPropertyValue('--health-loss-to')") == ''
+    update(500, selection=2)
+    assert no_trail()
+    assert js(page, query + ".style.getPropertyValue('--health-loss-to')") == ''
+    update(0)
+    assert no_trail()
+    update(900)
+    assert no_trail()
+    update(800, maximum=1200)
+    assert no_trail()
+    update(600, maximum=1200, gameClock='11:59')
+    assert no_trail()
+    now = int(time()*1000)
+    update(1200, maximum=1200, sampledAt=now)
+    update(800, maximum=1200, sampledAt=now+2000)
+    assert no_trail()
+    sample = deepcopy(sample)
+    sample['selected'].update(hp=None,maxHp=None,hpPercent=None)
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelector('#health').hidden"))
+    update(500, maximum=1200)
+    assert no_trail()
 
 
 def test_total_souls_use_exact_player_net_worth_and_hold_only_current_camera(hud):
@@ -1570,3 +1639,142 @@ def test_emd_clock_branding_stays_inside_the_trapezoid_for_long_times(hud, tmp_p
             original=settled_layout_measure(page,measure)
             assert themed['height']==original['height'] and themed['font']==original['font'], (themed,original)
             js(page,"Array.from(document.styleSheets).find(s=>s.href?.endsWith('/emd.css')).disabled=false")
+
+
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
+@pytest.mark.parametrize('width,height', [(1280, 720), (1920, 1080)])
+def test_bridge_powerup_badges_no_roster_resize_or_corner_collision(hud, width, height, profile, tmp_path):
+    view, page, packages, server, sample = hud
+    if profile == 'battle-report-emd':
+        archive = tmp_path / 'emd.zip'
+        run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](profile, archive)
+        packages.install(archive)
+        packages.activate(profile)
+        view.setUrl(QUrl(server.url + '/hud/packages/' + profile + '/'))
+        wait_for(lambda: js(page, "document.title === 'EMD.ONE' && !!document.querySelector('#left-roster li')"))
+    player = sample['teams'][0]['players'][0]
+    player.update(carryingUrn=True, rejuvenator='ready')
+    server.telemetry = sample
+    wait_for_viewport(view, page, width, height)
+    wait_for(lambda: js(page, "!!document.querySelector('#left-roster li:first-child .urn-carrier')"))
+    sizes = "JSON.stringify([...document.querySelectorAll('#left-roster li')].map(e => [e.offsetWidth,e.offsetHeight]))"
+    before = settled_layout_measure(page, sizes)
+    player['bridgeBuffs'] = [{'kind':'gun', 'secondsRemaining': 98},
+                             {'kind':'casting', 'secondsRemaining': 12.1},
+                             {'kind':'movement', 'secondsRemaining': 0},
+                             {'kind':'unknown', 'secondsRemaining': 30}]
+    sample['teams'][0]['players'][1]['bridgeBuffs'] = [{'kind':kind, 'secondsRemaining':120} for kind in ('gun', 'casting', 'survival', 'movement')]
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelectorAll('#left-roster li:first-child .hud-bridge-buff').length === 2"))
+    assert settled_layout_measure(page, sizes) == before
+    assert json.loads(js(page, "JSON.stringify([...document.querySelectorAll('#left-roster li:first-child .hud-bridge-buff')].map(e => e.dataset.kind))")) == ['gun', 'casting']
+    assert json.loads(js(page, "JSON.stringify([...document.querySelectorAll('#left-roster li:first-child .hud-bridge-time')].map(e => e.textContent))")) == ['98', '13']
+    rects = json.loads(js(page, """JSON.stringify((() => {
+        const frame = document.querySelector('#left-roster li:first-child .roster-portrait');
+        const measure = e => {const r=e.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom};};
+        return {corner:[...frame.querySelectorAll('.urn-carrier,.hud-rejuvenator')].map(measure),
+                chips:[...frame.querySelectorAll('.hud-bridge-buff')].map(measure), frame:measure(frame)};
+    })())"""))
+    def overlap(a, b):
+        return a['left'] < b['right'] and b['left'] < a['right'] and a['top'] < b['bottom'] and b['top'] < a['bottom']
+    assert not any(overlap(a,b) for a in rects['corner'] for b in rects['chips']), json.dumps(rects)
+    assert js(page, """(() => {
+        const frame = document.querySelector('#left-roster li:nth-child(2) .roster-portrait');
+        const r = frame.getBoundingClientRect();
+        const chips = [...frame.querySelectorAll('.hud-bridge-buff')];
+        return chips.length === 4 && chips.every(chip => {const c=chip.getBoundingClientRect();
+            return c.right <= r.right + 1 && c.left >= r.left && c.top >= r.top && c.bottom <= r.bottom;});
+    })()""")
+    player.pop('bridgeBuffs')
+    sample['teams'][0]['players'][1].pop('bridgeBuffs')
+    server.telemetry = sample
+    wait_for(lambda: js(page, "!document.querySelector('#left-roster li:first-child .hud-bridge-buff')"))
+    assert settled_layout_measure(page, sizes) == before
+
+
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
+def test_killfeed_angled_connected_badges_outward_art_and_confirmed_extras(hud, profile, tmp_path):
+    from copy import deepcopy
+    view, page, packages, server, original = hud
+    if profile == 'battle-report-emd':
+        archive = tmp_path/'killfeed-emd.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile, archive)
+        packages.install(archive)
+        packages.activate(profile)
+        view.setUrl(QUrl(server.url + '/hud/packages/' + profile + '/'))
+        wait_for(lambda: js(page, "document.title === 'EMD.ONE' && !!document.querySelector('#event-feed')"))
+    sample = deepcopy(original)
+    actor, assist, *_ = sample['teams'][0]['players']
+    victim = sample['teams'][1]['players'][0]
+    actor['name'] = actor['displayName'] = 'Killer with an exceptionally long nickname'
+    assist['displayName'] = 'Helper'
+    victim['name'] = victim['displayName'] = 'Очень_длинный_ник_жертвы_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789'
+    for width, height in ((1280,720), (1920,1080), (600,480)):
+        wait_for_viewport(view,page,width,height)
+        stamp = int(time()*1000)
+        sample['events'] = [
+            {'id': f'kill-verified:{width}', 'kind':'kill','at':stamp,'actor':actor['name'],'actorSide':2,
+             'target':victim['name'],'targetSide':3,'souls':1250,
+             'assists':[{'name':assist['name'],'side':2,'heroId':assist.get('heroId') or 11}]},
+            {'id': f'kill-unknown:{width}', 'kind':'kill','at':stamp-3,'actor':actor['name'],'actorSide':2,
+             'target':victim['name'],'targetSide':3},
+            {'id': f'kill-world:{width}', 'kind':'kill','at':stamp-6,'target':victim['name'],'targetSide':3},
+            {'id': f'urn:{width}', 'kind':'urnDelivery','at':stamp-9,'actor':assist['name'],'actorSide':2,
+             'souls':7100,'durationSeconds':63},
+        ]
+        server.telemetry = deepcopy(sample)
+        wait_for(lambda: js(page, f"document.querySelectorAll('#event-feed > li').length === 4 && !!document.querySelector('[data-event-id=\"kill-verified:{width}\"]')"))
+        measure = settled_layout_measure(page, """JSON.stringify((() => {
+            const row=(prefix)=>[...document.querySelectorAll('#event-feed > li')].find(e=>e.dataset.eventId.startsWith(prefix));
+            const verified=row('kill-verified:'), unknown=row('kill-unknown:'), world=row('kill-world:'), urn=row('urn:');
+            const killer=verified.querySelector('.event-player[data-role=killer]'), victim=verified.querySelector('.event-player[data-role=victim]');
+            if(!killer || !victim) return {missingRoles:true};
+            const rect=e=>e.getBoundingClientRect(), css=e=>getComputedStyle(e);
+            const name=e=>e.querySelector('.event-player-name'), art=e=>e.querySelector('.art');
+            const feed=rect(document.querySelector('#event-feed')), reward=verified.querySelector('.kill-reward'),
+                extras=verified.querySelector('.kill-extras'), assists=[...verified.querySelectorAll('.kill-assist')];
+            return {killerSide:killer.dataset.side, victimSide:victim.dataset.side, killerLeft:rect(art(killer)).right <= rect(name(killer)).left+1,
+                victimRight:rect(art(victim)).left >= rect(name(victim)).right-1, rightAligned:Math.abs(rect(victim).right-feed.right)<=1,
+                killerClip:css(name(killer)).clipPath, victimClip:css(name(victim)).clipPath, connectorClip:css(verified.querySelector('.event-arrow')).clipPath,
+                nameFit:[name(killer), name(victim)].every(e=>e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1&&css(e).textOverflow!=='ellipsis'),
+                victimText:name(victim).textContent,killerText:name(killer).textContent,
+                extrasUnder:rect(extras).top>=rect(killer).bottom-1&&rect(extras).right<=rect(killer).right+1&&rect(extras).left>=rect(killer).left-1,
+                reward:reward?.textContent, assists:assists.map(e=>({round:css(e).borderRadius,width:rect(e).width,
+                    known:e.classList.contains('has-art')})), portraitWidth:rect(art(killer)).width,
+                unknownExtras:!!unknown.querySelector('.kill-extras'), worldKiller:!!world.querySelector('[data-role=killer]'),
+                worldVictim:!!world.querySelector('[data-role=victim]'), worldExtras:!!world.querySelector('.kill-extras'),
+                objective:urn.querySelector('.event-awards')?.textContent,
+                noBlur:[verified,killer,victim,extras].every(e=>css(e).filter==='none'&&css(e).backdropFilter==='none')};
+        })())""")
+        if width in (1280,1920):
+            view.grab().save(str(tmp_path/f'{profile}-{width}x{height}.png'))
+        assert not measure.get('missingRoles'), measure
+        assert measure['killerSide'] == '2' and measure['victimSide'] == '3'
+        assert measure['killerLeft'] and measure['victimRight'] and measure['rightAligned'], measure
+        assert all(measure[key] != 'none' for key in ('killerClip','victimClip','connectorClip')), measure
+        assert measure['nameFit'] and measure['killerText'] == actor['displayName'] and measure['victimText'] == victim['displayName'], measure
+        assert measure['extrasUnder'] and '250' in measure['reward'], measure
+        assert len(measure['assists']) == 1 and measure['assists'][0]['known'] and measure['assists'][0]['round']=='50%', measure
+        assert 0 < measure['assists'][0]['width'] < measure['portraitWidth'], measure
+        assert not measure['unknownExtras'] and not measure['worldKiller'] and measure['worldVictim'] and not measure['worldExtras'], measure
+        assert '63 с в пути' in measure['objective'] and measure['noBlur'], measure
+
+
+def test_mid_boss_hp_and_witnessed_spawn_banners(hud):
+    _, page, _, server, sample = hud
+    def send(**extra):
+        server.telemetry = {**sample, **extra}
+    stamp = int(time() * 1000)
+    send(midBossAvailable=True, midBossPercent=44, midBossSpawnedAt=stamp - 12000)
+    wait_for(lambda: js(page, "document.querySelector('.hud-boss-hp')?.textContent.includes('44%')"))
+    assert js(page, "document.querySelector('.hud-spawn-notice').hidden")
+    send(midBossAvailable=True, midBossHealth={'current': 6200, 'maximum': 13000},
+         midBossSpawnedAt=int(time() * 1000))
+    wait_for(lambda: js(page, "!document.querySelector('.hud-spawn-notice').hidden"))
+    assert js(page, "document.querySelector('.hud-spawn-notice').textContent.includes('Мид-босс')")
+    assert js(page, "document.querySelector('.hud-boss-hp [role=meter]').getAttribute('aria-valuenow')") == '6200'
+    send(rift={'id':'game:spawn:1','phase':'spawned','spawnedAt':int(time()*1000)})
+    wait_for(lambda: js(page, "document.querySelector('.hud-spawn-notice').textContent.includes('Рифт')"))
+    assert js(page, "document.querySelector('.hud-boss-hp').hidden")
+    send(matchEnded=True)
+    wait_for(lambda: js(page, "document.querySelector('.hud-spawn-notice').hidden"))

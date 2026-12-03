@@ -543,3 +543,82 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
 .hud-claims .hud-claim[data-side="3"] { --claim-team: var(--right, #94b8ff); }
 .hud-claims .hud-claim b { min-width: 0; overflow-wrap: anywhere; white-space: normal; text-overflow: clip; }
 .hud-claims .hud-claim i { font-style: normal; flex: none; }
+
+/* Bridge powerups live inside the portrait, never change roster dimensions.
+   Left two badges avoid the upper right urn and bottom corner status icons. */
+.hud-bridge-buffs {
+    position: absolute;
+    z-index: 4;
+    top: 1px;
+    left: 1px;
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(2, max-content);
+    gap: 1px;
+    pointer-events: none;
+}
+.hud-bridge-buff {
+    --buff-color: #ebd9cd;
+    height: clamp(10px, .72vw, 14px);
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    width: max-content;
+    padding: 0 2px 0 1px;
+    border: 1px solid var(--buff-color);
+    border-radius: 2px;
+    background: #192526f5;
+    color: var(--buff-color);
+    font: 800 clamp(8px, .65vw, 12px)/1 var(--face);
+    font-variant-numeric: tabular-nums;
+    box-sizing: border-box;
+}
+.hud-bridge-buff[data-kind="gun"] { --buff-color: #ffcc80; }
+.hud-bridge-buff[data-kind="survival"] { --buff-color: #d7ff9a; }
+.hud-bridge-buff[data-kind="casting"] { --buff-color: #e1a6ff; }
+.hud-bridge-buff[data-kind="movement"] { --buff-color: #99ffdd; }
+.hud-bridge-icon, .hud-bridge-icon.art {
+    display: block;
+    width: .86em;
+    height: .86em;
+    flex: none;
+    aspect-ratio: 1;
+    color: inherit;
+    font: inherit;
+}
+.hud-bridge-icon.art::after { content: none !important; }
+.hud-bridge-time { color: #fff5e9; }
+
+@media (max-width: 1450px) {
+    .hud-bridge-buff { padding: 0 1px 0 0; }
+}
+
+.roster-portrait:has(.urn-carrier) .hud-bridge-buffs {
+    top: clamp(12px, .94vw, 19px);
+    grid-template-rows: max-content;
+}
+.roster-portrait:has(.urn-carrier) .hud-bridge-buff { padding-inline: 1px; }
+
+/* For three/four simultaneous buffs, stack the last two on the free right
+   edge below the urn, leaving the lower-left rejuvenator unobstructed. */
+.roster-portrait:has(.urn-carrier) .hud-bridge-buffs:has(:nth-child(3)) {
+    grid-template-rows: repeat(3, max-content);
+    grid-template-columns: repeat(2, max-content);
+    grid-auto-flow: row;
+}
+.roster-portrait:has(.urn-carrier) .hud-bridge-buffs > :nth-child(3),
+.roster-portrait:has(.urn-carrier) .hud-bridge-buffs > :nth-child(4) { grid-column: 2; }
+/* A pair of columns fits the portrait even for three-digit countdowns. */
+.hud-bridge-buffs:has(:nth-child(3)),
+.roster-portrait:has(.urn-carrier) .hud-bridge-buffs {
+    width: calc(100% - 2px);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.hud-bridge-buffs:has(:nth-child(3)) .hud-bridge-buff,
+.roster-portrait:has(.urn-carrier) .hud-bridge-buff {
+    width: 100%;
+    gap: 0;
+    padding-inline: 0;
+    font-size: clamp(7px, .55vw, 10px);
+    justify-content: center;
+}

@@ -74,6 +74,14 @@ STOCK_BATTLE_REPORT_113 = {
 STOCK_BATTLE_REPORT_114 = {**STOCK_BATTLE_REPORT_113,
     'hud.json': '8bf25f4e4e0b69977611aed84702944c043f6c4de1a89f4b950ed9a5def9f36f',
 }
+# 0.4.36–0.4.38 shipped the same 1.15 primary geometry.
+STOCK_BATTLE_REPORT_115 = {**STOCK_BATTLE_REPORT_113,
+    'hud.json': '5c9b3953340e7bb2ccc9a449eeccc7d84873e14c8c18c12624d55f4b6240cd2f',
+}
+STOCK_EMD_PRIMARY_10 = {**STOCK_BATTLE_REPORT_115,
+    'hud.json': '3e1deb135b511435028333877c45d2be0c7f5d472960c4c7a085444c5fd10140',
+    'index.html': '4975fb068d01bb94ad227f6bba296a4807eeb3b21a604dcdd3b04f2211d567ab',
+}
 STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'battle-report.js': 'battle-report-stock.js',
                         'overlay.css': 'battle-report-stock.css',
@@ -87,7 +95,8 @@ STOCK_SHARED = {
                      '4703bedd0462058caa5feb084e302c371bdd72251acafb72c1b2b86298067052',
                      '4f691fca954396d71b913b44bc59b1530129a1f04c0b97a3c25592af998f7783',
                      '23bef5c3c4433004a4254cfe97ee901d1b3069a7e440a20d8472fe9f96a827b2',
-                     'e10b5f8216fe88565b5dabc817bbf2c43793cf1e37de1e0946d2614ca7cb8b03'), 'overlay.js'),
+                     'e10b5f8216fe88565b5dabc817bbf2c43793cf1e37de1e0946d2614ca7cb8b03',
+                     '148ec4656fef5128bd0688fe8087f3516092ce2f3fac7484ac8c43ba606e9755'), 'overlay.js'),
     'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
                        '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
                        'a8b8b7201b5dd921a5933e6054bbb10e589d60773ff90ea91c40ef04713c753f',
@@ -149,11 +158,13 @@ def _stock_primary(data, read, files):
            for name, (hashes, shared) in STOCK_SHARED.items()):
         return False
     if data['id'] == EMD_ID:
-        return 'emd.css' in files and STOCK_BATTLE_REFRESH.keys() <= files and all(
-            _source_digest(read(name)) == _source_digest(_current_battle_asset(EMD_ID, name))
-            for name in STOCK_BATTLE_REFRESH)
+        if 'emd.css' not in files or not STOCK_BATTLE_REFRESH.keys() <= files:
+            return False
+        current_emd = {name: _source_digest(_current_battle_asset(EMD_ID, name)) for name in STOCK_BATTLE_REFRESH}
+        return any(all(_source_digest(read(name)) == digest for name, digest in stock.items())
+                   for stock in (current_emd, STOCK_EMD_PRIMARY_10))
     current = {name: _source_digest((WEB_ROOT / mirror).read_bytes()) for name, mirror in STOCK_BATTLE_REFRESH.items()}
-    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, current,
+    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, STOCK_BATTLE_REPORT_115, current,
                   {**STOCK_BATTLE_REPORT_113, 'battle-report.js': '4bafbc56b2ed9e2a498f22b6aac07ba2fb16e94a89dfdfd3b3c2c40da39dd6af'},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': STOCK_BATTLE_REPORT_110['overlay.css']},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': '16f3b3a07f6eba5d373d707ed3f8ce61f5780727e2492fa187e4c601a6ea74e0'}):
