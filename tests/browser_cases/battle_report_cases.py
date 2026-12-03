@@ -987,7 +987,10 @@ def test_team_logo_scale_preserves_both_team_labels_and_series(hud, package_id, 
         run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](package_id, archive)
         packages.install(archive)
     packages.activate(package_id)
+    loaded = []
+    page.loadFinished.connect(loaded.append)
     view.setUrl(QUrl(server.url + f'/hud/packages/{package_id}/'))
+    wait_for(lambda: loaded and loaded[-1])
     wait_for(lambda: js(page, f"location.pathname === '/hud/packages/{package_id}/' && document.querySelector('#player-name')?.textContent?.startsWith('Начало')"))
     image = QImage(96, 96, QImage.Format.Format_ARGB32)
     image.fill(0xFF96DAEC)
@@ -1012,13 +1015,12 @@ def test_team_logo_scale_preserves_both_team_labels_and_series(hud, package_id, 
             above:s.top >= Math.max(n.bottom, l.bottom) - 1, segments:t.querySelector('.team-series').childElementCount};
     }))"""
     for viewport in ((1280, 720), (1920, 1080), (3440, 1440)):
-        view.resize(*viewport)
+        wait_for_viewport(view, page, *viewport)
         widths = []
         for scale in (50, 100, 180):
             packages.set_settings(package_id, {**settings, 'teamLogoScale': scale})
             wait_for(lambda: js(page, f"getComputedStyle(document.documentElement).getPropertyValue('--team-logo-scale').trim() === {json.dumps(str(scale / 100).removesuffix('.0'))} && document.querySelectorAll('img.team-logo:not([hidden])').length === 2 && document.querySelectorAll('.team-series .series-segment').length === 6"))
-            QTest.qWait(50)
-            results = json.loads(js(page, measure))
+            results = settled_layout_measure(page, measure)
             assert len(results) == 2
             assert all(r['inside'] and not r['intersects'] and r['above'] and r['nameWidth'] >= 35 and r['segments'] == 3 for r in results), (viewport, scale, results)
             widths.append([r['size'] for r in results])
