@@ -1155,14 +1155,18 @@ def test_battle_team_plates_reach_safe_edges_without_moving_rosters(hud, profile
         assert packages.install_stock_battle_report(legacy).id == profile
     packages.activate(profile)
     server.set_series(3, 1, 2)
+    # The fixture's stock profile is already loaded. Its old DOM can match
+    # the series predicate while the explicit same-URL navigation is pending.
+    loaded = []
+    page.loadFinished.connect(loaded.append)
     view.setUrl(QUrl(server.url + f'/hud/packages/{profile}/'))
+    wait_for(lambda: loaded and loaded[-1])
     wait_for(lambda: js(page, f"location.pathname === '/hud/packages/{profile}/' && " +
         """document.querySelectorAll('[data-team-plates] .team .series-segment').length === 6
         && Array.from(document.styleSheets).some(s=>s.href?.endsWith('hud-match-extras.css'))"""))
     for width, height in ((1280,720), (1920,1080), (3440,1440)):
-        view.resize(width, height)
-        QTest.qWait(75)
-        measure = json.loads(js(page, """JSON.stringify((() => {
+        wait_for_viewport(view, page, width, height)
+        measure = settled_layout_measure(page, """JSON.stringify((() => {
             const box = selector => document.querySelector(selector).getBoundingClientRect();
             const board = box('.scoreboard'), left = box('.team.left'), right = box('.team.right');
             const leftRoster = box('#left-roster'), rightRoster = box('#right-roster');
@@ -1177,7 +1181,7 @@ def test_battle_team_plates_reach_safe_edges_without_moving_rosters(hud, profile
                 innerGaps:[leftRoster.left-left.right, seal.left-leftRoster.right,
                     rightRoster.left-seal.right, right.left-rightRoster.right],
                 gap, barInside};
-        })())"""))
+        })())""")
         assert 5 <= measure['leftEdge'] <= 15 and 5 <= measure['rightEdge'] <= 15, (width, measure)
         assert abs(measure['leftEdge']-measure['rightEdge']) <= 1
         assert abs(measure['leftWidth']-measure['rightWidth']) <= 1
