@@ -11,6 +11,18 @@
 .hud-side-2 { color: var(--hud-side-2, #efad45); }
 .hud-side-3 { color: var(--hud-side-3, #94b8ff); }
 
+/* A single actor next to an objective label is a compact notification,
+   not a two-player kill row. Fit the actor's name (and optional portrait)
+   instead of stretching the colored badge across the unused feed width.
+   Keep the event label readable; very long names may still ellipsize. */
+.event-feed[data-portraits] .event-participants > .event-player:first-child:has(+ .event-objective:last-child) {
+    flex: 0 1 auto;
+}
+.event-feed[data-portraits] .event-participants > .event-player:first-child + .event-objective:last-child {
+    flex-shrink: 0;
+    max-width: 70%;
+}
+
 /* Labeled comparative probability bar, 15% narrower than the score panel. */
 .hud-outlook {
     width: 85%;

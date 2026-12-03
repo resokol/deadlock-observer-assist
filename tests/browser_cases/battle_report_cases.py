@@ -189,6 +189,49 @@ def test_long_event_nicknames_preserve_their_beginning_inside_the_feed(hud):
     assert all(item['firstLetter'] >= item['left'] - 1 >= -1 and item['nameRight'] <= item['right'] + 1 for item in bounds), bounds
 
 
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
+def test_single_actor_objective_badge_fits_nickname_and_remains_right_aligned(hud, profile, tmp_path):
+    view, page, packages, server, sample = hud
+    if profile != 'battle-report':
+        archive = tmp_path / 'event-emd.zip'
+        run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](profile, archive)
+        packages.install(archive)
+        packages.activate(profile)
+        view.setUrl(QUrl(server.url + '/hud/packages/' + profile + '/'))
+        wait_for(lambda: js(page, "document.title === 'EMD.ONE' && !!document.querySelector('#event-feed')"))
+    known = sample['teams'][0]['players'][0]
+    known['displayName'] = 'Neo'
+    for width, height in ((1280, 720), (1920, 1080), (3440, 1440)):
+        wait_for_viewport(view, page, width, height)
+        stamp = int(time() * 1000)
+        sample['events'] = [
+            {'id': f'urn-short:{width}', 'kind': 'urnPickup', 'at': stamp, 'actor': 'WISASTER', 'actorSide': 2},
+            {'id': f'urn-known:{width}', 'kind': 'urnPickup', 'at': stamp - 1, 'actor': known['name'], 'actorSide': 2},
+            {'id': f'urn-long:{width}', 'kind': 'urnPickup', 'at': stamp - 2, 'actor': 'Very_long_player_name_' * 5, 'actorSide': 2},
+        ]
+        server.telemetry = sample
+        wait_for(lambda: js(page, f"!!document.querySelector('[data-event-id=\"urn-long:{width}\"]') && Array.from(document.styleSheets).some(s=>s.href?.endsWith('hud-match-extras.css'))"))
+        rows = settled_layout_measure(page, """JSON.stringify([...document.querySelectorAll('#event-feed [data-kind=urnPickup]')].map(row => {
+            const name=row.querySelector('.event-player-name'), badge=row.querySelector('.event-player');
+            const box=name.getBoundingClientRect(), r=badge.getBoundingClientRect(), tag=row.querySelector('.event-objective').getBoundingClientRect();
+            const label=row.querySelector('.event-label').getBoundingClientRect(), feed=document.querySelector('#event-feed').getBoundingClientRect();
+            const range=document.createRange(); range.selectNodeContents(name);
+            const css=getComputedStyle(name), padding=parseFloat(css.paddingLeft)+parseFloat(css.paddingRight);
+            return {id:row.dataset.eventId, nameWidth:box.width, textWidth:range.getBoundingClientRect().width, padding,
+                clipped:name.scrollWidth>name.clientWidth+1, left:r.left, right:r.right, tagLeft:tag.left, tagRight:tag.right,
+                labelLeft:label.left, labelRight:label.right, feedLeft:feed.left, feedRight:feed.right};
+        }))""")
+        assert len(rows) == 3, rows
+        for row in rows:
+            assert row['left'] >= row['feedLeft'] - 1 and row['right'] <= row['tagLeft'] + 1
+            assert abs(row['tagRight'] - row['feedRight']) <= 1, row
+            assert row['labelLeft'] >= row['tagLeft'] - 1 and row['labelRight'] <= row['tagRight'] + 1, row
+            if 'urn-long' in row['id']:
+                assert row['clipped'] and row['nameWidth'] > row['padding'], row
+            else:
+                assert not row['clipped'] and abs(row['nameWidth'] - row['textWidth'] - row['padding']) <= 2, row
+
+
 def test_all_roster_names_share_the_configurable_font_scale(hud):
     _, page, packages, server, sample = hud
     # The adaptive fit uses the selected percent as an upper limit. Short
