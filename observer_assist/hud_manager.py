@@ -71,7 +71,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -461,6 +461,7 @@ class HudManager(QWidget):
                                                     tournament_provider=lambda: [self.tournament_store.get(tid) for tid, _ in self.tournament_store.list()])
             self._telemetry.explicit_team_names = self.hud_library.explicit_team_names
             self._telemetry.set_language(self.settings.value('language', 'ru', type=str))
+            self._telemetry.set_native_minimap_colors(self.settings.value('nativeHud/minimapColors', 'native') != 'hud')
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
             self._telemetry.set_player_card_fields(saved_player_card_fields(self.settings))
             self._telemetry.set_tournament_analytics_interval(analytics_interval(self.settings))
@@ -540,6 +541,16 @@ class HudManager(QWidget):
         self.minimap_background.toggled.connect(
             lambda visible: self.settings.setValue('nativeHud/minimapBackground', visible))
         layout.addRow(self.minimap_background)
+        self.minimap_colors = QComboBox()
+        for caption, mode in (('Штатные цвета игры', 'native'), ('Цвета HUD (метки)', 'hud')):
+            self.minimap_colors.addItem(caption, mode)
+        self.minimap_colors.setCurrentIndex(max(0, self.minimap_colors.findData(
+            self.settings.value('nativeHud/minimapColors', 'native'))))
+        self.minimap_colors.currentIndexChanged.connect(self._save_minimap_colors)
+        self.minimap_colors.setToolTip(
+            'Штатные цвета сохраняют линии и метки игры. Цвета HUD меняют подтверждённые метки; '
+            'линии в игре остаются штатными. На отдельной миникарте OBS линии перекрашиваются только при надёжном распознавании.')
+        layout.addRow('Цвета миникарты', self.minimap_colors)
         self.native_hud_elements = {}
         captions = (
             'Миникарта', 'Верхняя панель', 'Здоровье', 'Способности', 'Предметы', 'Статистика',
@@ -625,6 +636,12 @@ class HudManager(QWidget):
     def _save_hud_mode(self, enabled):
         self.settings.setValue('selectiveHud', enabled)
 
+    def _save_minimap_colors(self):
+        mode = self.minimap_colors.currentData() or 'native'
+        self.settings.setValue('nativeHud/minimapColors', mode)
+        if self._telemetry is not None:
+            self._telemetry.set_native_minimap_colors(mode == 'native')
+
     def _save_minimap_numbers(self):
         mode = self.minimap_numbers.currentData()
         self.settings.setValue('minimapNumbers', mode)
@@ -707,6 +724,8 @@ class HudManager(QWidget):
                 native['suppressRiftAnnouncement'] = True
             if configured and colors.get('leftColor') and colors.get('rightColor'):
                 native['minimapTeamColors'] = {'left': colors['leftColor'], 'right': colors['rightColor']}
+                if self.minimap_colors.currentData() != 'hud':
+                    native['nativeMinimapColors'] = True
         try:
             native_options = normalize_native_hud_options(native)
             if native_options is not None:

@@ -236,7 +236,7 @@ def test_stock_layout_upgrade_is_non_destructive_and_preserves_custom_sources(tm
     preset = Path(hp.WEB_ROOT).parents[1] / 'hud-presets' / 'battle-report'
     # Independent fixture for the exact-match migration rule.
     legacy = {name: (preset / name).read_bytes().replace(b'\r\n', b'\n') for name in hp.STOCK_BATTLE_REPORT}
-    legacy['hud.json'] = legacy['hud.json'].replace(b'1.13.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
+    legacy['hud.json'] = legacy['hud.json'].replace(b'1.14.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
     legacy['battle-report.js'] = b'// stock legacy script'
     legacy['overlay.css'] = b'/* stock legacy styles */'
     monkeypatch.setattr(hp, 'STOCK_BATTLE_REPORT', {name: sha256(data).hexdigest() for name, data in legacy.items()})
@@ -295,8 +295,51 @@ def test_gold_stock_package_is_current_and_recognized(tmp_path):
     from observer_assist import hud_packages as hp
     packages = HudPackages(tmp_path / 'library')
     package = packages.install_stock_battle_report()
-    assert package.version == '1.13.0'
+    assert package.version == '1.14.0'
     assert package.stock_center_vitals
     assert 'center-vitals' in package.variants
     assert hp.STOCK_BATTLE_REPORT_111['hud.json'] == 'd25b19853e215a2777e29a2b06727772e6124cc2466db0183c02c978eaf43709'
     assert hp.STOCK_BATTLE_REPORT_112['hud.json'] == 'f8826d54d96c4f13832e49f0592068a55849b687986f8f0c1b5d1fab4dce836d'
+
+
+@pytest.mark.parametrize('version,copy_stock', [('1.7.3', False), ('1.12.0', True), ('1.13.0', False)])
+def test_real_legacy_battle_report_layouts_upgrade_without_rewriting_archive(tmp_path, version, copy_stock):
+    from observer_assist import hud_packages as hp
+    fixture = Path(__file__).parent / 'fixtures' / f'battle-report-{version}-sources.zip'
+    library = tmp_path / 'library'
+    packages = HudPackages(library)
+    package = (packages.install_stock_battle_report(fixture) if copy_stock else packages.install(fixture))
+    original = package.path.read_bytes()
+    with ZipFile(package.path) as archive:
+        assert json.loads(archive.read('hud.json'))['version'] == version
+    # Reopening the library is a virtual migration, not a destructive import.
+    packages = HudPackages(library)
+    selected = packages.get(package.id)
+    assert selected.stock_center_vitals and selected.version == '1.14.0'
+    assert 'center-vitals' in selected.variants
+    assert selected.path.read_bytes() == original
+    for name, mirror in hp.STOCK_BATTLE_REFRESH.items():
+        if name != 'hud.json':
+            assert packages.asset(package.id, name) == (hp.WEB_ROOT / mirror).read_bytes()
+    for name, (_, shared) in hp.STOCK_SHARED.items():
+        assert packages.asset(package.id, name) == (hp.WEB_ROOT / 'default' / shared).read_bytes()
+    packages.set_settings(package.id, {'leftColor': '#26abcc', 'showSeries': True})
+    packages.activate(package.id)
+    assert packages.active()['id'] == package.id
+    assert packages.settings(package.id)['leftColor'] == '#26abcc'
+    assert packages.settings(package.id)['showSeries'] is True
+    assert b'data-team-plates' in packages.asset(package.id, 'index.html')
+
+
+def test_stock_migration_preserves_operator_edited_shared_assets(tmp_path):
+    fixture = Path(__file__).parent / 'fixtures' / 'battle-report-1.7.3-sources.zip'
+    source = tmp_path / 'custom.zip'
+    with ZipFile(fixture) as original, ZipFile(source, 'w') as archive:
+        for name in original.namelist():
+            value = original.read(name)
+            archive.writestr(name, value + b'\n// custom\n' if name == 'signals.js' else value)
+    packages = HudPackages(tmp_path / 'library')
+    package = packages.install(source)
+    assert not package.stock_center_vitals
+    assert package.version == '1.7.3'
+    assert packages.asset(package.id, 'signals.js').endswith(b'\n// custom\n')

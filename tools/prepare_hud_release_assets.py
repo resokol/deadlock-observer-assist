@@ -29,7 +29,7 @@ def prepare(app, user_assets, destination):
 
     battle = destination / 'HUDs' / 'battle-report.zip'
     staged = battle.with_suffix('.new')
-    shared = {'overlay.js': 'overlay.js', 'broadcast.css': 'overlay.css'}
+    shared = {'overlay.js': 'overlay.js', 'broadcast.css': 'overlay.css', 'signals.js': 'signals.js'}
     with ZipFile(battle) as original, ZipFile(staged, 'w', compression=ZIP_DEFLATED, compresslevel=9) as output:
         for name in original.namelist():
             renderer = shared.get(name)

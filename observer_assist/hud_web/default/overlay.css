@@ -61,13 +61,15 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 }
 
 
-/* The built-in broadcast plates carry the series score themselves. Custom
-   templates without data-team-plates keep their previous central scoreboard. */
+/* Broadcast plates carry the series score themselves. Compatible legacy
+   Battle Report headers opt in without altering the operator's source files. */
 [data-team-plates] .team {
     position: relative;
     --series-height: clamp(4px, .44vw, 8px);
     min-height: clamp(39px, 3.6vw, 66px);
 }
+[data-legacy-team-plates] .team { clip-path: none; }
+[data-legacy-team-plates] .team-emblem { order: 10; }
 [data-team-plates] .team[data-series] { padding-bottom: calc(var(--series-height) + 9px); }
 [data-team-plates] .team b { flex: 1 1 auto; text-align: center; }
 html[data-hide-teamnames] [data-team-plates] .team > b { display: none !important; }

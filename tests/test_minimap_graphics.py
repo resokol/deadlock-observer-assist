@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from observer_assist.hud_packages import HudPackages
-from observer_assist.minimap_graphics import SpectatorMinimap, native_minimap
+from observer_assist.minimap_graphics import SpectatorMinimap, native_minimap, minimap_preview
 from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
 
 
@@ -54,12 +54,13 @@ def test_serves_native_minimap_only_when_a_match_is_available(tmp_path):
         assert absent.value.code == 404
         with urlopen(url + '?preview=1') as response:
             assert response.headers.get_content_type() == 'image/png'
-            assert response.read(8) == b'\x89PNG\r\n\x1a\n'
+            assert response.read() == minimap_preview()
         server.publish({'teams': [{'side': 2, 'players': []}]}, match_id='test-match')
         library.set_settings('battle-report', {'leftColor': '#ff0011', 'rightColor': '#4455aa'})
         with urlopen(url) as response:
             assert response.read() == b'frame'
-        assert calls == [('test-match', None, ('#ff0011', '#4455aa'))]
+        assert calls == [('test-match', None, None)]
+        server.set_native_minimap_colors(False)
         server.publish({'selected': {'player': 'A'}, 'teams': [
             {'side': 2, 'players': [{'name': 'A'}]}, {'side': 3, 'players': [{'name': 'B'}]}]}, match_id='test-match')
         with urlopen(url) as response:
@@ -70,6 +71,10 @@ def test_serves_native_minimap_only_when_a_match_is_available(tmp_path):
         with urlopen(url) as response:
             assert response.read() == b'frame'
         assert calls[-1] == ('test-match', 3, ('#ff0011', '#4455aa'))
+        server.set_native_minimap_colors(True)
+        with urlopen(url) as response:
+            assert response.read() == b'frame'
+        assert calls[-1] == ('test-match', 3, None)
     finally:
         server.close()
 

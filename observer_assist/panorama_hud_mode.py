@@ -145,6 +145,7 @@ class PanoramaTelemetryServer:
         self._revision = 0
         self._closing = False
         self.packages = packages
+        self._native_minimap_colors = True
         self._minimap = minimap
         if self._minimap is None and packages and sys.platform == 'win32':
             self._minimap = SpectatorMinimap()
@@ -428,6 +429,10 @@ class PanoramaTelemetryServer:
             result = self._recap_preview if preview else self._fight_recap.state(aliases)
             return {**result, **self._overlay_context(preview)}
 
+    def set_native_minimap_colors(self, enabled):
+        with self._updates:
+            self._native_minimap_colors = bool(enabled)
+
     def set_tournament_analytics_interval(self, seconds):
         if not valid_carousel_seconds(seconds):
             raise ValueError('Недопустимая длительность слайда.')
@@ -634,7 +639,8 @@ class PanoramaTelemetryServer:
             settings = self.packages.settings(package_id)
             if settings is None:
                 return None
-            colors = (settings.get('leftColor', '#efad45'), settings.get('rightColor', '#94b8ff'))
+            colors = None if self._native_minimap_colors else (
+                settings.get('leftColor', '#efad45'), settings.get('rightColor', '#94b8ff'))
             if parse_qs(address.query).get('preview') == ['1']:
                 data = minimap_preview(colors)
             elif self._minimap is not None and self._hud_telemetry and self._hud_telemetry.get('teams'):

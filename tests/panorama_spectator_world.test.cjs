@@ -72,6 +72,33 @@ test('reads the live native three-lane objective map and actual pause state; tin
 });
 
 
+test('native minimap colors preserve all marker and canvas colors despite custom broadcast palette', () => {
+    const icon = panel('BossHealth', 'Panel', ['boss_image']);
+    icon.style.washColor = '#ffff00';
+    const guardian = panel('A', 'Panel', ['map_button','boss','boss_icon_t1','team1'], [icon]);
+    const background = panel('BackgroundImage', 'Panel');
+    background.style.backgroundColor = '#eeee00';
+    const hero = panel('B', 'Panel', ['map_button','player','team1'], [background]);
+    const canvas = panel('canvas','UICanvas');
+    const oldCanvasColor = '#ffffee';
+    canvas.style.washColor = oldCanvasColor;
+    const minimap = panel('minimap_persp','Panel',['TeamSpectator'],[guardian,hero,canvas]);
+    const root = panel('Hud','Panel',[],[minimap]);
+    let tick, now=2000;
+    const configured = source.replace('const nativeHudOptions = null;',
+        'const nativeHudOptions = {nativeMinimapColors:true,minimapTeamColors:{left:"#aa2211",right:"#3344ff"}};')
+        .replace('const wantsMinimapOnly = false;', 'const wantsMinimapOnly = true;');
+    vm.runInNewContext(configured,{Date:{now:()=>now},$:{
+        GetContextPanel:()=>root, Schedule:(_,fn)=>{tick=fn;}, Msg() {},
+    }});
+    for (let i = 0; i < 3; i += 1) {
+        now += 500; tick();
+        assert.equal(icon.style.washColor, '#ffff00');
+        assert.equal(background.style.backgroundColor, '#eeee00');
+        assert.equal(canvas.style.washColor, oldCanvasColor);
+    }
+});
+
 test('retains the existing native ObjectivesMap and its container in selective HUD mode only', () => {
     const icon = panel('Team1Tier1_1','Panel',['Icon','Team1','Tier1','Alive']);
     const destroyed = panel('Team2Tier1_3','Panel',['Icon','Team2','Tier1']);
@@ -86,7 +113,7 @@ test('retains the existing native ObjectivesMap and its container in selective H
     const root = panel('Hud','Panel',[],[top,minimap]);
     let tick, now=2000;
     const chunks = new Map(), packets = [];
-    const configured = source.replace('const nativeHudOptions = null;', 'const nativeHudOptions = {nativeObjectives:true,minimapTeamColors:{left:"#aa2211",right:"#3344ff"}};')
+    const configured = source.replace('const nativeHudOptions = null;', 'const nativeHudOptions = {nativeObjectives:true,nativeMinimapColors:true,minimapTeamColors:{left:"#aa2211",right:"#3344ff"}};')
         .replace('const wantsMinimapOnly = false;', 'const wantsMinimapOnly = true;');
     vm.runInNewContext(configured,{Date:{now:()=>now},$:{
         GetContextPanel:()=>root, Schedule:(_,fn)=>{tick=fn;},

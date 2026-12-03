@@ -375,7 +375,11 @@ const nativeHudOptions = null;
     function updateSpectatorMinimap(minimap, now) {
         if (now < nextMinimapUpdate) return;
         nextMinimapUpdate = now + 200;
-        const colors = nativeHudOptions?.minimapTeamColors;
+        // The engine renders ziplines as a single canvas, without independently
+        // addressable per-team paths. Native mode keeps native marker ownership
+        // colors consistent with those same game-rendered paths. Broadcast
+        // colors can still govern the separate overlay, world outlines and top bar.
+        const colors = nativeHudOptions?.nativeMinimapColors === true ? null : nativeHudOptions?.minimapTeamColors;
         const container = validPanel(minimap) ? minimap.FindChildTraverse?.('minimap_container') : null;
         const location = validPanel(minimap) ? minimap.FindChildTraverse?.('minimap_location') : null;
         const spectating = (colors || container || location) && isSpectating(minimap);
@@ -394,7 +398,6 @@ const nativeHudOptions = null;
             }
         }
         if (visibleLocation) visibleLocation.style.opacity = '0.0';
-        if (!colors) return;
         const active = new Set();
         const hadMarkers = minimapStyles.size > 0;
         function tint(panel, property, color) {
@@ -405,7 +408,7 @@ const nativeHudOptions = null;
             // the inline style getter still returns the previous override.
             panel.style[property] = color;
         }
-        if (spectating) {
+        if (colors && spectating) {
             for (const marker of minimap.FindChildrenWithClassTraverse('map_button')) {
                 if (!marker.IsValid()) continue;
                 const team = minimapMarkerTeam(marker);

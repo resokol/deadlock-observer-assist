@@ -282,8 +282,14 @@ def test_manager_passes_battle_report_colors_to_panorama(app, settings, monkeypa
         manager.launch_button.click()
         start.assert_called_once_with(False, native_hud={
             'minimapBackground': True, 'elements': {},
-            'minimapTeamColors': {'left': '#da2222', 'right': '#266baa'},
+            'minimapTeamColors': {'left': '#da2222', 'right': '#266baa'}, 'nativeMinimapColors': True,
         })
+        assert manager.minimap_colors.currentData() == 'native'
+        manager.minimap_colors.setCurrentIndex(manager.minimap_colors.findData('hud'))
+        manager.launch_button.click()
+        assert start.call_args.kwargs['native_hud']['minimapTeamColors'] == {'left': '#da2222', 'right': '#266baa'}
+        assert not start.call_args.kwargs['native_hud'].get('nativeMinimapColors')
+        assert settings.value('nativeHud/minimapColors') == 'hud'
     finally:
         manager.close()
 

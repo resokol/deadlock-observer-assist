@@ -1590,6 +1590,13 @@ CATALOG.update({
     'Не получены Steam ID игроков. Дождитесь данных матча и повторите импорт.':
         'Player Steam IDs are unavailable. Wait for match data and try the import again.',
 })
+CATALOG.update({
+    'Цвета миникарты': 'Minimap colors',
+    'Штатные цвета игры': 'Native game colors',
+    'Цвета HUD (метки)': 'HUD colors (markers)',
+    'Штатные цвета сохраняют линии и метки игры. Цвета HUD меняют подтверждённые метки; линии в игре остаются штатными. На отдельной миникарте OBS линии перекрашиваются только при надёжном распознавании.':
+        'Native colors preserve game rails and markers. HUD colors change verified markers; in-game rails remain native. The separate OBS minimap recolors rails only when reliably identified.',
+})
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}
 _SOURCE_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[0]), reverse=True)

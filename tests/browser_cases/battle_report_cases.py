@@ -713,3 +713,91 @@ def test_segmented_series_and_high_resolution_inner_logos(hud, package_id, varia
     server.telemetry = {**sample, 'gameClock': '12:09'}
     wait_for(lambda: js(page, "[...document.querySelectorAll('.team-series')].every(n => n.hidden)"))
     assert js(page, "[...document.querySelectorAll('.team-logo')].every(n => !n.hidden)") is True
+
+
+@pytest.mark.parametrize('version,copy_stock', [('1.7.3', False), ('1.12.0', True)])
+def test_legacy_stock_archives_render_the_graphic_series_after_upgrade(hud, tmp_path, version, copy_stock):
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    view, page, packages, server, _ = hud
+    # Exact released historical sources; all remaining fonts, icons, assets
+    # and scripts are byte-identical to the current packed HUD.
+    fixture = ROOT / 'tests/fixtures' / f'battle-report-{version}-sources.zip'
+    old_zip = tmp_path / f'old-{version}.zip'
+    with ZipFile(packages.get('battle-report').path) as base, ZipFile(fixture) as legacy, \
+            ZipFile(old_zip, 'w', compression=ZIP_DEFLATED) as target:
+        for name in base.namelist():
+            target.writestr(name, legacy.read(name) if name in legacy.namelist() else base.read(name))
+    package = (packages.install_stock_battle_report(old_zip) if copy_stock else packages.install(old_zip))
+    original = package.path.read_bytes()
+    packages.activate(package.id)
+    packages.set_settings(package.id, {'leftName': 'COLLECTIVE', 'rightName': 'CHALLENGERS',
+                                       'leftColor': '#26abcc', 'rightColor': '#f0b359', 'showSeries': True})
+    assert package.version == '1.14.0'
+    assert package.path.read_bytes() == original
+    assert packages.active()['id'] == package.id
+    server.set_series(3, 2, 0)
+    loaded = []
+    view.loadFinished.connect(loaded.append)
+    view.setUrl(QUrl(server.url + f'/hud/packages/{package.id}/'))
+    wait_for(lambda: loaded)
+    view.loadFinished.disconnect(loaded.append)
+    assert loaded[-1]
+    wait_for(lambda: js(page, """(() => {
+        const bars = [...document.querySelectorAll('.team-series:not([hidden])')];
+        return bars.length === 2 && bars.every(b => b.getBoundingClientRect().height > 0)
+          && bars.every(b => b.querySelectorAll('.series-segment').length === 3)
+          && bars[0].querySelectorAll('.series-segment[data-won]').length === 2
+          && bars[1].querySelectorAll('.series-segment[data-won]').length === 0;
+    })()"""))
+    assert js(page, "getComputedStyle(document.querySelector('#series')).display === 'none'") is True
+    assert js(page, "getComputedStyle(document.querySelector('.left .series-segment[data-won]')).backgroundColor") == 'rgb(38, 171, 204)'
+    assert view.grab().save(str(tmp_path / f'legacy-{version}-graphic-series.png'))
+
+
+@pytest.mark.parametrize('package_id,expect_graphic', [('battle-report', True), ('custom-live-layout', False)])
+def test_compatible_legacy_dom_uses_graphic_series_without_replacing_custom_source(hud, tmp_path, package_id, expect_graphic):
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    view, page, packages, server, _ = hud
+    fixture = ROOT / 'tests/fixtures/battle-report-1.12.0-sources.zip'
+    source = tmp_path / f'{package_id}.zip'
+    custom_rule = b'\n/* operator layout */\n.team { border-top-width: 3px; }\n'
+    with ZipFile(packages.get('battle-report').path) as base, ZipFile(fixture) as legacy, \
+            ZipFile(source, 'w', compression=ZIP_DEFLATED) as target:
+        for name in base.namelist():
+            value = legacy.read(name) if name in legacy.namelist() else base.read(name)
+            if name == 'overlay.css':
+                value += custom_rule
+            elif name == 'index.html':
+                value = value.replace(b'<header class="matchbar">', b'<header class="matchbar" data-operator-edit>')
+            elif name == 'hud.json':
+                value = json.dumps({**json.loads(value), 'id': package_id}).encode()
+            elif package_id != 'battle-report' and name in ('overlay.js', 'broadcast.css', 'signals.js'):
+                # Use the current shared renderer also for the unrelated custom
+                # HUD; its identical DOM must not be opted into the new style.
+                value = base.read(name)
+            target.writestr(name, value)
+    package = packages.install(source)
+    assert not package.stock_center_vitals
+    assert package.version == '1.12.0'
+    assert packages.asset(package.id, 'overlay.css').endswith(custom_rule)
+    assert b'data-operator-edit' in packages.asset(package.id, 'index.html')
+    packages.activate(package.id)
+    server.set_series(3, 2, 0)
+    loaded = []
+    view.loadFinished.connect(loaded.append)
+    view.setUrl(QUrl(server.url + f'/hud/packages/{package.id}/'))
+    wait_for(lambda: loaded)
+    view.loadFinished.disconnect(loaded.append)
+    assert loaded[-1]
+    if expect_graphic:
+        wait_for(lambda: js(page, """document.querySelector('.matchbar[data-legacy-team-plates][data-operator-edit]') !== null
+            && document.querySelectorAll('.team-series:not([hidden]) .series-segment').length === 6
+            && document.querySelectorAll('.team-series:not([hidden]) .series-segment[data-won]').length === 2
+            && document.querySelector('#series').hidden"""))
+        assert js(page, "[...document.querySelectorAll('.series-segment')].every(e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)") is True
+        assert view.grab().save(str(tmp_path / 'legacy-custom-graphic-series.png'))
+    else:
+        wait_for(lambda: js(page, "!document.querySelector('#series')?.hidden && document.querySelector('#series')?.textContent === 'BO3 · 2–0'"))
+        assert js(page, "document.querySelector('.matchbar[data-team-plates]') === null") is True

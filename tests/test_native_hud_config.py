@@ -20,7 +20,12 @@ def test_normalizes_only_known_boolean_options():
     assert normalize_native_hud_options({'suppressRiftAnnouncement': True}) == {
         'minimapBackground': True, 'elements': {}, 'suppressRiftAnnouncement': True}
     assert normalize_native_hud_options({'suppressRiftAnnouncement': False}) is None
-    for invalid in [[], {'suppressRiftAnnouncement': 1}, {'nativeObjectives': 1}, {'minimapBackground': 0}, {'elements': []}, {'elements': {'pause': False}},
+    assert normalize_native_hud_options({'nativeMinimapColors': True,
+                                         'minimapTeamColors': {'left': '#ABCDEF', 'right': '#123456'}}) == {
+        'minimapBackground': True, 'elements': {}, 'nativeMinimapColors': True,
+        'minimapTeamColors': {'left': '#abcdef', 'right': '#123456'}}
+    assert normalize_native_hud_options({'nativeMinimapColors': False}) is None
+    for invalid in [[], {'nativeMinimapColors': 1}, {'suppressRiftAnnouncement': 1}, {'nativeObjectives': 1}, {'minimapBackground': 0}, {'elements': []}, {'elements': {'pause': False}},
                     {'elements': {'topBar': 1}}, {'unknown': True}]:
         with pytest.raises(ValueError):
             normalize_native_hud_options(invalid)

@@ -343,10 +343,22 @@ function renderTeamLogo(teamName, source) {
 
 function renderSeries(settings) {
     const series = settings.showSeries === false ? null : seriesScore(settings);
-    const plates = document.querySelector('.matchbar[data-team-plates]');
     const banner = node('series');
-    // Preserve the textual score for legacy custom HUDs whose own templates do
-    // not opt into the graphic plates. Stock HUDs place the score on the sides.
+    let plates = document.querySelector('.matchbar[data-team-plates]');
+    // Older official Battle Report layouts share this renderer but predate the
+    // opt-in attribute. Accept only the known header structure in the official
+    // package and its standard copies, including locally adjusted CSS/markup.
+    if (!plates && /^\/hud\/packages\/battle-report(?:-stock(?:-[0-9]{1,8})?)?\//.test(location.pathname)) {
+        const legacy = document.querySelector('.scoreboard > .matchbar');
+        if (legacy?.querySelector(':scope > .team.left > b#left-name') &&
+            legacy.querySelector(':scope > .team.right > b#right-name') &&
+            legacy.querySelector(':scope > .match-seal > #series') === banner) {
+            legacy.setAttribute('data-team-plates', '');
+            legacy.setAttribute('data-legacy-team-plates', '');
+            plates = legacy;
+        }
+    }
+    // Unrelated custom templates keep their own textual scoreboard.
     banner.hidden = Boolean(plates) || !series;
     if (!plates) {
         if (series) {
