@@ -65,9 +65,27 @@ def test_first_visible_frame_has_data_and_initial_art(hud, route, monkeypatch):
 
 def test_composite_shares_operator_selection_and_reuses_prepared_frames(hud):
     view, page, _, server, sample = hud
+    terminated = []
+    page.renderProcessTerminated.connect(lambda status, code: terminated.append((str(status), code)))
     view.setUrl(QUrl(server.url + '/hud/'))
-    wait_for(lambda: js(page, """Boolean(document.querySelector('#observer-layer')?.contentDocument?.querySelector('[data-graphic="/overview/"]')
-        ?.contentDocument?.documentElement?.dataset.graphicReady === '1')"""))
+    try:
+        wait_for(lambda: js(page, """Boolean(document.querySelector('#observer-layer')?.contentDocument?.querySelector('[data-graphic="/overview/"]')
+            ?.contentDocument?.documentElement?.dataset.graphicReady === '1')"""))
+    except pytest.fail.Exception:
+        diagnostic = js(page, """JSON.stringify((() => {
+            const doc = document.querySelector('#observer-layer')?.contentDocument;
+            return {url:location.href, layer:doc?.URL, readyState:doc?.readyState,
+                frames:Array.from(doc?.querySelectorAll('iframe') ?? [], f => {
+                    const child = f.contentDocument;
+                    return {name:f.dataset.graphic, url:child?.URL, readyState:child?.readyState,
+                        graphicReady:child?.documentElement?.dataset.graphicReady,
+                        helper:!!f.contentWindow?.DeadlockGraphic,
+                        hidden:child?.body?.style.visibility,
+                        main:child?.querySelector('main')?.hidden,
+                        cards:child?.querySelectorAll('.player-card').length};
+                })};
+        })())""")
+        pytest.fail(f'Prepared overlay not ready; renderer terminated={terminated}; {diagnostic}')
     assert js(page, """(function() {
         const layer = document.querySelector('#observer-layer');
         const base = document.querySelector('#overlay');

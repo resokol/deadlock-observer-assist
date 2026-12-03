@@ -892,6 +892,16 @@ class StatManagerWindow(QWidget):
         try:
             # The collector opens the archive on the first observed frame.
             args.archive.parent.mkdir(parents=True, exist_ok=True)
+            if self.history_store is not None:
+                store = self.history_store
+                def save_final(records):
+                    try:
+                        if store.save_final_matches(records):
+                            self.events.put((generation, 'history', None))
+                    except (OSError, ValueError, SqliteError) as error:
+                        self.events.put((generation, 'history_error', str(error)))
+                        raise OSError('Final match archive write failed') from error
+                args.final_match_sink = save_final
             run(args, stop=stop, observe=observe)
         except Exception as error:
             message = str(error) if isinstance(error, (ValueError, ImportError)) else ''

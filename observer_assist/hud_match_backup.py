@@ -13,6 +13,7 @@ import re
 import sqlite3
 from threading import Condition, Thread
 from time import monotonic, time
+from uuid import uuid4
 
 from stat_manager.history import HistoryStore
 from stat_manager.stat_manager import MatchState
@@ -50,11 +51,11 @@ def _frame(value, match_id):
     given = value.get('matchId')
     if ident is None or (given is not None and _match_id(given) != ident):
         return None
-    if not _teams(value.get('teams')) and value.get('final') is not True:
+    if not _teams(value.get('teams')) and value.get('final') is not True and value.get('matchEnded') is not True:
         return None
     snapshot = deepcopy(value)
     teams = _teams(snapshot.get('teams'))
-    final = value.get('final') is True
+    final = value.get('final') is True or value.get('matchEnded') is True
     snapshot.update(matchId=ident, teams=teams, final=final,
                     winningSide=value.get('winningSide') if final and type(value.get('winningSide')) is int
                     and value['winningSide'] in (2, 3) else None)
@@ -112,6 +113,38 @@ def _merge(previous, current):
     return result
 
 
+def _game_final(previous, current, prior_live=None):
+    """Only a native end flag creates a final archive entry; never use operator results."""
+    native = current.get('matchEnded') is True
+    if previous is None and not native:
+        return None
+    # A later same-match frame may enrich the frozen roster even if the
+    # transient native end flag disappeared. Reject rewound/replayed frames.
+    candidate = {**current, 'matchEnded': True, 'final': True,
+                 'winningSide': current.get('winningSide') if native else None}
+    if previous is not None:
+        if not native and (_seconds(current.get('gameClock')) is None or
+                           _seconds(previous.get('gameClock')) is None):
+            return previous
+        merged = _merge(previous, candidate) or previous
+        return {**merged, 'matchEnded': True, 'final': True,
+                'winningSide': previous.get('winningSide') or (candidate.get('winningSide') if native else None)}
+    if prior_live is not None:
+        # The backup may have an explicitly confirmed winner; it is not evidence
+        # from the game, so strip it before merging the final observation.
+        clean = {**prior_live, 'final': False, 'winningSide': None}
+        candidate = _merge(clean, candidate) or candidate
+        received_clock, last_clock = _seconds(current.get('gameClock')), _seconds(candidate.get('gameClock'))
+        if received_clock is not None and (last_clock is None or received_clock >= last_clock):
+            # A rosterless terminal flag still establishes the final clock.
+            # Do not permit an older replay to fill this gap afterward.
+            candidate = {**candidate, 'gameClock': current['gameClock']}
+            if type(current.get('sampledAt')) is int:
+                candidate['sampledAt'] = max(current['sampledAt'], candidate.get('sampledAt') or 0)
+    return {**candidate, 'matchEnded': True, 'final': True,
+            'winningSide': current.get('winningSide') if native else None}
+
+
 class MatchBackup:
     """Coalesced disk writer with an explicit shutdown flush.
 
@@ -127,6 +160,12 @@ class MatchBackup:
                 db.execute('''CREATE TABLE IF NOT EXISTS hud_snapshots (
                     match_id TEXT PRIMARY KEY REFERENCES matches(match_id),
                     observed_at REAL NOT NULL, payload TEXT NOT NULL)''')
+                db.execute('''CREATE TABLE IF NOT EXISTS hud_game_finals (
+                    match_id TEXT PRIMARY KEY, revision INTEGER NOT NULL UNIQUE,
+                    observed_at REAL NOT NULL, payload TEXT NOT NULL)''')
+                db.execute('CREATE TABLE IF NOT EXISTS hud_game_final_meta (id INTEGER PRIMARY KEY CHECK(id=1), archive_id TEXT NOT NULL)')
+                db.execute('INSERT OR IGNORE INTO hud_game_final_meta(id, archive_id) VALUES(1, ?)',
+                           (uuid4().hex,))
         except BaseException:
             self._store.close()
             raise
@@ -156,7 +195,11 @@ class MatchBackup:
                 return False
             if ident in self._pending:
                 prior, _ = self._pending[ident]
-                merged = _merge(prior, candidate)
+                if prior.get('matchEnded') is True or candidate.get('matchEnded') is True:
+                    merged = _game_final(prior if prior.get('matchEnded') is True else None,
+                                         candidate, prior_live=prior)
+                else:
+                    merged = _merge(prior, candidate)
                 if merged is prior:
                     return False
                 candidate = merged
@@ -202,13 +245,46 @@ class MatchBackup:
 
     def _persist(self, ident, candidate, observed_at):
         old = self._read_snapshot(ident)
+        self._persist_game_final(ident, candidate, observed_at, old)
         merged = _merge(old, candidate)
+        if merged is not None and candidate.get('matchEnded') is True:
+            merged = {**merged, 'matchEnded': True, 'final': True}
         if merged is None or merged == old:
             return
         # An optional callback runs inside HistoryStore's own transaction:
         # the raw backup and its comparison rows commit (or roll back) together.
         self._store.record_match(merged, observed_at=observed_at,
                                  _on_record=lambda db: self._write_raw(db, ident, observed_at, merged))
+
+    def _persist_game_final(self, ident, candidate, observed_at, prior_live):
+        with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
+            row = db.execute('SELECT payload FROM hud_game_finals WHERE match_id=?', (ident,)).fetchone()
+            previous = json.loads(row[0]) if row else None
+            final = _game_final(previous, candidate, prior_live)
+            if final is None or final == previous:
+                return
+            payload = json.dumps(final, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+            db.execute("""INSERT INTO hud_game_finals(match_id, revision, observed_at, payload)
+                       VALUES (?, (SELECT COALESCE(MAX(revision), 0)+1 FROM hud_game_finals), ?, ?)
+                       ON CONFLICT(match_id) DO UPDATE SET revision=excluded.revision,
+                       observed_at=excluded.observed_at, payload=excluded.payload""",
+                       (ident, observed_at, payload))
+
+    def game_final_page(self, after=0):
+        """Fetch bounded changes from the game-only final archive, never the full history."""
+        with closing(sqlite3.connect(self.path, timeout=2)) as db:
+            db.execute('BEGIN')
+            archive_id = db.execute('SELECT archive_id FROM hud_game_final_meta WHERE id=1').fetchone()[0]
+            records, size, cursor = [], 0, after
+            for revision, stamp, raw in db.execute(
+                    'SELECT revision, observed_at, payload FROM hud_game_finals '
+                    'WHERE revision>? ORDER BY revision LIMIT 16', (after,)):
+                size += len(raw.encode('utf-8'))
+                if records and size > 4 * 1024 * 1024:
+                    break
+                records.append({'revision': revision, 'observedAt': stamp, 'snapshot': json.loads(raw)})
+                cursor = revision
+            return {'version': 1, 'archiveId': archive_id, 'nextCursor': cursor, 'records': records}
 
     def _confirm(self, ident, winner):
         with closing(sqlite3.connect(self.path, timeout=2)) as db:

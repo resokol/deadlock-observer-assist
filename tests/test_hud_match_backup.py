@@ -198,3 +198,115 @@ def test_history_dialog_exports_selected_match_csv(tmp_path, monkeypatch):
             assert player['match_id'] == '12345' and player['hero_damage'] == '3200.0'
         finally:
             dialog.close()
+
+
+def test_game_final_archive_sync_is_native_only_idempotent_and_durable(tmp_path):
+    from observer_assist.match_stats import StatsLanServer
+    from stat_manager.stat_manager import final_matches_endpoint, get_final_matches_page, poll_final_matches
+    from urllib.error import HTTPError
+    from pytest import raises
+
+    hud_path, dsm_path = tmp_path / 'hud.sqlite3', tmp_path / 'dsm.sqlite3'
+    with MatchBackup(hud_path, interval=60) as backup:
+        backup.observe(frame(), '12345')
+        backup.observe(frame(), '65432')
+        backup.confirm_results({'65432': 3})
+        backup.flush()
+        assert backup.game_final_page()['records'] == []
+        # A genuine game end may arrive without the roster and without winner.
+        backup.observe({'matchEnded': True, 'gameClock': '11:00', 'sampledAt': 2000}, '12345')
+        backup.flush()
+        page = backup.game_final_page()
+        assert len(page['records']) == 1
+        snapshot = page['records'][0]['snapshot']
+        assert snapshot['matchId'] == '12345' and snapshot['matchEnded'] is True
+        assert snapshot['winningSide'] is None
+        assert snapshot['teams'][0]['players'][0]['name'] == 'Игра'
+        assert snapshot['gameClock'] == '11:00'
+        assert backup.match('12345')['snapshot']['matchEnded'] is True
+        backup.confirm_results({'12345': 3})
+        backup.flush()
+        assert backup.game_final_page() == page
+
+    # The source remains available after stopping/restarting the HUD.
+    with MatchBackup(hud_path, interval=60) as backup:
+        def read(query):
+            from observer_assist.match_stats import final_match_cursor
+            return backup.game_final_page(final_match_cursor(query))
+        server = StatsLanServer('127.0.0.1', 'example-token', lambda: {}, port=0, final_match_page=read)
+        store = HistoryStore(dsm_path)
+        try:
+            url = final_matches_endpoint(server.url)
+            with raises(HTTPError) as denied:
+                get_final_matches_page(url.replace('example-token', 'wrong-token'))
+            assert denied.value.code == 403
+            page = get_final_matches_page(url)
+            from threading import Event, Thread
+            stopped, received = Event(), Event()
+            def sink(records):
+                store.save_final_matches(records)
+                received.set()
+            worker = Thread(target=poll_final_matches, args=(url, sink, stopped), daemon=True)
+            worker.start()
+            try:
+                assert received.wait(5)
+            finally:
+                stopped.set()
+                worker.join(5)
+            assert len(store.final_matches()) == 1
+            assert store.save_final_matches(page['records']) == 0
+            assert store.matches(include_incomplete=True) == []
+            cursor = page['nextCursor']
+            assert get_final_matches_page(url, cursor)['records'] == []
+            # An older replay cannot overwrite final data; later telemetry can enrich.
+            backup.observe(frame('10:30', 3000), '12345')
+            backup.flush()
+            assert get_final_matches_page(url, cursor)['records'] == []
+            teams = [{'side': 2, 'players': [{'name': 'Игра', '_accountId': 11, 'heroId': 9, 'kills': 7}]}]
+            backup.observe(frame('11:00', 4000, teams), '12345')
+            backup.flush()
+            page = get_final_matches_page(url, cursor)
+            assert store.save_final_matches(page['records']) == 1
+            assert store.final_matches()[0]['snapshot']['winningSide'] is None
+            assert store.final_matches()[0]['snapshot']['teams'][0]['players'][0]['kills'] == 7
+            cursor = page['nextCursor']
+            backup.observe({'matchEnded': True, 'winningSide': 2}, '12345')
+            backup.flush()
+            page = get_final_matches_page(url, cursor)
+            assert store.save_final_matches(page['records']) == 1
+            assert store.final_matches()[0]['snapshot']['winningSide'] == 2
+        finally:
+            server.close()
+            store.close()
+    restored = HistoryStore(dsm_path)
+    try:
+        assert len(restored.final_matches()) == 1
+        assert restored.final_matches()[0]['snapshot']['winningSide'] == 2
+        assert restored.matches(include_incomplete=True) == []
+    finally:
+        restored.close()
+
+
+
+def test_final_collector_resets_cursor_on_archive_recreation(monkeypatch):
+    from stat_manager import stat_manager as collector
+    from threading import Event
+    stop = Event()
+    requests, saved = [], []
+
+    def get_page(url, after):
+        requests.append(after)
+        ids = ['a' * 32, 'b' * 32, 'b' * 32]
+        records = [] if len(requests) == 2 else [{'revision': 1}]
+        return {'version': 1, 'archiveId': ids[len(requests)-1],
+                'nextCursor': 1 if records else after, 'records': records}
+
+    def save(records):
+        saved.extend(records)
+        if len(saved) == 2:
+            stop.set()
+
+    monkeypatch.setattr(collector, 'get_final_matches_page', get_page)
+    collector.poll_final_matches('http://127.0.0.1:5000/api/v1/final-matches', save, stop)
+    assert requests == [0, 1, 0]
+    assert len(saved) == 2

@@ -2,16 +2,40 @@
 // Render all operator graphics ahead of time. Managed pages share one local
 // EventSource, avoiding limits on HTTP/1.1 streams in OBS/Qt Chromium.
 const definitions = [
+    ['/overview/', 'stats', '?managed=1'],
     ['/stats/', 'stats', '?observer=1&managed=1'],
     ['/hero-stats/', 'hero-stats', '?observer=1&managed=1'],
     ['/player-card/', 'player-card', '?observer=1&managed=1'],
     ['/fight-recap/', 'fight-recap', '?observer=1&managed=1'],
-    ['/overview/', 'stats', '?managed=1'],
     ['/tournament-analytics/', 'tournament-analytics', '?managed=1'],
     ['/tournament-analytics/', 'tournament-analytics', '?managed=1&mode=carousel', 'carousel'],
 ];
 const frames = new Map();
 let latest = null, selected = null, disconnectTimer, generation = 0;
+const waiting = [];
+let loading = 0;
+function mount(entry) {
+    if (entry.mounted) return;
+    entry.mounted = entry.mounting = true;
+    loading++;
+    entry.frame.src = entry.url;
+    document.body.append(entry.frame);
+    // A failed document must not hold all the remaining preparation hostage.
+    entry.mountTimer = setTimeout(() => loaded(entry), 3000);
+}
+function loaded(entry) {
+    if (!entry.mounting) return;
+    clearTimeout(entry.mountTimer);
+    entry.mounting = false;
+    loading--;
+    prepareNext();
+}
+function prepareNext() {
+    while (loading < 2 && waiting.length) {
+        const next = waiting.shift();
+        if (!next.mounted) mount(next);
+    }
+}
 for (const [route, source, query, mode] of definitions) {
     const key = route + (mode || '');
     const frame = document.createElement('iframe');
@@ -22,9 +46,10 @@ for (const [route, source, query, mode] of definitions) {
     frame.style.colorScheme = route === '/fight-recap/' || route === '/tournament-analytics/'
         ? 'normal' : 'dark';
     frame.hidden = true;
-    frame.src = route + query;
-    frames.set(key, {frame, source, sent: null, ready: false, lastSent: -Infinity});
-    document.body.append(frame);
+    const entry = {frame, source, url: route + query, sent: null, ready: false, lastSent: -Infinity};
+    frames.set(key, entry);
+    waiting.push(entry);
+
 }
 function post(entry, message) {
     entry.frame.contentWindow?.postMessage(message, location.origin);
@@ -50,6 +75,7 @@ function choose(key) {
     const nextGeneration = ++generation;
     if (key) {
         const entry = frames.get(key);
+        mount(entry); // A requested but not yet prepared card takes priority.
         dispatch(entry, true);
         post(entry, {type:'deadlock-graphic-activate'});
         // The warm iframe receives the latest state before it becomes visible.
@@ -66,10 +92,12 @@ window.addEventListener('message', event => {
     const entry = [...frames.values()].find(item => item.frame.contentWindow === event.source);
     if (!entry) return;
     entry.ready = true;
+    loaded(entry);
     const root = entry.frame.contentDocument?.documentElement;
     if (root) entry.frame.style.colorScheme = entry.frame.contentWindow.getComputedStyle(root).colorScheme;
     dispatch(entry, true);
 });
+prepareNext();
 const stream = new EventSource('/api/v1/observer-graphics/events');
 stream.onmessage = ({data}) => {
     try {

@@ -92,7 +92,7 @@ function render(snapshot) {
 }
 
 function loadAtlas(url, update) {
-    return fetch(url, {signal: AbortSignal.timeout(3500)}).then(response => response.ok && response.json()).then(async data => {
+    return window.DeadlockGraphic.json(url).then(async data => {
         if (!data || !update(data)) return;
         await window.DeadlockGraphic.image(url.endsWith('catalog.json') ? catalog?.uri : fallback?.uri);
         if (latest) {

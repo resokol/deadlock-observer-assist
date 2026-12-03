@@ -386,6 +386,7 @@ class PanoramaHealthLog:
         self._native_match_missing = False
         self._telemetry = self._telemetry_time = None
         self._camera_switch_since = None
+        self._native_end_time = self._native_end_stamp = None
         self._rift = self._rift_time = None
         self._mid_boss = self._mid_boss_time = self._roster_time = None
         self._world_events = self._world_feed_time = None
@@ -414,7 +415,8 @@ class PanoramaHealthLog:
     def _recent_native_data(self, now):
         return self._stream is not None and (
             self._frame_time is not None and now - self._frame_time <= NATIVE_FRAME_GRACE or
-            self._roster_time is not None and now - self._roster_time <= NATIVE_ROSTER_GRACE)
+            self._roster_time is not None and now - self._roster_time <= NATIVE_ROSTER_GRACE or
+            self._native_end_time is not None and now - self._native_end_time <= NATIVE_ROSTER_GRACE)
 
     def poll(self, *, include_telemetry=True, include_minimap=False):
         now = time.monotonic()
@@ -516,12 +518,18 @@ class PanoramaHealthLog:
             snapshot = {**snapshot, 'frameHeld': True}
         if snapshot is None and self._roster_time is not None and now - self._roster_time <= NATIVE_ROSTER_GRACE:
             clock = self._roster.get('gameClock')
-            if clock is not None:
+            if clock is not None or self._roster.get('matchEnded') is True:
+                # Native end marker remains valid even if GameTime and the
+                # selected health panel disappear on the victory/MVP screen.
                 snapshot = {'version': 1, 'selected': {}, 'gameClock': clock,
                             **_boss_countdown(self._roster),
                             **({'nativeObjectivesVisible': True} if self._roster.get('nativeObjectivesVisible') is True else {}),
                             'teams': self._respawns.project(self._roster['teams'], clock),
                             **({'paused': self._roster['paused']} if type(self._roster.get('paused')) is bool else {})}
+        if self._native_end_time is not None and now - self._native_end_time <= NATIVE_ROSTER_GRACE:
+            snapshot = {**(snapshot or {'version': 1, 'teams': [], 'selected': {},
+                                        'sampledAt': self._native_end_stamp}),
+                        'matchEnded': True, 'midBossTimer': None, 'midBossRespawnAt': None}
         # Saved objective samples also survive a brief log stall during an
         # active roster; standalone objective packets retain their normal TTL.
         # They never extend frame or roster lifetimes.
@@ -551,6 +559,7 @@ class PanoramaHealthLog:
         self._last = self._time = None
         self._telemetry = self._telemetry_time = None
         self._camera_switch_since = None
+        self._native_end_time = self._native_end_stamp = None
         self._rift = self._rift_time = None
         self._mid_boss = self._mid_boss_time = self._roster_time = None
         self._world_events = self._world_feed_time = None
@@ -562,7 +571,7 @@ class PanoramaHealthLog:
 
     def _accept(self, packet, now):
         kind = packet.get('kind')
-        if kind not in ('frame', 'roster', 'rift', 'midboss', 'world-feed'):
+        if kind not in ('frame', 'roster', 'rift', 'midboss', 'world-feed', 'match-end'):
             self._camera_switch_since = None
             self._telemetry, self._telemetry_time = packet, now
             return
@@ -574,6 +583,11 @@ class PanoramaHealthLog:
                 self._native_match = None
             self._clear()
             self._stream = stream
+        if kind == 'match-end':
+            if packet.get('matchEnded') is True:
+                self._native_end_time = now
+                self._native_end_stamp = packet.get('sampledAt')
+            return
         if kind == 'rift':
             if 'rift' in packet:
                 state = _rift_state(packet['rift'])
@@ -595,6 +609,8 @@ class PanoramaHealthLog:
                 self._world_feed_time = now if events else None
             return
         if kind == 'roster':
+            if packet.get('matchEnded') is False:
+                self._native_end_time = self._native_end_stamp = None
             if not isinstance(packet.get('teams'), list):
                 return
             self._roster = self._soul_readings.hold_roster(packet, now)

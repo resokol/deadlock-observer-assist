@@ -112,9 +112,9 @@ function render(snapshot) {
 
 async function loadArt(url, setArt) {
     try {
-        const response = await fetch(url, {signal: AbortSignal.timeout(3500)});
-        if (!response.ok) return;
-        setArt(await response.json());
+        const data = await window.DeadlockGraphic.json(url);
+        if (!data) return;
+        setArt(data);
         await window.DeadlockGraphic.image(url.endsWith('catalog.json') ? native?.uri : baked?.uri);
         if (latest?.recap) render(latest);
     } catch {}

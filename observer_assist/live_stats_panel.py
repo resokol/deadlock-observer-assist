@@ -422,7 +422,8 @@ class LiveStatsPanel(QGroupBox):
                                           assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats,
                                           all_snapshot=bridge.all_stats, pov_snapshot=bridge.pov_match,
                                           player_card_snapshot=bridge.player_card, analytics_snapshot=bridge.tournament_analytics,
-                                          tournament_snapshot=bridge.tournament_sync_snapshot, overlay_snapshot=bridge.overlay_snapshots)
+                                          tournament_snapshot=bridge.tournament_sync_snapshot, overlay_snapshot=bridge.overlay_snapshots,
+                                          final_match_page=bridge.final_match_page)
         except (OSError, ValueError) as exc:
             self._status(f'Сетевой доступ недоступен. {exc}')
             return

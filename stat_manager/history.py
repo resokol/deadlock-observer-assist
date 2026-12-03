@@ -77,6 +77,9 @@ class HistoryStore:
         self._db.execute('PRAGMA journal_mode=WAL')
         with self._db:
             self._db.executescript('''
+                CREATE TABLE IF NOT EXISTS hud_final_matches (
+                    match_id TEXT PRIMARY KEY, observed_at REAL NOT NULL, payload TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS matches (
                     match_id TEXT PRIMARY KEY, first_observed REAL NOT NULL,
                     last_observed REAL NOT NULL, started_at REAL, season TEXT NOT NULL DEFAULT '',
@@ -150,6 +153,46 @@ class HistoryStore:
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
             self._db.execute('PRAGMA user_version=3')
+
+    def save_final_matches(self, records):
+        """Save game-confirmed snapshots independently of history/tournament results."""
+        from .stat_manager import validate_final_matches_page
+        if not records:
+            return 0
+        validate_final_matches_page({'version': 1, 'archiveId': '0' * 32, 'nextCursor': records[-1]['revision'],
+                                     'records': records}, 0)
+        changed = 0
+        with self._lock, self._db:
+            for record in records:
+                snapshot, stamp = record['snapshot'], record['observedAt']
+                ident = snapshot['matchId']
+                old = self._db.execute('SELECT observed_at, payload FROM hud_final_matches WHERE match_id=?',
+                                       (ident,)).fetchone()
+                if old and stamp < old['observed_at']:
+                    continue
+                # Preserve the game-confirmed result and roster if a different
+                # source supplies only a terminal flag for the same match.
+                if old:
+                    prior = json.loads(old['payload'])
+                    if not snapshot['teams'] and prior['teams']:
+                        snapshot = {**snapshot, 'teams': prior['teams']}
+                    if snapshot.get('winningSide') is None and prior.get('winningSide') is not None:
+                        snapshot = {**snapshot, 'winningSide': prior['winningSide']}
+                raw = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(',', ':'), sort_keys=True)
+                if old and old['payload'] == raw:
+                    continue
+                self._db.execute("""INSERT INTO hud_final_matches VALUES(?, ?, ?)
+                    ON CONFLICT(match_id) DO UPDATE SET observed_at=excluded.observed_at,
+                    payload=excluded.payload""", (ident, stamp, raw))
+                changed += 1
+        return changed
+
+    def final_matches(self):
+        with self._lock:
+            rows = self._db.execute('SELECT match_id, observed_at, payload FROM hud_final_matches '
+                                    'ORDER BY observed_at DESC, match_id DESC').fetchall()
+            return [{'matchId': row['match_id'], 'observedAt': row['observed_at'],
+                     'snapshot': json.loads(row['payload'])} for row in rows]
 
     def record_match(self, snapshot, *, season='', observed_at=None, tournament_id=0, _on_record=None):
         if not isinstance(snapshot, dict) or not snapshot.get('matchId'):

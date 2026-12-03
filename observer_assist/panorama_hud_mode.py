@@ -21,7 +21,7 @@ from .hud_web_language import STOCK_PACKAGES, localize
 from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry
 from .match_analytics import player_rates, win_estimate
-from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, OVERLAYS_ROUTE, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
+from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, OVERLAYS_ROUTE, FINAL_MATCHES_ROUTE, final_match_cursor, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
 from .tournament_analytics import (tournament_analytics as build_tournament_analytics,
@@ -449,6 +449,12 @@ class PanoramaTelemetryServer:
                 self._revision += 1
                 self._updates.notify_all()
 
+    def final_match_page(self, query=''):
+        cursor = final_match_cursor(query)
+        if self._match_backup is None:
+            return {'version': 1, 'archiveId': '0' * 32, 'nextCursor': cursor, 'records': []}
+        return self._match_backup.game_final_page(cursor)
+
     def tournament_sync_snapshot(self):
         # The opt-in LAN feed carries only the active confirmed tournament;
         # the private local replay/backup archive remains local-only.
@@ -663,6 +669,8 @@ class PanoramaTelemetryServer:
             return self._json({'language': self.language})
         if path == '/doa-telemetry':
             return self._json(self.telemetry)
+        if path == FINAL_MATCHES_ROUTE:
+            return self._json(self.final_match_page(address.query))
         if path == '/api/v1/tournament-sync':
             return self._json(self.tournament_sync_snapshot())
         if path == '/api/v1/export':

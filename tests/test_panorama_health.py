@@ -561,3 +561,32 @@ def test_transient_console_sharing_error_does_not_discard_fresh_observation(tmp_
         assert reader.poll() is None and reader.telemetry() is None
     path.unlink()
     assert reader.poll() is None and reader.match_id is None
+
+
+def test_roster_terminal_flag_survives_missing_clock_and_health(tmp_path):
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+    with path.open('a') as log:
+        log.write('[DOA-TELEMETRY] ' + json.dumps({
+            'version': 1, 'kind': 'roster', 'stream': 'finished',
+            'gameClock': None, 'teams': [], 'matchEnded': True}) + '\n')
+    reader.poll()
+    assert reader.telemetry()['matchEnded'] is True
+    assert reader.telemetry()['midBossTimer'] is None
+
+
+
+def test_native_end_signal_without_any_topbar_or_health(tmp_path):
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+    def append(packet):
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps({'version': 1, 'stream': 'same', **packet}) + '\n')
+        reader.poll()
+    append({'kind': 'match-end', 'matchEnded': True, 'sampledAt': 1000})
+    assert reader.telemetry()['matchEnded'] is True
+    assert reader.telemetry()['teams'] == []
+    append({'kind': 'roster', 'matchEnded': False, 'gameClock': '1:00', 'teams': []})
+    assert reader.telemetry().get('matchEnded') is not True

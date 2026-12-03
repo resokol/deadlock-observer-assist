@@ -31,6 +31,14 @@ LAN_PEER_DENIED = 'Client is outside the permitted LAN scope.'
 LAN_TOKEN_DENIED = 'Missing or invalid access token. Copy the full URL from LAN export.'
 ANALYTICS_ROUTE = '/api/v1/tournament-analytics'
 TOURNAMENT_SYNC_ROUTE = '/api/v1/tournament-sync'
+FINAL_MATCHES_ROUTE = '/api/v1/final-matches'
+
+
+def final_match_cursor(query):
+    values = parse_qs(query, keep_blank_values=True).get('after', ['0'])
+    if len(values) != 1 or not re.fullmatch(r'[0-9]{1,18}', values[0]):
+        raise ValueError('Invalid final match cursor')
+    return int(values[0])
 STATS_PAGES = ('/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/', '/tournament-analytics/')
 STATS_WEB_FILES = {
     '/hud-language-watch.js': ('language-watch.js', 'text/javascript; charset=utf-8'),
@@ -140,6 +148,7 @@ class StatsLanServer:
                  fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None,
                  allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None,
                  analytics_snapshot=None, tournament_snapshot=None, overlay_snapshot=None, manual_response=None,
+                 final_match_page=None,
                  allow_routed_lan=False):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
@@ -192,6 +201,8 @@ class StatsLanServer:
                 if allow_all_trailing_slash and path == ALL_STATS_ROUTE + '/':
                     path = ALL_STATS_ROUTE
                 read = routes.get(path)
+                if path == FINAL_MATCHES_ROUTE and final_match_page is not None:
+                    read = partial(final_match_page, address.query)
                 events = streams.get(path)
                 asset = assets is not None and is_stats_asset(path)
                 profile = EXPORT_PROFILE_ROUTE.fullmatch(path) if profile_response is not None else None
@@ -208,7 +219,11 @@ class StatsLanServer:
                     stream(request, events, stopped=self._closing.is_set)
                     return
                 if read is not None:
-                    value = read()
+                    try:
+                        value = read()
+                    except ValueError:
+                        request.send_error(400)
+                        return
                     if path == ALL_STATS_ROUTE:
                         value = data_query(value, address.query)
                     body = json.dumps(value, ensure_ascii=False).encode('utf-8')

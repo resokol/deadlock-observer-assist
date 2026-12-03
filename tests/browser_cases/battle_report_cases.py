@@ -38,6 +38,39 @@ def js(page, script):
     return result[0]
 
 
+def wait_for_viewport(view, page, width, height):
+    """QWidget.resize returns before the Chromium renderer receives its viewport."""
+    view.resize(width, height)
+    wait_for(lambda: js(page, f"innerWidth === {width} && innerHeight === {height}"))
+
+
+def settled_layout_measure(page, script):
+    """Measure after web fonts finish and layout is stable, rather than a sleep.
+
+    Geometry regressions still compare exact computed metrics; this merely
+    prevents comparing the fallback-font or pre-resize frame to the final one.
+    """
+    js(page, """window.__testFontsReady = false;
+        document.body.getBoundingClientRect();
+        document.fonts.ready.then(() => {window.__testFontsReady = true;});""")
+    wait_for(lambda: js(page, "window.__testFontsReady && document.fonts.status === 'loaded'"))
+    previous = None
+    since = None
+
+    def stable():
+        nonlocal previous, since
+        value = js(page, script)
+        if not value:
+            previous = since = None
+            return None
+        if value != previous:
+            previous, since = value, monotonic()
+            return None
+        return value if monotonic() - since >= .12 else None
+
+    return json.loads(wait_for(stable))
+
+
 @pytest.fixture(scope='session')
 def qt_application():
     app = QApplication.instance() or QApplication([])
@@ -1177,13 +1210,11 @@ def test_emd_paint_layer_preserves_stock_geometry_and_font_metrics(hud, variant,
             c.fontFamily,c.fontSize,c.fontWeight,c.letterSpacing,c.lineHeight,c.position,c.display];
     }))"""
     for width, height in ((1280,720),(1920,1080),(3440,1440)):
-        view.resize(width,height)
+        wait_for_viewport(view, page, width, height)
         js(page, "Array.from(document.styleSheets).find(s=>s.href?.endsWith('/emd.css')).disabled=true")
-        QTest.qWait(90)
-        baseline = json.loads(js(page, measure))
+        baseline = settled_layout_measure(page, measure)
         js(page, "Array.from(document.styleSheets).find(s=>s.href?.endsWith('/emd.css')).disabled=false")
-        QTest.qWait(90)
-        themed = json.loads(js(page, measure))
+        themed = settled_layout_measure(page, measure)
         assert themed == baseline, (variant,width,
             [(a,b) for a,b in zip(themed,baseline) if a != b][:5],len(themed),len(baseline))
         assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--surface').trim()") == '#192427'

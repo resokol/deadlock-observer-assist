@@ -1042,6 +1042,10 @@ const nativeHudOptions = null;
                 matchEnded = true;
                 bossCountdown = null;
                 lastRoster = 0;
+                // The native end flag must reach the durable backup even when
+                // the selected player and TopBar were already destroyed.
+                logTelemetry({version: 1, kind: 'match-end', stream: session,
+                              sampledAt: now, matchEnded: true});
             }
             previousHud = hud;
             const target = hud.FindChildTraverse('spectate_target');

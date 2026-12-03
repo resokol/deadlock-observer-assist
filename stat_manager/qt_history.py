@@ -277,6 +277,8 @@ class HistoryPanel(QWidget):
         self._menu_action(self.tournament_menu, 'Турнир для матчей…', self.edit_tournament).setEnabled(self.store is not None)
         self.result_sync = DsmResultSync(self.store, self.t, self)
         self.sync_menu = self._menu_button(actions, 'HUD')
+        self._menu_action(self.sync_menu, 'Финальные снимки HUD…', self.open_final_matches).setEnabled(self.store is not None)
+        self.sync_menu.addSeparator()
         sync_actions = []
         for caption, button in (
                 ('Синхронизация результатов HUD…', self.result_sync.configure_button),
@@ -611,6 +613,97 @@ class HistoryPanel(QWidget):
         buttons.addButton(self.t('Закрыть'), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def open_final_matches(self):
+        """The game-confirmed archive is separate from operator tournament results."""
+        if self.store is None:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.t('Финальные снимки HUD…'))
+        dialog.resize(1120, 580)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label(self.t('Автоматически сохранённые финальные данные игры. Не изменяют результаты турнира.'), subtle=True))
+        filters = QHBoxLayout()
+        chooser = QComboBox()
+        chooser.setAccessibleName(self.t('Match ID'))
+        filters.addWidget(chooser, 1)
+        refresh = QPushButton(self.t('Обновить'))
+        filters.addWidget(refresh)
+        layout.addLayout(filters)
+        view = searchable_table(dialog)
+        layout.addWidget(view, 1)
+        notice = QLabel()
+        layout.addWidget(notice)
+        buttons = QDialogButtonBox()
+        csv_button = buttons.addButton(self.t('Сохранить CSV…'), QDialogButtonBox.ButtonRole.ActionRole)
+        json_button = buttons.addButton(self.t('Сохранить JSON…'), QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.addButton(self.t('Закрыть'), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        records = []
+        fields = ('matchId', 'observedAt', 'gameClock', 'winningSide', 'team', 'name', 'hero',
+                  'kills', 'deaths', 'assists', 'souls', 'heroDamage', 'objectiveDamage', 'healing')
+        captions = ('Match ID', 'Дата матча', 'Длительность', 'Победитель', 'Команда', 'Игрок', 'Герой',
+                    'Убийства', 'Смерти', 'Ассисты', 'Души', 'Урон героям', 'Урон объектам', 'Лечение')
+
+        def selected():
+            ident = chooser.currentData()
+            return [record for record in records if not ident or record['matchId'] == ident]
+
+        def table_rows():
+            for record in selected():
+                snapshot = record['snapshot']
+                common = (record['matchId'], datetime.fromtimestamp(record['observedAt']).isoformat(sep=' ', timespec='seconds'),
+                          snapshot.get('gameClock'), TEAMS.get(snapshot.get('winningSide')))
+                has_players = False
+                for team in snapshot.get('teams', []):
+                    for player in team.get('players', []):
+                        if not player:
+                            continue
+                        has_players = True
+                        yield (*common, team.get('name') or TEAMS.get(team['side']), player.get('name'),
+                               player.get('hero') or player.get('heroId'), player.get('kills'), player.get('deaths'),
+                               player.get('assists'), player.get('souls'), player.get('heroDamage'),
+                               player.get('objectiveDamage'), player.get('healing', player.get('heroHealing')))
+                if not has_players:
+                    yield (*common, *([None] * (len(fields) - len(common))))
+
+        def render():
+            replace_rows(view, tuple(map(self.t, captions)), table_rows())
+            csv_button.setEnabled(bool(selected()))
+            json_button.setEnabled(bool(selected()))
+
+        def reload():
+            try:
+                records[:] = self.store.final_matches()
+            except SqliteError:
+                notice.setText(self.t('Не удалось открыть локальную историю.'))
+                return
+            options(chooser, [(None, self.t('Все матчи')),
+                              *((r['matchId'], '#' + r['matchId']) for r in records)], chooser.currentData())
+            notice.setText(self.t('Финальных снимков: {count}', count=len(records)))
+            render()
+
+        def export(fmt):
+            path, _ = QFileDialog.getSaveFileName(dialog, self.t('Сохранить историю'),
+                                                  f'final-matches.{fmt}', f'{fmt.upper()} (*.{fmt})')
+            if not path:
+                return
+            data = (json.dumps(selected(), ensure_ascii=False, indent=2) if fmt == 'json'
+                    else csv_text(fields, table_rows()))
+            try:
+                Path(path).write_text(data, encoding='utf-8')
+                notice.setText(self.t('История сохранена.'))
+            except OSError as error:
+                notice.setText(str(error))
+
+        chooser.currentIndexChanged.connect(render)
+        refresh.clicked.connect(reload)
+        csv_button.clicked.connect(lambda: export('csv'))
+        json_button.clicked.connect(lambda: export('json'))
+        reload()
         dialog.exec()
         dialog.deleteLater()
 

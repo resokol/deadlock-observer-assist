@@ -5,6 +5,7 @@
 window.DeadlockGraphic = (() => {
     const assets = [];
     const imageCache = new Map();
+    const jsonCache = new Map();
     let pending, building = false, ready = false;
     const timeoutMs = 3500;
     function bounded(task, ms = timeoutMs) {
@@ -12,14 +13,43 @@ window.DeadlockGraphic = (() => {
         return Promise.race([Promise.resolve(task).catch(() => null),
             new Promise(resolve => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
     }
+    function sharedAssets() {
+        // Managed children have a same-origin parent host. All seven graphics
+        // share its in-flight asset requests rather than competing for the
+        // handful of remaining HTTP/1.1 sockets during startup.
+        if (new URLSearchParams(location.search).get('managed') !== '1' || window.parent === window)
+            return null;
+        try { return window.parent.DeadlockGraphic; } catch { return null; }
+    }
     function image(src) {
         if (!src) return Promise.resolve();
+        const shared = sharedAssets();
+        if (shared) return shared.image(src);
         if (!imageCache.has(src)) {
             const art = new Image();
             art.src = src;
+            if (imageCache.size >= 24) imageCache.delete(imageCache.keys().next().value);
             imageCache.set(src, bounded(art.decode()));
         }
         return imageCache.get(src);
+    }
+    function json(url) {
+        const shared = sharedAssets();
+        if (shared) return shared.json(url);
+        const current = jsonCache.get(url), now = performance.now();
+        if (current && now < current.expires) return current.task;
+        const entry = {expires: Infinity};
+        entry.task = fetch(url, {signal: AbortSignal.timeout(timeoutMs)})
+            .then(response => response.ok ? response.json() : null)
+            .catch(() => null).then(value => {
+                // The native catalog changes during game startup. Recheck at
+                // most once per second; the built-in atlas is immutable for
+                // the lifetime of this host.
+                entry.expires = performance.now() + (value && !url.endsWith('catalog.json') ? 30000 : 1000);
+                return value;
+            });
+        jsonCache.set(url, entry);
+        return entry.task;
     }
     function track(task) {
         if (!ready) assets.push(bounded(task, 2 * timeoutMs));
@@ -88,7 +118,7 @@ window.DeadlockGraphic = (() => {
         };
         stream.onerror = error;
     }
-    return {image, track, subscribe};
+    return {image, json, track, subscribe};
 })();
 
 // All broadcast graphics use the active HUD palette, including OBS sources.

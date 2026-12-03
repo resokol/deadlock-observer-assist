@@ -7,7 +7,7 @@ import zlib
 from PySide6.QtCore import QUrl
 from PySide6.QtTest import QTest
 
-from battle_report_cases import hud, qt_application, js, wait_for
+from battle_report_cases import hud, qt_application, js, wait_for, wait_for_viewport, settled_layout_measure
 from observer_assist.tournaments import TournamentHistory
 
 
@@ -52,26 +52,31 @@ def test_tournament_report_live_layout_and_empty_state(hud):
     assert js(page, "document.querySelector('#report').textContent.includes('Лучший K/D/A')")
     assert js(page, "document.querySelector('#report').textContent.includes('Alpha — Beta')")
     assert js(page, "document.querySelector('.team-logo')?.src.startsWith('data:image/png;base64,')")
-    wait_for(lambda: js(page, "document.querySelectorAll('.hero-portrait[data-art]').length > 0 && document.querySelectorAll('.item[data-art]').length >= 12"))
+    wait_for(lambda: js(page, "document.documentElement.dataset.graphicReady === '1' && "
+        "document.querySelectorAll('.hero-portrait[data-art]').length > 0 && document.querySelectorAll('.item[data-art]').length >= 12"))
     assert not js(page, "(/n=|игровые замеры|#1(?:\\D|$)|Совпадения инвентаря|замеров/i).test(document.querySelector('#report').textContent)")
     for width, height in ((1280,720), (1920,1080), (3440,1440)):
-        view.resize(width, height)
-        QTest.qWait(60)
-        size = json.loads(js(page, '''JSON.stringify((() => {
+        wait_for_viewport(view, page, width, height)
+        size = settled_layout_measure(page, """JSON.stringify((() => {
             const board = document.querySelector('#report'), r = board.getBoundingClientRect();
-            return [r.width / innerWidth, r.height / innerHeight,
-                ...Array.from(document.querySelectorAll('.section')).map(card =>
-                    card.scrollHeight <= card.clientHeight + 1 && card.scrollWidth <= card.clientWidth + 1)];
-        })())'''))
-        assert .84 <= size[0] <= .86 and .84 <= size[1] <= .86
-        assert all(size[2:]), size
-        # Every item remains inside its own build row; full 12-item sets fit.
-        assert js(page, '''Array.from(document.querySelectorAll('.item')).every(item => {
-            const a=item.getBoundingClientRect(), b=item.closest('.entry').getBoundingClientRect();
-            return a.left>=b.left-1 && a.right<=b.right+1 && a.top>=b.top-1 && a.bottom<=b.bottom+1;
-        })''')
+            const items = [...document.querySelectorAll('.item')];
+            return {viewport:[innerWidth,innerHeight,devicePixelRatio],
+                width:r.width / innerWidth, height:r.height / innerHeight,
+                sectionsFit:[...document.querySelectorAll('.section')].every(card =>
+                    card.scrollHeight <= card.clientHeight + 1 && card.scrollWidth <= card.clientWidth + 1),
+                itemsFit:items.every(item => {
+                    const a=item.getBoundingClientRect(), b=item.closest('.entry').getBoundingClientRect();
+                    return a.left>=b.left-1 && a.right<=b.right+1 && a.top>=b.top-1 && a.bottom<=b.bottom+1;
+                }),
+                count:items.length,
+                minItemWidth:Math.min(...items.map(i=>i.getBoundingClientRect().width)),
+                computedItemWidth:getComputedStyle(items[0]).width};
+        })())""")
+        assert size['viewport'][:2] == [width, height], size
+        assert .84 <= size['width'] <= .86 and .84 <= size['height'] <= .86, size
+        assert size['sectionsFit'] and size['itemsFit'] and size['count'] >= 12, size
         if height == 1080:
-            assert js(page, "Array.from(document.querySelectorAll('.item')).every(i => i.getBoundingClientRect().width >= 24)")
+            assert size['minItemWidth'] >= 24, size
     empty = data('Next Cup')
     empty['matches'] = []
     server.set_tournament_history(TournamentHistory(empty))

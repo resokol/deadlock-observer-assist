@@ -119,7 +119,7 @@ function render(snapshot) {
 }
 
 function loadArt(url, update) {
-    return fetch(url, {signal: AbortSignal.timeout(3500)}).then(response => response.ok ? response.json() : null).then(async data => {
+    return window.DeadlockGraphic.json(url).then(async data => {
         if (!data || !update(data)) return;
         await window.DeadlockGraphic.image(url.endsWith("catalog.json") ? native?.uri : baked?.uri);
         for (const table of tables) table.key = undefined;

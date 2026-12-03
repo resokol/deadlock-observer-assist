@@ -283,8 +283,7 @@ function render(data, disconnected = false) {
 }
 
 // Warm both available sprite atlases before the first visible report.
-window.DeadlockGraphic.track(fetch('/game-icons/catalog.json', {signal: AbortSignal.timeout(3500)})
-    .then(response => response.ok ? response.json() : null).then(async data => {
+window.DeadlockGraphic.track(window.DeadlockGraphic.json('/game-icons/catalog.json').then(async data => {
         if (data && /^icons-[0-9a-f]{16}\.webp$/.test(data.image) && Number.isFinite(data.columns) &&
             Number.isFinite(data.rows) && data.columns > 0 && data.rows > 0) {
             catalog = {...data, uri: '/game-icons/' + data.image};
@@ -292,8 +291,7 @@ window.DeadlockGraphic.track(fetch('/game-icons/catalog.json', {signal: AbortSig
         }
     }).catch(() => {}));
 const standard = '/hud/packages/deadlock-default/';
-window.DeadlockGraphic.track(fetch(standard + 'icons.json', {signal: AbortSignal.timeout(3500)})
-    .then(response => response.ok ? response.json() : null).then(async data => {
+window.DeadlockGraphic.track(window.DeadlockGraphic.json(standard + 'icons.json').then(async data => {
         if (data?.positions && Number.isFinite(data.columns) && Number.isFinite(data.rows) && data.columns > 0 && data.rows > 0) {
             baked = {...data, uri: standard + 'icons.webp'};
             await window.DeadlockGraphic.image(baked.uri);

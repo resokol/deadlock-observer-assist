@@ -891,6 +891,8 @@ URL JSON из HUD Manager	JSON URL from HUD Manager
 Сервисный аккаунт	Service account
 Сетевых IPv4-адресов нет. Loopback работает на этом ПК.	No network IPv4 addresses were found. Loopback works on this PC.
 Сохранить CSV…	Save CSV…
+Финальные снимки HUD…	Final HUD snapshots…
+Автоматически сохранённые финальные данные игры. Не изменяют результаты турнира.	Automatically saved final game data. Does not change tournament results.
 Ссылка Google Sheets	Google Sheets URL
 Ссылки JSON и CSV используют выбранный профиль. Токен доступа включён в URL.	The JSON and CSV links use the selected profile. The URL includes an access token.
 Укажите источник и нажмите «Подключить».	Choose a source and click Connect.
@@ -1372,6 +1374,7 @@ K / D / A игроков	Player K / D / A
 CATALOG = dict(line.split('\t', 1) for block in (_ROWS, _HUD_ROWS, _POV_ROWS, _STAT_ROWS, _TOURNAMENT_ROWS, _OBSERVER_ROWS, _HUD_LAYOUT_ROWS)
                for line in block.splitlines())
 TEMPLATES = {
+    'Финальных снимков: {count}': 'Final snapshots: {count}',
     'Новые матчи: {name}': 'New matches: {name}',
     'Матч {match_id}': 'Match {match_id}',
     'ID матча {match_id}': 'Match ID {match_id}',

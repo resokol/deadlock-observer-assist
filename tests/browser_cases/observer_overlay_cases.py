@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 from PySide6.QtCore import QUrl
 
-from battle_report_cases import hud, qt_application, js, wait_for
+from battle_report_cases import hud, qt_application, js, wait_for, wait_for_viewport, settled_layout_measure
 
 
 @pytest.mark.parametrize('route', ['/stats/', '/hero-stats/'])
@@ -361,7 +361,9 @@ def test_emd_theme_follows_active_profile_on_external_graphics(hud, route, tmp_p
         server.set_tournament_history(TournamentHistory(data('EMD.ONE CUP 2026')))
         server.set_tournament_analytics_interval(60)
     view.setUrl(QUrl(server.url + route + ('&' if '?' in route else '?') + 'preview=1'))
-    wait_for(lambda: js(page, f"location.pathname === {json.dumps(route.split('?')[0])} && !document.querySelector('main')?.hidden && !!document.querySelector('main')"))
+    wait_for(lambda: js(page, f"location.pathname === {json.dumps(route.split('?')[0])} && "
+        "document.documentElement.dataset.graphicReady === '1' && "
+        "!document.querySelector('main')?.hidden && !!document.querySelector('main')"))
     if route.startswith('/tournament-analytics/'):
         wait_for(lambda: js(page, "document.querySelectorAll('.section').length === 8"))
     # Capture all laid-out elements in the actual report, not merely the
@@ -380,18 +382,16 @@ def test_emd_theme_follows_active_profile_on_external_graphics(hud, route, tmp_p
                 card.scrollHeight <= card.clientHeight + 1 && card.scrollWidth <= card.clientWidth + 1)};
     })())"""
     for width, height in ((1280, 720), (1920, 1080), (3440, 1440)):
-        view.resize(width, height)
-        QTest.qWait(100)
-        baseline = json.loads(js(page, measure))
+        wait_for_viewport(view, page, width, height)
+        baseline = settled_layout_measure(page, measure)
         packages.activate(emd.id)
         wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme === 'emd'"))
-        QTest.qWait(100)
         assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()") == '#ead8cd'
         assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--amber').trim()") == '#8b38d5'
         assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--emd-brand-frame').trim()") == '#9d6bcb'
         assert js(page, "getComputedStyle(document.querySelector('main')).backgroundImage") == 'none'
         assert js(page, "getComputedStyle(document.querySelector('main')).backgroundColor.startsWith('rgb(')")
-        themed = json.loads(js(page, measure))
+        themed = settled_layout_measure(page, measure)
         assert themed['geometry'] == baseline['geometry'], (route,width,
             [(a,b) for a,b in zip(themed['geometry'],baseline['geometry']) if a != b][:5],
             len(themed['geometry']),len(baseline['geometry']))
@@ -400,8 +400,7 @@ def test_emd_theme_follows_active_profile_on_external_graphics(hud, route, tmp_p
         assert 0 <= x < x+w <= width+1 and 0 <= y < y+h <= height+1, themed
         packages.activate('battle-report')
         wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme !== 'emd'"))
-        QTest.qWait(100)
-        assert json.loads(js(page, measure))['geometry'] == baseline['geometry']
+        assert settled_layout_measure(page, measure)['geometry'] == baseline['geometry']
         assert not js(page, "getComputedStyle(document.documentElement).getPropertyValue('--emd-brand-frame').trim()")
 
 

@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from ipaddress import IPv4Address, IPv4Network
+from math import isfinite
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
@@ -119,6 +120,91 @@ def poll_tournament_sync(url, receive, stopped):
             receive(get_tournament_sync(url))
         except (OSError, ValueError) as error:
             receive(error)
+        stopped.wait(3)
+
+
+FINAL_MATCHES_ROUTE = '/api/v1/final-matches'
+MAX_FINAL_MATCH_PAGE_BYTES = 8 * 1024 * 1024
+
+
+def final_matches_endpoint(url):
+    endpoint = tournament_sync_endpoint(url)
+    return urlunsplit(urlsplit(endpoint)._replace(path=FINAL_MATCHES_ROUTE)) if endpoint else None
+
+
+def validate_final_matches_page(page, after):
+    if (not isinstance(page, dict) or type(page.get('version')) is not int or page['version'] != 1 or
+            not isinstance(page.get('archiveId'), str) or not re.fullmatch(r'[0-9a-f]{32}', page['archiveId']) or
+            type(page.get('nextCursor')) is not int or not isinstance(page.get('records'), list) or
+            len(page['records']) > 16):
+        raise ValueError('Некорректный пакет финальных матчей.')
+    cursor = after
+    for record in page['records']:
+        if not isinstance(record, dict):
+            raise ValueError('Некорректная запись финального матча.')
+        revision, stamp, snapshot = record.get('revision'), record.get('observedAt'), record.get('snapshot')
+        if (type(revision) is not int or not cursor < revision < 10**18 or
+                type(stamp) not in (int, float) or not isfinite(stamp) or not 0 < stamp < 253402300799 or
+                not isinstance(snapshot, dict) or snapshot.get('matchEnded') is not True or
+                snapshot.get('final') is not True or not isinstance(snapshot.get('matchId'), str) or
+                not re.fullmatch(r'[1-9][0-9]{0,19}', snapshot['matchId']) or
+                snapshot.get('winningSide') is not None and
+                (type(snapshot['winningSide']) is not int or snapshot['winningSide'] not in (2, 3)) or
+                not isinstance(snapshot.get('teams'), list) or len(snapshot['teams']) > 2):
+            raise ValueError('Некорректная запись финального матча.')
+        sides = set()
+        for team in snapshot['teams']:
+            if (not isinstance(team, dict) or type(team.get('side')) is not int or
+                    team['side'] not in (2, 3) or team['side'] in sides or
+                    not isinstance(team.get('players'), list) or len(team['players']) > 6 or
+                    any(p is not None and (not isinstance(p, dict) or not isinstance(p.get('name'), str))
+                        for p in team['players'])):
+                raise ValueError('Некорректный состав финального матча.')
+            sides.add(team['side'])
+        cursor = revision
+    if page['nextCursor'] != cursor:
+        raise ValueError('Некорректный курсор финальных матчей.')
+    return page
+
+
+def get_final_matches_page(url, after=0):
+    source = urlsplit(url)
+    query = parse_qs(source.query)
+    query['after'] = [str(after)]
+    request = Request(urlunsplit(source._replace(query=urlencode(query, doseq=True))),
+                      headers={'Accept': 'application/json'})
+    opener = build_opener(ProxyHandler({}), _NoRedirect())
+    with opener.open(request, timeout=3) as response:
+        raw = response.read(MAX_FINAL_MATCH_PAGE_BYTES + 1)
+    if len(raw) > MAX_FINAL_MATCH_PAGE_BYTES:
+        raise ValueError('Слишком большой пакет финальных матчей.')
+    return validate_final_matches_page(json.loads(raw), after)
+
+
+def poll_final_matches(url, sink, stopped):
+    # A fresh connection starts at zero: the local archive is idempotent, so
+    # restart/reconnect also collects matches completed while DSM was offline.
+    cursor = 0
+    archive_id = None
+    while not stopped.is_set():
+        try:
+            page = get_final_matches_page(url, cursor)
+            if stopped.is_set():
+                return
+            if archive_id is not None and archive_id != page['archiveId']:
+                # The HUD archive was recreated. Fetch its changes from zero,
+                # even if the new archive has already surpassed our old cursor.
+                cursor, archive_id = 0, page['archiveId']
+                continue
+            archive_id = page['archiveId']
+            if page['records']:
+                sink(page['records'])
+                cursor = page['nextCursor']
+                continue
+        except (OSError, ValueError):
+            # Old HUD versions may not implement the endpoint. Do not disturb
+            # live collection; retry without moving the durable cursor.
+            pass
         stopped.wait(3)
 
 
@@ -664,6 +750,12 @@ def run(args, *, stop=None, observe=None):
         skip = (lambda: monotonic() - last_stream < 2) if kind == 'match' else (lambda: False)
         sources.append(Thread(target=poll_endpoint, args=(url, lambda value, kind=kind: incoming.put((kind, value)), stopped),
                               kwargs={'skip': skip}, daemon=True))
+    final_sink = getattr(args, 'final_match_sink', None)
+    if endpoints and final_sink is not None:
+        final_url = final_matches_endpoint(args.source)
+        if final_url is not None:
+            sources.append(Thread(target=poll_final_matches,
+                                  args=(final_url, final_sink, stopped), daemon=True))
     if endpoints and observe and getattr(args, 'tournament_sync', False):
         sync_url = tournament_sync_endpoint(args.source)
         if sync_url is not None:
