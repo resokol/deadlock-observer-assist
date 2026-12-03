@@ -105,3 +105,51 @@ def test_archived_entries_keep_historical_results_but_not_unused_registrations()
     data['teams'][1]['players'].append({'id': 'unused', 'name': 'Unused', 'archived': True})
     data['teams'].append({'id': 'retired', 'name': 'Retired', 'players': [], 'archived': True})
     assert tournament_analytics(data) == report
+
+
+def test_kda_context_is_scoped_to_observations_and_match():
+    data = fixture()
+    one, two = data['matches']
+    one['recordedAt'] = '2026-03-04T05:06:07Z'
+    one['players'][0]['deaths'] = 0
+    two['players'][0].update(hero=9, heroName='Mo', kills=4, assists=2, deaths=3)
+    report = tournament_analytics(data)
+    ada = next(p for p in report['players'] if p['id'] == 'a1')
+    assert ada['winRate'] == 1 and ada['metrics']['kda'] == {'value': 4.5, 'n': 2}
+    assert [r['id'] for r in report['leaders']['kda']] == ['a1']
+    assert report['leaders']['kda'][0]['hero'] is None
+    assert report['leaders']['heroHealing'][0]['heroName'] == 'Haze'
+    assert report['leaders']['winRate'][0]['n'] == 2
+    best = report['records']['kda']
+    assert (best['value'], best['hero'], best['heroName'], best['name'], best['teamName']) == (7, 1, 'Haze', 'A.D.A', 'Alpha')
+    assert best['recordedAt'] == one['recordedAt']
+    duration = report['records']['longestMatch']
+    assert (duration['leftTeamName'], duration['rightTeamName'], duration['recordedAt']) == ('Beta', 'Alpha', None)
+
+
+def test_build_outcomes_use_exact_inventory_denominator_and_rank_wins():
+    data = fixture()
+    data['matches'][1]['winner'] = 2
+    data['matches'][1]['players'][2]['ownedItems'] = [80]
+    data['matches'][1]['players'][0]['ownedItems'] = []
+    data['teams'][0]['logo'] = 'https://example.com/image.png'
+    valid_logo = ('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'
+                  'AAAADUlEQVR4nGNgZGL+DwABFAEG1rmmRQAAAABJRU5ErkJggg==')
+    data['teams'][1]['logo'] = valid_logo
+    report = tournament_analytics(data)
+    assert {t['id']: t['logo'] for t in report['teams']} == {'A': None, 'B': valid_logo}
+    builds = {tuple(i['id'] for i in b['items']): b for b in report['builds']}
+    assert [(b['wins'], b['winRate']) for b in report['builds']] == [(1, 1), (1, 1), (0, 0)]
+    assert builds[(10, 20)]['samples'] == 2 and builds[(10, 20)]['matches'] == 1
+    assert builds[(40,)]['wins'] == 0
+    assert report['buildSamples'] == 4
+
+
+def test_hero_winrate_ranks_higher_than_popularity():
+    data = fixture()
+    one, two = data['matches']
+    one['players'][1].update(hero=8, heroName='Mo')
+    two['winner'] = 2
+    report = tournament_analytics(data)
+    assert report['heroes'][0]['hero'] == 8
+    assert report['playerHeroes'][0]['hero'] == 8

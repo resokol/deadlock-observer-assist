@@ -635,8 +635,7 @@ class PanoramaTelemetryServer:
             return None
         if path == '/hud-minimap.png':
             active = self.packages.active() or {}
-            package_id = active.get('id') if is_battle_report_id(active.get('id')) else 'battle-report'
-            settings = self.packages.settings(package_id)
+            settings = self.packages.settings(active.get('id'))
             if settings is None:
                 return None
             colors = None if self._native_minimap_colors else (

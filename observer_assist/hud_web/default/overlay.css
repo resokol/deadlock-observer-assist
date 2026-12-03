@@ -74,7 +74,13 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 [data-team-plates] .team b { flex: 1 1 auto; text-align: center; }
 html[data-hide-teamnames] [data-team-plates] .team > b { display: none !important; }
 [data-team-plates] .team-logo {
-    --logo-size: clamp(22px, 2.45vw, 46px);
+    --logo-size: calc(clamp(22px, 2.45vw, 46px) * var(--team-logo-scale, 1));
+    /* Keep room for the team name, charge indicator and segment bar, even
+       with the largest logo setting on narrow broadcast layouts. */
+    flex: 0 0 auto;
+    max-width: 38%;
+    height: auto;
+    aspect-ratio: 1;
     order: 10;
     box-sizing: content-box;
     padding-inline-start: clamp(4px, .48vw, 9px);

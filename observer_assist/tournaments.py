@@ -1,5 +1,6 @@
 """Tournament-scoped results. Only explicitly confirmed live matches enter the database."""
 from copy import deepcopy
+from datetime import datetime, timezone
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
 from collections import Counter
@@ -840,7 +841,8 @@ class TournamentStore:
                 if not any(row['side'] == side for row in entries):
                     raise ValueError('Нет полного состава двух сторон текущего матча.')
             match = {'id': match_id, 'left': left, 'right': right, 'winner': winner,
-                     'durationSeconds': seconds, 'players': entries}
+                     'durationSeconds': seconds, 'players': entries,
+                     'recordedAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
             metrics = {str(t['side']): extras for t in raw_teams if (extras := confirmed_team_extras(t))}
             if metrics:
                 match['teamMetrics'] = metrics
@@ -909,6 +911,14 @@ def validate_tournament(data):
                 match.get('winner') not in (2, 3)):
             raise ValueError('Некорректный результат матча.')
         seen.add(match['id'])
+        if 'recordedAt' in match:
+            timestamp = match['recordedAt']
+            try:
+                if not isinstance(timestamp, str) or len(timestamp) != 20:
+                    raise ValueError
+                datetime.strptime(timestamp, '%Y-%m-%dT%H:%M:%SZ')
+            except ValueError:
+                raise ValueError('Некорректная дата сохранения матча.') from None
         duration = match.get('durationSeconds')
         if duration is not None and (type(duration) is not int or not 0 < duration <= 86400):
             raise ValueError('Некорректная длительность матча.')

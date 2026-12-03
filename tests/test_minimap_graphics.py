@@ -39,6 +39,7 @@ def test_serves_native_minimap_only_when_a_match_is_available(tmp_path):
                          '{"key":"rightColor","label":"Right","type":"color","default":"#0011ff"}]}')
     library = HudPackages(tmp_path / 'library')
     library.install(archive)
+    library.activate('battle-report')
     calls = []
 
     class Capture:
@@ -71,10 +72,21 @@ def test_serves_native_minimap_only_when_a_match_is_available(tmp_path):
         with urlopen(url) as response:
             assert response.read() == b'frame'
         assert calls[-1] == ('test-match', 3, ('#ff0011', '#4455aa'))
+        # The same OBS source stays open when the operator switches HUDs or rejoins.
+        library.activate('deadlock-default')
+        library.set_settings('deadlock-default', {'leftColor': '#ab0080', 'rightColor': '#00c030'})
+        server.publish({'teams': [{'side': 2, 'players': []}]}, match_id='next-match')
+        with urlopen(url) as response:
+            assert response.read() == b'frame'
+        assert calls[-1] == ('next-match', None, ('#ab0080', '#00c030'))
+        library.set_settings('deadlock-default', {'leftColor': '#120034', 'rightColor': '#456780'})
+        with urlopen(url) as response:
+            assert response.read() == b'frame'
+        assert calls[-1] == ('next-match', None, ('#120034', '#456780'))
         server.set_native_minimap_colors(True)
         with urlopen(url) as response:
             assert response.read() == b'frame'
-        assert calls[-1] == ('test-match', 3, None)
+        assert calls[-1] == ('next-match', None, None)
     finally:
         server.close()
 

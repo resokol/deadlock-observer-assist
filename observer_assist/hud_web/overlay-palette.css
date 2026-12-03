@@ -219,3 +219,17 @@ html[data-hud-theme="emd"] :is(main#card, main#board:has(> #history)) #identity 
 }
 html[data-hud-theme="emd"] .duos .amber { color: color-mix(in srgb, var(--amber) 68%, var(--paper)); }
 html[data-hud-theme="emd"] .duos .sapphire { color: color-mix(in srgb, var(--sapphire) 68%, var(--paper)); }
+
+/* Compact real team marks in broadcast reports, without changing the table
+   rows or expanding the fight-recap area. */
+.broadcast-team-logo {
+    display: inline-block;
+    width: 1.2em;
+    height: 1.2em;
+    flex: none;
+    vertical-align: middle;
+    object-fit: contain;
+    margin-inline-end: .3em;
+}
+.team > h2 .broadcast-team-logo { width: 1.1em; height: 1.1em; }
+.team-head > .broadcast-team-logo { width: 1.4rem; height: 1.4rem; margin-inline-end: 0; }

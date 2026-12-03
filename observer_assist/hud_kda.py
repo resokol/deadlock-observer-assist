@@ -116,7 +116,8 @@ def _relay_kills(source, current, snapshot):
         if row.get('kind') != 'kill' or age > 12 or not isinstance(victim, dict) or not victim.get('name'):
             continue
         event = {'id': row['id'], 'kind': 'kill', 'target': victim['name'],
-                 'targetSide': victim.get('team'), 'at': sampled_at - round(age * 1000), 'source': 'sourcetv'}
+                 'targetSide': victim.get('team'), 'at': sampled_at - round(age * 1000),
+                 'gameSeconds': row['gameSeconds'], 'source': 'sourcetv'}
         killer = row.get('killer')
         if isinstance(killer, dict) and killer.get('name'):
             event.update(actor=killer['name'], actorSide=killer.get('team'))

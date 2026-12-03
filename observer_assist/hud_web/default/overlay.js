@@ -4,7 +4,7 @@ import { inventory, createInventoryTracker, itemId } from '/hud-inventory.js';
 import { setRejuvenatorBadge } from '/hud-mid-boss.js';
 import { renderMatchExtras } from '/hud-match-extras.js';
 import { createPurchaseNotice, selectedRosterMember, createClaimWindow, createObservedReading, riftWarningState } from '/hud/packages/deadlock-default/signals.js';
-import { ACTIVE_KEYS, createAmmoReading, englishItemName, eventParticipant, heroPortraitState, meter, purchaseOrder, recentEvents, recentPlayerPurchases,
+import { ACTIVE_KEYS, createAmmoReading, englishItemName, eventParticipant, heroPortraitState, meter, purchaseOrder, createEventChronology, recentPlayerPurchases,
     recentPurchases, seriesScore, splitInventory } from './signals.js';
 
 const node = id => document.getElementById(id);
@@ -26,6 +26,7 @@ let historySignature;
 let fixedPlayerLayout = false;
 const observePurchase = createPurchaseNotice();
 const observeClaims = createClaimWindow();
+const orderFeed = createEventChronology();
 const insecureReading = createObservedReading();
 const bagSlotsSeen = new Map();
 const trackInventory = createInventoryTracker();
@@ -199,6 +200,8 @@ function renderNameScales(settings) {
         const percent = Number.isFinite(value) ? Math.max(50, Math.min(150, value)) : 100;
         document.documentElement.style.setProperty('--' + variable + '-name-scale', String(percent / 100));
     }
+    const logoScale = Number.isFinite(settings.teamLogoScale) ? Math.max(50, Math.min(180, settings.teamLogoScale)) : 100;
+    document.documentElement.style.setProperty('--team-logo-scale', String(logoScale / 100));
 }
 
 // Fit labels into their actual slots rather than sacrificing whole nicknames
@@ -700,8 +703,14 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
     const activeClaims = enabled && settings.showRejuvenators !== false && settings.showRejuvenatorClaims !== false ? claims : [];
     const feed = node('event-feed');
     const groupedClaims = (telemetry?.midBoss?.claims ?? []).length > 0;
-    const cards = enabled ? recentEvents(telemetry?.events, Date.now()).filter(event =>
-        event.kind !== 'rejuvenatorClaimed' || !groupedClaims) : [];
+    const events = enabled && Array.isArray(telemetry?.events) ? telemetry.events.filter(event =>
+        event?.kind !== 'rejuvenatorClaimed' || !groupedClaims) : [];
+    const lastClaim = activeClaims.filter(claim => Number.isFinite(claim.at) && claim.at > 0).at(-1);
+    const claimEvent = lastClaim ? {id:'rejuvenator-group:' + lastClaim.id, kind:'rejuvenatorClaimed',
+        at:lastClaim.at, gameClock:lastClaim.gameClock, gameSeconds:lastClaim.gameSeconds} : null;
+    const ordered = orderFeed(telemetry, claimEvent ? [...events,claimEvent] : events);
+    const cards = ordered.filter(event => event.id !== claimEvent?.id).slice(0,4);
+    const claimIndex = claimEvent ? ordered.findIndex(event => event.id === claimEvent.id) : -1;
     const claimNames = activeClaims.map(claim => selectedRosterMember({player: claim.player, side: claim.side}, teams)?.player?.displayName || claim.player || '—');
     const withPortraits = feed.hasAttribute('data-portraits');
     const mapped = cards.map(event => {
@@ -712,7 +721,7 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
         return [event, participants];
     });
     feed.hidden = !cards.length && !activeClaims.length;
-    const signature = JSON.stringify([cards, activeClaims, claimNames, mapped.map(([, who]) => who.map(({name, side, player}) =>
+    const signature = JSON.stringify([cards, activeClaims, claimNames, claimIndex, mapped.map(([, who]) => who.map(({name, side, player}) =>
         [name, side, player?.heroId, player?.hero])), withPortraits && Boolean(atlas),
         withPortraits && catalog?.fingerprint]);
     if (eventSignature === signature) return;
@@ -720,6 +729,7 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
     const rows = mapped.map(([event, participants]) => {
         const row = element('li', '');
         row.dataset.kind = event.kind;
+        row.dataset.eventId = event.id;
         const objective = objectiveLabels[event.kind];
         const label = objective ?? (event.actor ? 'Убийство' : 'Выбытие');
         const names = [event.actor ?? event.teamName, event.target].filter(name => typeof name === 'string' && name.trim()).join(' → ');
@@ -761,6 +771,7 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
     if (activeClaims.length) {
         const row = element('li', 'hud-claims');
         row.dataset.kind = 'rejuvenatorClaimed';
+        row.dataset.eventId = claimEvent?.id ?? '';
         row.dataset.compact = '';
         row.setAttribute('role', 'group');
         row.setAttribute('aria-label', 'Rejuvenator');
@@ -774,7 +785,7 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
             list.append(chip);
         }
         row.append(list);
-        rows.unshift(row);
+        rows.splice(claimIndex < 0 ? rows.length : Math.min(claimIndex,rows.length), 0, row);
     }
     feed.replaceChildren(...rows);
 }
@@ -841,6 +852,7 @@ function render({ telemetry, settings = {}, preview }) {
         displayedSelection = undefined;
         insecureReading();
         observeClaims();
+        orderFeed();
         bagSlotsSeen.clear();
         trackInventory([], null, undefined, {});
         ammoReading();

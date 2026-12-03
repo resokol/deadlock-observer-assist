@@ -10,18 +10,10 @@ const signed = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0, signDi
 const percentage = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 });
 const format = (value, formatter = number) => Number.isFinite(value) ? formatter.format(value) : '—';
 const historyColumns = [
-    ['Матчи', 'matches', number], ['Победы', 'winRate', percentage], ['Урон / матч', 'avgHeroDamage', number],
+    ['Матчи', 'matches', number], ['Винрейт', 'winRate', percentage], ['Урон / матч', 'avgHeroDamage', number],
     ['Души / мин', 'soulsPerMinute', number], ['Хедшоты', 'headshotRate', percentage],
     ['Точность', 'accuracy', percentage],
 ];
-const historyStatus = {
-    disabled: 'Статистика турнира выключена в HUD Manager',
-    'no-tournament': 'Турнир не выбран',
-    empty: 'Нет завершённых матчей для статистики турнира',
-    waiting: 'Ждём данные турнира',
-    loading: 'Загружается статистика турнира',
-    unavailable: 'Статистика турнира недоступна',
-};
 let fallback;
 let catalog;
 let latest;
@@ -57,7 +49,11 @@ function portrait(player) {
 function teamTable(team, title) {
     title = window.DeadlockPalette.name(team?.side, title);
     const section = element('section', 'team');
-    section.append(element('h2', '', title));
+    const heading = element('h2', '');
+    const logo = window.DeadlockPalette.logo(team?.side);
+    if (logo) heading.append(logo);
+    heading.append(element('span', '', title));
+    section.append(heading);
     const table = element('table');
     table.setAttribute('aria-label', title);
     const sizes = element('colgroup');
@@ -112,10 +108,8 @@ function laneCard(lane, names) {
     duos.append(element('span', 'amber', heroes('amber')), element('span', '', '—'),
                 element('span', 'sapphire', heroes('sapphire')));
     const values = element('div', 'values');
-    values.append(element('b', '', 'WR ' + format(lane.winRate, percentage)),
-                  element('span', '', 'n=' + format(lane.matches)),
-                  element('b', '', 'Души 15:00 ' + format(lane.soulsDiff15, signed)),
-                  element('span', '', 'n=' + format(lane.sampleMatches)));
+    values.append(element('b', '', 'Винрейт ' + format(lane.winRate, percentage)),
+                  element('b', '', 'Души 15:00 ' + format(lane.soulsDiff15, signed)));
     card.append(element('h3', '', (document.documentElement.lang === 'en' ? ({1: 'Yellow', 4: 'Blue', 6: 'Green'}[lane.id] || lane.name) : lane.name) + ' линия'), duos, values);
     return card;
 }
@@ -127,10 +121,10 @@ function render(snapshot) {
     if (node('board').hidden) return;
     node('clock').textContent = snapshot.gameClock ?? '—';
     node('preview').hidden = !preview;
-    const state = historyStatus[snapshot.historyStatus] ?? snapshot.tournamentName;
+    const state = snapshot.tournamentName;
     node('history-status').hidden = !state;
     node('history-status').textContent = state ?? '';
-    const rows = JSON.stringify([snapshot.teams, snapshot.teamNames]);
+    const rows = JSON.stringify([snapshot.teams, snapshot.teamNames, snapshot.teamLogos]);
     if (rows !== lastRows) {
         lastRows = rows;
         const team = side => snapshot.teams.find(entry => entry.side === side);

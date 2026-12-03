@@ -129,7 +129,7 @@ test('colors spectator minimap hero backgrounds for both teams and restores the 
     assert.equal(right.style.backgroundColor, '');
 });
 
-test('reapplies spectator colors after game style reset, map replacement and perspective changes', () => {
+for (const oldState of ['hidden', 'zero area']) test('reapplies spectator colors after style reset and a ' + oldState + ' map replacement', () => {
     const oldImage = new Panel('BackgroundImage', [], [], {style: {backgroundColor: '#112233'}});
     let painted = '#112233', cached = painted;
     Object.defineProperty(oldImage.style, 'backgroundColor', {
@@ -159,7 +159,13 @@ test('reapplies spectator colors after game style reset, map replacement and per
         panel('', ['map_button', 'player', 'friend'], [friendly]),
         panel('', ['map_button', 'player', 'enemy'], [enemy]),
     ]);
-    oldMap.visible = false;
+    // During layout replacement a previous panel can still be marked visible
+    // while no pixels of its map are rendered.
+    if (oldState === 'hidden') oldMap.visible = false;
+    else {
+        oldMap.actuallayoutwidth = 0;
+        oldMap.actuallayoutheight = 0;
+    }
     root.children.push(newMap);
     newMap.parent = root;
     tick();

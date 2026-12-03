@@ -384,3 +384,43 @@ def test_emd_theme_follows_active_profile_on_external_graphics(hud, route, tmp_p
     packages.activate('battle-report')
     wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme !== 'emd'"))
     assert not js(page, "getComputedStyle(document.documentElement).getPropertyValue('--emd-brand-frame').trim()")
+
+
+def test_hero_statistics_lane_overlay_has_viewer_labels_without_sample_notation(hud):
+    view, page, _, server, _ = hud
+    view.setUrl(QUrl(server.url + '/hero-stats/?preview=1'))
+    wait_for(lambda: js(page, "!document.querySelector('#lanes').hidden && document.querySelectorAll('.matchup').length > 0"))
+    assert js(page, "document.querySelector('#lanes').innerText.includes('Винрейт')")
+    assert not js(page, "/(?:^|\\s)n=|\\bWR\\b/.test(document.querySelector('#lanes').innerText)")
+
+
+@pytest.mark.parametrize('route', ['/stats/', '/hero-stats/'])
+def test_viewer_statistics_show_real_team_logo_and_hero_portrait(hud, route, tmp_path):
+    from base64 import b64encode
+    from PySide6.QtCore import QByteArray, QBuffer, QIODevice
+    from PySide6.QtGui import QImage
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+    view, page, _, server, _ = hud
+    image = QImage(16, 16, QImage.Format.Format_RGBA8888)
+    image.fill(0xff0080ff)
+    out = QByteArray()
+    buffer = QBuffer(out)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, 'PNG')
+    buffer.close()
+    logo = 'data:image/png;base64,' + b64encode(bytes(out)).decode('ascii')
+    with TournamentStore(tmp_path / 'viewer-logo.sqlite3') as store:
+        tournament = store.create('Viewer Cup')
+        left = store.add_team(tournament, 'Left team')
+        right = store.add_team(tournament, 'Right team')
+        store.set_team_logo(tournament, left, logo)
+        history = TournamentHistory(store.get(tournament), left, right)
+        store.set_team_logo(tournament, left, None)
+        no_logo = TournamentHistory(store.get(tournament), left, right)
+    server.set_tournament_history(history)
+    view.setUrl(QUrl(server.url + route))
+    wait_for(lambda: js(page, "document.querySelector('.broadcast-team-logo')?.naturalWidth === 16"))
+    assert js(page, "document.querySelectorAll('.broadcast-team-logo').length") == 1
+    wait_for(lambda: js(page, "[...document.querySelectorAll('.portrait')].some(p=>p.style.backgroundImage.includes('icons.webp'))"))
+    server.set_tournament_history(no_logo)
+    wait_for(lambda: js(page, "!document.querySelector('.broadcast-team-logo')"))

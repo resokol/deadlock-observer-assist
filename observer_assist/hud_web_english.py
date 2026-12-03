@@ -4,6 +4,8 @@ Only source assets are localized: telemetry messages and user text are never pas
 """
 
 JS_COPY = {
+    "'Винрейт'": "'Win rate'",
+    "'Винрейт '": "'Win rate '",
     "' HP/с'": "' HP/s'",
     "' душ'": "' souls'",
     "' из 3'": "' of 3'",
@@ -401,6 +403,7 @@ HTML_COPY = {
     'Незащищённые души': 'Unsecured souls',
     'Нет подтверждённых данных': 'No confirmed data',
     'Нет подтверждённых покупок': 'No confirmed purchases',
+    'Нет данных о покупках': 'No purchase data',
     'Нетворс сапфировой команды': 'Sapphire net worth',
     'Нетворс янтарной команды': 'Amber net worth',
     'Ниже': 'Move down',

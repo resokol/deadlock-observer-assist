@@ -56,6 +56,15 @@
       "group": "Размеры текста"
     },
     {
+      "key": "teamLogoScale",
+      "label": "Размер логотипов команд, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 180,
+      "group": "Верхняя панель"
+    },
+    {
       "key": "showMatchBar",
       "label": "Команды и счёт — вся панель",
       "type": "toggle",

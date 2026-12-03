@@ -172,6 +172,13 @@ SourceTV отключён.	SourceTV disconnected.
 Копировать URL героев	Copy heroes URL
 Копировать URL Fight Recap	Copy Fight Recap URL
 Копировать URL OBS	Copy OBS URL
+Открыть окно захвата OBS	Open OBS capture window
+Закрыть окно захвата OBS	Close OBS capture window
+Фон захвата	Capture background
+Зелёный (#00FF00)	Green (#00FF00)
+Пурпурный (#FF00FF)	Magenta (#FF00FF)
+Размер захвата	Capture size
+В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Добавьте фильтр «Хромакей» выбранного цвета. Не сворачивайте окно.	In OBS, add Window Capture → Deadlock HUD — OBS Capture. Add a Chroma Key filter matching the selected color. Keep the window open.
 URL по сети	LAN URL
 История игроков через Deadlock API	Player history via Deadlock API
 Отправляет Steam Account ID и ID героев для запроса истории на выбранном герое.	Sends Steam Account IDs and hero IDs to request history for the selected heroes.
@@ -1152,6 +1159,7 @@ URL живого предпросмотра скопирован.	Live preview U
 Неизвестное действие.	Unknown action.
 Некорректная база турнира.	Invalid tournament database.
 Некорректная длительность матча.	Invalid match duration.
+Некорректная дата сохранения матча.	Invalid match save date.
 Некорректная статистика игрока.	Invalid player stats.
 Некорректная статистика матча.	Invalid match stats.
 Некорректная сторона матча.	Invalid match side.
@@ -1314,6 +1322,7 @@ _HUD_LAYOUT_ROWS = """Название левой команды	Left team name
 Размер ников в составах, %	Roster nickname size, %
 Размер ника выбранного игрока, %	Selected player nickname size, %
 Размер названий команд, %	Team name size, %
+Размер логотипов команд, %	Team logo size, %
 Составы команд	Team rosters
 Составы — весь блок	Rosters — entire section
 Здоровье игроков	Player health
@@ -1594,8 +1603,8 @@ CATALOG.update({
     'Цвета миникарты': 'Minimap colors',
     'Штатные цвета игры': 'Native game colors',
     'Цвета HUD (метки)': 'HUD colors (markers)',
-    'Штатные цвета сохраняют линии и метки игры. Цвета HUD меняют подтверждённые метки; линии в игре остаются штатными. На отдельной миникарте OBS линии перекрашиваются только при надёжном распознавании.':
-        'Native colors preserve game rails and markers. HUD colors change verified markers; in-game rails remain native. The separate OBS minimap recolors rails only when reliably identified.',
+    'Палитра меток применяется при запуске Deadlock через менеджер. Линии в игре остаются штатными. Отдельная миникарта OBS использует текущие цвета HUD для распознанных линий в режиме «Цвета HUD».':
+        'The marker palette applies when you launch Deadlock from the manager. In-game rails retain their native colors. In HUD colors mode the separate OBS minimap uses the current HUD palette for recognized rails.',
 })
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}

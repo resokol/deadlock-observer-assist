@@ -27,7 +27,7 @@ def cup(local_id, title, *, matches=True):
         'teamMetrics': {'2': {'kills': 5}, '3': {'kills': 1}},
         'players': [
             {'playerId': 'p1', 'hero': 1, 'heroName': 'Haze', 'side': 2, 'souls': 10000,
-             'heroHealing': 0, 'heroDamage': 6000, 'kills': 3, 'assists': 2,
+             'heroHealing': 0, 'heroDamage': 6000, 'kills': 3, 'assists': 2, 'deaths': 3,
              'ownedItems': [123, 456], 'purchaseHistory': [{'itemId': 123, 'name': 'Item A'}]},
             {'playerId': 'p2', 'hero': 2, 'heroName': 'Seven', 'side': 3},
         ],
@@ -53,6 +53,9 @@ def test_table_data_selection_missing_measurements_and_language(app):
         player_rows = rows(panel, 'players')
         assert any('On Air Ada' in row and '0 · n=1' in row for row in player_rows)
         assert any('Other' in row and '— · n=0' in row for row in player_rows)
+        assert any('On Air Ada' in row and '1.67 · n=1' in row and '100% · n=1' in row for row in player_rows)
+        assert any(row[0] == 'KDA' and row[4] == '1.67' for row in rows(panel, 'records'))
+        assert any(row[0] == 'Доля побед' and row[4] == '100%' for row in rows(panel, 'leaders'))
         assert any('Item A' in str(row) and '#456' in str(row) for row in rows(panel, 'builds'))
         assert panel.select_tournament(2)
         assert panel.report['matches'] == 0

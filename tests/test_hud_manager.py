@@ -706,6 +706,25 @@ def test_battle_report_center_vitals_is_a_persistent_per_package_layout(app, set
         reopened.close()
 
 
+def test_explicit_hud_minimap_uses_builtin_defaults_even_after_reopening(app, settings, monkeypatch, tmp_path):
+    start = Mock()
+    monkeypatch.setattr(steam, 'launch_deadlock', start)
+    for reopen in (False, True):
+        manager = HudManager(settings, hud_directory=tmp_path / 'huds')
+        try:
+            if reopen:
+                assert manager.minimap_colors.currentData() == 'hud'
+            else:
+                manager.minimap_colors.setCurrentIndex(manager.minimap_colors.findData('hud'))
+            manager.launch_button.click()
+            palette = manager.hud_packages.settings(manager.hud_packages.active()['id'])
+            native = start.call_args.kwargs.get('native_hud', {})
+            assert native.get('minimapTeamColors') == {'left': palette['leftColor'], 'right': palette['rightColor']}
+            assert not native.get('nativeMinimapColors')
+        finally:
+            manager.close()
+
+
 def test_manager_launch_uses_configured_palette_of_builtin_hud(app, settings, monkeypatch, tmp_path):
     start = Mock()
     monkeypatch.setattr(steam, 'launch_deadlock', start)

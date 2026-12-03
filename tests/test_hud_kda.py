@@ -197,3 +197,18 @@ def test_confirmed_replay_net_worth_backfills_missing_native_total_souls():
     assert [p.get('souls') for p in patched['teams'][0]['players']] == [15150, '12.5k', 0, None]
     assert 'insecureSouls' not in patched['selected']
     assert fill_kda(native, [{'gameSeconds': 1111, 'players': players}]) is native
+
+
+def test_relay_event_carries_precise_occurrence_clock_despite_wall_timestamp_jitter():
+    teams = [{'side': side, 'players': [{'name': f'{side}-{i}'} for i in range(4)]} for side in (2,3)]
+    players = [{'team': t['side'], 'name': p['name'], 'kills': 0, 'deaths': 0, 'assists': 0}
+               for t in teams for p in t['players']]
+    events = [{'id':'m:kill:100:0','kind':'kill','gameSeconds':309.25,
+               'killer':{'team':2,'name':'2-0'},'victim':{'team':3,'name':'3-0'}}]
+    relay = {'gameSeconds': 309.75, 'players':players, 'events':events}
+    native = {'teams':teams,'gameClock':'05:10','sampledAt':100000}
+    first, second = (fill_kda(frame,[relay])['events'][0]
+                     for frame in (native, {**native,'sampledAt':100800}))
+    assert first['at'] != second['at']
+    assert first['id'] == second['id'] == events[0]['id']
+    assert first['gameSeconds'] == second['gameSeconds'] == 309.25

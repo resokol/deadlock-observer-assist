@@ -211,3 +211,23 @@ def test_dsm_pending_can_retry_after_live_context_gone(tmp_path, monkeypatch):
         db.delete_match(tid, '101')
         assert service.submit(request) == receipt
         assert db.get(tid)['matches'] == []
+
+
+def test_confirmation_date_round_trips_and_legacy_matches_stay_undated(tmp_path):
+    from datetime import datetime, timezone
+
+    path = tmp_path / 'matches.sqlite'
+    with TournamentStore(path) as db:
+        tid, left, right = setup(db)
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        db.record(tid, left, right, 2, frame())
+    with TournamentStore(path) as db:
+        restored = validate_tournament(json.loads(json.dumps(db.get(tid))))
+    stamp = restored['matches'][0]['recordedAt']
+    assert stamp.endswith('Z')
+    assert before <= datetime.fromisoformat(stamp.replace('Z', '+00:00')) <= datetime.now(timezone.utc)
+    restored['matches'][0]['recordedAt'] = '2025-02-31T12:00:00Z'
+    with pytest.raises(ValueError):
+        validate_tournament(restored)
+    del restored['matches'][0]['recordedAt']
+    assert 'recordedAt' not in validate_tournament(restored)['matches'][0]

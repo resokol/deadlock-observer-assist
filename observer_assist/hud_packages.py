@@ -70,6 +70,10 @@ STOCK_BATTLE_REPORT_113 = {
     'overlay.css': '9ef27c9a3fb4bdc7f3084ea3dcfe36c748147bceea9eea1792bac11308a65b43',
     'index.html': '2450241170fdcacf173ae2b33747f7f24c8106a7757ef5b92de460744c0b4b7d',
 }
+# 0.4.26 shipped the 1.14 manifest with the same primary BR sources.
+STOCK_BATTLE_REPORT_114 = {**STOCK_BATTLE_REPORT_113,
+    'hud.json': '8bf25f4e4e0b69977611aed84702944c043f6c4de1a89f4b950ed9a5def9f36f',
+}
 STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'battle-report.js': 'battle-report-stock.js',
                         'overlay.css': 'battle-report-stock.css',
@@ -81,13 +85,15 @@ STOCK_SHARED = {
                      'a76b5d66e415d5f371f889895736e9aa3d1579cc03ef39ae790662e93d544d7f',
                      '294c46080af8402ead464fd7cbbf1acbefa86648ad84d167d879f6ed526924eb',
                      '4703bedd0462058caa5feb084e302c371bdd72251acafb72c1b2b86298067052',
-                     '4f691fca954396d71b913b44bc59b1530129a1f04c0b97a3c25592af998f7783'), 'overlay.js'),
+                     '4f691fca954396d71b913b44bc59b1530129a1f04c0b97a3c25592af998f7783',
+                     '23bef5c3c4433004a4254cfe97ee901d1b3069a7e440a20d8472fe9f96a827b2'), 'overlay.js'),
     'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
                        '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
                        'a8b8b7201b5dd921a5933e6054bbb10e589d60773ff90ea91c40ef04713c753f',
                        'bae464b05dac750be708b56c5d0ec9d4d0efd80e9df87c902fccb9eeadd20184',
                        '1a0fd7b7af24d63928ce92664cc580f11d416e3ae24b43b65e0a241807eb0dee',
-                       'caf2b603ace9c60f7b74165b3d716946d46677409715363e4075078c0ae6b158'), 'overlay.css'),
+                       'caf2b603ace9c60f7b74165b3d716946d46677409715363e4075078c0ae6b158',
+                       '6d8af12204a70eca02de9fa520a5b047134f7ab02c7a6b6c60063f2be9645524'), 'overlay.css'),
     'signals.js': (('aeb750be0a298b4c8161d8d599f30a41fe9ce4fca0d5383aef48ceac6d0e844d',
                     '0c2ecb7189acfda13fd8a0ff51e9acafbcc3b31399b53e46c5ba19ad7fb8ad07',
                     'e34367b77207f64ee18cf2e65b265e8753fc746d1322126485d0e137b989cc80',
@@ -136,7 +142,7 @@ def _stock_primary(data, read, files):
             _source_digest(read(name)) == _source_digest(_current_battle_asset(EMD_ID, name))
             for name in STOCK_BATTLE_REFRESH)
     current = {name: _source_digest((WEB_ROOT / mirror).read_bytes()) for name, mirror in STOCK_BATTLE_REFRESH.items()}
-    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, current,
+    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, current,
                   {**STOCK_BATTLE_REPORT_113, 'battle-report.js': '4bafbc56b2ed9e2a498f22b6aac07ba2fb16e94a89dfdfd3b3c2c40da39dd6af'},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': STOCK_BATTLE_REPORT_110['overlay.css']},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': '16f3b3a07f6eba5d373d707ed3f8ce61f5780727e2492fa187e4c601a6ea74e0'}):

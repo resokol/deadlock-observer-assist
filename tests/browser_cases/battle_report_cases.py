@@ -733,7 +733,7 @@ def test_legacy_stock_archives_render_the_graphic_series_after_upgrade(hud, tmp_
     packages.activate(package.id)
     packages.set_settings(package.id, {'leftName': 'COLLECTIVE', 'rightName': 'CHALLENGERS',
                                        'leftColor': '#26abcc', 'rightColor': '#f0b359', 'showSeries': True})
-    assert package.version == '1.14.0'
+    assert package.version == '1.15.0'
     assert package.path.read_bytes() == original
     assert packages.active()['id'] == package.id
     server.set_series(3, 2, 0)
@@ -940,3 +940,125 @@ def test_emd_variants_keep_battle_report_layout_and_all_named_views(hud, variant
     elif variant in ('telemetry', 'minimap'):
         assert js(page, "document.querySelector('#hud').hidden")
     assert js(page, "getComputedStyle(document.body).backgroundColor") == 'rgba(0, 0, 0, 0)'
+
+
+@pytest.mark.parametrize('package_id', ['deadlock-default', 'battle-report', 'battle-report-emd'])
+def test_team_logo_scale_preserves_both_team_labels_and_series(hud, package_id, tmp_path, monkeypatch):
+    from base64 import b64encode
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QImage
+
+    view, page, packages, server, _ = hud
+    if package_id == 'battle-report-emd':
+        archive = tmp_path / 'emd.zip'
+        run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](package_id, archive)
+        packages.install(archive)
+    packages.activate(package_id)
+    view.setUrl(QUrl(server.url + f'/hud/packages/{package_id}/'))
+    wait_for(lambda: js(page, f"location.pathname === '/hud/packages/{package_id}/' && document.querySelector('#player-name')?.textContent?.startsWith('Начало')"))
+    image = QImage(96, 96, QImage.Format.Format_ARGB32)
+    image.fill(0xFF96DAEC)
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, 'PNG')
+    buffer.close()
+    logo = 'data:image/png;base64,' + b64encode(bytes(data)).decode('ascii')
+    read_settings = packages.settings
+    monkeypatch.setattr(packages, 'settings', lambda package: {**read_settings(package), 'leftLogo': logo, 'rightLogo': logo})
+    settings = read_settings(package_id)
+    assert settings['teamLogoScale'] == 100
+    settings.update(leftName='COLLECTIVE', rightName='CHALLENGERS', teamNameScale=150, showSeries=True)
+    server.set_series(3, 2, 0)
+    measure = """JSON.stringify([...document.querySelectorAll('[data-team-plates] .team')].map(t => {
+        const plate = t.getBoundingClientRect(), n = t.querySelector('b').getBoundingClientRect(),
+          l = t.querySelector('img.team-logo').getBoundingClientRect(), s = t.querySelector('.team-series').getBoundingClientRect();
+        return {size:parseFloat(getComputedStyle(t.querySelector('img.team-logo')).width),
+            inside: l.left >= plate.left - 1 && l.right <= plate.right + 1 && n.left >= plate.left - 1 && n.right <= plate.right + 1,
+            nameWidth:n.width, intersects: l.left < n.right - 1 && l.right > n.left + 1,
+            above:s.top >= Math.max(n.bottom, l.bottom) - 1, segments:t.querySelector('.team-series').childElementCount};
+    }))"""
+    for viewport in ((1280, 720), (1920, 1080), (3440, 1440)):
+        view.resize(*viewport)
+        widths = []
+        for scale in (50, 100, 180):
+            packages.set_settings(package_id, {**settings, 'teamLogoScale': scale})
+            wait_for(lambda: js(page, f"getComputedStyle(document.documentElement).getPropertyValue('--team-logo-scale').trim() === {json.dumps(str(scale / 100).removesuffix('.0'))} && document.querySelectorAll('img.team-logo:not([hidden])').length === 2 && document.querySelectorAll('.team-series .series-segment').length === 6"))
+            QTest.qWait(50)
+            results = json.loads(js(page, measure))
+            assert len(results) == 2
+            assert all(r['inside'] and not r['intersects'] and r['above'] and r['nameWidth'] >= 35 and r['segments'] == 3 for r in results), (viewport, scale, results)
+            widths.append([r['size'] for r in results])
+        assert all(a < b < c for a,b,c in zip(*widths)), (viewport, widths)
+        assert all(c >= b * 1.2 for b,c in zip(widths[1], widths[2])), (viewport, widths)
+
+
+@pytest.mark.parametrize('native', [False, True])
+def test_forecast_and_towers_have_visible_gap_only_when_both_present(hud, native):
+    from copy import deepcopy
+    view, page, packages, server, sample = hud
+    sample = deepcopy(sample)
+    for team in sample['teams']:
+        team['structures'] = {'guardians': [True, True, False], 'walkers': [True, True, True]}
+    sample.update(nativeObjectivesVisible=native, winEstimate={'left': 60, 'right': 40, 'method': 'heuristic'})
+    if native:
+        view.setUrl(QUrl(server.url + '/hud/packages/battle-report/?desktop=1'))
+        wait_for(lambda: js(page, "new URLSearchParams(location.search).has('desktop') && document.querySelector('#player-name')?.textContent?.startsWith('Начало')"))
+    server.telemetry = sample
+    # attach() deliberately hides the parent until its dynamic stylesheet
+    # loads; the unpainted children themselves are not yet hidden. Wait for
+    # the actual visible layout, not simply the initial child attributes.
+    ready = f"""(() => {{
+        const root = document.querySelector('.hud-live-extras');
+        const outlook = document.querySelector('.hud-outlook');
+        const towers = document.querySelector('.hud-structures');
+        return root && !root.hidden && outlook && !outlook.hidden && towers && !towers.hidden
+          && outlook.querySelector('.hud-outlook-row') !== null
+          && towers.hasAttribute('data-native-visible') === {str(native).lower()}
+          && [root, outlook, towers].every(el => el.getBoundingClientRect().height > 0);
+    }})()"""
+    wait_for(lambda: js(page, ready))
+    for viewport in ((1280,720), (1920,1080)):
+        view.resize(*viewport)
+        wait_for(lambda: js(page, f"innerWidth === {viewport[0]} && innerHeight === {viewport[1]} && {ready}"))
+        spacing = js(page, "document.querySelector('.hud-outlook').getBoundingClientRect().top - document.querySelector('.hud-structures').getBoundingClientRect().bottom")
+        assert spacing >= 6, (native, viewport, spacing)
+    settings = packages.settings('battle-report')
+    packages.set_settings('battle-report', {**settings, 'showStructures': False})
+    wait_for(lambda: js(page, "document.querySelector('.hud-structures').hidden"))
+    assert js(page, "getComputedStyle(document.querySelector('.hud-outlook')).marginTop") == '0px'
+
+
+def test_killfeed_order_stays_stable_when_packets_shuffle_and_rejuvenator_is_one_card(hud):
+    from copy import deepcopy
+    _, page, _, server, sample = hud
+    sample = deepcopy(sample)
+    now = int(time()*1000)
+    sample.update(gameClock='12:01', sampledAt=now, matchId='chronology')
+    native_a = {'id':'native:feed:9','kind':'kill','at':now-300,'gameClock':'12:00','actor':'A','actorSide':2,'target':'B','targetSide':3}
+    native_b = {**native_a,'id':'native:feed:10','actor':'C','target':'D'}
+    relay = {**native_a,'id':'relay:kill:1:0','at':now-500,'gameSeconds':720.5,'actor':'E','target':'F'}
+    late = {**relay,'id':'late:kill:1:0','at':now-1800,'gameSeconds':719.2}
+    ids = "JSON.stringify([...document.querySelectorAll('#event-feed > li')].map(row => row.dataset.eventId))"
+    expected = [relay['id'],native_b['id'],native_a['id']]
+    sample['events'] = [native_a,native_b,relay]
+    server.telemetry = deepcopy(sample)
+    wait_for(lambda: json.loads(js(page,ids)) == expected)
+    sample['events'] = [native_b,{**relay,'at':now+300},native_a,native_b]
+    server.telemetry = deepcopy(sample)
+    QTest.qWait(250)
+    assert json.loads(js(page,ids)) == expected
+    sample['midBoss'] = {'id':'boss:m','claims':[
+        {'id':'claim:2','side':3,'player':'Y','at':now-200},
+        {'id':'claim:1','side':2,'player':'X','at':now-250}]}
+    sample['events'] = [late,native_a,relay,native_b]
+    server.telemetry = deepcopy(sample)
+    final = ['rejuvenator-group:claim:2',*expected,late['id']]
+    wait_for(lambda: json.loads(js(page,ids)) == final)
+    assert js(page,"document.querySelectorAll('#event-feed .hud-claims').length") == 1
+    assert json.loads(js(page,"JSON.stringify([...document.querySelectorAll('#event-feed .hud-claim b')].map(x=>x.textContent))")) == ['X','Y']
+    sample['midBoss']['claims'].reverse()
+    sample['events'].reverse()
+    server.telemetry = deepcopy(sample)
+    QTest.qWait(250)
+    assert json.loads(js(page,ids)) == final

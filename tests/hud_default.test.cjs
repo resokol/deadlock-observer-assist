@@ -230,3 +230,42 @@ test('rift warning starts no earlier than 15 seconds and never invents countdown
     assert.equal(riftWarningState({phase:'spawned'}).phase,'spawned');
     assert.equal(riftWarningState({phase:'warning',secondsUntil:5}, {showRiftTimer:false}), null);
 });
+
+
+test('kill feed chronology is independent of packet permutations, duplicate IDs and relay clock jitter', async () => {
+    const { recentEvents, createEventChronology } = await signals();
+    const a = {id:'native:feed:9', kind:'kill', at: 20000, gameClock:'12:00'};
+    const b = {id:'native:feed:10', kind:'kill', at: 20000, gameClock:'12:00'};
+    const relay = {id:'relay:kill:200:0', kind:'kill', at: 19800, gameSeconds:720.5};
+    const late = {id:'relay:kill:199:0', kind:'kill', at: 18000, gameSeconds:719.5};
+    const group = {id:'claim:11', kind:'rejuvenatorClaimed', at: 20200, gameClock:'12:01'};
+    assert.deepEqual(recentEvents([a,b,a], 21000).map(e=>e.id), [b.id,a.id]);
+    assert.deepEqual(recentEvents([b,a,b], 21000).map(e=>e.id), [b.id,a.id]);
+    const chronology = createEventChronology();
+    const frame = {matchId:'M1', gameClock:'12:01', sampledAt:21000};
+    const order = events => chronology(frame, events, 21000).map(e=>e.id);
+    assert.deepEqual(order([a,b,relay]), [relay.id,b.id,a.id]);
+    assert.deepEqual(order([b,{...relay,at:20600},a,relay]), [relay.id,b.id,a.id]);
+    assert.deepEqual(order([a,late,relay,b,group]), [group.id,relay.id,b.id,a.id,late.id]);
+    assert.deepEqual(order([group,b,relay,a,late]), [group.id,relay.id,b.id,a.id,late.id]);
+    const unknown = {id:'unknown:1',kind:'urnPickup',at:19900};
+    // A roster-only packet lacks sampledAt; it cannot flip known event order
+    // back to the contradictory wall estimates when an unknown event appears.
+    const mixed = chronology({matchId:'M1',gameClock:'12:01'},[a,unknown,relay,b],21000);
+    assert.deepEqual(mixed.filter(e=>e.id!==unknown.id).map(e=>e.id),[relay.id,b.id,a.id]);
+    const drift = chronology({...frame, gameClock:'12:05',sampledAt:25000},[{...relay,at:25000}],33000);
+    assert.deepEqual(drift, [], 'repeated mutable relay timestamps cannot renew an expired event');
+    assert.deepEqual(chronology({...frame, matchId:'M2'},[{...relay,at:21000}],21000).map(e=>e.id),[relay.id]);
+});
+
+test('rejuvenator chips preserve chronological capture order for shuffled and duplicate claims', async () => {
+    const {createClaimWindow} = await signals();
+    const claims = createClaimWindow();
+    const a = {id:'claim:9',side:2,player:'A',at:1000};
+    const b = {id:'claim:10',side:3,player:'B',at:1000};
+    const c = {id:'claim:11',side:2,player:'C',at:1200};
+    const frame = rows=>({matchId:'1',gameClock:'12:00',sampledAt:1500,midBoss:{id:'boss',claims:rows}});
+    for (const rows of [[c,b,a,b],[a,c,b,a],[b,a,c]]) {
+        assert.deepEqual(claims(frame(rows),1500).map(e=>e.id),[a.id,b.id,c.id]);
+    }
+});

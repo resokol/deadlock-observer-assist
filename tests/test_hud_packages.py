@@ -236,7 +236,7 @@ def test_stock_layout_upgrade_is_non_destructive_and_preserves_custom_sources(tm
     preset = Path(hp.WEB_ROOT).parents[1] / 'hud-presets' / 'battle-report'
     # Independent fixture for the exact-match migration rule.
     legacy = {name: (preset / name).read_bytes().replace(b'\r\n', b'\n') for name in hp.STOCK_BATTLE_REPORT}
-    legacy['hud.json'] = legacy['hud.json'].replace(b'1.14.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
+    legacy['hud.json'] = legacy['hud.json'].replace(b'1.15.0', b'1.8.0').replace(b',\n    "center-vitals"', b'')
     legacy['battle-report.js'] = b'// stock legacy script'
     legacy['overlay.css'] = b'/* stock legacy styles */'
     monkeypatch.setattr(hp, 'STOCK_BATTLE_REPORT', {name: sha256(data).hexdigest() for name, data in legacy.items()})
@@ -295,7 +295,7 @@ def test_gold_stock_package_is_current_and_recognized(tmp_path):
     from observer_assist import hud_packages as hp
     packages = HudPackages(tmp_path / 'library')
     package = packages.install_stock_battle_report()
-    assert package.version == '1.14.0'
+    assert package.version == '1.15.0'
     assert package.stock_center_vitals
     assert 'center-vitals' in package.variants
     assert hp.STOCK_BATTLE_REPORT_111['hud.json'] == 'd25b19853e215a2777e29a2b06727772e6124cc2466db0183c02c978eaf43709'
@@ -315,7 +315,7 @@ def test_real_legacy_battle_report_layouts_upgrade_without_rewriting_archive(tmp
     # Reopening the library is a virtual migration, not a destructive import.
     packages = HudPackages(library)
     selected = packages.get(package.id)
-    assert selected.stock_center_vitals and selected.version == '1.14.0'
+    assert selected.stock_center_vitals and selected.version == '1.15.0'
     assert 'center-vitals' in selected.variants
     assert selected.path.read_bytes() == original
     for name, mirror in hp.STOCK_BATTLE_REFRESH.items():
@@ -384,3 +384,43 @@ def test_emd_profile_reuses_battle_report_with_independent_palette_and_settings(
     assert reopened.asset(emd.id, 'emd.css').endswith(b'/* edited */')
     assert b'href="emd.css"' in reopened.asset(emd.id, 'index.html')
     assert b'href="emd.css"' not in reopened.asset(battle.id, 'index.html')
+
+
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-stock', 'battle-report-emd'])
+def test_existing_026_archives_gain_logo_control_without_losing_palette_or_editing_zip(tmp_path, profile):
+    from observer_assist import hud_packages as hp
+    from runpy import run_path
+    old = Path(__file__).parent / 'fixtures' / 'battle-report-1.14.0-sources.zip'
+    packages = HudPackages(tmp_path / 'library')
+    if profile == 'battle-report-stock':
+        package = packages.install_stock_battle_report(old)
+    elif profile == 'battle-report-emd':
+        source = tmp_path / 'new-emd.zip'
+        run_path(str(hp.WEB_ROOT.parents[1] / 'hud-presets' / 'pack.py'))['pack'](profile, source)
+        legacy_source = tmp_path / 'old-emd.zip'
+        with ZipFile(source) as newer, ZipFile(old) as older, ZipFile(legacy_source, 'w') as archive:
+            for name in newer.namelist():
+                raw = newer.read(name)
+                if name == 'panel.json':
+                    panel = json.loads(older.read(name))
+                    for field in panel['fields']:
+                        if field['key'] in ('leftColor', 'rightColor'):
+                            field['default'] = {'leftColor': '#8b38d5', 'rightColor': '#fba632'}[field['key']]
+                    raw = (json.dumps(panel, ensure_ascii=False, indent=2) + '\n').encode()
+                elif name in hp.STOCK_SHARED:
+                    raw = older.read(name)
+                archive.writestr(name, raw)
+        package = packages.install(legacy_source)
+    else:
+        package = packages.install(old)
+    original = package.path.read_bytes()
+    assert package.id == profile and package.stock_center_vitals
+    assert packages.settings(profile)['teamLogoScale'] == 100
+    if profile == 'battle-report-emd':
+        assert (packages.settings(profile)['leftColor'], packages.settings(profile)['rightColor']) == ('#8b38d5', '#fba632')
+    assert packages.asset(profile, 'overlay.js') == (hp.WEB_ROOT / 'default' / 'overlay.js').read_bytes()
+    assert packages.asset(profile, 'broadcast.css') == (hp.WEB_ROOT / 'default' / 'overlay.css').read_bytes()
+    assert package.path.read_bytes() == original
+    packages.set_settings(profile, {'teamLogoScale': 190, 'leftColor': '#234567'})
+    assert packages.settings(profile)['teamLogoScale'] == 180
+    assert packages.settings(profile)['leftColor'] == '#234567'

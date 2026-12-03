@@ -13,7 +13,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .hud_desktop import TelemetryInspector, screen_by_id, screen_id
+from .hud_desktop import (
+    OBS_CAPTURE_BACKGROUNDS, OBS_CAPTURE_SIZES, ObsCaptureWindow, TelemetryInspector, screen_by_id, screen_id,
+)
 from .hud_nicknames import MAX_ALIASES, MAX_DISPLAY_NAME, MAX_PLAYER_NAME, clean_aliases, roster_names
 from .hud_packages import DEFAULT_ID, is_battle_report_id
 from .i18n_qt import USER_TEXT_ROLE, ui_text
@@ -30,6 +32,7 @@ class HudLibrary(QGroupBox):
         self.start_server = start_server
         self.explicit_team_names = set()
         self._telemetry_inspector = None
+        self._obs_capture = None
         try:
             self.player_aliases = clean_aliases(json.loads(settings.value('hudPlayerAliases', '{}', type=str)))
         except ValueError:
@@ -102,6 +105,34 @@ class HudLibrary(QGroupBox):
         self.stock_battle.setToolTip('Добавляет актуальную Боевую сводку со всеми вариантами, не изменяя существующий HUD.')
         self.stock_battle.clicked.connect(self._install_standard_battle_report)
         layout.addWidget(self.stock_battle)
+
+        self.obs_capture = QPushButton('Открыть окно захвата OBS')
+        self.obs_capture.setToolTip('В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Добавьте фильтр «Хромакей» выбранного цвета. Не сворачивайте окно.')
+        self.obs_capture.clicked.connect(self._toggle_obs_capture)
+        layout.addWidget(self.obs_capture)
+        capture_row = QHBoxLayout()
+        background_label = QLabel('Фон захвата')
+        self.obs_background = QComboBox()
+        self.obs_background.setAccessibleName('Фон захвата')
+        self.obs_background.addItem('Зелёный (#00FF00)', OBS_CAPTURE_BACKGROUNDS[0])
+        self.obs_background.addItem('Пурпурный (#FF00FF)', OBS_CAPTURE_BACKGROUNDS[1])
+        self.obs_background.setCurrentIndex(max(0, self.obs_background.findData(
+            settings.value('obsCapture/background', OBS_CAPTURE_BACKGROUNDS[0], type=str))))
+        background_label.setBuddy(self.obs_background)
+        size_label = QLabel('Размер захвата')
+        self.obs_size = QComboBox()
+        self.obs_size.setAccessibleName('Размер захвата')
+        for width, height in OBS_CAPTURE_SIZES:
+            self.obs_size.addItem(f'{width} × {height}', f'{width}x{height}')
+        self.obs_size.setCurrentIndex(max(0, self.obs_size.findData(
+            settings.value('obsCapture/size', '1280x720', type=str))))
+        size_label.setBuddy(self.obs_size)
+        self.obs_background.currentIndexChanged.connect(self._change_obs_background)
+        self.obs_size.currentIndexChanged.connect(self._change_obs_size)
+        for widget in (background_label, self.obs_background, size_label, self.obs_size):
+            capture_row.addWidget(widget)
+        capture_row.addStretch()
+        layout.addLayout(capture_row)
 
         self.desktop_overlay = QCheckBox('Оверлей на рабочем столе')
         self.desktop_overlay.setToolTip('Показывает активный HUD поверх игры и на рабочем столе.')
@@ -291,6 +322,45 @@ class HudLibrary(QGroupBox):
             self._telemetry_inspector.close()
             self._telemetry_inspector.deleteLater()
             self._telemetry_inspector = None
+
+    def _obs_size_value(self):
+        return OBS_CAPTURE_SIZES[self.obs_size.currentIndex()]
+
+    def _change_obs_background(self):
+        color = self.obs_background.currentData()
+        self.settings.setValue('obsCapture/background', color)
+        if self._obs_capture is not None:
+            self._obs_capture.set_background(color)
+
+    def _change_obs_size(self):
+        self.settings.setValue('obsCapture/size', self.obs_size.currentData())
+        if self._obs_capture is not None:
+            self._obs_capture.set_size(self._obs_size_value())
+
+    def _toggle_obs_capture(self):
+        if self._obs_capture is not None:
+            self.close_obs_capture()
+            return
+        try:
+            server = self.start_server()
+        except (OSError, ValueError) as exc:
+            self.show_message(f'Сервер HUD недоступен. {exc}')
+            return
+        capture = ObsCaptureWindow(server.url, self, background=self.obs_background.currentData(),
+                                   size=self._obs_size_value())
+        self._obs_capture = capture
+        capture.closed.connect(self._obs_capture_closed)
+        self.obs_capture.setText(ui_text(self, 'Закрыть окно захвата OBS'))
+        capture.show()
+        self.show_message(ui_text(self, 'В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Добавьте фильтр «Хромакей» выбранного цвета. Не сворачивайте окно.'))
+
+    def _obs_capture_closed(self):
+        self._obs_capture = None
+        self.obs_capture.setText(ui_text(self, 'Открыть окно захвата OBS'))
+
+    def close_obs_capture(self):
+        if self._obs_capture is not None:
+            self._obs_capture.close()
 
     def _install_standard_battle_report(self):
         old_id = self.selector.currentData()

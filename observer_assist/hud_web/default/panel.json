@@ -7,6 +7,7 @@
     {"key": "rosterNameScale", "label": "Размер ников в составах, %", "type": "number", "default": 100, "min": 50, "max": 150, "group": "Размеры текста"},
     {"key": "selectedNameScale", "label": "Размер ника выбранного игрока, %", "type": "number", "default": 100, "min": 50, "max": 150, "group": "Размеры текста"},
     {"key": "teamNameScale", "label": "Размер названий команд, %", "type": "number", "default": 100, "min": 50, "max": 150, "group": "Размеры текста"},
+    {"key": "teamLogoScale", "label": "Размер логотипов команд, %", "type": "number", "default": 100, "min": 50, "max": 180, "group": "Верхняя панель"},
     {"key": "showSeries", "label": "Формат и счёт серии BO", "type": "toggle", "default": true},
     {"key": "showTeamNames", "label": "Названия команд", "type": "toggle", "default": true},
     {"key": "showRoster", "label": "Показывать составы команд", "type": "toggle", "default": true},

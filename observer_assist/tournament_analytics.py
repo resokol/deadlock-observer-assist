@@ -7,9 +7,11 @@ from collections import Counter, defaultdict
 from math import isfinite
 from statistics import mean
 
+from .tournaments import validate_team_logo
+
 
 _METRICS = ('soulsPerMinute', 'heroDamage', 'heroHealing', 'killParticipation',
-            'objectiveDamage', 'kills')
+            'objectiveDamage', 'kda', 'winRate', 'kills')
 _LEADERS = _METRICS[:-1]
 _LIMIT = 12
 
@@ -50,22 +52,29 @@ def tournament_analytics(data):
         'heroes': [], 'playerHeroes': [], 'builds': [], 'buildSamples': 0,
         'leaders': {metric: [] for metric in _LEADERS}, 'objectives': [],
         'records': {key: None for key in ('shortestMatch', 'longestMatch', 'heroDamage', 'heroHealing',
-                                          'kills', 'objectiveDamage', 'souls')}, 'lanes': [],
+                                          'kills', 'kda', 'objectiveDamage', 'souls')}, 'lanes': [],
     }
     if not data:
         return report
 
     teams = {team['id']: {'id': team['id'], 'name': team['name'], 'matches': 0, 'wins': 0}
              for team in data['teams']}
+    for team in data['teams']:
+        try:
+            teams[team['id']]['logo'] = validate_team_logo(team.get('logo'))
+        except ValueError:
+            teams[team['id']]['logo'] = None
     people = {p['id']: {'id': p['id'], 'name': p.get('displayName') or p['name'],
                         'teamId': t['id'], 'teamName': t['name']}
               for t in data['teams'] for p in t['players']}
     player_stats = defaultdict(lambda: {'matches': 0, 'wins': 0, 'metrics': defaultdict(list)})
+    metric_heroes = defaultdict(set)
     hero_names, item_names = {}, {}
     hero_stats = defaultdict(lambda: {'picks': 0, 'wins': 0})
     hero_player_stats = defaultdict(lambda: {'matches': 0, 'wins': 0})
     build_samples = Counter()
     builds = Counter()
+    build_wins = Counter()
     lanes = defaultdict(lambda: {'matches': 0, 'firstWins': 0, 'secondWins': 0})
     records = {}
     matches = data['matches']
@@ -74,9 +83,12 @@ def tournament_analytics(data):
     for match in matches:
         match_id = match['id']
         duration = _metric(match.get('durationSeconds'))
+        match_context = {'matchId': match_id, 'recordedAt': match.get('recordedAt'),
+                         'leftTeamId': match['left'], 'leftTeamName': teams[match['left']]['name'],
+                         'rightTeamId': match['right'], 'rightTeamName': teams[match['right']]['name']}
         if duration:
-            _record(records, 'shortestMatch', duration, {'matchId': match_id}, minimum=True)
-            _record(records, 'longestMatch', duration, {'matchId': match_id})
+            _record(records, 'shortestMatch', duration, match_context, minimum=True)
+            _record(records, 'longestMatch', duration, match_context)
         for side, key in ((2, 'left'), (3, 'right')):
             team = teams[match[key]]
             team['matches'] += 1
@@ -105,18 +117,21 @@ def tournament_analytics(data):
             if souls is None:
                 souls = _metric(p.get('netWorth'))
             kills, assists = _metric(p.get('kills')), _metric(p.get('assists'))
+            deaths = _metric(p.get('deaths'))
+            kda = (kills + assists) / max(1, deaths) if None not in (kills, assists, deaths) else None
             total_kills = team_kills[p['side']]
             kp = ((kills + assists) / total_kills
                   if kills is not None and assists is not None and total_kills and kills + assists <= total_kills else None)
             measurements = {'soulsPerMinute': souls * 60 / duration if souls is not None and duration else None,
                             'heroDamage': _metric(p.get('heroDamage')), 'heroHealing': _metric(p.get('heroHealing')),
                             'objectiveDamage': _metric(p.get('objectiveDamage')),
-                            'killParticipation': kp, 'kills': kills}
+                            'killParticipation': kp, 'kills': kills, 'kda': kda, 'winRate': int(won)}
             for field, value in measurements.items():
                 if value is not None:
                     values['metrics'][field].append(value)
-            record_row = {**person, 'matchId': match_id}
-            for field in ('heroDamage', 'heroHealing', 'objectiveDamage', 'kills'):
+                    metric_heroes[player_id, field].add(hero if _identity(hero) else None)
+            record_row = {**person, **match_context, 'hero': hero if _identity(hero) else None}
+            for field in ('heroDamage', 'heroHealing', 'objectiveDamage', 'kills', 'kda'):
                 _record(records, field, measurements[field], record_row)
             _record(records, 'souls', souls, record_row)
 
@@ -138,7 +153,9 @@ def tournament_analytics(data):
             if isinstance(items, list) and all(_identity(i) for i in items):
                 build_samples[hero] += 1
                 if items:
-                    builds[hero, tuple(sorted(set(items), key=_sort_id))] += 1
+                    build = hero, tuple(sorted(set(items), key=_sort_id))
+                    builds[build] += 1
+                    build_wins[build] += won
 
         for lane in (1, 4, 6):
             pairs = [tuple(sorted((p['hero'] for p in by_side[side]
@@ -155,6 +172,14 @@ def tournament_analytics(data):
     def hero_label(ident):
         return {'hero': ident, 'heroName': hero_names.get(ident)}
 
+    def leader_hero(player, metric):
+        observed = metric_heroes[player['id'], metric]
+        return hero_label(next(iter(observed)) if len(observed) == 1 else None)
+
+    for entry in records.values():
+        if 'hero' in entry:
+            entry.update(hero_label(entry['hero']))
+
     for team in teams.values():
         if team['matches']:
             team['losses'] = team['matches'] - team['wins']
@@ -163,28 +188,31 @@ def tournament_analytics(data):
     report['teams'].sort(key=lambda t: (-t['wins'], -t['winRate'], t['id']))
     for pid, stats in player_stats.items():
         report['players'].append({**people[pid], 'matches': stats['matches'], 'wins': stats['wins'],
+                                  'winRate': stats['wins'] / stats['matches'],
                                   'metrics': {metric: _summary(stats['metrics'][metric]) for metric in _METRICS}})
     report['players'].sort(key=lambda p: (-p['matches'], -p['wins'], p['id']))
     for metric in _LEADERS:
         ordered = sorted((p for p in report['players'] if p['metrics'][metric]['n']),
                          key=lambda p: (-p['metrics'][metric]['value'], -p['metrics'][metric]['n'], p['id']))
-        report['leaders'][metric] = [{**people[p['id']], **p['metrics'][metric], 'matches': p['matches']}
+        report['leaders'][metric] = [{**people[p['id']], **leader_hero(p, metric), **p['metrics'][metric], 'matches': p['matches']}
                                       for p in ordered[:_LIMIT]]
     report['objectives'] = list(report['leaders']['objectiveDamage'])
     report['records'].update(records)
     report['heroes'] = [{**hero_label(ident), **stats, 'winRate': stats['wins'] / stats['picks']}
-                        for ident, stats in sorted(hero_stats.items(), key=lambda r: (-r[1]['picks'], -r[1]['wins'], _sort_id(r[0])))][:_LIMIT]
+                        for ident, stats in sorted(hero_stats.items(), key=lambda r: (-r[1]['wins'] / r[1]['picks'], -r[1]['picks'], _sort_id(r[0])))][:_LIMIT]
     report['playerHeroes'] = [
         {'playerId': pid, 'name': people[pid]['name'], 'teamName': people[pid]['teamName'], **hero_label(hero),
          **stats, 'winRate': stats['wins'] / stats['matches']}
         for (pid, hero), stats in sorted(hero_player_stats.items(),
-            key=lambda r: (-r[1]['matches'], -r[1]['wins'], r[0][0], _sort_id(r[0][1])))
+            key=lambda r: (-r[1]['wins'] / r[1]['matches'], -r[1]['matches'], r[0][0], _sort_id(r[0][1])))
     ][:_LIMIT]
     report['buildSamples'] = sum(build_samples.values())
     report['builds'] = [{**hero_label(hero), 'items': [{'id': i, 'name': item_names.get(i)} for i in items],
-                         'matches': matches, 'samples': build_samples[hero]}
+                         'matches': matches, 'samples': build_samples[hero], 'wins': build_wins[hero, items],
+                         'winRate': build_wins[hero, items] / matches}
                         for (hero, items), matches in sorted(builds.items(),
-                            key=lambda r: (-r[1], _sort_id(r[0][0]), tuple(map(_sort_id, r[0][1]))))][:_LIMIT]
+                            key=lambda r: (-build_wins[r[0]], -build_wins[r[0]] / r[1], -r[1],
+                                           _sort_id(r[0][0]), tuple(map(_sort_id, r[0][1]))))][:_LIMIT]
     report['lanes'] = [{'lane': lane, 'first': [hero_label(h) for h in first],
                         'second': [hero_label(h) for h in second], **stats}
                        for (lane, first, second), stats in sorted(lanes.items(),

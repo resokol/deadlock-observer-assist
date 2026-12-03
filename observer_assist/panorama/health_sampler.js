@@ -275,27 +275,32 @@ const nativeHudOptions = null;
 
     function activeMinimap(now) {
         const first = root.FindChildTraverse('minimap_persp');
-        if (visibleMap(first)) {
+        const firstVisible = visibleMap(first);
+        // A replaced GlobalClassListener can retain visible=true while its layout
+        // is empty. Prefer a rendered replacement, but keep a lone collapsed map
+        // available for telemetry when the operator hides the minimap.
+        const hasArea = panel => panel.actuallayoutwidth !== 0 && panel.actuallayoutheight !== 0;
+        if (firstVisible && hasArea(first)) {
             replacementMap = null;
             return first;
         }
         // The old match tree may remain alive but hidden or invalid during reconnect.
         // Search only in this HUD and bound the work during transitions.
-        if (visibleMap(replacementMap, true)) return replacementMap;
-        if (!first || now < nextMapSearch) return null;
+        if (visibleMap(replacementMap, true) && hasArea(replacementMap)) return replacementMap;
+        if (!first || now < nextMapSearch) return firstVisible ? first : null;
         nextMapSearch = now + 200;
         replacementMap = null;
         const pending = [root];
         for (let count = 0; pending.length && count < 4096; count += 1) {
             const panel = pending.pop();
             if (!validPanel(panel) || panel.visible === false) continue;
-            if (panel.id === 'minimap_persp') {
+            if (panel.id === 'minimap_persp' && hasArea(panel)) {
                 replacementMap = panel;
                 return panel;
             }
             for (let i = panel.GetChildCount() - 1; i >= 0; i -= 1) pending.push(panel.GetChild(i));
         }
-        return null;
+        return firstVisible ? first : null;
     }
 
     function activeHud(minimap) {

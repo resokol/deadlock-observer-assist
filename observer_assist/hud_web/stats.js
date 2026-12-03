@@ -18,6 +18,25 @@ const schema = [
     ['Отхил', 'heroHealing', 'healing'],
     ['Урон объектам', 'objectiveDamage', 'objective'],
 ];
+const builtIn = '/hud/packages/deadlock-default/';
+let baked, native, latest;
+const normal = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
+function heroPortrait(player) {
+    const art = document.createElement('span');
+    art.className = 'portrait';
+    art.setAttribute('aria-hidden', 'true');
+    const name = normal(player.hero);
+    const inGame = native?.heroIcons?.[player.heroId ?? native?.heroNames?.[name]];
+    const tile = inGame ?? baked?.positions?.[baked?.heroes?.[name.replace(/[^a-z0-9]/g, '')]];
+    const atlas = inGame ? native : baked;
+    if (tile && atlas) {
+        art.style.backgroundImage = 'url("' + atlas.uri + '")';
+        art.style.backgroundSize = (100 * atlas.columns) + '% ' + (100 * atlas.rows) + '%';
+        art.style.backgroundPosition = (100 * tile[0] / Math.max(1, atlas.columns - 1)) + '% ' +
+            (100 * tile[1] / Math.max(1, atlas.rows - 1)) + '%';
+    } else art.textContent = (player.hero || '—').slice(0, 2).toUpperCase();
+    return art;
+}
 const tables = [
     { side: 2, slug: 'amber', name: 'Янтарные' },
     { side: 3, slug: 'sapphire', name: 'Сапфировые' },
@@ -49,6 +68,7 @@ for (const table of tables) {
 
 function render(snapshot) {
     window.DeadlockPalette.apply(snapshot);
+    latest = snapshot;
     node('board').hidden = snapshot.status !== 'live';
     if (node('board').hidden) return;
     node('preview').hidden = !preview;
@@ -63,7 +83,15 @@ function render(snapshot) {
     for (const table of tables) {
         const team = snapshot.teams.find(entry => entry.side === table.side);
         const title = window.DeadlockPalette.name(table.side, team?.name || table.name);
-        node(table.slug + '-name').textContent = title;
+        const heading = node(table.slug + '-name');
+        const logo = snapshot.teamLogos?.[table.side] ?? null;
+        if (table.logo !== logo || table.title !== title) {
+            table.logo = logo;
+            table.title = title;
+            heading.textContent = title;
+            const art = window.DeadlockPalette.logo(table.side);
+            if (art) heading.prepend(art);
+        }
         table.body.parentElement.setAttribute('aria-label', title);
         text(node(table.slug + '-kills'), team?.kills);
         text(node(table.slug + '-souls'), team?.netWorth);
@@ -74,12 +102,38 @@ function render(snapshot) {
         table.body.replaceChildren(...players.map(player => {
             const row = document.createElement('tr');
             row.classList.toggle('observed', player.name === selected);
-            for (const [, field] of schema) text(row.insertCell(), field === 'name' ? player.displayName || player.name : player[field]);
+            for (const [, field] of schema) {
+                const cell = row.insertCell();
+                text(cell, field === 'name' ? player.displayName || player.name : player[field]);
+                if (field === 'hero') {
+                    const label = document.createElement('span');
+                    label.className = 'viewer-hero';
+                    label.textContent = cell.textContent;
+                    cell.replaceChildren(heroPortrait(player), label);
+                    cell.className = 'viewer-hero-cell';
+                }
+            }
             return row;
         }));
     }
 }
 
+function loadArt(url, update) {
+    fetch(url).then(response => response.ok ? response.json() : null).then(data => {
+        if (!data || !update(data)) return;
+        for (const table of tables) table.key = undefined;
+        if (latest) render(latest);
+    }).catch(() => {});
+}
+loadArt(builtIn + 'icons.json', data => {
+    baked = {...data, uri: builtIn + 'icons.webp'};
+    return true;
+});
+if (!preview) loadArt('/game-icons/catalog.json', data => {
+    if (!/^icons-[0-9a-f]{16}\.webp$/.test(data.image)) return false;
+    native = {...data, uri: '/game-icons/' + data.image};
+    return true;
+});
 const endpoint = '/api/v1/stats';
 const query = token !== null ? '?' + new URLSearchParams({ token }) : (preview ? '?preview=1' : '');
 const stream = new EventSource(endpoint + '/events' + query);

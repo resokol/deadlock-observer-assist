@@ -97,6 +97,96 @@ class TelemetryInspector(QDialog):
             self.view.setUrl(QUrl(url))
 
 
+OBS_CAPTURE_TITLE = 'Deadlock HUD — OBS Capture'
+OBS_CAPTURE_BACKGROUNDS = ('#00ff00', '#ff00ff')
+OBS_CAPTURE_SIZES = ((1280, 720), (1920, 1080))
+
+
+class ObsCaptureWindow(QObject):
+    """A normal OBS-selectable window, independent of the game overlay."""
+
+    closed = Signal()
+
+    def __init__(self, server_url, owner, *, background=OBS_CAPTURE_BACKGROUNDS[0], size=OBS_CAPTURE_SIZES[0]):
+        super().__init__(owner)
+        self._closing = False
+        # No parent widget, Tool/exclusion/always-on-top flags, or click-through.
+        # Keep a stable title and HWND while the active HUD switches in its iframe.
+        self.view = QWebEngineView()
+        self.view.setWindowFlags(Qt.WindowType.Window)
+        self.view.setWindowTitle(OBS_CAPTURE_TITLE)
+        self.view.titleChanged.connect(self._keep_title)
+        self.page = HudPage(server_url, self.view)
+        self.view.setPage(self.page)
+        self.set_background(background)
+        self.set_size(size)
+        self.view.installEventFilter(self)
+        self._retry = QTimer(self, interval=2000, singleShot=True)
+        self._retry.timeout.connect(self._reload)
+        self.page.renderProcessTerminated.connect(self._renderer_terminated)
+        self.view.loadFinished.connect(self._load_finished)
+        # No desktop=1 (which substitutes telemetry) or preview=1 (demo data).
+        # The existing active route follows live package/variant changes itself.
+        self.view.setUrl(QUrl(server_url.rstrip('/') + '/hud/'))
+
+    def _keep_title(self, *_):
+        if not self._closing:
+            self.view.setWindowTitle(OBS_CAPTURE_TITLE)
+
+    def show(self):
+        if not self._closing:
+            self.view.show()
+            self.view.raise_()
+
+    def set_background(self, color):
+        # Window Capture cannot reliably preserve an alpha channel. Use a
+        # solid canvas behind the transparent HUD, with no page or URL changes.
+        if color not in OBS_CAPTURE_BACKGROUNDS:
+            raise ValueError('Invalid OBS capture background')
+        self.page.setBackgroundColor(QColor(color))
+
+    def set_size(self, size):
+        if size not in OBS_CAPTURE_SIZES:
+            raise ValueError('Invalid OBS capture size')
+        self.view.resize(*size)
+
+    def _renderer_terminated(self, *_):
+        if not self._closing:
+            self._retry.start()
+
+    def _load_finished(self, ok):
+        if not self._closing:
+            if ok:
+                self._retry.stop()
+            else:
+                self._retry.start()
+
+    def _reload(self):
+        if not self._closing:
+            self.view.reload()
+
+    def close(self):
+        self._dispose()
+
+    def _dispose(self, *, view_already_closing=False):
+        if self._closing:
+            return
+        self._closing = True
+        self._retry.stop()
+        self.view.removeEventFilter(self)
+        self.view.stop()
+        if not view_already_closing:
+            self.view.close()
+        self.view.deleteLater()
+        self.closed.emit()
+        self.deleteLater()
+
+    def eventFilter(self, watched, event):
+        if watched is self.view and event.type() == QEvent.Type.Close:
+            self._dispose(view_already_closing=True)
+        return False
+
+
 class DesktopHud(QObject):
     closed = Signal()
 

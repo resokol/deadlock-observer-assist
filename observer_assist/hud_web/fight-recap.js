@@ -56,6 +56,8 @@ function teamBlock(team) {
     if (team.soulsFromKills !== null) name.append(element('small', '', `${count(team.soulsFromKills)} душ за убийства`));
     const score = element('strong', 'score', count(team.kills));
     score.setAttribute('aria-label', `${team.kills} убийств`);
+    const logo = window.DeadlockPalette.logo(team.side);
+    if (logo) head.append(logo);
     head.append(name, score);
     const table = element('table');
     table.setAttribute('aria-label', window.DeadlockPalette.name(team.side, team.name));

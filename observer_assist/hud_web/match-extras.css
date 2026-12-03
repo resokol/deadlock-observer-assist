@@ -20,6 +20,11 @@
     border: 1px solid #384651;
     border-radius: 4px;
 }
+/* Reserve the same separation for the copied structures diagram and the
+   native objective badge placeholder; neither moves unrelated widgets. */
+.hud-structures:not([hidden]) + .hud-outlook:not([hidden]) {
+    margin-block-start: clamp(4px, .42vw, 8px);
+}
 .hud-outlook-label { display: block; text-align: center; font-size: .9em; color: #b8c5cd; }
 .hud-outlook-row { display: flex; align-items: center; justify-content: space-between; gap: .35em; white-space: nowrap; }
 .hud-outlook-row b { font-weight: 800; font-variant-numeric: tabular-nums; }

@@ -98,11 +98,88 @@ export function seriesScore(settings) {
     return { bestOf, wins: validScore ? wins : null };
 }
 
+// Native rows discovered in the same sample can share a wall timestamp;
+// numeric sequence components in their stable IDs break ties without relying
+// on incoming order (or the browser's locale-dependent collation).
+function compareEventIds(left, right) {
+    const a = String(left).split(':'), b = String(right).split(':');
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        const x = a[i] ?? '', y = b[i] ?? '';
+        if (x === y) continue;
+        if (/^\d+$/.test(x) && /^\d+$/.test(y)) {
+            const nx = x.replace(/^0+(?=\d)/, ''), ny = y.replace(/^0+(?=\d)/, '');
+            if (nx.length !== ny.length) return nx.length - ny.length;
+            if (nx !== ny) return nx < ny ? -1 : 1;
+        }
+        return x < y ? -1 : 1;
+    }
+    return 0;
+}
+const validFeedEvent = event => event && ['kill', 'urnPickup', 'urnDelivery', 'midBossKilled', 'rejuvenatorClaimed'].includes(event.kind) &&
+    typeof event.id === 'string' && event.id && Number.isFinite(event.at) && event.at > 0;
+
+function uniqueFeedEvents(events) {
+    const unique = new Map();
+    if (Array.isArray(events)) for (const event of events) {
+        if (!validFeedEvent(event)) continue;
+        const prior = unique.get(event.id);
+        // An inconsistent duplicate must not extend the display lifetime.
+        if (!prior || event.at < prior.at) unique.set(event.id, event);
+    }
+    return [...unique.values()];
+}
+
+const newestFirst = (a,b) => b.at - a.at || compareEventIds(b.id,a.id);
+
 export function recentEvents(events, now) {
-    if (!Array.isArray(events)) return [];
-    return events.filter(event => event && ['kill', 'urnPickup', 'urnDelivery', 'midBossKilled', 'rejuvenatorClaimed'].includes(event.kind) &&
-        typeof event.id === 'string' && event.id && Number.isFinite(event.at) && event.at > 0 &&
-        now - event.at < 12000).sort((left, right) => right.at - left.at).slice(0, 4);
+    return uniqueFeedEvents(events).filter(event => now - event.at < 12000).sort(newestFirst).slice(0,4);
+}
+
+// SourceTV supplies exact match seconds but its translated wall timestamp can
+// drift across frames (Panorama's game clock is integer seconds). Keep each
+// event's first verified wall time for expiry/ties, and its actual event clock
+// for chronological order. Never renew old entries because a packet is resent.
+export function createEventChronology() {
+    let match, clock, anchor;
+    const times = new Map();
+    const eventClock = event => Number.isFinite(event.gameSeconds) && event.gameSeconds >= 0
+        ? event.gameSeconds : clockSeconds(event.gameClock);
+    return (telemetry, events = telemetry?.events, now = Date.now()) => {
+        const seconds = clockSeconds(telemetry?.gameClock);
+        if (!telemetry || telemetry.matchId !== match ||
+                Number.isFinite(seconds) && Number.isFinite(clock) && seconds < clock) {
+            times.clear();
+            clock = anchor = undefined;
+        }
+        match = telemetry?.matchId;
+        if (Number.isFinite(seconds)) clock = seconds;
+        const sampledAt = telemetry?.sampledAt;
+        const reference = Number.isFinite(seconds) && Number.isFinite(sampledAt) && sampledAt > 0
+            ? sampledAt - seconds * 1000 : null;
+        const candidates = uniqueFeedEvents(events);
+        if (!Number.isFinite(anchor)) {
+            // Establish one match-local projection. Roster-only updates lack a
+            // sample timestamp, but cannot switch existing events to wall order.
+            const timed = candidates.filter(event => Number.isFinite(eventClock(event))).sort(newestFirst).at(-1);
+            anchor = reference ?? (timed ? timed.at - eventClock(timed)*1000 : undefined);
+        }
+        const rows = candidates.map(event => {
+            let time = times.get(event.id);
+            if (!time) {
+                time = {at:event.at, seconds:eventClock(event) ??
+                    (Number.isFinite(reference) ? (event.at-reference)/1000 : null)};
+                times.set(event.id, time);
+            }
+            if (!Number.isFinite(time.seconds) && Number.isFinite(anchor))
+                time.seconds = (time.at-anchor)/1000;
+            return {event: {...event, at:time.at}, time};
+        }).filter(({time}) => now - time.at < 12000);
+        // If no event yet has a game clock, wall time is the only available
+        // chronology. Once anchored, every event has a stable game-time key.
+        const key = row => row.time.seconds ?? row.time.at/1000;
+        rows.sort((a,b) => key(b) - key(a) || newestFirst(a.event,b.event));
+        return rows.map(({event}) => event);
+    };
 }
 
 const playerName = value => typeof value === 'string' ? value.replace(/<[^>]*>/g, '').trim() : '';
@@ -198,7 +275,16 @@ export function createClaimWindow() {
     let match, boss, clock;
     const deadlines = new Map();
     return (telemetry, now = Date.now()) => {
-        const rows = (telemetry?.midBoss?.claims ?? []).filter(row => row && validEventId(row.id) && [2,3].includes(row.side));
+        const unique = new Map();
+        for (const row of telemetry?.midBoss?.claims ?? []) {
+            if (!row || !validEventId(row.id) || ![2,3].includes(row.side)) continue;
+            const key = String(row.id), prior = unique.get(key);
+            if (!prior || Number.isFinite(row.at) && (!Number.isFinite(prior.at) || row.at < prior.at)) unique.set(key,row);
+        }
+        const rows = [...unique.values()].sort((a,b) => {
+            const x = Number.isFinite(a.at) ? a.at : Infinity, y = Number.isFinite(b.at) ? b.at : Infinity;
+            return (x === y ? 0 : x < y ? -1 : 1) || compareEventIds(a.id,b.id);
+        });
         const seconds = clockSeconds(telemetry?.gameClock);
         const nextMatch = telemetry?.matchId;
         const nextBoss = telemetry?.midBoss?.id;

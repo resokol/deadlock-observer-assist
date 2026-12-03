@@ -15,7 +15,12 @@ from observer_assist.tournament_analytics import tournament_analytics
 from .qt_widgets import label, table_view
 
 
+WIN_RATE = ('Доля побед', 'Win rate')
+PLAYER_METRICS = ('soulsPerMinute', 'heroDamage', 'heroHealing', 'killParticipation',
+                  'objectiveDamage', 'kills', 'kda', 'winRate')
 METRICS = {
+    'kda': ('KDA', 'KDA'),
+    'winRate': WIN_RATE,
     'soulsPerMinute': ('Души/мин', 'Souls/min'),
     'heroDamage': ('Урон героям', 'Hero damage'),
     'heroHealing': ('Лечение героев', 'Hero healing'),
@@ -32,7 +37,6 @@ MATCHES = ('Матчи', 'Matches')
 WINS = ('Победы', 'Wins')
 LOSSES = ('Поражения', 'Losses')
 HERO = ('Герой', 'Hero')
-WIN_RATE = ('Доля побед', 'Win rate')
 METRIC = ('Показатель', 'Metric')
 VALUE = ('Значение', 'Value')
 SAMPLES = ('Замеры (n)', 'Samples (n)')
@@ -41,8 +45,7 @@ SAMPLES = ('Замеры (n)', 'Samples (n)')
 TABLES = {
     'leaders': (('Лидеры по категориям', 'Category leaders'),
                 (METRIC, ('Место', 'Rank'), NAME, TEAM, VALUE, SAMPLES, MATCHES)),
-    'players': (('Игроки', 'Players'), (NAME, TEAM, MATCHES, WINS, *[METRICS[k] for k in
-                ('soulsPerMinute', 'heroDamage', 'heroHealing', 'killParticipation', 'objectiveDamage', 'kills')])),
+    'players': (('Игроки', 'Players'), (NAME, TEAM, MATCHES, WINS, *[METRICS[k] for k in PLAYER_METRICS])),
     'playerHeroes': (('Игроки и герои', 'Player heroes'), (NAME, TEAM, HERO, MATCHES, WINS, WIN_RATE)),
     'heroes': (('Выбор героев', 'Hero picks'), (HERO, ('Выборы', 'Picks'), WINS, WIN_RATE)),
     'builds': (('Наблюдаемые сборки', 'Observed builds'),
@@ -69,8 +72,10 @@ def _percent(value):
 
 
 def _metric(key, value):
-    if key == 'killParticipation':
+    if key in ('killParticipation', 'winRate'):
         return _percent(value)
+    if key == 'kda' and value is not None:
+        return f'{value:.2f}'
     if key in ('shortestMatch', 'longestMatch'):
         if value is None:
             return '—'
@@ -291,8 +296,7 @@ class GoldAnalyticsPanel(QWidget):
             if not ranked:
                 leaders.append((self._t(*METRICS[key]), '—', '—', '—', '—', 0, '—'))
         player_rows = [(row['name'], row['teamName'], row['matches'], row['wins'],
-                        *[_coverage(key, row['metrics'][key]) for key in
-                          ('soulsPerMinute', 'heroDamage', 'heroHealing', 'killParticipation', 'objectiveDamage', 'kills')])
+                        *[_coverage(key, row['metrics'][key]) for key in PLAYER_METRICS])
                        for row in report['players']]
         records = []
         for key, row in report['records'].items():

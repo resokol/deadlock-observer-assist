@@ -548,8 +548,8 @@ class HudManager(QWidget):
             self.settings.value('nativeHud/minimapColors', 'native'))))
         self.minimap_colors.currentIndexChanged.connect(self._save_minimap_colors)
         self.minimap_colors.setToolTip(
-            'Штатные цвета сохраняют линии и метки игры. Цвета HUD меняют подтверждённые метки; '
-            'линии в игре остаются штатными. На отдельной миникарте OBS линии перекрашиваются только при надёжном распознавании.')
+            'Палитра меток применяется при запуске Deadlock через менеджер. '
+            'Линии в игре остаются штатными. Отдельная миникарта OBS использует текущие цвета HUD для распознанных линий в режиме «Цвета HUD».')
         layout.addRow('Цвета миникарты', self.minimap_colors)
         self.native_hud_elements = {}
         captions = (
@@ -709,7 +709,7 @@ class HudManager(QWidget):
             # A custom HUD or explicitly customized built-in palette governs
             # the native minimap on every managed game launch. Untouched
             # built-in defaults preserve the game's original HUD behavior.
-            configured = package is not None and (not package.built_in or any(
+            configured = package is not None and (self.minimap_colors.currentData() == 'hud' or not package.built_in or any(
                 colors.get(field.key) != field.default or self.settings.contains(f'customHud/{package_id}/{field.key}')
                 for field in package.fields if field.key in ('leftColor', 'rightColor')))
             if selective and colors.get('showStructures') is True:
@@ -904,6 +904,7 @@ class HudManager(QWidget):
         self.source_tv.stop()
         self._close_desktop_hud()
         self.hud_library.close_telemetry_inspector()
+        self.hud_library.close_obs_capture()
         if self._local_minimap is not None:
             self._local_minimap.close()
         self.live_stats.stop()

@@ -37,3 +37,28 @@ def test_stock_visual_scales_have_same_group_defaults_bounds_and_translations(tm
         dialog.close()
         dialog.deleteLater()
         app.processEvents()
+
+
+def test_team_logo_scale_is_bounded_translated_and_profile_specific(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    pack = run_path(str(root / 'hud-presets/pack.py'))['pack']
+    packages = HudPackages(tmp_path / 'huds')
+    for slug in ('battle-report', 'battle-report-emd'):
+        archive = tmp_path / (slug + '.zip')
+        pack(slug, archive)
+        packages.install(archive)
+    app = QApplication.instance() or QApplication([])
+    for package_id, value in ((DEFAULT_ID, 50), ('battle-report', 180), ('battle-report-emd', 137)):
+        package = packages.get(package_id)
+        field = next(field for field in package.fields if field.key == 'teamLogoScale')
+        assert (field.kind, field.default, field.minimum, field.maximum) == ('number', 100, 50, 180)
+        assert tr(field.label, 'en') == 'Team logo size, %'
+        assert packages.settings(package_id)['teamLogoScale'] == 100
+        dialog = HudSettingsDialog(package, packages.settings(package_id), None)
+        spin = next(spin for spin in dialog.findChildren(QSpinBox) if spin.accessibleName() == field.label)
+        spin.setValue(value)
+        packages.set_settings(package_id, dialog.values())
+        dialog.close()
+        dialog.deleteLater()
+        app.processEvents()
+    assert [packages.settings(p)['teamLogoScale'] for p in (DEFAULT_ID, 'battle-report', 'battle-report-emd')] == [50, 180, 137]
