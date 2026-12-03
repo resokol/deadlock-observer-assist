@@ -66,8 +66,9 @@ th { color: var(--muted); font-size: .71rem; }
 td { border-top: 1px solid var(--rule); font-size: .88rem; }
 th:first-child, td:first-child { text-align: start; padding-inline-start: .6rem; }
 th:last-child, td:last-child { padding-inline-end: .6rem; }
-.identity-col { width: 58%; }
-.kills-col { width: 13%; }
+.identity-col { width: 48%; }
+.kills-col, .assists-col { width: 13%; }
+.team td { font-variant-numeric: tabular-nums; }
 .identity, .label { display: flex; align-items: center; gap: .42rem; min-width: 0; }
 :is(.identity, .label) > span:last-child { min-width: 0; }
 .identity strong, .identity small, .label strong { display: block; overflow: hidden; text-overflow: ellipsis; }

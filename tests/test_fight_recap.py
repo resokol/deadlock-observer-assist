@@ -31,11 +31,11 @@ def kill(identifier, seconds, actor, target, souls=None):
             'actor': actor, 'target': target, 'souls': souls}
 
 
-def test_native_recap_publishes_on_second_kill_and_finalizes_on_game_clock():
+def test_native_recap_publishes_on_first_kill_and_finalizes_on_game_clock():
     fights = FightRecap()
     events = [kill('a', 30, 'A', 'C', 200), kill('b', 37, 'C', 'B', 250), kill('c', 40, 'B', 'D')]
     fights.observe(sample(30, events), 'one')
-    assert fights.state()['recap'] is None
+    assert [event['id'] for event in fights.state()['recap']['events']] == ['a']
     for seconds in (37, 37, 40, 43, 43):
         fights.observe(sample(seconds, events), 'one')
         recap = fights.state()['recap']
@@ -80,13 +80,13 @@ def test_links_native_kills_to_delayed_source_and_uses_in_window_counter_deltas(
     assert [p['heroDamage'] for p in fights.state()['recap']['teams'][0]['players']] == [800, 150]
 
 
-def test_clock_rewind_clears_a_fight_and_single_kill_does_not_form_one():
+def test_clock_rewind_clears_a_fight_and_unlinked_kills_stay_separate():
     fights = FightRecap()
     events = [kill('a', 5, 'A', 'C'), kill('b', 18, 'A', 'D')]
     fights.observe(sample(35, events), None)
-    assert fights.state()['recap'] is None
+    assert [e['id'] for e in fights.state()['recap']['events']] == ['b']
     fights.observe(sample(40, events + [kill('c', 25, 'B', 'C')]), None)
-    assert fights.state()['recap'] is None
+    assert [e['id'] for e in fights.state()['recap']['events']] == ['c']
     fights.observe(sample(50, [kill('d', 33, 'D', 'B')]), None)
     assert fights.state()['recap']
     fights.observe(sample(12), None)
@@ -165,3 +165,26 @@ def test_same_native_event_can_gain_confirmed_souls_without_reordering_timeline(
     assert after['events'][0]['souls'] == 111
     assert after['teams'][0]['soulsFromKills'] == 333
     assert 'assists' not in after['events'][0]
+
+
+def test_late_attach_recovers_only_current_match_history_without_replaying_it():
+    fights = FightRecap()
+    def relay(match, second, victim):
+        return {'id': f'{match}:kill:{second}:0', 'kind': 'kill', 'gameSeconds': second,
+                'killer': {'name':'A','team':2}, 'victim': {'name':victim,'team':3}, 'assists':[]}
+    events = [relay('old', 125, 'C'), relay('old', 126, 'D'), relay('current', 10, 'C'), relay('current', 16, 'D')]
+    for seconds in (130, 131, 132):
+        fights.observe(sample(seconds, source=events), 'current')
+        recap = fights.state()['recap']
+        assert [e['gameSeconds'] for e in recap['events']] == [10, 16]
+        assert recap['phase'] == 'final'
+
+
+def test_partial_helper_coverage_reports_a_lower_bound_not_an_exact_total():
+    fights = FightRecap()
+    relay = {'id':'first', 'kind':'kill', 'gameSeconds':4, 'killer':{'name':'A','team':2},
+             'victim':{'name':'C','team':3}, 'assists':[{'name':'B','team':2}]}
+    fights.observe(sample(8, [kill('second', 7, 'A', 'D')], source=[relay]), 'one')
+    rows = {p['name']:p for p in fights.state()['recap']['teams'][0]['players']}
+    assert rows['B']['assists'] == 1 and rows['B']['assistsComplete'] is False
+    assert rows['A']['assists'] == 0 and rows['A']['assistsComplete'] is True

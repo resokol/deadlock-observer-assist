@@ -353,3 +353,43 @@ def test_patron_engagement_requires_selected_opponent_and_same_live_target_phase
     assert first_phase['patronHealth']['3'] == source['patronHealth']['3']
     rows[0]['patronHit']['targetSide'] = 2
     assert 'patronEngagement' not in fill_kda(state,[source])
+
+
+def test_recorded_boss_hits_survive_missing_unrelated_roster_stats_and_minimap_marker():
+    # Selected event fields from public SourceTV match 108575009 at ticks
+    # 121126 and 178396. Panorama may have only loaded a subset of its cards.
+    name = 'IlluminatiHottie☁'
+    teams = [{'side':2,'players':[{'name':name,'heroId':52}]},{'side':3,'players':[{'name':'Taffyko'}]}]
+    state = {'teams':teams, 'matchId':'108575009','selection':7,'selected':{'player':name},
+             'sampledAt':100000, 'gameClock':'30:18'}
+    row = {'name':name, 'team':2, 'heroId':52, 'midBossHitAt':1817.515625}
+    source = {'gameSeconds':1817.515625,'matchId':'108575009','players':[row,{'team':3,'name':'Taffyko'}],
+              'midBossHealth':{'current':13000,'maximum':13000}}
+    combat = fill_kda(state,[source])
+    assert combat['midBossAvailable'] is True and combat['midBossHealth'] == source['midBossHealth']
+    assert combat['midBossEngagement']['heroId'] == combat['selected']['heroId'] == 52
+    assert combat['teams'] == teams
+    assert 'midBossEngagement' not in fill_kda({**state,'midBossTimer':'1:23'},[source])
+    assert 'midBossEngagement' not in fill_kda(state,[{**source,'matchId':'2'}])
+    assert 'midBossEngagement' not in fill_kda(state,[{**source,'players':source['players']+[dict(row,team=3)]}])
+    state['gameClock'] = '45:13'
+    source.update(gameSeconds=2712.359375,patronHealth={'3':{'phase':0,'current':18500,'maximum':18500}})
+    row['patronHit'] = {'seconds':2712.359375,'targetSide':3,'phase':0}
+    assert fill_kda(state,[source])['patronEngagement']['targetSide'] == 3
+    assert 'patronEngagement' not in fill_kda({**state,'selected':{'player':'Taffyko'}},[source])
+
+
+def test_buffered_relay_uses_the_native_playback_clock_for_objective_expiry(monkeypatch):
+    from observer_assist.hud_kda import BroadcastKda
+    worker = BroadcastKda()
+    worker.source = '108575009'
+    worker._retry_at = float('inf')
+    monkeypatch.setattr(worker, '_refresh_item_catalog', lambda: None)
+    worker.history.append({'gameSeconds':1817.515625,'matchId':'108575009','_receivedMs':50000,
+        'players':[{'name':'IlluminatiHottie☁','heroId':52,'team':2,'midBossHitAt':1817.515625}],
+        'midBossHealth':{'current':13000,'maximum':13000}})
+    state = {'teams':[{'side':2,'players':[{'name':'IlluminatiHottie☁'}]}], 'matchId':'108575009',
+             'selected':{'player':'IlluminatiHottie☁'},'gameClock':'30:18', 'sampledAt':100000}
+    shown = worker.update(worker.source, state)
+    assert shown['midBossEngagement']['expiresAt'] <= 103000
+    assert 'midBossEngagement' not in worker.update(worker.source,{**state,'sampledAt':104000})

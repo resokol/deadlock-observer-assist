@@ -176,3 +176,206 @@ def test_ready_block_picker_contains_every_overlay_and_expands_actual_source_fie
         assert picker.selected_block()[1]['status'] == 'waiting'
     finally:
         picker.close()
+
+
+def test_blank_draft_accepts_ready_blocks_in_order_and_reorders(app, tmp_path):
+    panel = ManualJsonPanel(JsonSettings(tmp_path/'settings.json'), sample, lambda *_: None,
+                            lambda _: None, lambda: None, lambda x, **kw: x.format(**kw))
+    try:
+        panel.editor.setPlainText('  \n')
+        assert panel.insert_block('first', {'name':'Ada'})
+        assert panel.insert_block('second', [2])
+        assert list(json.loads(panel.editor.toPlainText())) == ['first', 'second']
+        panel.field_order.setCurrentRow(1)
+        panel.move_field(-1)
+        assert list(json.loads(panel.editor.toPlainText())) == ['second', 'first']
+    finally:
+        panel.close()
+
+
+def test_published_document_updates_same_http_url_without_invalid_json(app, tmp_path):
+    from PySide6.QtTest import QTest
+    from urllib.request import urlopen
+    from urllib.error import HTTPError
+    from stat_manager.network_export import start_export
+    published = {}
+    server = start_export('127.0.0.1/8', 'test-secret', sample, port=0, manual_response=published.get)
+    panel = ManualJsonPanel(JsonSettings(tmp_path/'settings.json'), sample, published.__setitem__,
+                            server.manual_url, lambda: None, lambda x, **kw: x.format(**kw))
+    try:
+        panel.editor.setPlainText('{}')
+        panel.publish_document()
+        url = panel.url.text()
+        assert json.load(urlopen(url, timeout=2)) == {}
+        assert panel.insert_block('title', 'Final')
+        assert panel.url.text() == url
+        assert json.load(urlopen(url, timeout=2)) == {'title':'Final'}
+        panel.editor.setPlainText('{"title":"Final","score":3}')
+        QTest.qWait(450)
+        assert json.load(urlopen(url, timeout=2)) == {'title':'Final','score':3}
+        panel.editor.setPlainText('{"title":')
+        QTest.qWait(450)
+        assert json.load(urlopen(url, timeout=2)) == {'title':'Final','score':3}
+        assert 'JSON' in panel.status.text()
+        panel.editor.setPlainText('{"title":"Final","score":4}')
+        panel.preset_selector.setCurrentIndex(panel.preset_selector.findData('stats'))
+        assert json.load(urlopen(url, timeout=2))['score'] == 4
+        with pytest.raises(HTTPError) as error:
+            urlopen(url.split('?')[0], timeout=2)
+        assert error.value.code == 403
+    finally:
+        panel.close()
+        server.close()
+
+
+def test_live_ready_blocks_refresh_keep_other_manual_values_and_restore_links(app, tmp_path):
+    from PySide6.QtTest import QTest
+    payload = {'sources': {'match': {'kills': 2, 'souls': 1000}}}
+    path = tmp_path/'settings.json'
+    published = {}
+    def source():
+        return payload
+    panel = ManualJsonPanel(JsonSettings(path), source, published.__setitem__, lambda _: None,
+                            lambda: None, lambda x, **kw: x.format(**kw), live_source=source)
+    try:
+        assert panel.insert_block('kills', 2, source_path=('sources','match','kills'))
+        assert panel.insert_block('souls', 1000, source_path=('sources','match','souls'))
+        assert not published
+        panel.publish_document()
+        payload['sources']['match']['kills'] = 3
+        panel.refresh_linked()
+        assert json.loads(published['custom']) == {'kills':3,'souls':1000}
+        # Manual edits detach only the changed linked field. The draft is
+        # intentionally not rewritten while live data is arriving.
+        panel.editor.setPlainText('{"kills":99,"souls":1000,"caption":"Final"}')
+        QTest.qWait(450)
+        payload['sources']['match'].update(kills=4,souls=1200)
+        panel.refresh_linked()
+        assert json.loads(published['custom']) == {'kills':99,'souls':1200,'caption':'Final'}
+        panel.settings.sync()
+    finally:
+        panel.close()
+    restored = {}
+    second = ManualJsonPanel(JsonSettings(path), source, restored.__setitem__, lambda _: None,
+                             lambda: None, lambda x, **kw: x.format(**kw), live_source=source)
+    try:
+        payload['sources']['match']['souls'] = 1400
+        second.refresh_linked()
+        assert json.loads(restored['custom']) == {'kills':99,'souls':1400,'caption':'Final'}
+    finally:
+        second.close()
+
+
+def test_ready_picker_adds_many_in_selection_order_and_live_is_explicit(app):
+    from stat_manager.qt_manual_json import ReadyBlocksDialog
+    payload = {'sources': {'match': {'kills': 2, 'souls': 1000}},
+               'local_history': {'matches': []}}
+    queued = []
+    def add(key, value, path):
+        queued.append((key, value, path))
+        return 'OK'
+    dialog = ReadyBlocksDialog(payload, lambda x, **kw: x.format(**kw), add_block=add, live=True)
+    try:
+        match = dialog.tree.topLevelItem(0).child(0)
+        match.setExpanded(True)
+        dialog.tree.setCurrentItem(match.child(0))
+        assert dialog.live_checkbox.isChecked() and dialog.live_checkbox.isEnabled()
+        dialog.accept_button.click()
+        dialog.tree.setCurrentItem(match.child(1))
+        dialog.live_checkbox.setChecked(False)
+        dialog.accept_button.click()
+        history = dialog.tree.topLevelItem(1)
+        dialog.tree.setCurrentItem(history)
+        assert not dialog.live_checkbox.isEnabled() and not dialog.live_checkbox.isChecked()
+        assert queued == [('match_kills', 2, ('sources','match','kills')), ('match_souls', 1000, None)]
+        assert dialog.feedback.text() == 'OK'
+    finally:
+        dialog.close()
+
+
+def test_missing_current_field_clears_but_temporarily_disconnected_source_retains(app, tmp_path):
+    payload = {'sources': {'match': {'kills': 2}}}
+    publication = {}
+    panel = ManualJsonPanel(JsonSettings(tmp_path/'settings.json'), lambda: payload, publication.__setitem__,
+                            lambda _: None, lambda: None, lambda x, **kw: x.format(**kw), live_source=lambda: payload)
+    try:
+        panel.insert_block('kills', 2, source_path=('sources','match','kills'))
+        panel.publish_document()
+        payload['sources'].clear()
+        panel.refresh_linked()
+        assert json.loads(publication['custom']) == {'kills': 2}
+        assert 'недоступен' in panel.status.text()
+        payload['sources']['match'] = {'matchId': 'new'}
+        panel.refresh_linked()
+        assert json.loads(publication['custom']) == {'kills': None}
+    finally:
+        panel.close()
+
+
+def test_link_to_whole_block_detached_from_source_mutation_and_array_reorder(app, tmp_path):
+    payload = {'sources': {'match': {'first': {'kills': 2}, 'second': {'kills': 3}}}}
+    publication = {}
+    panel = ManualJsonPanel(JsonSettings(tmp_path/'settings.json'), lambda: payload, publication.__setitem__,
+                            lambda _: None, lambda: None, lambda x, **kw: x.format(**kw), live_source=lambda: payload)
+    try:
+        panel.editor.setPlainText('[]')
+        panel.insert_block('', payload['sources']['match']['first'], source_path=('sources','match','first'))
+        panel.insert_block('', payload['sources']['match']['second'], source_path=('sources','match','second'))
+        panel.publish_document()
+        payload['sources']['match']['first']['kills'] = 5
+        payload['sources']['match']['second']['kills'] = 6
+        panel.refresh_linked()
+        assert json.loads(publication['custom']) == [{'kills': 5}, {'kills': 6}]
+        payload['sources'].clear()
+        panel.field_order.setCurrentRow(1)
+        panel.move_field(-1)
+        assert json.loads(publication['custom']) == [{'kills': 6}, {'kills': 5}]
+    finally:
+        panel.close()
+
+
+def test_pre_match_overlay_template_links_to_later_source_same_url(app, tmp_path):
+    from stat_manager.qt_manual_json import ReadyBlocksDialog
+    from stat_manager.network_export import start_export
+    from urllib.request import urlopen
+    # HUD is connected before any match; its waiting packet has no players.
+    payload = {'sources': {'overlays': {'stats': {'version': 1, 'status': 'waiting', 'teams': []}}}}
+    publication = {}
+    server = start_export('127.0.0.1/8', 'test-secret', lambda: payload, port=0,
+                          manual_response=publication.get)
+    panel = ManualJsonPanel(JsonSettings(tmp_path/'settings.json'), lambda: payload,
+                            publication.__setitem__, server.manual_url, lambda: None,
+                            lambda x, **kw: x.format(**kw), live_source=lambda: payload)
+    picker = ReadyBlocksDialog(payload, lambda x, **kw: x.format(**kw), live=True)
+    try:
+        group = picker.tree.topLevelItem(picker.tree.topLevelItemCount() - 1)
+        item = group.child(0)
+        picker.tree.setCurrentItem(item)
+        assert 'шаблон' in item.text(0)
+        assert picker.live_checkbox.isEnabled() and picker.live_checkbox.isChecked()
+        assert picker.selected_link() == ('overlays', 'stats')
+        key, template = picker.selected_block()
+        assert template['teams'][0]['players'][0]['kills'] is None
+        picker.live_checkbox.setChecked(False)
+        assert picker.selected_link() is None
+        picker.live_checkbox.setChecked(True)
+        panel.insert_block(key, template, source_path=picker.selected_link())
+        assert panel.insert_block('kills', None, source_path=('templates','stats','teams',0,'players',0,'kills'))
+        panel.publish_document()
+        url = panel.url.text()
+        assert json.load(urlopen(url, timeout=2))[key]['teams'][0]['players'][0]['kills'] is None
+        panel.refresh_linked()
+        assert 'Ожидаем данные HUD.' in panel.status.text()
+        payload['sources']['overlays']['stats'] = {'status': 'live', 'teams': [{'players':[{'kills': 8}]}]}
+        panel.refresh_linked()
+        assert panel.url.text() == url
+        actual = json.load(urlopen(url, timeout=2))
+        assert actual[key]['teams'][0]['players'][0]['kills'] == actual['kills'] == 8
+        payload['sources']['overlays']['stats'] = {'status': 'waiting', 'teams': []}
+        panel.refresh_linked()
+        reset = json.load(urlopen(url, timeout=2))
+        assert reset[key]['teams'] == [] and reset['kills'] is None
+    finally:
+        picker.close()
+        panel.close()
+        server.close()

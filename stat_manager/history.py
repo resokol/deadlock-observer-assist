@@ -72,14 +72,14 @@ class HistoryStore(DatabaseEditor):
         self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
         self._db.row_factory = sqlite3.Row
         version = self._db.execute('PRAGMA user_version').fetchone()[0]
-        if version > 5:
+        if version > 6:
             self._db.close()
             raise ValueError('This history database requires a newer application version.')
         self._db.execute('PRAGMA foreign_keys=ON')
         self._db.execute('PRAGMA journal_mode=WAL')
-        # Additive v5 protects local corrections from older DSM writers. Copy
+        # Additive v6 protects local tournament suppression from older DSM writers. Copy
         # the pre-migration database, including WAL, before changing schema.
-        if version < 5 and self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
+        if version < 6 and self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
             try:
                 with self._db:
                     self._db.execute('BEGIN IMMEDIATE')
@@ -92,6 +92,15 @@ class HistoryStore(DatabaseEditor):
                 CREATE TABLE IF NOT EXISTS hud_final_matches (
                     match_id TEXT PRIMARY KEY, observed_at REAL NOT NULL, payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS history_verified_finals (match_id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS history_retracted_finals (
+                    match_id TEXT PRIMARY KEY, observed_at REAL NOT NULL, payload TEXT
+                );
+                CREATE TABLE IF NOT EXISTS hud_intermediate_matches (
+                    digest TEXT PRIMARY KEY, match_id TEXT NOT NULL,
+                    observed_at REAL NOT NULL, payload TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS intermediate_match_id ON hud_intermediate_matches(match_id, observed_at);
                 CREATE TABLE IF NOT EXISTS matches (
                     match_id TEXT PRIMARY KEY, first_observed REAL NOT NULL,
                     last_observed REAL NOT NULL, started_at REAL, season TEXT NOT NULL DEFAULT '',
@@ -162,6 +171,14 @@ class HistoryStore(DatabaseEditor):
                     match_id TEXT PRIMARY KEY REFERENCES matches(match_id) ON DELETE CASCADE,
                     original TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS history_hidden_tournaments (
+                    tournament_id INTEGER PRIMARY KEY REFERENCES tournaments(id) ON DELETE CASCADE,
+                    hidden_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS history_cleared_matches (
+                    match_id TEXT PRIMARY KEY REFERENCES matches(match_id) ON DELETE CASCADE,
+                    hidden_at REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS hud_unidentified_results (
                     match_id TEXT NOT NULL REFERENCES matches(match_id) ON DELETE CASCADE,
                     identity TEXT NOT NULL, payload TEXT NOT NULL, confirmed_identity TEXT,
@@ -176,7 +193,7 @@ class HistoryStore(DatabaseEditor):
             if 'result_source' not in columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
-            self._db.execute('PRAGMA user_version=5')
+            self._db.execute('PRAGMA user_version=6')
 
     def save_final_matches(self, records):
         """Save game-confirmed snapshots independently of history/tournament results."""
@@ -190,6 +207,9 @@ class HistoryStore(DatabaseEditor):
             for record in records:
                 snapshot, stamp = record['snapshot'], record['observedAt']
                 ident = snapshot['matchId']
+                if snapshot.get('finalEvidence')!='native-visible-match-end' and self._db.execute(
+                        'SELECT 1 FROM history_retracted_finals WHERE match_id=?',(ident,)).fetchone():
+                    continue
                 old = self._db.execute('SELECT observed_at, payload FROM hud_final_matches WHERE match_id=?',
                                        (ident,)).fetchone()
                 if old and stamp < old['observed_at']:
@@ -198,9 +218,11 @@ class HistoryStore(DatabaseEditor):
                 # source supplies only a terminal flag for the same match.
                 if old:
                     prior = json.loads(old['payload'])
+                    if prior.get('finalEvidence')=='native-visible-match-end' and snapshot.get('finalEvidence')!='native-visible-match-end':
+                        continue
                     if not snapshot['teams'] and prior['teams']:
                         snapshot = {**snapshot, 'teams': prior['teams']}
-                    if snapshot.get('winningSide') is None and prior.get('winningSide') is not None:
+                    if prior.get('winningSide') is not None:
                         snapshot = {**snapshot, 'winningSide': prior['winningSide']}
                 raw = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(',', ':'), sort_keys=True)
                 if old and old['payload'] == raw:
@@ -230,6 +252,40 @@ class HistoryStore(DatabaseEditor):
                 # offline matches to the currently selected tournament.
                 changed += self.record_match(json.loads(row['payload']), observed_at=row['observed_at'])
         return changed
+
+    def ingest_intermediate_matches(self, records):
+        """Archive explicit incomplete checkpoints, including while DSM was offline."""
+        from hashlib import sha256
+        from .stat_manager import validate_intermediate_matches_page
+        if not records:
+            return 0
+        validate_intermediate_matches_page({'version':1,'archiveId':'0'*32,
+                                            'nextCursor':records[-1]['revision'],'records':records},0)
+        changed=0
+        with self._lock,self._db:
+            for record in records:
+                snapshot,stamp=record['snapshot'],record['observedAt']
+                if snapshot.get('checkpointKind')=='legacy-final-retraction':
+                    continue  # system retraction is not an operator checkpoint
+                raw=json.dumps(snapshot,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':'))
+                digest=sha256(raw.encode('utf-8')).hexdigest()
+                changed+=self._db.execute('INSERT OR IGNORE INTO hud_intermediate_matches VALUES(?,?,?,?)',
+                                          (digest,snapshot['matchId'],stamp,raw)).rowcount
+        # A retry after interruption may have saved the archive but not the
+        # comparison row. Always retry projection, with record_match's guards
+        # against older data, final outcomes, and local corrections.
+        for record in records:
+            changed+=self.record_match(record['snapshot'],observed_at=record['observedAt'])
+        return changed
+
+    def intermediate_matches(self, match_id=None):
+        with self._lock:
+            rows=self._db.execute('SELECT match_id,observed_at,payload FROM hud_intermediate_matches '+
+                                 ('WHERE match_id=? ' if match_id is not None else '')+
+                                 'ORDER BY observed_at DESC, digest',
+                                 (str(match_id),) if match_id is not None else ()).fetchall()
+        return [{'matchId':row['match_id'],'observedAt':row['observed_at'],
+                 'snapshot':json.loads(row['payload'])} for row in rows]
 
     def final_matches(self):
         with self._lock:
@@ -304,7 +360,9 @@ class HistoryStore(DatabaseEditor):
         sampled = _numeric(snapshot.get('sampledAt'))
         with self._lock, self._db:
             self._db.execute('BEGIN IMMEDIATE')
-            if self._db.execute('SELECT 1 FROM history_local_changes WHERE match_id=?', (match_id,)).fetchone():
+            if self._db.execute('SELECT 1 FROM history_local_changes WHERE match_id=? UNION ALL '
+                                'SELECT 1 FROM history_cleared_matches WHERE match_id=?',
+                                (match_id, match_id)).fetchone():
                 return 0
             existing = self._db.execute('SELECT final, winning_side, result_source, duration_seconds, sampled_at, last_observed FROM matches WHERE match_id=?',
                                         (match_id,)).fetchone()
@@ -312,8 +370,33 @@ class HistoryStore(DatabaseEditor):
                 return 0
             if not records and not (existing and final):
                 return 0
-            if existing and existing['final'] and not final:
+            from observer_assist.match_lifecycle import VERIFIED_END, resumes_legacy_final
+            verified = native_end and snapshot.get('finalEvidence')==VERIFIED_END
+            if final and not verified and self._db.execute(
+                    'SELECT 1 FROM history_retracted_finals WHERE match_id=?',(match_id,)).fetchone():
                 return 0
+            if existing and existing['final'] and not final:
+                if existing['result_source']!='source' or self._db.execute(
+                        'SELECT 1 FROM history_verified_finals WHERE match_id=?',(match_id,)).fetchone():
+                    return 0
+                archive = self._db.execute('SELECT payload FROM hud_final_matches WHERE match_id=?',(match_id,)).fetchone()
+                prior = {'matchId':match_id,'final':True,'winningSide':existing['winning_side'],
+                         'durationSeconds':existing['duration_seconds'],'sampledAt':existing['sampled_at']}
+                if archive:
+                    prior['finalEvidence']=json.loads(archive['payload']).get('finalEvidence')
+                if not resumes_legacy_final(prior,snapshot):
+                    return 0
+                self._db.execute('INSERT OR REPLACE INTO history_retracted_finals VALUES(?,?,?)',
+                                 (match_id,stamp,archive['payload'] if archive else None))
+                self._db.execute('DELETE FROM hud_final_matches WHERE match_id=?',(match_id,))
+                self._db.execute("UPDATE matches SET final=0,winning_side=NULL,result_source='' WHERE match_id=?",(match_id,))
+                stamp=max(stamp,existing['last_observed'])
+                # The update of metrics and raw backup below is in the same transaction.
+            if final and not verified and self._db.execute(
+                    'SELECT 1 FROM history_verified_finals WHERE match_id=?',(match_id,)).fetchone():
+                return 0  # a pending verified winner cannot be filled by a legacy hint
+            if verified:
+                self._db.execute('INSERT OR IGNORE INTO history_verified_finals VALUES(?)',(match_id,))
             older_clock = (existing and duration is not None and existing['duration_seconds'] is not None and
                            duration<existing['duration_seconds'])
             older_sample = (existing and (stamp<existing['last_observed'] or
@@ -342,7 +425,9 @@ class HistoryStore(DatabaseEditor):
                     started_at=COALESCE(excluded.started_at, matches.started_at),
                     season=CASE WHEN excluded.season='' THEN matches.season ELSE excluded.season END,
                     final=MAX(matches.final, excluded.final),
-                    winning_side=CASE WHEN matches.result_source='operator' AND matches.final=1
+                    winning_side=CASE WHEN matches.final=1 AND (matches.result_source='operator' OR
+                            (matches.winning_side IS NOT NULL AND EXISTS (
+                                SELECT 1 FROM history_verified_finals WHERE match_id=matches.match_id)))
                         THEN matches.winning_side ELSE COALESCE(excluded.winning_side, matches.winning_side) END,
                     duration_seconds=COALESCE(excluded.duration_seconds, matches.duration_seconds),
                     sampled_at=COALESCE(excluded.sampled_at, matches.sampled_at),
@@ -454,7 +539,8 @@ class HistoryStore(DatabaseEditor):
                 gold = self.hud_tournament_data(local_id)
                 if gold is not None:
                     hidden = {row['match_id'] for row in self._db.execute(
-                        "SELECT match_id FROM history_local_changes WHERE action='hidden'")}
+                        "SELECT match_id FROM history_local_changes WHERE action='hidden' "
+                        "UNION SELECT match_id FROM history_cleared_matches")}
                     originals = {row['match_id']: json.loads(row['original']) for row in self._db.execute(
                         'SELECT match_id,original FROM history_gold_corrections')}
                     local = {row['match_id']: row for row in self.matches(tournament_id=local_id)}
@@ -575,9 +661,10 @@ class HistoryStore(DatabaseEditor):
                     corrected['teamMetrics'][str(side)].pop('kills', None)
         return corrected
 
-    def tournaments(self):
+    def tournaments(self, *, include_hidden=False):
         with self._lock:
-            return [dict(row) for row in self._db.execute('SELECT * FROM tournaments ORDER BY name, id')]
+            where = '' if include_hidden else ' WHERE NOT EXISTS (SELECT 1 FROM history_hidden_tournaments h WHERE h.tournament_id=t.id)'
+            return [dict(row) for row in self._db.execute('SELECT t.* FROM tournaments t' + where + ' ORDER BY name, id')]
 
     def tournament_teams(self, tournament_id, *, active_only=False):
         with self._lock:
@@ -684,6 +771,11 @@ class HistoryStore(DatabaseEditor):
             if any(not self._db.execute('SELECT 1 FROM matches WHERE match_id=?', (key,)).fetchone()
                    for key in match_ids):
                 raise ValueError('One or more matches are missing from local history.')
+            if any(self.match_edit_status(key)['hidden'] for key in match_ids):
+                raise ValueError('Сначала восстановите скрытые матчи или турнир.')
+            if tournament_id and self._db.execute('SELECT 1 FROM history_hidden_tournaments WHERE tournament_id=?',
+                                                   (tournament_id,)).fetchone():
+                raise ValueError('Сначала восстановите скрытые матчи или турнир.')
             if not tournament_id:
                 self._db.executemany('DELETE FROM tournament_matches WHERE match_id=?', ((key,) for key in match_ids))
                 return
@@ -708,6 +800,8 @@ class HistoryStore(DatabaseEditor):
         clauses, values = [], []
         if not include_hidden:
             clauses.append("NOT EXISTS (SELECT 1 FROM history_local_changes hc WHERE hc.match_id=m.match_id AND hc.action='hidden')")
+            clauses.append("NOT EXISTS (SELECT 1 FROM history_cleared_matches hc WHERE hc.match_id=m.match_id)")
+            clauses.append("NOT EXISTS (SELECT 1 FROM history_hidden_tournaments ht WHERE ht.tournament_id=tm.tournament_id)")
         if tournament_id == 0:
             clauses.append('tm.tournament_id IS NULL')
         elif tournament_id is not None:
@@ -897,6 +991,43 @@ class HistoryStore(DatabaseEditor):
             self._db.execute('UPDATE tournament_result_outbox SET receipt=? WHERE request_id=?',
                              (json.dumps(receipt, ensure_ascii=False), receipt['requestId']))
 
+    def resume_legacy_final(self, match_id, current):
+        """Explicitly resume an erroneous automatic terminal for the active ID.
+
+        The operation is only available with a verified, current native live
+        roster. It backs up the database, preserves old raw terminal for audit,
+        and deliberately does not create a local override blocking real final.
+        """
+        from observer_assist.match_lifecycle import VERIFIED_END, clock_seconds
+        match_id=str(match_id)
+        if (not isinstance(current,dict) or str(current.get('matchId'))!=match_id or
+                current.get('nativeMatchLive') is not True or current.get('matchEnded') is not False or
+                current.get('final') is True or not any(t.get('players') for t in current.get('teams',[]))):
+            raise ValueError('Нет подтверждённых данных текущего матча.')
+        with self._lock,self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            row=self._db.execute('SELECT final,winning_side,result_source,duration_seconds,sampled_at FROM matches WHERE match_id=?',
+                                 (match_id,)).fetchone()
+            raw=self._db.execute('SELECT payload FROM hud_final_matches WHERE match_id=?',(match_id,)).fetchone()
+            blocked=self._db.execute('SELECT 1 FROM history_local_changes WHERE match_id=? UNION ALL '
+                                     'SELECT 1 FROM history_cleared_matches WHERE match_id=? UNION ALL '
+                                     'SELECT 1 FROM history_verified_finals WHERE match_id=?',(match_id,match_id,match_id)).fetchone()
+            clock=clock_seconds(current.get('gameClock'))
+            if (not row or not row['final'] or row['winning_side'] is not None or row['result_source']!='source' or
+                    blocked or self._authoritative_match(match_id) or
+                    raw and json.loads(raw['payload']).get('finalEvidence')==VERIFIED_END or
+                    clock is None or row['duration_seconds'] is not None and clock<row['duration_seconds'] or
+                    type(current.get('sampledAt')) is not int or
+                    row['sampled_at'] is not None and current['sampledAt']<row['sampled_at']):
+                raise ValueError('Можно возобновить только ошибочный автоматический финал текущего матча.')
+            self._edit_backup()
+            self._db.execute('INSERT OR REPLACE INTO history_retracted_finals VALUES(?,?,?)',
+                             (match_id,_timestamp(None),raw['payload'] if raw else None))
+            self._db.execute('DELETE FROM hud_final_matches WHERE match_id=?',(match_id,))
+            self._db.execute("UPDATE matches SET final=0,winning_side=NULL,result_source='' WHERE match_id=?",(match_id,))
+        self.record_match(current)
+        return True
+
     def set_result(self, match_id, *, winning_side=None, final=True, sync_context=None, sync_address=None, sync_port=None,
                    _on_record=None):
         """Explicit operator confirmation/correction for sources without a final signal."""
@@ -906,6 +1037,8 @@ class HistoryStore(DatabaseEditor):
             raise ValueError('The final flag must be boolean.')
         match_id = str(match_id)
         with self._lock, self._db:
+            if self.match_edit_status(match_id)['hidden']:
+                raise ValueError('Сначала восстановите скрытые матчи или турнир.')
             if self._db.execute('SELECT 1 FROM history_gold_corrections WHERE match_id=?', (match_id,)).fetchone():
                 raise ValueError('Локальная правка DSM: изменяйте результат через управление базой данных; отправка в HUD недоступна.')
             existing = self._db.execute('SELECT request,address,port FROM tournament_result_outbox WHERE match_id=?', (match_id,)).fetchone()

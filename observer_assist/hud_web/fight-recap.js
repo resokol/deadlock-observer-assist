@@ -65,13 +65,14 @@ function teamBlock(team) {
     const table = element('table');
     table.setAttribute('aria-label', window.DeadlockPalette.name(team.side, team.name));
     const cols = element('colgroup');
-    for (const kind of ['identity-col', 'kills-col', '']) cols.append(element('col', kind));
+    for (const kind of ['identity-col', 'kills-col', 'assists-col', '']) cols.append(element('col', kind));
     table.append(cols);
     const titles = table.createTHead().insertRow();
-    for (const title of ['Участники', 'Уб.', 'Урон']) {
+    for (const title of ['Участники', 'Уб.', 'Асс.', 'Урон']) {
         const th = element('th', '', title);
         th.scope = 'col';
         if (title === 'Уб.') { th.title = 'Убийства'; th.setAttribute('aria-label', 'Убийства'); }
+        if (title === 'Асс.') { th.title = 'Ассисты'; th.setAttribute('aria-label', 'Ассисты'); }
         if (title === 'Урон') th.title = 'Прирост урона по героям за окно драки';
         titles.append(th);
     }
@@ -80,6 +81,9 @@ function teamBlock(team) {
         const row = people.insertRow();
         row.insertCell().append(label(player, true));
         row.insertCell().textContent = count(player.kills);
+        const assists = row.insertCell();
+        assists.textContent = count(player.assists) + (player.assistsComplete === false && player.assists > 0 ? '+' : '');
+        if (assists.textContent.endsWith('+')) assists.title = 'Подтверждённый минимум ассистов';
         row.insertCell().textContent = count(player.heroDamage);
     }
     block.append(head, table);
@@ -105,7 +109,7 @@ function timelineKill(event) {
         // Show the verified count and the first real helper portrait. The
         // title/accessible label retain every helper's broadcast name.
         assist.dataset.side = event.actor.side;
-        assist.append(portrait(helpers[0]), element('b', '', count(helpers.length)));
+        assist.append(portrait(helpers[0]), element('b', '', count(helpers.length) + (event.assistsComplete === false ? '+' : '')));
         assist.title = 'Ассисты: ' + helpers.map(playerName).join(', ');
         assist.setAttribute('aria-label', assist.title);
     } else {

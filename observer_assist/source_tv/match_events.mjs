@@ -63,11 +63,13 @@ export class MatchEvents {
             const victim = participantAt(demo, data.entindexVictim);
             if (!victim) return false;
             const killer = participantAt(demo, data.entindexScorer) ?? participantAt(demo, data.entindexAttacker);
-            const assists = (data.entindexAssisters ?? []).map(index => participantAt(demo, index)).filter(Boolean);
+            const assistIndices = data.entindexAssisters;
+            const assists = (assistIndices ?? []).map(index => participantAt(demo, index)).filter(Boolean);
+            const assistsComplete = Array.isArray(assistIndices) && assists.length === assistIndices.length;
             const firstBlood = data.firstBlood === true;
             const souls = data.killfeedGold;
             this.#kills.push({
-                id, kind, gameSeconds, killer, victim, assists,
+                id, kind, gameSeconds, killer, victim, assists, assistsComplete,
                 ...(firstBlood && { firstBlood }),
                 ...(Number.isSafeInteger(souls) && souls > 0 && { souls }),
             });

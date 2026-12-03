@@ -333,3 +333,19 @@ test('announces only witnessed availability after a live countdown, never initia
     s.sample('12:00','');
     assert.equal(s.roster.midBossSpawnedAt,undefined);
 });
+
+test('ignores hidden stale MatchFinished and exports only actual victory team classes', () => {
+    const s = countdownSampler();
+    s.endClasses.push('MatchFinished','Team1Victory');
+    assert.equal(s.sample('15:00','2:00'),'2:00');
+    assert.equal(s.roster.matchEnded,false);
+    s.endClasses.push('ShowMatchEnd');
+    s.sample('15:01','1:59');
+    assert.equal(s.roster.matchEnded,true);
+    assert.equal(s.roster.finalEvidence,'native-visible-match-end');
+    assert.equal(s.roster.winningSide,2);
+    s.nextMatch();
+    s.endClasses.splice(0,s.endClasses.length,'MatchFinished','ShowMatchEnd','Team2Victory');
+    s.sample('20:00','');
+    assert.equal(s.roster.winningSide,3);
+});

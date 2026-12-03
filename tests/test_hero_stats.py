@@ -93,3 +93,82 @@ def test_graphic_and_existing_json_keep_steam_ids_internal(tmp_path):
         assert sum(len(team['players']) for team in preview['teams']) == 12
     finally:
         bridge.close()
+
+
+def test_tournament_shot_rates_use_only_exact_completed_match_metadata(tmp_path):
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+
+    current = roster()
+    # Record one actual tournament match missing native shot counters, and
+    # one with known counters. Historical hero differs from the current one.
+    with TournamentStore(tmp_path / 'cup.sqlite') as store:
+        tid = store.create('Cup')
+        left, right, _ = store.import_match(tid, current)
+        store.record(tid, left, right, 2, {**current, 'matchId': '108575009'})
+        later = roster()
+        later['teams'][0]['players'][0].update(accuracy=.5, headshotRate=.1)
+        store.record(tid, left, right, 3, {**later, 'matchId': '108575010'})
+        history = TournamentHistory(store.get(tid), left, right)
+
+    current['teams'][0]['players'][0]['heroId'] = 99
+    calls = []
+    def metadata(match_id):
+        calls.append(match_id)
+        if match_id == '108575010':
+            # Must not substitute an unrelated/wrong match, even if counters exist.
+            return {'match_info': {'match_id': 777, 'duration_s': 581, 'players': []}}
+        return {'match_info': {'match_id': int(match_id), 'duration_s': 581, 'players': [
+            {'account_id': 5003, 'hero_id': 3, 'team': 0, 'stats': [
+                {'time_stamp_s': 580, 'shots_hit': 0, 'shots_missed': 50, 'hero_bullets_hit': 50, 'hero_bullets_hit_crit': 0},
+                {'time_stamp_s': 581, 'shots_hit': 75, 'shots_missed': 25, 'hero_bullets_hit': 25, 'hero_bullets_hit_crit': 5},
+            ]},
+            {'account_id': 5006, 'hero_id': 6, 'team': 1, 'stats': [
+                {'time_stamp_s': 581, 'shots_hit': 60, 'shots_missed': 40, 'hero_bullets_hit': 10, 'hero_bullets_hit_crit': 3},
+            ]},
+            {'account_id': 5007, 'hero_id': 7, 'team': 1, 'stats': [
+                {'time_stamp_s': 581, 'shots_hit': 0, 'shots_missed': 25, 'hero_bullets_hit': 0, 'hero_bullets_hit_crit': 0},
+            ]},
+            {'account_id': 5002, 'hero_id': 2, 'team': 1, 'stats': [
+                {'time_stamp_s': 580, 'shots_hit': 10, 'shots_missed': 20, 'hero_bullets_hit': 5, 'hero_bullets_hit_crit': 1},
+            ]},
+        ]}}
+
+    stats = HeroStatistics(lambda *a, **kw: [], match_metadata=metadata)
+    stats.set_tournament_history(history)
+    assert stats.state(current)['historyStatus'] == 'disabled'
+    assert not calls
+    stats.enable_history(True)
+    deadline = monotonic() + 3
+    while monotonic() < deadline:
+        rows = stats.state(current)['teams']
+        if rows[0]['players'][0]['history']['accuracy'] == .625:
+            break
+        sleep(.01)
+    assert rows[0]['players'][0]['history']['accuracy'] == .625
+    assert abs(rows[0]['players'][0]['history']['headshotRate'] - .15) < 1e-9
+    assert rows[0]['players'][0]['history']['shotSamples'] == {'accuracy': 2, 'headshotRate': 2}
+    assert rows[0]['players'][1]['history']['accuracy'] is None  # Wrong side on same account+hero.
+    assert rows[1]['players'][0]['history']['accuracy'] == 0  # Real zero, not missing.
+    assert rows[1]['players'][0]['history']['headshotRate'] is None  # No denominator.
+    assert rows[1]['players'][1]['history']['accuracy'] is None  # No final sample.
+    for _ in range(5):
+        stats.state(current)
+    assert calls.count('108575009') == 1
+    assert calls.count('108575010') <= 1
+
+
+def test_tournament_shot_rates_exact_account_and_side_when_native_hero_id_missing(tmp_path):
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+    frame = roster()
+    frame['teams'][0]['players'][0].pop('heroId')
+    frame['teams'][0]['players'][0]['hero'] = 'Haze'
+    with TournamentStore(tmp_path / 'missing-hero.sqlite') as store:
+        tid = store.create('Cup')
+        left, right, _ = store.import_match(tid, frame)
+        store.record(tid, left, right, 2, {**frame, 'matchId': '108575009'})
+        history = TournamentHistory(store.get(tid), left, right)
+    assert '108575009' in history.shot_metadata_ids(frame)
+    exact = {'108575009': {(5003, 3, 2): {'accuracy': .25}, (5003, 7, 3): {'accuracy': .6}}}
+    assert history.history(frame, shot_rates=exact)[(5003, 'haze')]['accuracy'] is None  # ambiguous official account
+    exact['108575009'].pop((5003, 7, 3))
+    assert history.history(frame, shot_rates=exact)[(5003, 'haze')]['accuracy'] == .25

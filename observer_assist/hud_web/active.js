@@ -27,6 +27,53 @@ let activeUrl;
 let failedSince = null;
 const failureGraceMs = 4000;
 
+const terminalMap = document.getElementById('terminal-minimap');
+let mapLoading = false, nextMapPoll = 0, mapDeadline = 0;
+function hideTerminalMap() {
+    if (terminalMap?.id !== 'terminal-minimap') return;
+    terminalMap.hidden = true;
+    terminalMap.removeAttribute('src');
+    mapDeadline = 0;
+}
+async function updateTerminalMap(eligible) {
+    if (terminalMap?.id !== 'terminal-minimap') return;
+    if (!eligible || frame.hidden) {
+        hideTerminalMap();
+        return;
+    }
+    const now = Date.now();
+    if (mapDeadline && now >= mapDeadline) hideTerminalMap();
+    if (mapLoading || now < nextMapPoll) return;
+    mapLoading = true;
+    const requestedUrl = activeUrl;
+    try {
+        const response = await fetch('/hud-minimap-transition',{cache:'no-store',signal:AbortSignal.timeout(1500)});
+        if (!response.ok) throw new Error('Map unavailable');
+        const data = await response.json();
+        if (requestedUrl !== activeUrl || frame.hidden) return;
+        const rect = data?.rect;
+        if (typeof data?.image !== 'string' || data.image.length > 2000000 ||
+            !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(data.image) ||
+            !Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite) ||
+            rect[0] < 0 || rect[1] < 0 || rect[2] <= 0 || rect[3] <= 0 ||
+            rect[0]+rect[2] > 1.0001 || rect[1]+rect[3] > 1.0001 ||
+            !Number.isSafeInteger(data.expiresAt) || data.expiresAt <= Date.now()) {
+            hideTerminalMap();
+            return;
+        }
+        [terminalMap.style.left,terminalMap.style.top,terminalMap.style.width,terminalMap.style.height] =
+            rect.map(value=>100*value+'%');
+        if (terminalMap.getAttribute('src') !== data.image) terminalMap.src = data.image;
+        mapDeadline = data.expiresAt;
+        terminalMap.hidden = false;
+    } catch {
+        if (Date.now() >= mapDeadline) hideTerminalMap();
+    } finally {
+        mapLoading = false;
+        nextMapPoll = Date.now() + (terminalMap.hidden ? 500 : 150);
+    }
+}
+
 function showFrame(candidate) {
     if (candidate !== frame || !activeUrl ||
             (failedSince !== null && Date.now() - failedSince >= failureGraceMs)) return;
@@ -65,6 +112,7 @@ async function update() {
         const path = active.studio ? '/hud-editor/overlay.html' : '/hud/packages/' + encodeURIComponent(active.id) + '/';
         const url = path + '?' + query;
         if (url !== activeUrl) {
+            hideTerminalMap();
             const next = document.createElement('iframe');
             next.id = frame.id;
             next.title = frame.title;
@@ -80,11 +128,21 @@ async function update() {
             frame.style.opacity = opacity;
             showFrame(frame);
         }
+        // Only normal HUD surfaces warm the verified game crop. A dedicated
+        // minimap source already uses its own native capture; previews,
+        // scoreboard/player/telemetry inspector and custom editors opt out.
+        const eligible = !preview && !active.studio &&
+            /^(?:deadlock-default|battle-report(?:-emd|-stock(?:-[0-9]+)?)?)$/.test(active.id) &&
+            (!selectedVariant || selectedVariant === 'center-vitals');
+        void updateTerminalMap(eligible);
     } catch {
         // Metadata is not telemetry. One busy local server request must not
         // destroy the working frame, its EventSource or its rendered content.
         if (failedSince === null) failedSince = Date.now();
-        if (Date.now() - failedSince >= failureGraceMs) frame.hidden = true;
+        if (Date.now() - failedSince >= failureGraceMs) {
+            frame.hidden = true;
+            hideTerminalMap();
+        } else if (mapDeadline && Date.now() >= mapDeadline) hideTerminalMap();
     } finally {
         setTimeout(update, failedSince === null ? 300 : 500);
     }

@@ -2012,3 +2012,37 @@ def test_patron_hp_only_for_current_verified_target_and_shared_red_center_bar(hu
     send(2,engaged=True,gameClock='26:00')
     wait_for(lambda:js(page,"document.querySelector('#clock').textContent==='26:00'"))
     assert hidden()
+
+
+@pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
+def test_recorded_combat_reaches_active_broadcast_theme_when_native_roster_is_partial(hud, tmp_path, profile):
+    from observer_assist.hud_kda import fill_kda
+    view, page, packages, server, sample = hud
+    if profile == 'battle-report-emd':
+        archive = tmp_path / 'recorded-emd.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile, archive)
+        packages.install(archive)
+        packages.activate(profile)
+    server.telemetry = sample
+    url = server.url + f'/hud/packages/{profile}/'
+    view.setUrl(QUrl(url))
+    wait_for(lambda: js(page, "Boolean(document.querySelector('.hud-boss-hp'))"))
+    name = 'IlluminatiHottie☁'
+    # Actual selected-pawn damage samples from match 108575009. The native
+    # minimap and remaining roster cards have not yet appeared in this scenario.
+    for kind, tick, hit, clock, hp in (
+        ('midboss',121126,1817.515625,'30:18',13000), ('patron',178396,2712.359375,'45:13',18500)):
+        native = {'matchId':'108575009','teams':[{'side':2,'players':[{'name':name}]},
+                  {'side':3,'players':[{'name':'Taffyko'}]}], 'selection':7,'selected':{'player':name},
+                  'sampledAt':int(time()*1000),'gameClock':clock}
+        row = {'name':name, 'team':2,'heroId':52}
+        relay = {'gameSeconds':hit,'matchId':'108575009','tick':tick,'players':[row]}
+        if kind == 'midboss':
+            row['midBossHitAt'] = hit
+            relay['midBossHealth'] = {'current':hp,'maximum':hp}
+        else:
+            row['patronHit'] = {'seconds':hit,'targetSide':3,'phase':0}
+            relay['patronHealth'] = {'3':{'phase':0,'current':hp,'maximum':hp}}
+        server.telemetry = fill_kda(native,[relay])
+        selector = f'.hud-boss-hp[data-objective="{kind}"]:not([hidden]) [role="meter"][aria-valuenow="{hp}"]'
+        wait_for(lambda: js(page, f"Boolean(document.querySelector({json.dumps(selector)}))"))

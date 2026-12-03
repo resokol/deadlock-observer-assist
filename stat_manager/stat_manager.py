@@ -124,6 +124,7 @@ def poll_tournament_sync(url, receive, stopped):
 
 
 FINAL_MATCHES_ROUTE = '/api/v1/final-matches'
+INTERMEDIATE_MATCHES_ROUTE = '/api/v1/intermediate-matches'
 MAX_FINAL_MATCH_PAGE_BYTES = 8 * 1024 * 1024
 
 
@@ -132,7 +133,7 @@ def final_matches_endpoint(url):
     return urlunsplit(urlsplit(endpoint)._replace(path=FINAL_MATCHES_ROUTE)) if endpoint else None
 
 
-def validate_final_matches_page(page, after):
+def validate_final_matches_page(page, after, *, intermediate=False):
     if (not isinstance(page, dict) or type(page.get('version')) is not int or page['version'] != 1 or
             not isinstance(page.get('archiveId'), str) or not re.fullmatch(r'[0-9a-f]{32}', page['archiveId']) or
             type(page.get('nextCursor')) is not int or not isinstance(page.get('records'), list) or
@@ -145,8 +146,11 @@ def validate_final_matches_page(page, after):
         revision, stamp, snapshot = record.get('revision'), record.get('observedAt'), record.get('snapshot')
         if (type(revision) is not int or not cursor < revision < 10**18 or
                 type(stamp) not in (int, float) or not isfinite(stamp) or not 0 < stamp < 253402300799 or
-                not isinstance(snapshot, dict) or snapshot.get('matchEnded') is not True or
-                snapshot.get('final') is not True or not isinstance(snapshot.get('matchId'), str) or
+                not isinstance(snapshot, dict) or
+                (snapshot.get('matchEnded') is not False or snapshot.get('final') is not False or
+                 snapshot.get('winningSide') is not None if intermediate else
+                 snapshot.get('matchEnded') is not True or snapshot.get('final') is not True) or
+                not isinstance(snapshot.get('matchId'), str) or
                 not re.fullmatch(r'[1-9][0-9]{0,19}', snapshot['matchId']) or
                 snapshot.get('winningSide') is not None and
                 (type(snapshot['winningSide']) is not int or snapshot['winningSide'] not in (2, 3)) or
@@ -161,13 +165,15 @@ def validate_final_matches_page(page, after):
                         for p in team['players'])):
                 raise ValueError('Некорректный состав финального матча.')
             sides.add(team['side'])
+        if intermediate and not any(p and p['name'] for t in snapshot['teams'] for p in t['players']):
+            raise ValueError('Пустой промежуточный результат.')
         cursor = revision
     if page['nextCursor'] != cursor:
         raise ValueError('Некорректный курсор финальных матчей.')
     return page
 
 
-def get_final_matches_page(url, after=0):
+def get_final_matches_page(url, after=0, *, intermediate=False):
     source = urlsplit(url)
     query = parse_qs(source.query)
     query['after'] = [str(after)]
@@ -178,17 +184,17 @@ def get_final_matches_page(url, after=0):
         raw = response.read(MAX_FINAL_MATCH_PAGE_BYTES + 1)
     if len(raw) > MAX_FINAL_MATCH_PAGE_BYTES:
         raise ValueError('Слишком большой пакет финальных матчей.')
-    return validate_final_matches_page(json.loads(raw), after)
+    return validate_final_matches_page(json.loads(raw), after, intermediate=intermediate)
 
 
-def poll_final_matches(url, sink, stopped):
+def poll_final_matches(url, sink, stopped, *, get_page=None):
     # A fresh connection starts at zero: the local archive is idempotent, so
     # restart/reconnect also collects matches completed while DSM was offline.
     cursor = 0
     archive_id = None
     while not stopped.is_set():
         try:
-            page = get_final_matches_page(url, cursor)
+            page = (get_page or get_final_matches_page)(url, cursor)
             if stopped.is_set():
                 return
             if archive_id is not None and archive_id != page['archiveId']:
@@ -206,6 +212,23 @@ def poll_final_matches(url, sink, stopped):
             # live collection; retry without moving the durable cursor.
             pass
         stopped.wait(3)
+
+
+def intermediate_matches_endpoint(url):
+    endpoint = tournament_sync_endpoint(url)
+    return urlunsplit(urlsplit(endpoint)._replace(path=INTERMEDIATE_MATCHES_ROUTE)) if endpoint else None
+
+
+def get_intermediate_matches_page(url, after=0):
+    return get_final_matches_page(url, after, intermediate=True)
+
+
+def validate_intermediate_matches_page(page, after):
+    return validate_final_matches_page(page, after, intermediate=True)
+
+
+def poll_intermediate_matches(url, sink, stopped):
+    return poll_final_matches(url, sink, stopped, get_page=get_intermediate_matches_page)
 
 
 def number(value):
@@ -292,12 +315,16 @@ def roster_assignments(slots, roster, *, supplement):
         yield position, player, current
 
 
+from observer_assist.match_lifecycle import VERIFIED_END, resumes_legacy_final
+
 @dataclass
 class MatchState:
     match_id: str | None = None
     players: dict = field(default_factory=dict)
     final: bool = False
     winner: int | None = None
+    final_evidence: str | None = None
+    legacy_reopened: bool = False
 
     clock: int | None = None
     sampled_at: int | None = None
@@ -320,6 +347,8 @@ class MatchState:
 
     def _finish(self, snapshot):
         self.final=True
+        if snapshot.get('finalEvidence')==VERIFIED_END:
+            self.final_evidence=VERIFIED_END
         winner=snapshot.get('winningSide')
         if self.winner is None and type(winner) is int and winner in (2,3):
             self.winner=winner
@@ -334,6 +363,23 @@ class MatchState:
         stamp = snapshot.get('sampledAt')
         has_players = any(team.get('players') for team in teams)
         changed_id = bool(match_id and self.match_id and match_id != self.match_id)
+        reopened = self.final and resumes_legacy_final({
+            'matchId':self.match_id,'final':self.final,'winningSide':self.winner,
+            'durationSeconds':self.clock,'sampledAt':self.sampled_at,'finalEvidence':self.final_evidence},snapshot)
+        if (not reopened and self.final and self.clock is None and self.winner is None and
+                self.final_evidence is None and match_id==self.match_id and
+                snapshot.get('nativeMatchLive') is True and snapshot.get('matchEnded') is False and
+                type(stamp) is int and (self.sampled_at is None or stamp>self.sampled_at)):
+            # Presentation can show verified current play even if the old
+            # durable legacy final has no duration. DSM keeps that record
+            # protected until the operator explicitly resumes saving.
+            reopened=True
+        if reopened:
+            self.final=False
+            self.legacy_reopened=True
+        if (self.legacy_reopened and match_id==self.match_id and final and
+                snapshot.get('finalEvidence')!=VERIFIED_END):
+            return False
         if self.match_id and match_id is None:
             # A disconnect/unidentified packet does not prove a new match or
             # final result. It can only enrich already corroborated identities.
@@ -376,6 +422,8 @@ class MatchState:
             self.players = {}
             self.final = False
             self.winner = None
+            self.final_evidence = None
+            self.legacy_reopened = False
             self.match_id = None
             self.clock = None
         if not supplement:
@@ -850,6 +898,12 @@ def run(args, *, stop=None, observe=None):
         if final_url is not None:
             sources.append(Thread(target=poll_final_matches,
                                   args=(final_url, final_sink, stopped), daemon=True))
+    intermediate_sink = getattr(args, 'intermediate_match_sink', None)
+    if endpoints and intermediate_sink is not None:
+        intermediate_url = intermediate_matches_endpoint(args.source)
+        if intermediate_url is not None:
+            sources.append(Thread(target=poll_intermediate_matches,
+                                  args=(intermediate_url, intermediate_sink, stopped), daemon=True))
     if endpoints and observe and getattr(args, 'tournament_sync', False):
         sync_url = tournament_sync_endpoint(args.source)
         if sync_url is not None:

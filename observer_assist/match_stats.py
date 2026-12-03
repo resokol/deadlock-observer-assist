@@ -32,6 +32,7 @@ LAN_TOKEN_DENIED = 'Missing or invalid access token. Copy the full URL from LAN 
 ANALYTICS_ROUTE = '/api/v1/tournament-analytics'
 TOURNAMENT_SYNC_ROUTE = '/api/v1/tournament-sync'
 FINAL_MATCHES_ROUTE = '/api/v1/final-matches'
+INTERMEDIATE_MATCHES_ROUTE = '/api/v1/intermediate-matches'
 
 
 def final_match_cursor(query):
@@ -127,8 +128,8 @@ def match_stats(telemetry, broadcast_url=None):
     data = telemetry or {}
     teams = data.get('teams') or []
     live = any(team.get('players') for team in teams)
-    ended = data.get('matchEnded') is True
-    final = ended or data.get('final') is True
+    ended = data.get('matchEnded') is True and data.get('terminalUnverified') is not True
+    final = ended or data.get('final') is True and data.get('terminalUnverified') is not True
     winner = data.get('winningSide') if type(data.get('winningSide')) is int and data['winningSide'] in (2, 3) else None
     match = broadcast_url.rsplit('/', 1)[-1].partition('_')[0] if broadcast_url else None
     return {
@@ -139,6 +140,8 @@ def match_stats(telemetry, broadcast_url=None):
         'gameClock': data.get('gameClock') if live or final else None,
         **({'final': True, 'winningSide': winner} if final else {}),
         **({'matchEnded': True} if ended else {}),
+        **({'finalEvidence':data['finalEvidence']} if ended and data.get('finalEvidence')=='native-visible-match-end' else {}),
+        **({'nativeMatchLive':True,'matchEnded':False} if live and not final and data.get('nativeMatchLive') is True else {}),
         'midBossTimer': data.get('midBossTimer') if live else None,
         'midBossRespawnAt': data.get('midBossRespawnAt') if live else None,
         'midBoss': data.get('midBoss'),
@@ -153,7 +156,7 @@ class StatsLanServer:
                  fight_snapshot=None, assets=None, stream=None, broadcast=None, all_snapshot=None, pov_snapshot=None,
                  allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None,
                  analytics_snapshot=None, tournament_snapshot=None, overlay_snapshot=None, manual_response=None,
-                 final_match_page=None,
+                 final_match_page=None, intermediate_match_page=None,
                  allow_routed_lan=False):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
@@ -208,6 +211,8 @@ class StatsLanServer:
                 read = routes.get(path)
                 if path == FINAL_MATCHES_ROUTE and final_match_page is not None:
                     read = partial(final_match_page, address.query)
+                if path == INTERMEDIATE_MATCHES_ROUTE and intermediate_match_page is not None:
+                    read = partial(intermediate_match_page, address.query)
                 events = streams.get(path)
                 asset = assets is not None and is_stats_asset(path)
                 profile = EXPORT_PROFILE_ROUTE.fullmatch(path) if profile_response is not None else None

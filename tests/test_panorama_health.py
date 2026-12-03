@@ -639,3 +639,65 @@ def test_native_patron_health_follows_current_roster_and_validates_stage(tmp_pat
     assert 'patronHealth' not in state
     state=append('roster',gameClock='1:00',teams=[],matchEnded=False)
     assert 'patronHealth' not in state
+
+
+def test_minimap_lifecycle_packet_is_independent_of_roster_and_clears_at_native_end(tmp_path,monkeypatch):
+    import observer_assist.panorama_health as ph
+    path=tmp_path/'console.log';path.touch()
+    tick=[10.]
+    wall=[100000]
+    monkeypatch.setattr(ph.time,'monotonic',lambda:tick[0])
+    monkeypatch.setattr(ph.time,'time_ns',lambda:wall[0]*1_000_000)
+    reader=PanoramaHealthLog(path)
+    def append(kind,**fields):
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] '+json.dumps(dict(version=1,kind=kind,stream='live',sampledAt=wall[0],**fields))+'\n')
+        reader.poll()
+    append('minimap-state',generation=1,enabled=True,visible=True,ended=False)
+    assert reader.minimap_state()['visible']
+    assert reader.telemetry() is None
+    wall[0]+=500;tick[0]+=.5
+    append('minimap-state',generation=1,enabled=True,visible=False,ended=False,terminalUntil=wall[0]+8000)
+    assert reader.minimap_state()['terminalUntil']==wall[0]+8000
+    tick[0]+=4;wall[0]+=4000
+    assert reader.minimap_state()['visible'] is False
+    append('match-end',matchEnded=True)
+    assert reader.minimap_state()['ended'] is True
+    assert 'terminalUntil' not in reader.minimap_state()
+    tick[0]+=9;wall[0]+=9000
+    assert reader.minimap_state() is None
+
+
+def test_visible_terminal_winner_and_verified_live_roster_propagate(tmp_path):
+    path=tmp_path/'console.log';path.touch();reader=PanoramaHealthLog(path)
+    def append(kind, **values):
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] '+json.dumps({'version':1,'stream':'s','kind':kind,**values})+'\n')
+        reader.poll()
+    append('roster',gameClock='10:00',sampledAt=1000,matchEnded=False,nativeMatchLive=True,
+           teams=[{'side':2,'players':[{'name':'A','heroId':1}]}])
+    assert reader.telemetry()['nativeMatchLive'] is True
+    assert reader.telemetry()['sampledAt']==1000
+    append('match-end',sampledAt=2000,matchEnded=True,finalEvidence='native-visible-match-end')
+    assert reader.telemetry()['finalEvidence']=='native-visible-match-end'
+    assert reader.telemetry().get('winningSide') is None
+    assert reader.telemetry().get('nativeMatchLive') is not True
+    append('match-end',sampledAt=2200,matchEnded=True,finalEvidence='native-visible-match-end',winningSide=3)
+    assert reader.telemetry()['winningSide']==3
+    append('match-end',sampledAt=2300,matchEnded=True,finalEvidence='native-visible-match-end',winningSide=2)
+    assert reader.telemetry()['winningSide']==3
+
+
+def test_new_exact_native_id_supersedes_stale_broadcast_and_clears_terminal(tmp_path):
+    path=tmp_path/'console.log'
+    path.write_text('[HostStateManager] Host activate: Playing Broadcast (http://dist1-ord1.steamcontent.com/tv/141283358_1448222760)\n')
+    reader=PanoramaHealthLog(path)
+    assert reader.match_id=='141283358'
+    with path.open('a') as log:
+        log.write('[DOA-TELEMETRY] '+json.dumps({'version':1,'stream':'old','kind':'match-end','matchEnded':True,'sampledAt':1000,
+                                               'finalEvidence':'native-visible-match-end','winningSide':2})+'\n')
+    reader.poll();assert reader.telemetry()['matchEnded'] is True
+    with path.open('a') as log: log.write('[DOA-MATCH-ID] 141283359\n')
+    reader.poll()
+    assert reader.match_id=='141283359' and reader.broadcast_url is None and reader.telemetry() is None
+    assert PanoramaHealthLog(path).match_id=='141283359'

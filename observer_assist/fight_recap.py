@@ -59,7 +59,7 @@ class _Kill:
         return (self.actor, self.target, *self.assists)
 
 
-def _parse_kill(event, snapshot, people, current, *, native):
+def _parse_kill(event, snapshot, people, current, *, native, match_id):
     identifier = event.get('id')
     if event.get('kind') != 'kill' or not isinstance(identifier, str) or not 0 < len(identifier) <= 128:
         return None
@@ -80,10 +80,17 @@ def _parse_kill(event, snapshot, people, current, *, native):
         raw_helpers = helpers if isinstance(helpers, list) else []
         resolved = [_side(people, helper.get('name'), helper.get('team'))
                     for helper in raw_helpers if isinstance(helper, dict)]
-        assists_known = (isinstance(helpers, list) and len(resolved) == len(helpers) and
+        assists_known = (isinstance(helpers, list) and event.get('assistsComplete', True) is True and
+                         len(resolved) == len(helpers) and
                          all(helper and actor and helper[0] == actor[0] and helper != actor for helper in resolved))
         assists = tuple(dict.fromkeys(resolved))
-    if (not _number(seconds) or not current - 30 <= seconds <= current or
+    # SourceTV retains the last 32 actual kills. A spectator joining after a
+    # quiet stretch can recover them when the event ID proves the match.
+    scoped = re.fullmatch(r'([^:]+):kill:[0-9]+:[0-9]+', identifier) if not native else None
+    same_match = scoped is not None and scoped[1] == str(match_id) and match_id is not None
+    if scoped and match_id is not None and not same_match:
+        return None
+    if (not _number(seconds) or seconds > current or (seconds < current - 30 and not same_match) or
             not actor or not target or actor[0] == target[0]):
         return None
     souls = event.get('souls')
@@ -107,7 +114,7 @@ def _latest_fight(kills):
         linked.sort(key=lambda entry: entry.seconds)
         linked.append(kill)
         groups = [*separate, linked]
-    return next((group for group in reversed(groups) if len(group) >= 2), [])
+    return next((group for group in reversed(groups) if len(group) >= 2), groups[-1] if groups else [])
 
 
 class FightRecap:
@@ -200,10 +207,11 @@ class FightRecap:
                 prior = self._seen.get((native, event.get('id')))
                 if prior and (not native or event.get('souls') is None or event.get('souls') == prior[2]):
                     continue
-                if kill := _parse_kill(event, snapshot, people, current, native=native):
+                if kill := _parse_kill(event, snapshot, people, current, native=native, match_id=match_id):
                     updated |= self._record(kill)
         if clock_changed:
-            self._seen = {stamp: detail for stamp, detail in self._seen.items() if detail[0] >= current - 60}
+            retained = {kill.id for kill in self._kills}
+            self._seen = {stamp: detail for stamp, detail in self._seen.items() if detail[1] in retained}
         if not (updated or clock_changed):
             return
         group = _latest_fight(self._kills)
@@ -243,10 +251,10 @@ class FightRecap:
 
         events = [{'id': kill.id, 'gameSeconds': kill.seconds, 'actor': player(kill.actor),
                    'target': player(kill.target), 'souls': kill.souls,
-                   **({'assists': [player(helper) for helper in kill.assists]} if kill.assists_known else {})}
+                   **({'assists': [player(helper) for helper in kill.assists],
+                       'assistsComplete': kill.assists_known} if kill.assists_known or kill.assists else {})}
                   for kill in group]
         identities = {identity for kill in group for identity in kill.participants}
-        missing_assists = {kill.actor[0] for kill in group if not kill.assists_known}
         rows = []
         for identity in identities:
             damage = prior.get(identity)
@@ -254,9 +262,11 @@ class FightRecap:
                 delta = after[identity] - before[identity]
                 damage = delta if delta >= 0 else None
             assists = sum(identity in kill.assists for kill in group)
+            complete = all(k.assists_known or identity in k.assists or k.actor == identity or
+                           k.actor[0] != identity[0] for k in group)
             rows.append({**player(identity), 'kills': sum(k.actor == identity for k in group),
                          'deaths': sum(k.target == identity for k in group),
-                         'assists': assists if assists or identity[0] not in missing_assists else None,
+                         'assists': assists if assists or complete else None, 'assistsComplete': complete,
                          'heroDamage': damage})
         rows.sort(key=lambda row: (-row['kills'], -(row['assists'] or 0), -(row['heroDamage'] or 0), row['name'].casefold()))
         teams = []

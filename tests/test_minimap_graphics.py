@@ -146,3 +146,81 @@ def test_team_tint_uses_live_chroma_and_yields_to_unknown_pov_or_map():
         assert np.array_equal(native_minimap(pov, palette), native_minimap(pov))
     unknown = np.roll(image, 38, axis=1)
     assert np.array_equal(native_minimap(unknown, palette), native_minimap(unknown))
+
+
+def test_verified_minimap_frame_is_held_only_for_bounded_same_foreground_match(monkeypatch):
+    from observer_assist import minimap_graphics as mg
+    from observer_assist.capture import WindowSnapshot
+    from observer_assist.profile import Rect
+    api=Mock()
+    game=WindowSnapshot(10,20,Rect(0,0,1280,720),96,True,False,'Deadlock')
+    api.foreground_snapshot.return_value=game
+    api.occluders.return_value=[]
+    capture=SpectatorMinimap(api)
+    ticks=[10.]
+    monkeypatch.setattr(mg,'monotonic',lambda:ticks[0])
+    import mss
+    from contextlib import nullcontext
+    monkeypatch.setattr(mss,'mss',lambda:nullcontext(object()))
+    monkeypatch.setattr(mg,'locate_minimap',lambda region:(Rect(10,10,215,230),None))
+    monkeypatch.setattr(capture,'_grab',lambda source,rect: np.zeros((rect.height,rect.width,3),np.uint8))
+    monkeypatch.setattr(mg,'_map_edges',lambda pixels: np.ones(pixels.shape[:2],np.uint8))
+    live=capture.frame('match-a',2,hold=False)
+    assert live
+    ticks[0]+=.5
+    monkeypatch.setattr(mg,'_map_edges',lambda pixels: np.zeros(pixels.shape[:2],np.uint8))
+    assert capture.frame('match-a',None,hold=True)==live
+    assert capture.frame('match-a',2,hold=False) is None
+    ticks[0]+=8.1
+    assert capture.frame('match-a',2,hold=True) is None
+    assert capture.frame('match-b',2,hold=True) is None
+    api.foreground_snapshot.return_value=WindowSnapshot(11,20,game.rect,96,True,False,'Another window')
+    assert capture.frame('match-a',2,hold=True) is None
+
+
+def test_terminal_minimap_endpoint_warms_live_and_never_serves_after_end_or_new_match(tmp_path):
+    from time import time
+    from runpy import run_path
+    from pathlib import Path
+    from urllib.parse import urlsplit
+    root=Path(__file__).resolve().parents[1]
+    archive=tmp_path/'battle.zip'
+    run_path(str(root/'hud-presets/pack.py'))['pack']('battle-report',archive)
+    library=HudPackages(tmp_path/'library')
+    library.install(archive);library.activate('battle-report')
+    class Capture:
+        def __init__(self):
+            self.last=None;self.calls=[]
+        def frame(self,match,perspective=None,colors=None,*,hold=False):
+            self.calls.append((match,perspective,hold))
+            self.last=match
+            return b'confirmed-frame'
+        def transition_frame(self,match,perspective=None,colors=None):
+            self.calls.append((match,perspective,'held'))
+            return (b'confirmed-frame',(0.8,0.7,.18,.29)) if match==self.last else None
+    capture=Capture()
+    server=PanoramaTelemetryServer(0,library,minimap=capture)
+    try:
+        url=urlsplit('/hud-minimap-transition')
+        snapshot={'teams':[{'side':2,'players':[{'name':'A'}]}],'selected':{'player':'A'}}
+        server.publish(snapshot,match_id='match-a')
+        now=int(time()*1000)
+        state={'stream':'verified','generation':1,'sampledAt':now,'enabled':True,'visible':True,'ended':False}
+        server.set_minimap_state(state)
+        import json
+        assert not json.loads(server._route(url)[0]).get('image')
+        assert capture.calls[-1][-1] is False
+        server.set_minimap_state({**state,'visible':False,'terminalUntil':now+8000})
+        frame=json.loads(server._route(url)[0])
+        assert frame['image'].startswith('data:image/png;base64,') and frame['rect']==[.8,.7,.18,.29]
+        # Roster may disappear during terminal animation; explicit native
+        # status still identifies the same match and bounded cached crop.
+        server.publish(None,match_id='match-a')
+        assert json.loads(server._route(url)[0])['image']==frame['image']
+        server.set_minimap_state({**state,'visible':False,'ended':True})
+        assert not json.loads(server._route(url)[0]).get('image')
+        server.publish(snapshot,match_id='match-b')
+        server.set_minimap_state({**state,'generation':2,'visible':False,'terminalUntil':now+8000})
+        assert not json.loads(server._route(url)[0]).get('image')
+    finally:
+        server.close()

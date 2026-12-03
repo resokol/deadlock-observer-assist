@@ -1595,10 +1595,9 @@ class TournamentHistory:
         return {p['name']: nickname for side, p in people if counts[p['name']] == 1
                 and (nickname := self.player_display_name(side, p))}
 
-    def history(self, stats):
+    def _observed_history(self, stats):
         if not self.data:
-            return {}
-        result = {}
+            return
         for team in stats.get('teams', []):
             team_id = self.left if team.get('side') == 2 else self.right
             players = [p for t in self.data['teams'] if not t.get('archived') and (not team_id or t['id'] == team_id) for p in t['players']]
@@ -1610,18 +1609,54 @@ class TournamentHistory:
                     continue
                 # Tournament totals follow the registered player, not their current hero.
                 rows = self._by_player.get(player['id'], ())
-                if not rows:
-                    continue
-                def avg(key):
-                    values = [p[key] for _, p in rows if p.get(key) is not None]
-                    return mean(values) if values else None
-                souls = [p['souls'] * 60 / m['durationSeconds'] for m, p in rows
-                         if p.get('souls') is not None and m.get('durationSeconds')]
-                result[history_key(observed)] = {
-                    'matches': len(rows), 'winRate': sum(m['winner'] == p['side'] for m, p in rows) / len(rows),
-                    'avgHeroDamage': avg('heroDamage'), 'soulsPerMinute': mean(souls) if souls else None,
-                    'headshotRate': avg('headshotRate'), 'accuracy': avg('accuracy'),
-                }
+                if rows:
+                    yield observed, player, rows
+
+    def shot_metadata_ids(self, stats):
+        """Only confirmed matches with missing rates and an exact stored identity."""
+        identifiers = {}
+        for _, registered, rows in self._observed_history(stats):
+            if not registered.get('accountId'):
+                continue
+            for match, row in rows:
+                if any(row.get(key) is None for key in ('accuracy', 'headshotRate')):
+                    identifiers[match['id']] = match.get('recordedAt', '')
+        return sorted(identifiers, key=identifiers.get, reverse=True)
+
+    def history(self, stats, *, shot_rates=None):
+        result = {}
+        shot_rates = shot_rates or {}
+        for observed, registered, rows in self._observed_history(stats):
+            def avg(key):
+                values = [p[key] for _, p in rows if p.get(key) is not None]
+                return mean(values) if values else None
+            def rate_values(key):
+                result = []
+                for match, row in rows:
+                    value = row.get(key)
+                    if value is None and registered.get('accountId'):
+                        account = registered['accountId']
+                        measured = shot_rates.get(match['id'], {})
+                        if type(row.get('hero')) is int:
+                            value = measured.get((account, row['hero'], row['side']), {}).get(key)
+                        else:
+                            # When Panorama only knew a hero name, the unique
+                            # official account in this exact match/side is sufficient.
+                            candidates = [(k, v) for k, v in measured.items() if k[0] == account]
+                            if len(candidates) == 1 and candidates[0][0][2] == row['side']:
+                                value = candidates[0][1].get(key)
+                    if type(value) in (int, float) and 0 <= value <= 1:
+                        result.append(value)
+                return result
+            accuracy, headshots = (rate_values(key) for key in ('accuracy', 'headshotRate'))
+            souls = [p['souls'] * 60 / m['durationSeconds'] for m, p in rows
+                     if p.get('souls') is not None and m.get('durationSeconds')]
+            result[history_key(observed)] = {
+                'matches': len(rows), 'winRate': sum(m['winner'] == p['side'] for m, p in rows) / len(rows),
+                'avgHeroDamage': avg('heroDamage'), 'soulsPerMinute': mean(souls) if souls else None,
+                'headshotRate': mean(headshots) if headshots else None, 'accuracy': mean(accuracy) if accuracy else None,
+                'shotSamples': {'accuracy': len(accuracy), 'headshotRate': len(headshots)},
+            }
         return result
 
     def lanes(self, matchups):

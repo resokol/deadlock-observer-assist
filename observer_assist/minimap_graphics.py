@@ -167,6 +167,8 @@ def _map_edges(image):
 
 
 class SpectatorMinimap:
+    HOLD_SECONDS = 8.0
+
     def __init__(self, api=None):
         self.api = WindowsApi() if api is None else api
         self.lock = Lock()
@@ -178,42 +180,79 @@ class SpectatorMinimap:
         self.cached = None
         self.perspective = None
         self.colors = None
+        self.last_verified = None
+        self.last_verified_at = None
+        self.last_roi = None
 
-    def frame(self, match, perspective=None, colors=None):
+    def _forget(self):
+        self.roi = self.cached = self.last_verified = self.last_roi = None
+        self.last_verified_at = self.reference_edges = None
+        self.retry_at = self.next_frame = 0
+
+    def frame(self, match, perspective=None, colors=None, *, hold=False):
         with self.lock:
-            return self._frame(match, perspective, colors)
+            return self._frame(match, perspective, colors, hold)
 
-    def _frame(self, match, perspective, colors):
+    def transition_frame(self, match, perspective=None, colors=None):
+        """Only the last verified crop; never capture the cinematic as a map."""
+        with self.lock:
+            data = self._frame(match, perspective, colors, True, hold_only=True)
+            if data is None or self.last_roi is None or self.window is None:
+                return None
+            game = self.window[3]
+            roi = self.last_roi
+            return data, ((roi.left-game.left)/game.width, (roi.top-game.top)/game.height,
+                          roi.width/game.width, roi.height/game.height)
+
+    def _retained(self, game, now, hold):
+        if not hold or self.last_verified is None or self.last_verified_at is None or self.last_roi is None:
+            return None
+        if now-self.last_verified_at > self.HOLD_SECONDS:
+            self.last_verified = self.last_verified_at = self.last_roi = None
+            return None
+        current = self.api.foreground_snapshot()
+        if not validate_snapshot(game,current,self.last_roi,self.api.occluders(game.hwnd,set())).valid:
+            self._forget()
+            return None
+        return self.last_verified
+
+    def _frame(self, match, perspective, colors, hold=False, *, hold_only=False):
         from mss import mss
         from mss.exception import ScreenShotError
 
         game = self.api.foreground_snapshot()
-        if not match or not game or game.title.casefold() != 'deadlock' or game.minimized:
-            self.window = self.cached = None
+        if not match or not game or game.title.casefold() != 'deadlock' or game.minimized or not game.visible:
+            self.window = None
+            self._forget()
             return None
         identity = (match, game.hwnd, game.pid, game.rect, game.dpi)
         now = monotonic()
         if self.window != identity:
             self.window = identity
-            self.roi = self.cached = None
-            self.retry_at = self.next_frame = 0
+            self._forget()
         if self.roi is not None and not validate_snapshot(game, game, self.roi,
                                                          self.api.occluders(game.hwnd, set())).valid:
-            self.cached = None
+            self._forget()
             return None
+        # The observed-player label can disappear as the throne cinematic
+        # starts. That is not a confirmed side change. An actual new POV or
+        # any palette change invalidates the saved pixels immediately.
+        if hold and perspective is None:
+            perspective = self.perspective
         if perspective != self.perspective or colors != self.colors:
             self.colors = colors
             self.perspective = perspective
-            self.cached = None
-            self.next_frame = 0
+            self._forget()
+        if hold_only:
+            return self._retained(game,now,True)
         if now < self.next_frame:
-            return self.cached
+            return self.cached if self.cached is not None else self._retained(game,now,hold)
         self.next_frame = now + .12
         try:
             with mss() as capture:
                 if self.roi is None:
                     if now < self.retry_at:
-                        return None
+                        return self._retained(game,now,hold)
                     self.retry_at = now + 2
                     size = min(game.rect.width, round(game.rect.height * .62))
                     search = Rect(game.rect.left + game.rect.width - size,
@@ -228,16 +267,18 @@ class SpectatorMinimap:
                     image = self._grab(capture, self.roi)
                 foreground = self.api.foreground_snapshot()
                 if not validate_snapshot(game, foreground, self.roi, self.api.occluders(game.hwnd, set())).valid:
-                    self.cached = None
+                    self._forget()
                     return None
                 edges = cv2.dilate(_map_edges(image).astype(np.uint8), np.ones((3, 3), dtype=np.uint8)) > 0
-                if np.count_nonzero(edges & self.reference_edges) < .45 * np.count_nonzero(self.reference_edges):
+                support = np.count_nonzero(self.reference_edges)
+                if not support or np.count_nonzero(edges & self.reference_edges) < .45 * support:
                     self.roi = self.cached = None
-                    return None
+                    return self._retained(game,now,hold)
                 self.cached = _png(image, colors)
+                self.last_verified, self.last_verified_at, self.last_roi = self.cached, now, self.roi
         except (ValueError, OSError, ScreenShotError, cv2.error):
             self.roi = self.cached = None
-        return self.cached
+        return self.cached if self.cached is not None else self._retained(game,now,hold)
 
     @staticmethod
     def _grab(capture, rect):

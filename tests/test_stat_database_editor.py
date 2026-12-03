@@ -37,7 +37,7 @@ def test_operator_edit_transaction_backup_identity_and_no_recapture(tmp_path):
     store.close()
 
 
-def test_match_delete_tombstone_and_player_delete(tmp_path):
+def test_match_delete_is_recoverable_and_retains_player_correction(tmp_path):
     path = tmp_path/'history.db'
     store = HistoryStore(path)
     store.record_match(frame())
@@ -51,11 +51,16 @@ def test_match_delete_tombstone_and_player_delete(tmp_path):
     store = HistoryStore(path)
     assert store.record_match(frame()) == 0
     assert store.matches() == []
+    assert store.database_records('matches')[0]['restorable']
+    store.restore_hidden_match('10', confirmed=True)
+    assert len(store.matches()[0]['players']) == 2
+    assert store.record_match(frame()) == 0
+    assert len(store.matches()[0]['players']) == 2
     assert store._db.execute('PRAGMA foreign_key_check').fetchall() == []
     store.close()
 
 
-def test_team_and_tournament_delete_preserve_matches_and_detach_assignments(tmp_path):
+def test_team_delete_detaches_and_tournament_delete_is_recoverable(tmp_path):
     store = HistoryStore(tmp_path/'history.db')
     tid = store.save_tournament('Cup')
     left = store.save_team(tid, 'Left', ['22'])
@@ -68,7 +73,9 @@ def test_team_and_tournament_delete_preserve_matches_and_detach_assignments(tmp_
     assert store.matches()[0]['amber_team_id'] is None
     assert store.matches()[0]['sapphire_team_id'] == right
     store.delete_tournament(tid, confirmed=True)
-    assert store.matches()[0]['tournament_id'] is None
+    assert not store.matches() and not store.tournaments()
+    store.restore_hidden_tournament(tid, confirmed=True)
+    assert store.matches()[0]['tournament_id'] == tid
     assert store._db.execute('PRAGMA foreign_key_check').fetchall() == []
     store.close()
 
@@ -84,8 +91,7 @@ def test_source_owned_rows_allow_only_local_match_corrections(tmp_path):
     assert store.match_edit_status('10')['deleteMode'] == 'hide'
     store.edit_match('10', season='Changed', confirmed=True)
     assert store.matches()[0]['season'] == 'Changed'
-    with pytest.raises(ValueError):
-        store.delete_tournament(tid, confirmed=True)
+    assert store.tournament_edit_status(tid)['deletable']
     assert store.matches()[0]['match_id'] == '10'
     store.delete_match('10', confirmed=True)
     assert store.matches() == []
@@ -144,10 +150,12 @@ def test_v3_migration_preserves_history_and_pre_migration_backup(tmp_path):
         conn.execute('DROP TABLE history_local_changes')
         conn.execute('DROP TABLE hud_unidentified_results')
         conn.execute('DROP TABLE history_gold_corrections')
+        conn.execute('DROP TABLE history_cleared_matches')
+        conn.execute('DROP TABLE history_hidden_tournaments')
         conn.execute('PRAGMA user_version=3')
     store = HistoryStore(file)
     assert store.matches()[0]['match_id'] == '10'
-    assert store._db.execute('PRAGMA user_version').fetchone()[0] == 5
+    assert store._db.execute('PRAGMA user_version').fetchone()[0] == 6
     files = list((tmp_path/'history-backups').glob('*.sqlite3'))
     assert len(files) == 1
     with sqlite3.connect(files[0]) as old:
@@ -317,10 +325,12 @@ def test_v4_database_migrates_with_existing_hidden_state_and_backup(tmp_path):
     store.close()
     with sqlite3.connect(file) as conn:
         conn.execute('DROP TABLE history_gold_corrections')
+        conn.execute('DROP TABLE history_cleared_matches')
+        conn.execute('DROP TABLE history_hidden_tournaments')
         conn.execute("INSERT INTO history_local_changes VALUES ('10','hidden',1)")
         conn.execute('PRAGMA user_version=4')
     store = HistoryStore(file)
-    assert store._db.execute('PRAGMA user_version').fetchone()[0] == 5
+    assert store._db.execute('PRAGMA user_version').fetchone()[0] == 6
     assert not store.matches()
     assert store.database_records('matches')[0]['hidden']
     backups = list((tmp_path / 'history-backups').glob('*.sqlite3'))

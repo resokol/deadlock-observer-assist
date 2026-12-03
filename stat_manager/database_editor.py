@@ -63,18 +63,24 @@ class DatabaseEditor:
             local_gold = reason in (_GOLD, _RECEIPTED)
             corrected = bool(self._db.execute('SELECT 1 FROM history_gold_corrections WHERE match_id=?',
                                               (match_id,)).fetchone())
-            hidden = self._db.execute("SELECT 1 FROM history_local_changes WHERE match_id=? AND action='hidden'",
-                                      (match_id,)).fetchone()
+            if self._db.execute('''SELECT 1 FROM tournament_matches tm
+                    JOIN history_hidden_tournaments ht USING(tournament_id) WHERE tm.match_id=?''', (match_id,)).fetchone():
+                return {'editable': False, 'deletable': False, 'deleteMode': None, 'hidden': True,
+                        'restorable': False, 'localCorrection': local_gold, 'corrected': corrected,
+                        'reason': 'Матч скрыт вместе с турниром. Сначала восстановите турнир.'}
+            hidden = self._db.execute("SELECT 1 FROM history_local_changes WHERE match_id=? AND action='hidden' "
+                                      "UNION ALL SELECT 1 FROM history_cleared_matches WHERE match_id=?",
+                                      (match_id, match_id)).fetchone()
             if hidden:
                 return {'editable': False, 'deletable': False, 'deleteMode': None, 'hidden': True,
                         'restorable': True, 'localCorrection': local_gold, 'corrected': corrected,
                         'reason': 'Матч скрыт из локальной статистики.'}
             deletable = bool(row) and reason != _SYNCED
-            mode = ('hide' if local_gold else 'delete') if deletable else None
+            mode = 'hide' if deletable else None
             # Do not freeze a running match mid-game. Completion can be marked
             # through the existing explicit result workflow (or source).
             if row and reason != _SYNCED and not row['final']:
-                reason = 'Матч ещё не завершён. Подтвердите результат после окончания.'
+                reason = 'Промежуточный снимок — финал сохранится после окончания матча.'
             elif reason == _GOLD:
                 reason = _LOCAL_GOLD
             return {'editable': bool(row and row['final'] and reason != _SYNCED),
@@ -83,16 +89,37 @@ class DatabaseEditor:
 
     def tournament_edit_status(self, tournament_id):
         with self._lock:
-            if not self._db.execute('SELECT 1 FROM tournaments WHERE id=?', (tournament_id,)).fetchone():
+            exists = bool(self._db.execute('SELECT 1 FROM tournaments WHERE id=?', (tournament_id,)).fetchone())
+            hidden = bool(self._db.execute('SELECT 1 FROM history_hidden_tournaments WHERE tournament_id=?', (tournament_id,)).fetchone())
+            pending = bool(self._db.execute('''SELECT 1 FROM tournament_matches tm
+                JOIN tournament_result_outbox o USING(match_id)
+                WHERE tm.tournament_id=? AND o.receipt IS NULL''', (tournament_id,)).fetchone())
+            mapped = self._db.execute('SELECT source_id FROM hud_gold_tournaments WHERE local_id=?',
+                                      (tournament_id,)).fetchone()
+            if mapped and not pending:
+                pending = any(json.loads(row['request']).get('tournamentId') == mapped['source_id']
+                              for row in self._db.execute('SELECT request FROM tournament_result_outbox WHERE receipt IS NULL'))
+            count = self._db.execute('''SELECT COUNT(*) FROM tournament_matches tm WHERE tm.tournament_id=?
+                AND NOT EXISTS(SELECT 1 FROM history_local_changes c WHERE c.match_id=tm.match_id AND c.action='hidden')
+                AND NOT EXISTS(SELECT 1 FROM history_cleared_matches c WHERE c.match_id=tm.match_id)''',
+                (tournament_id,)).fetchone()[0]
+            if not exists:
                 reason = 'Турнир не найден.'
+            elif hidden:
+                reason = 'Турнир удалён локально. Его можно восстановить.'
+            elif pending:
+                reason = 'В турнире есть результат, ожидающий отправки в Main. Завершите синхронизацию.'
             elif self._db.execute('SELECT 1 FROM hud_gold_tournaments WHERE local_id=?', (tournament_id,)).fetchone():
-                reason = _GOLD
+                reason = 'Составы берутся из HUD Gold. Очистка и удаление действуют только в DSM.'
             elif self._db.execute('''SELECT 1 FROM tournament_matches m JOIN tournament_result_outbox o USING(match_id)
                                          WHERE m.tournament_id=?''', (tournament_id,)).fetchone():
-                reason = _SYNCED
+                reason = 'Результаты связаны с Main. Очистка и удаление действуют только в DSM.'
             else:
                 reason = ''
-            return {'editable': not reason, 'reason': reason}
+            return {'editable': exists and not reason, 'reason': reason,
+                    'deletable': exists and not hidden and not pending,
+                    'clearable': exists and not hidden and not pending and count > 0,
+                    'restorable': hidden, 'hidden': hidden, 'visibleMatches': count if not hidden else 0}
 
     def database_records(self, kind):
         """Detached, human-facing rows from one coherent local database view."""
@@ -114,7 +141,7 @@ class DatabaseEditor:
             if kind not in ('tournaments', 'teams', 'rosters'):
                 raise ValueError('Неизвестный раздел базы данных.')
             rows = []
-            for tournament in self.tournaments():
+            for tournament in self.tournaments(include_hidden=kind == 'tournaments'):
                 tid = tournament['id']
                 status = self.tournament_edit_status(tid)
                 if kind == 'tournaments':
@@ -322,29 +349,47 @@ class DatabaseEditor:
             if not status['deletable']:
                 raise ValueError(status['reason'])
             backup = self._edit_backup()
-            if status['deleteMode'] == 'hide':
-                # Suppression changes only the local report view. The exact
-                # Gold archive and its relational references remain intact.
-                self._mark_local_change(match_id, 'hidden')
-                return {'backupPath': backup, 'affected': 1, 'mode': 'hide'}
-            self._db.execute('DELETE FROM tournament_matches WHERE match_id=?', (match_id,))
-            count = self._db.execute('DELETE FROM player_results WHERE match_id=?', (match_id,)).rowcount
-            # Raw game-confirmed final archive is deliberately separate and
-            # preserved; a history deletion only affects local analytics.
-            self._db.execute('DELETE FROM matches WHERE match_id=?', (match_id,))
-            self._mark_local_change(match_id, 'deleted')
-        return {'backupPath': backup, 'affected': count + 1}
+            # All removals are local and recoverable; keep a separate marker
+            # so prior native/Gold corrections and source links stay intact.
+            self._db.execute('INSERT INTO history_cleared_matches VALUES (?,?)',
+                             (match_id, datetime.now(timezone.utc).timestamp()))
+        return {'backupPath': backup, 'affected': 1, 'mode': 'hide'}
 
     def restore_hidden_match(self, match_id, *, confirmed=False):
+        from observer_assist.match_lifecycle import VERIFIED_END
         match_id = str(match_id)
-        with self._edit_transaction(confirmed):
-            if not self.match_edit_status(match_id).get('restorable'):
-                raise ValueError('Матч не скрыт из локальной статистики.')
-            backup = self._edit_backup()
-            if self._db.execute('SELECT 1 FROM history_gold_corrections WHERE match_id=?', (match_id,)).fetchone():
-                self._mark_local_change(match_id)
-            else:
-                self._db.execute("DELETE FROM history_local_changes WHERE match_id=? AND action='hidden'", (match_id,))
+        with self._lock:
+            archive = None
+            with self._edit_transaction(confirmed):
+                if not self.match_edit_status(match_id).get('restorable'):
+                    raise ValueError('Матч не скрыт из локальной статистики.')
+                backup = self._edit_backup()
+                self._db.execute('DELETE FROM history_cleared_matches WHERE match_id=?', (match_id,))
+                if self._db.execute('SELECT 1 FROM history_gold_corrections WHERE match_id=?', (match_id,)).fetchone():
+                    self._mark_local_change(match_id)
+                else:
+                    self._db.execute("DELETE FROM history_local_changes WHERE match_id=? AND action='hidden'", (match_id,))
+                row = self._db.execute('SELECT final FROM matches WHERE match_id=?', (match_id,)).fetchone()
+                if (row and not row['final'] and not self._authoritative_match(match_id)
+                        and not self._db.execute('SELECT 1 FROM history_local_changes WHERE match_id=?',
+                                                 (match_id,)).fetchone()):
+                    saved = self._db.execute('SELECT observed_at,payload FROM hud_final_matches WHERE match_id=?',
+                                             (match_id,)).fetchone()
+                    if saved:
+                        snapshot = json.loads(saved['payload'])
+                        if (snapshot.get('matchEnded') is True and snapshot.get('final') is True
+                                and snapshot.get('finalEvidence') == VERIFIED_END):
+                            archive = snapshot, saved['observed_at']
+            if archive:
+                try:
+                    self.record_match(archive[0], observed_at=archive[1])
+                except (ValueError, sqlite3.Error, OSError):
+                    # Restore can be retried using the same verified archive.
+                    # Keep the record suppressed if replay cannot complete.
+                    with self._db:
+                        self._db.execute('INSERT OR IGNORE INTO history_cleared_matches VALUES (?,?)',
+                                         (match_id, datetime.now(timezone.utc).timestamp()))
+                    raise
         return {'backupPath': backup, 'affected': 1}
 
     def edit_tournament(self, tournament_id, name, *, confirmed=False):
@@ -410,11 +455,33 @@ class DatabaseEditor:
         return {'backupPath': backup, 'affected': count + 1}
 
     def delete_tournament(self, tournament_id, *, confirmed=False):
+        """Delete from the local workspace, keeping source links recoverable."""
         with self._edit_transaction(confirmed):
-            self._require_editable(self.tournament_edit_status(tournament_id))
+            status = self.tournament_edit_status(tournament_id)
+            if not status['deletable']:
+                raise ValueError(status['reason'] or 'Турнир нельзя удалить.')
             backup = self._edit_backup()
-            count = self._db.execute('DELETE FROM tournament_matches WHERE tournament_id=?', (tournament_id,)).rowcount
-            self._db.execute('DELETE FROM tournament_rosters WHERE tournament_id=?', (tournament_id,))
-            self._db.execute('DELETE FROM tournament_teams WHERE tournament_id=?', (tournament_id,))
-            self._db.execute('DELETE FROM tournaments WHERE id=?', (tournament_id,))
-        return {'backupPath': backup, 'affected': count + 1}
+            self._db.execute('INSERT INTO history_hidden_tournaments VALUES (?,?)',
+                             (tournament_id, datetime.now(timezone.utc).timestamp()))
+        return {'backupPath': backup, 'affected': status['visibleMatches'] + 1}
+
+    def clear_tournament_results(self, tournament_id, *, confirmed=False):
+        """Hide existing match records; future matches and roster remain active."""
+        with self._edit_transaction(confirmed):
+            status = self.tournament_edit_status(tournament_id)
+            if not status['clearable']:
+                raise ValueError(status['reason'] or 'Нет результатов для очистки.')
+            backup = self._edit_backup()
+            count = self._db.execute('''INSERT OR IGNORE INTO history_cleared_matches
+                    SELECT tm.match_id,? FROM tournament_matches tm WHERE tm.tournament_id=?
+                    AND NOT EXISTS(SELECT 1 FROM history_local_changes c WHERE c.match_id=tm.match_id AND c.action='hidden')''',
+                    (datetime.now(timezone.utc).timestamp(), tournament_id)).rowcount
+        return {'backupPath': backup, 'affected': count}
+
+    def restore_hidden_tournament(self, tournament_id, *, confirmed=False):
+        with self._edit_transaction(confirmed):
+            if not self.tournament_edit_status(tournament_id)['restorable']:
+                raise ValueError('Турнир не удалён локально.')
+            backup = self._edit_backup()
+            self._db.execute('DELETE FROM history_hidden_tournaments WHERE tournament_id=?', (tournament_id,))
+        return {'backupPath': backup, 'affected': 1}

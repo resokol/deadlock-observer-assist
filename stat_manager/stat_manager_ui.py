@@ -11,6 +11,7 @@ from secrets import token_urlsafe
 from sqlite3 import Error as SqliteError
 from subprocess import SubprocessError
 from threading import Event, Thread
+from time import monotonic
 from types import MappingProxyType
 from uuid import uuid4
 
@@ -119,6 +120,7 @@ class StatManagerWindow(QWidget):
         self.closing = False
         self.history_dirty = False
         self.snapshots = {'prediction': win_probability(None)}
+        self._native_match_received = float('-inf')
         self.prediction_stopped = False
         self.slots = []
         self.match_id = None
@@ -188,7 +190,8 @@ class StatManagerWindow(QWidget):
         from .qt_manual_json import ManualJsonPanel
         self.manual_panel = ManualJsonPanel(self.settings, self._manual_json_payload,
                                            self.publish_manual_json, self.manual_json_link,
-                                           lambda: self.open_section('exports'), self.t, self)
+                                           lambda: self.open_section('exports'), self.t, self,
+                                           live_source=self._manual_live_payload)
         self.add_page('manual_json', scrolling=True).addWidget(self.manual_panel, 1)
         self.build_database(history_error)
 
@@ -457,9 +460,10 @@ class StatManagerWindow(QWidget):
         self.database_tab_indexes = {}
         self.database_panel = DatabasePanel(self.history_store, self.t, self, open_error=history_error)
         self.database_panel.changed.connect(self.database_data_changed)
+        self.database_panel.current_live_match=self._current_native_match
         self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
                                           copy_tournament_url=self.copy_tournament_url,
-                                          show_result_config=False)
+                                          show_result_config=False,current_match=self._current_native_match)
         self.history_panel.result_sync.set_settings(self.settings)
         self.gold_import_panel = GoldImportPanel(self.history_store, self.t, self)
         self.gold_import_panel.imported.connect(self.gold_data_changed)
@@ -923,6 +927,7 @@ class StatManagerWindow(QWidget):
         self.generation += 1
         self.stop_event = Event()
         self.snapshots = {'prediction': win_probability(None)}
+        self._native_match_received = float('-inf')
         self.prediction_stopped = False
         self.slots, self.base_rows, self.template_table = [], [], ()
         self.match_id = self.mvp = None
@@ -971,6 +976,14 @@ class StatManagerWindow(QWidget):
                         self.events.put((generation, 'history_error', str(error)))
                         raise OSError('Final match archive write failed') from error
                 args.final_match_sink = save_final
+                def save_intermediate(records):
+                    try:
+                        if store.ingest_intermediate_matches(records):
+                            self.events.put((generation, 'history', None))
+                    except (OSError, ValueError, SqliteError) as error:
+                        self.events.put((generation, 'history_error', str(error)))
+                        raise OSError('Intermediate match archive write failed') from error
+                args.intermediate_match_sink = save_intermediate
             run(args, stop=stop, observe=observe)
         except Exception as error:
             message = str(error) if isinstance(error, (ValueError, ImportError)) else ''
@@ -1037,6 +1050,16 @@ class StatManagerWindow(QWidget):
         if changed:
             self.update_views()
 
+    def _current_native_match(self):
+        # Never use a stale UI frame as evidence of current live play.
+        value=self.snapshots.get('match')
+        if (self.worker is not None and self.worker.is_alive() and
+                monotonic()-self._native_match_received <= 5 and isinstance(value,dict) and
+                value.get('nativeMatchLive') is True and value.get('matchEnded') is False and
+                value.get('matchId')):
+            return value
+        return None
+
     def receive(self, kind, value):
         if kind == 'stopped':
             return self.end_prediction()
@@ -1079,6 +1102,7 @@ class StatManagerWindow(QWidget):
                 self.history_dirty = True
         elif kind != 'player_data':
             if kind == 'match' and isinstance(value, dict):
+                self._native_match_received=monotonic()
                 if value.get('matchId'):
                     self.display_match = ('Матч {match}', {'match': value['matchId']})
                 elif value.get('teams'):
@@ -1406,8 +1430,8 @@ class StatManagerWindow(QWidget):
         published = getattr(self, 'published', None)
         return published.data() if published is not None else snapshot_payload(self.snapshots, [])
 
-    def _manual_json_payload(self):
-        """Ready data blocks are a snapshot, never settings or credentials."""
+    def _manual_live_payload(self):
+        """Linked blocks read published in-memory snapshots; never query the DB."""
         payload = self._current_export_payload()
         published = getattr(self, 'published', None)
         if published is not None:
@@ -1415,6 +1439,11 @@ class StatManagerWindow(QWidget):
                 'players': published.default_players(),
                 'profiles': {key: profile_rows(*rows) for key, rows in published.profiles.items()},
             }
+        return payload
+
+    def _manual_json_payload(self):
+        """Ready block picker includes local history only for explicit static insertion."""
+        payload = self._manual_live_payload()
         if self.history_store is not None:
             try:
                 players, matches, teams = self.history_store.history_views()
@@ -1537,6 +1566,7 @@ class StatManagerWindow(QWidget):
             event.ignore()
             return
         self.timer.stop()
+        self.manual_panel.finish()
         self.save_settings()
         if self.export is not None:
             self.export.close()

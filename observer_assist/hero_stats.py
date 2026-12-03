@@ -5,6 +5,7 @@ from copy import deepcopy
 from itertools import groupby
 import json
 from math import isfinite
+import re
 from threading import RLock, Thread
 from time import monotonic
 from urllib.parse import urlencode
@@ -48,6 +49,97 @@ def _api(path, **query):
     with urlopen(request, timeout=8) as response:
         rows = json.loads(response.read(2 * 1024 * 1024))
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+
+def _match_metadata(match_id):
+    # Only a previously confirmed match ID is sent, never the tournament name,
+    # roster, account IDs or broadcast credentials.
+    if not isinstance(match_id, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', match_id):
+        raise ValueError('Invalid match ID')
+    request = Request(f'{API}/matches/{match_id}/metadata', headers={
+        'Accept': 'application/json', 'User-Agent': 'DeadlockHUDManager/0.4',
+    })
+    with urlopen(request, timeout=8) as response:
+        return json.loads(response.read(32 * 1024 * 1024))
+
+
+def _final_shot_rates(document, match_id):
+    """Game coordinator counters, not an estimate from incomplete replay hits."""
+    info = document.get('match_info') if isinstance(document, dict) else None
+    if not isinstance(info, dict) or str(info.get('match_id')) != match_id:
+        return {}
+    duration = info.get('duration_s')
+    players = info.get('players')
+    if type(duration) is not int or not 0 < duration <= 86400 or not isinstance(players, list):
+        return {}
+    rates, seen, duplicate_accounts = {}, set(), set()
+    def count(value):
+        return value if type(value) is int and 0 <= value <= 0xffffffff else None
+    for player in players:
+        if not isinstance(player, dict):
+            continue
+        account, hero, side = (count(player.get('account_id')), count(player.get('hero_id')), count(player.get('team')))
+        if not account or not hero or side not in (0, 1):
+            continue
+        key = (account, hero, side + 2)
+        if account in seen:
+            duplicate_accounts.add(account)
+            continue
+        seen.add(account)
+        samples = player.get('stats')
+        if not isinstance(samples, list) or not samples:
+            continue
+        # The official final sample for a completed match is stamped duration_s.
+        final = samples[-1]
+        if not isinstance(final, dict) or final.get('time_stamp_s') != duration:
+            continue
+        hit, missed, bullets, crit = (count(final.get(key)) for key in (
+            'shots_hit', 'shots_missed', 'hero_bullets_hit', 'hero_bullets_hit_crit'))
+        row = {}
+        if hit is not None and missed is not None and hit + missed > 0:
+            row['accuracy'] = hit / (hit + missed)
+        if bullets and crit is not None and crit <= bullets:
+            row['headshotRate'] = crit / bullets
+        if row:
+            rates[key] = row
+    return {key: value for key, value in rates.items() if key[0] not in duplicate_accounts}
+
+
+class _MatchShotLookup:
+    """Bounded background lookup of finished matches, shared by every overlay."""
+    def __init__(self, fetch):
+        self._fetch = fetch
+        self._lock = RLock()
+        self._cache = {}
+        self._loading = False
+
+    def get(self, identifiers):
+        with self._lock:
+            now = monotonic()
+            identifiers = tuple(dict.fromkeys(identifiers))
+            pending = [ident for ident in identifiers if ident not in self._cache or self._cache[ident][1] <= now]
+            if pending and not self._loading and self._fetch is not None:
+                self._loading = True
+                Thread(target=self._load, args=(pending[:4],), daemon=True).start()
+            return {ident: self._cache[ident][0] for ident in identifiers if ident in self._cache}
+
+    def _load(self, identifiers):
+        try:
+            for ident in identifiers:
+                try:
+                    rates = _final_shot_rates(self._fetch(ident), ident)
+                except (OSError, ValueError, TypeError):
+                    rates = {}
+                with self._lock:
+                    # Missing metadata may be delayed after the match, including
+                    # private lobbies that never publish it. Retry sparingly.
+                    self._cache[ident] = rates, float('inf') if rates else monotonic() + 300
+                    while len(self._cache) > 2048:
+                        self._cache.pop(next(iter(self._cache)))
+        finally:
+            with self._lock:
+                self._loading = False
 
 
 def _number(value):
@@ -171,8 +263,9 @@ def _matchups(teams):
 
 
 class HeroStatistics:
-    def __init__(self, api=_api):
+    def __init__(self, api=_api, *, match_metadata=None):
         self._api = api
+        self._shot_lookup = _MatchShotLookup(match_metadata if match_metadata is not None else (_match_metadata if api is _api else None))
         self._lock = RLock()
         self._history = _Lookup()
         self._lanes = _Lookup()
@@ -211,7 +304,7 @@ class HeroStatistics:
             raise OSError('Lane statistics unavailable')
         return rows
 
-    def _roster_history(self, stats):
+    def _roster_history(self, stats, *, include_shots=False):
         with self._lock:
             tournament = self._tournament_history
             if tournament is not None:
@@ -219,7 +312,10 @@ class HeroStatistics:
                     return {}, 'no-tournament'
                 if not self._history_enabled:
                     return {}, 'disabled'
-                rows = tournament.history(stats)
+                # Tournament-only rates: never substitute a player’s global
+                # public hero history for missing tournament match counters.
+                rates = self._shot_lookup.get(tournament.shot_metadata_ids(stats)) if include_shots else {}
+                rows = tournament.history(stats, shot_rates=rates)
                 return rows, 'ready' if rows else 'empty'
             if not self._history_enabled:
                 return {}, 'disabled'
@@ -261,7 +357,7 @@ class HeroStatistics:
     def state(self, stats, preview=False):
         if preview:
             return _preview(stats)
-        history, status = self._roster_history(stats)
+        history, status = self._roster_history(stats, include_shots=True)
         lanes = {}
         teams = stats['teams']
         with self._lock:

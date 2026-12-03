@@ -26,8 +26,7 @@ KINDS = {
     'unidentified': 'Неопознанные наблюдения',
 }
 COLUMNS = {
-    'matches': ('match_id', 'played_at', 'outcome', 'access', 'duration_seconds', 'tournament',
-                'amber_team', 'sapphire_team', 'season'),
+    'matches': ('match_id', 'status', 'outcome', 'matchup', 'duration_seconds', 'played_at', 'tournament', 'season'),
     'players': ('match_id', 'name', 'account_id', 'access', 'team_name', 'tournament', 'side', 'hero_id', *METRICS),
     'tournaments': ('name', 'access', 'id'),
     'teams': ('name', 'tournament', 'access', 'account_count', 'id'),
@@ -39,7 +38,9 @@ HEADERS = {
     'amber_team': 'Команда Amber', 'sapphire_team': 'Команда Sapphire', 'outcome': 'Результат',
     'access': 'Доступ', 'id': 'ID', 'account_count': 'Игроков в составе', 'side': 'Сторона',
     'confirmed_identity': 'Сопоставленная запись',
+    'status': 'Статус', 'matchup': 'Команды',
 }
+MATCH_STATUS = {'active': 'Все активные', 'intermediate': 'Промежуточные', 'final': 'Финальные', 'deleted': 'Удалённые'}
 KEYS = {
     'matches': ('match_id',), 'players': ('match_id', 'identity'), 'tournaments': ('id',),
     'teams': ('tournament_id', 'id'), 'rosters': ('tournament_id', 'team_id', 'account_id'),
@@ -48,7 +49,7 @@ KEYS = {
 DELETE_EFFECTS = {
     'matches': 'Матч и его локальные показатели будут удалены и не восстановятся при повторном получении данных. Исходный финальный снимок HUD и другие матчи сохранятся.',
     'players': 'Будут удалены показатели этого игрока только в выбранном матче.',
-    'tournaments': 'Турнир и его составы будут удалены. Матчи сохранятся без назначения турниру.',
+    'tournaments': 'Турнир, составы и матчи будут убраны из локального DSM. Повторный импорт не восстановит их автоматически. HUD Main не изменится. Турнир можно восстановить.',
     'teams': 'Команда и её состав будут удалены. Матчи сохранятся, ссылки на эту команду будут сняты.',
     'rosters': 'Будет удалена только привязка аккаунта к составу команды.',
 }
@@ -69,6 +70,15 @@ def display_record(kind, row):
 
 
 def display_cell(kind, row, field, tr):
+    if field == 'status':
+        if row.get('hidden'):
+            return tr('Удалён')
+        if row.get('currentLive'):
+            return tr('Идёт матч')
+        return tr('Финальный') if row.get('final') else tr('Промежуточный')
+    if field == 'matchup':
+        names = row.get('amber_team'), row.get('sapphire_team')
+        return ' — '.join(name or '—' for name in names) if any(names) else '—'
     if field == 'access':
         if row.get('hidden'):
             return tr('Скрыт локально')
@@ -82,10 +92,11 @@ def display_cell(kind, row, field, tr):
     if field == 'account_count':
         return len(row.get('accounts') or ())
     if field == 'outcome':
-        if not row.get('final'):
-            return tr('Незавершён')
-        return tr({2: 'Победа Amber', 3: 'Победа Sapphire'}.get(row.get('winning_side'),
-                  'Завершён, победитель неизвестен'))
+        if row.get('currentLive') or not row.get('final'):
+            return '—'
+        winner = row.get('winner_team')
+        return winner or tr({2: 'Победа Amber', 3: 'Победа Sapphire'}.get(row.get('winning_side'),
+                  'Победитель неизвестен'))
     if field == 'side':
         return {2: 'Amber', 3: 'Sapphire'}.get(row.get(field), '')
     value = row.get(field)
@@ -253,6 +264,8 @@ class DatabasePanel(QWidget):
         self.store, self.t, self.open_error = store, translate, open_error
         self.texts = TextBindings(self.t)
         self.records = []
+        self._match_scope = None
+        self.current_live_match = None
         self.last_backup = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -271,6 +284,9 @@ class DatabasePanel(QWidget):
         self.texts.bind(self.query, 'Поиск по ID, имени, команде…', 'setPlaceholderText')
         self.texts.bind(self.query, 'Поиск по ID, имени, команде…', 'setAccessibleName')
         filters.addWidget(self.query, 1)
+        self.status_filter = QComboBox()
+        self._status_choices()
+        filters.addWidget(self.status_filter)
         self.refresh_button = self.texts.bind(QPushButton(), 'Обновить')
         self.refresh_button.clicked.connect(self.refresh)
         filters.addWidget(self.refresh_button)
@@ -287,8 +303,14 @@ class DatabasePanel(QWidget):
         self.edit_button.clicked.connect(self.edit_selected)
         self.delete_button = self.texts.bind(QPushButton(), 'Удалить запись…')
         self.delete_button.clicked.connect(self.delete_selected)
+        self.clear_button = self.texts.bind(QPushButton(), 'Очистить результаты…')
+        self.clear_button.clicked.connect(self.clear_selected_tournament)
+        self.players_button = self.texts.bind(QPushButton(), 'Игроки матча…')
+        self.players_button.clicked.connect(self.open_match_players)
         actions.addWidget(self.edit_button)
         actions.addWidget(self.delete_button)
+        actions.addWidget(self.players_button)
+        actions.addWidget(self.clear_button)
         actions.addStretch()
         layout.addLayout(actions)
         self.selection_note = label('', subtle=True)
@@ -304,6 +326,7 @@ class DatabasePanel(QWidget):
         layout.addWidget(self.backup_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.backup_button.hide()
         self.kind.currentIndexChanged.connect(self._change_kind)
+        self.status_filter.currentIndexChanged.connect(self.refresh)
         self.query.textChanged.connect(self._filter)
         self.table.selectionModel().currentChanged.connect(self._selection_changed)
         self.table.doubleClicked.connect(lambda _: self.edit_selected())
@@ -346,23 +369,38 @@ class DatabasePanel(QWidget):
                 if target.isValid():
                     self.table.setCurrentIndex(target)
                 break
+        elif self.table.model().rowCount():
+            self.table.setCurrentIndex(self.table.model().index(0,0))
         self._selection_changed()
 
     def _selection_changed(self, *_):
         row = self.selected_record()
-        allowed = bool(self.store and row and row.get('editable'))
+        live = bool(row and self._is_current_live(row))
+        allowed = bool(self.store and row and row.get('editable') and not live)
         self.edit_button.setEnabled(allowed)
         kind = self.kind.currentData()
         deletable = bool(self.store and row and
-            (row.get('deletable', row.get('editable')) if kind == 'matches' else row.get('editable')))
-        restorable = bool(self.store and row and kind == 'matches' and row.get('restorable'))
+            (row.get('deletable', row.get('editable')) if kind in ('matches','tournaments') else row.get('editable') and not live))
+        restorable = bool(self.store and row and kind in ('matches', 'tournaments') and row.get('restorable'))
         self.delete_button.setEnabled(restorable or deletable and kind in DELETE_EFFECTS)
+        self.clear_button.setVisible(kind == 'tournaments')
+        self.clear_button.setEnabled(bool(self.store and row and kind == 'tournaments' and row.get('clearable')))
+        scoped = kind == 'players' and self._match_scope is not None
+        self.players_button.setVisible(kind == 'matches' or scoped)
+        self.players_button.setEnabled(bool(scoped or self.store and row and kind == 'matches' and not row.get('hidden')))
+        self.players_button.setText(self.t('К матчам' if scoped else 'Игроки матча…'))
         action = ('Восстановить в статистике…' if restorable else
-                  'Скрыть из статистики…' if row and kind == 'matches' and row.get('deleteMode') == 'hide' else 'Удалить запись…')
+                  'Удалить локально…' if row and (kind == 'tournaments' or
+                      kind == 'matches' and row.get('deleteMode') == 'hide') else 'Удалить запись…')
         self.delete_button.setText(self.t(action))
         if row:
             description = display_record(self.kind.currentData(),row)
-            if not allowed or row.get('localCorrection') or row.get('corrected'):
+            if not row.get('hidden') and (live or kind == 'matches' and not row.get('final')):
+                reason = self.t('Промежуточный снимок — финал сохранится после окончания матча.')
+            elif row.get('localCorrection') and allowed:
+                reason = self.t('Исправлено локально. HUD Main останется без изменений.' if row.get('corrected') else
+                                'Изменения только в DSM. HUD Main останется без изменений.')
+            elif not allowed or row.get('corrected'):
                 reason = self.t(row.get('reason') or '')
             else:
                 reason = self.t('Перед изменением автоматически создаётся резервная копия.')
@@ -379,10 +417,11 @@ class DatabasePanel(QWidget):
                      [[display_cell(kind,row,field,self.t) for field in columns] for row in self.records])
         if changed_columns:
             self._shown_columns = tuple(columns)
-            widths = {'match_id':112,'played_at':146,'outcome':135,'duration_seconds':110,
+            widths = {'match_id':104,'played_at':140,'status':106,'outcome':112,'matchup':150,'duration_seconds':88,
                       'name':156,'account_id':116,'access':150,'kills':90,'deaths':85,'assists':85}
             for index, field in enumerate(columns):
                 self.table.setColumnWidth(index,widths.get(field,125))
+                self.table.setColumnHidden(index, kind == 'matches' and field == 'season')
         self._restore_selection(key)
         self._count()
 
@@ -396,9 +435,25 @@ class DatabasePanel(QWidget):
             self.kind.setEnabled(False)
             self.query.setEnabled(False)
             self.refresh_button.setEnabled(False)
+            self.status_filter.setEnabled(False)
             return
         try:
-            self.records = list(self.store.database_records(self.kind.currentData()))
+            kind = self.kind.currentData()
+            records = list(self.store.database_records(kind))
+            if kind in ('matches','players'):
+                current = self.current_live_match() if callable(self.current_live_match) else None
+                if isinstance(current, dict) and current.get('matchId') is not None:
+                    live_id = str(current['matchId'])
+                    records = [{**row, 'currentLive': True} if str(row.get('match_id')) == live_id else row
+                               for row in records]
+            if kind in ('matches','tournaments'):
+                mode = self.status_filter.currentData()
+                records = [row for row in records if (bool(row.get('hidden')) == (mode == 'deleted'))
+                           and (mode not in ('intermediate','final') or
+                               bool(row.get('final') and not row.get('currentLive')) == (mode == 'final'))]
+            elif kind == 'players' and self._match_scope is not None:
+                records = [row for row in records if row.get('match_id') == self._match_scope]
+            self.records = records
         except (ValueError, OSError, SqliteError) as error:
             self.records = []
             self._show_notice(self.t(str(error)))
@@ -413,11 +468,35 @@ class DatabasePanel(QWidget):
     def _change_kind(self, *_):
         self.table.selectionModel().clear()
         self.records = []
+        if self.kind.currentData() != 'players':
+            self._match_scope = None
+        self._status_choices(reset=True)
         self.refresh()
+
+    def _status_choices(self, reset=False):
+        kind = self.kind.currentData()
+        keys = tuple(MATCH_STATUS) if kind == 'matches' else ('active','deleted')
+        selected = 'active' if reset else self.status_filter.currentData()
+        options(self.status_filter, [(key,self.t(MATCH_STATUS[key])) for key in keys], selected)
+        self.status_filter.setVisible(kind in ('matches','tournaments'))
+
+    def open_match_players(self):
+        if self.kind.currentData() == 'players' and self._match_scope is not None:
+            match_id = self._match_scope
+            self.kind.setCurrentIndex(self.kind.findData('matches'))
+            self._restore_selection((match_id,))
+            return
+        row = self.selected_record()
+        if self.kind.currentData() != 'matches' or not row or row.get('hidden'):
+            return
+        self._match_scope = row['match_id']
+        self.query.clear()
+        self.kind.setCurrentIndex(self.kind.findData('players'))
 
     def retranslate(self):
         self.texts.update()
         options(self.kind, [(key,self.t(caption)) for key,caption in KINDS.items()],self.kind.currentData())
+        self._status_choices()
         self._show_rows(self._selection_key())
 
     def _team(self, row):
@@ -444,6 +523,8 @@ class DatabasePanel(QWidget):
                 self._show_notice(self.t('Папка резервных копий: {path}', path=str(self.last_backup.parent)))
 
     def apply_edit(self, kind, row, fields):
+        if kind in ('matches','players') and self._is_current_live(row):
+            raise ValueError(self.t('Промежуточный снимок — финал сохранится после окончания матча.'))
         if not row.get('editable'):
             raise ValueError(self.t('Эта запись доступна только для чтения.'))
         if kind == 'matches':
@@ -465,31 +546,42 @@ class DatabasePanel(QWidget):
 
     def edit_selected(self):
         row = self.selected_record()
-        if row and row.get('editable') and self.store:
+        if row and row.get('editable') and self.store and not self._is_current_live(row):
             DatabaseEditDialog(self,self.kind.currentData(),row,self.t,self.apply_edit).exec()
+
+    def _is_current_live(self, row):
+        if not row.get('match_id') or not callable(self.current_live_match):
+            return False
+        current = self.current_live_match()
+        return isinstance(current, dict) and str(current.get('matchId')) == str(row['match_id'])
 
     def _confirm_delete(self, kind, row):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setTextFormat(Qt.TextFormat.PlainText)
         name = display_record(kind,row)
-        if kind == 'matches' and row.get('restorable'):
+        if kind == 'tournaments' and row.get('restorable'):
+            title = 'Восстановить турнир?'
+            message = self.t('Вернуть турнир {record} в локальную статистику?', record=name)
+            effect = 'Турнир и его матчи снова появятся в DSM. Отдельно скрытые матчи останутся скрытыми.'
+            action = 'Восстановить'
+        elif kind == 'matches' and row.get('restorable'):
             title = 'Восстановить матч?'
             message = self.t('Вернуть матч {record} в статистику и экспорт?', record=name)
             effect = 'Локальная статистика матча снова будет видна в отчётах. Исходные данные Gold сохранятся.'
             action = 'Восстановить'
         elif kind == 'matches' and row.get('deleteMode') == 'hide':
-            title = 'Скрыть матч?'
-            message = self.t('Скрыть матч {record} из локальной статистики и экспорта?', record=name)
-            effect = 'Исходный HUD Gold и архив не изменятся. Повторный импорт не вернёт матч в отчёты.'
-            action = 'Скрыть'
+            title = 'Удалить локально?'
+            message = self.t('Удалить матч {record} из локальной базы DSM?', record=name)
+            effect = 'Матч исчезнет из статистики и экспорта. HUD Main не изменится. Восстановление доступно в разделе «Удалённые».'
+            action = 'Удалить'
         else:
             title = 'Удалить запись?'
             message = self.t('Удалить: {record}?', record=name)
             effect = DELETE_EFFECTS[kind]
             action = 'Удалить'
         body = self.t(effect)
-        if action == 'Удалить' and row.get('localCorrection'):
+        if kind == 'players' and action == 'Удалить' and row.get('localCorrection'):
             body += ' ' + self.t('Исходные данные HUD Gold сохранятся.')
         box.setWindowTitle(self.t(title))
         box.setText(message)
@@ -506,18 +598,23 @@ class DatabasePanel(QWidget):
         kind, row = self.kind.currentData(), self.selected_record()
         if not self.store or not row or kind not in DELETE_EFFECTS:
             return
-        deletable = row.get('deletable', row.get('editable')) if kind == 'matches' else row.get('editable')
-        restorable = kind == 'matches' and row.get('restorable')
+        deletable = row.get('deletable', row.get('editable')) if kind in ('matches','tournaments') else row.get('editable')
+        if kind == 'players' and self._is_current_live(row):
+            return
+        restorable = kind in ('matches','tournaments') and row.get('restorable')
         if not deletable and not restorable:
             return
         if not self._confirm_delete(kind,row):
             return
         try:
             if restorable:
-                result = self.store.restore_hidden_match(row['match_id'],confirmed=True)
+                result = (self.store.restore_hidden_tournament(row['id'],confirmed=True) if kind == 'tournaments'
+                          else self.store.restore_hidden_match(row['match_id'],confirmed=True))
             elif kind == 'matches':
                 result = self.store.delete_match(row['match_id'],confirmed=True)
             elif kind == 'players':
+                if self._is_current_live(row):
+                    raise ValueError(self.t('Промежуточный снимок — финал сохранится после окончания матча.'))
                 result = self.store.delete_player_result(row['match_id'],row['identity'],confirmed=True)
             elif kind == 'tournaments':
                 result = self.store.delete_tournament(row['id'],confirmed=True)
@@ -531,3 +628,36 @@ class DatabasePanel(QWidget):
             self._show_notice(self.t(str(error)))
             return
         self._complete(result)
+        if restorable:
+            self._show_notice(self.notice.text() + '\n' + self.t('Запись восстановлена. Выберите «Все активные».'))
+        elif kind == 'tournaments' or kind == 'matches' and row.get('deleteMode') == 'hide':
+            self._show_notice(self.notice.text() + '\n' + self.t('Запись убрана. Восстановить её можно в фильтре «Удалённые».'))
+
+    def _confirm_clear(self, row):
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setWindowTitle(self.t('Очистить результаты турнира?'))
+        box.setText(self.t('Убрать все текущие матчи турнира {record} из DSM?', record=display_record('tournaments',row)))
+        box.setInformativeText(self.t('Команды и составы сохранятся. Новые матчи будут поступать как обычно. Старые не вернутся автоматически; их можно восстановить по отдельности. HUD Main не изменится.') +
+                               '\n' + self.t('Перед изменением автоматически создаётся резервная копия.'))
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.button(QMessageBox.StandardButton.Yes).setText(self.t('Очистить'))
+        box.button(QMessageBox.StandardButton.No).setText(self.t('Отмена'))
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        box.setEscapeButton(QMessageBox.StandardButton.No)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def clear_selected_tournament(self):
+        row = self.selected_record()
+        if not self.store or self.kind.currentData() != 'tournaments' or not row or not row.get('clearable'):
+            return
+        if not self._confirm_clear(row):
+            return
+        try:
+            result = self.store.clear_tournament_results(row['id'],confirmed=True)
+        except (ValueError,OSError,SqliteError) as error:
+            self._show_notice(self.t(str(error)))
+            return
+        self._complete(result)
+        self._show_notice(self.notice.text() + '\n' + self.t('Матчи удалены из статистики. Восстановление: Матчи → Удалённые.'))

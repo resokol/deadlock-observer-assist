@@ -502,7 +502,10 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
         window._health_log = Mock(match_id='12345678', broadcast_url=None)
         window._health_log.poll.return_value = ('Player 2', 150, 200)
         window._health_log.telemetry.return_value = telemetry
+        worker = Mock(wraps=window._broadcast_kda.update)
+        monkeypatch.setattr(window._broadcast_kda, 'update', worker)
         window._poll_panorama_health()
+        worker.assert_called_once_with('12345678', {**telemetry, 'matchId':'12345678'})
         with urlopen(pov_url, timeout=2) as response:
             payload = json.load(response)
         assert list(payload['panorama_slots'].values()) == [player['name'] for player in players]

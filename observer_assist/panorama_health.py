@@ -91,7 +91,10 @@ def _session_metadata(path, size):
             lines = log.read(max(0, size - log.tell()) + 512).splitlines()
             for raw in reversed(lines):
                 if HOST_MARKER.encode() in raw:
-                    return _broadcast(raw.decode('ascii', errors='ignore')), native_match
+                    broadcast=_broadcast(raw.decode('ascii',errors='ignore'))
+                    if native_match and broadcast and broadcast.rsplit('/',1)[-1].partition('_')[0]!=native_match:
+                        broadcast=None
+                    return broadcast,native_match
                 if native_match is None and MATCH_MARKER.encode() in raw:
                     native_match = _native_match(raw.decode('ascii', errors='ignore'))
             size = start
@@ -427,10 +430,12 @@ class PanoramaHealthLog:
         self._telemetry = self._telemetry_time = None
         self._camera_switch_since = None
         self._native_end_time = self._native_end_stamp = None
+        self._native_end_evidence = self._native_end_winner = None
         self._rift = self._rift_time = None
         self._mid_boss = self._mid_boss_time = self._roster_time = None
         self._world_events = self._world_feed_time = None
         self._minimap = None
+        self._minimap_state = self._minimap_state_time = None
         self._fragments = {}
         self._respawns = _RespawnCountdowns()
         self._soul_readings = _SoulReadings()
@@ -453,10 +458,12 @@ class PanoramaHealthLog:
         return self._native_match or None
 
     def _recent_native_data(self, now):
+        minimap = self.minimap_state()
         return self._stream is not None and (
             self._frame_time is not None and now - self._frame_time <= NATIVE_FRAME_GRACE or
             self._roster_time is not None and now - self._roster_time <= NATIVE_ROSTER_GRACE or
-            self._native_end_time is not None and now - self._native_end_time <= NATIVE_ROSTER_GRACE)
+            self._native_end_time is not None and now - self._native_end_time <= NATIVE_ROSTER_GRACE or
+            bool(minimap and minimap.get('terminalUntil')))
 
     def poll(self, *, include_telemetry=True, include_minimap=False):
         now = time.monotonic()
@@ -495,6 +502,13 @@ class PanoramaHealthLog:
                         self._clear()
                     elif MATCH_MARKER in text:
                         current = _native_match(text)
+                        if current and self.broadcast_url and current!=self.match_id:
+                            # A newer exact native ID supersedes an obsolete
+                            # relay URL when the host transition log went missing.
+                            self.broadcast_url=None
+                            self._native_match=None
+                            self._clear()
+                            self._minimap=None
                         # Only a different valid ID proves a new match. The
                         # native debug label itself may temporarily be blank
                         # while health and roster packets remain active.
@@ -548,6 +562,19 @@ class PanoramaHealthLog:
             return self._minimap[1]
         return ()
 
+    def minimap_state(self):
+        state = self._minimap_state
+        if state is None or self._minimap_state_time is None:
+            return None
+        wall = time.time_ns()//1_000_000
+        terminal = state.get('terminalUntil',0) > wall and not state['ended']
+        if not terminal and time.monotonic()-self._minimap_state_time > 1.25:
+            return None
+        result = dict(state)
+        if not terminal:
+            result.pop('terminalUntil',None)
+        return result
+
     def telemetry(self):
         snapshot = self._current_telemetry()
         now = time.monotonic()
@@ -573,6 +600,17 @@ class PanoramaHealthLog:
             snapshot = {**(snapshot or {'version': 1, 'teams': [], 'selected': {},
                                         'sampledAt': self._native_end_stamp}),
                         'matchEnded': True, 'midBossTimer': None, 'midBossRespawnAt': None}
+        if snapshot and snapshot.get('matchEnded') is True:
+            snapshot = {**snapshot, 'nativeMatchLive':False,
+                        **({'finalEvidence':self._native_end_evidence} if self._native_end_evidence else {'terminalUnverified':True}),
+                        **({'winningSide':self._native_end_winner} if self._native_end_winner in (2,3) else {})}
+        elif (snapshot and self._roster and self._roster.get('nativeMatchLive') is True and
+                self._roster.get('matchEnded') is False and
+                self._roster_time is not None and now-self._roster_time <= NATIVE_ROSTER_GRACE and
+                any(t.get('players') for t in snapshot.get('teams',[]))):
+            stamp = self._roster.get('sampledAt')
+            snapshot = {**snapshot,'nativeMatchLive':True,'matchEnded':False,
+                        **({'sampledAt':max(stamp,snapshot.get('sampledAt') or 0)} if type(stamp) is int else {})}
         if snapshot and (snapshot.get('matchEnded') or self._roster_time is None or now - self._roster_time > NATIVE_ROSTER_GRACE):
             snapshot = {key: value for key, value in snapshot.items()
                         if key not in ('midBossAvailable', 'midBossSpawnedAt', 'midBossPercent', 'patronHealth')}
@@ -606,9 +644,11 @@ class PanoramaHealthLog:
         self._telemetry = self._telemetry_time = None
         self._camera_switch_since = None
         self._native_end_time = self._native_end_stamp = None
+        self._native_end_evidence = self._native_end_winner = None
         self._rift = self._rift_time = None
         self._mid_boss = self._mid_boss_time = self._roster_time = None
         self._world_events = self._world_feed_time = None
+        self._minimap_state = self._minimap_state_time = None
         self._stream = self._roster = self._frame = self._frame_time = None
         self._native_match_missing = False
         self._fragments.clear()
@@ -617,7 +657,7 @@ class PanoramaHealthLog:
 
     def _accept(self, packet, now):
         kind = packet.get('kind')
-        if kind not in ('frame', 'roster', 'rift', 'midboss', 'world-feed', 'world-feed-delta', 'match-end'):
+        if kind not in ('frame', 'roster', 'rift', 'midboss', 'world-feed', 'world-feed-delta', 'match-end', 'minimap-state'):
             self._camera_switch_since = None
             self._telemetry, self._telemetry_time = packet, now
             return
@@ -629,10 +669,39 @@ class PanoramaHealthLog:
                 self._native_match = None
             self._clear()
             self._stream = stream
+        if kind == 'minimap-state':
+            generation, stamp = packet.get('generation'), packet.get('sampledAt')
+            wall = time.time_ns()//1_000_000
+            if (type(generation) is not int or not 0 <= generation < 2**31 or
+                    type(stamp) is not int or not -250 <= wall-stamp <= 1250 or
+                    any(type(packet.get(key)) is not bool for key in ('enabled','visible','ended'))):
+                return
+            previous = self._minimap_state or {}
+            if generation < previous.get('generation',-1) or stamp < previous.get('sampledAt',-1):
+                return
+            state = {key:packet[key] for key in ('stream','generation','sampledAt','enabled','visible','ended')}
+            terminal = packet.get('terminalUntil')
+            if (state['enabled'] and not state['ended'] and type(terminal) is int and
+                    stamp < terminal <= stamp+8000 and terminal > wall):
+                state['terminalUntil'] = terminal
+            if state['ended'] or not state['enabled']:
+                state['visible'] = False
+            self._minimap_state,self._minimap_state_time = state,now
+            return
+        if kind in ('frame','roster','match-end') and packet.get('matchEnded') is True:
+            if packet.get('finalEvidence') == 'native-visible-match-end':
+                self._native_end_evidence = packet['finalEvidence']
+                side = packet.get('winningSide')
+                if self._native_end_winner is None and type(side) is int and side in (2,3):
+                    self._native_end_winner=side
         if kind == 'match-end':
             if packet.get('matchEnded') is True:
                 self._native_end_time = now
                 self._native_end_stamp = packet.get('sampledAt')
+                if self._minimap_state is not None:
+                    self._minimap_state.update(ended=True,visible=False)
+                    self._minimap_state.pop('terminalUntil',None)
+                    self._minimap_state_time = now
             return
         if kind == 'rift':
             if 'rift' in packet:
@@ -672,6 +741,7 @@ class PanoramaHealthLog:
         if kind == 'roster':
             if packet.get('matchEnded') is False:
                 self._native_end_time = self._native_end_stamp = None
+                self._native_end_evidence = self._native_end_winner = None
             if not isinstance(packet.get('teams'), list):
                 return
             self._roster = self._soul_readings.hold_roster(packet, now)

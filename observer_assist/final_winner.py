@@ -1,0 +1,111 @@
+"""Resolve a missing winner only for a game-confirmed, exact completed match."""
+from collections import OrderedDict
+import re
+from threading import Condition, Thread
+from time import monotonic
+
+
+NATIVE_FINAL_EVIDENCE = 'native-visible-match-end'
+
+
+def metadata_winner(document, match_id):
+    info = document.get('match_info') if isinstance(document, dict) else None
+    if not isinstance(info, dict) or str(info.get('match_id')) != match_id:
+        return None
+    duration, outcome, winning_team = (info.get(key) for key in ('duration_s', 'match_outcome', 'winning_team'))
+    # Valve coordinator EMatchOutcome: TeamWin=0, Error=1, MatchDraw=2.
+    # Lobby team 0 is in-game side 2; lobby team 1 is in-game side 3.
+    if (type(duration) is int and 0 < duration <= 86400 and type(outcome) is int and outcome == 0
+            and type(winning_team) is int and winning_team in (0, 1)):
+        return winning_team + 2
+    return None
+
+
+class FinalWinnerLookup:
+    """Single background worker; no external lookup while a match is running."""
+    def __init__(self, fetch, on_winner, *, retry_delays=(5, 15, 30, 60, 120, 300)):
+        self._fetch, self._on_winner = fetch, on_winner
+        self._delays = tuple(retry_delays) or (300,)
+        # Keep the slow tail alive through a broadcast; a metadata upload may
+        # take much longer than the first few attempts. Never query live games.
+        self._max_attempts = max(24, len(self._delays))
+        self._condition = Condition()
+        self._pending = {}
+        self._done = OrderedDict()
+        self._worker = None
+        self._closed = False
+
+    def _remember(self, ident):
+        self._done[ident] = None
+        while len(self._done) > 512:
+            self._done.popitem(last=False)
+
+    def observe(self, match_id, snapshot):
+        if (not isinstance(snapshot, dict) or snapshot.get('matchEnded') is not True
+                or snapshot.get('finalEvidence') != NATIVE_FINAL_EVIDENCE):
+            return False
+        ident = str(match_id or '')
+        if not re.fullmatch(r'[1-9][0-9]{0,19}', ident):
+            return False
+        if snapshot.get('matchId') is not None and str(snapshot['matchId']) != ident:
+            return False
+        with self._condition:
+            if self._closed:
+                return False
+            if type(snapshot.get('winningSide')) is int and snapshot['winningSide'] in (2, 3):
+                self._pending.pop(ident, None)
+                self._remember(ident)
+                self._condition.notify()
+                return False
+            if ident in self._done or ident in self._pending or len(self._pending) >= 32:
+                return False
+            # Job identity prevents a late response after a cancellation.
+            self._pending[ident] = (monotonic(), 0, object())
+            if self._worker is None:
+                self._worker = Thread(target=self._run, name='HUD-final-winner', daemon=True)
+                self._worker.start()
+            self._condition.notify()
+            return True
+
+    def _run(self):
+        while True:
+            with self._condition:
+                if self._closed:
+                    return
+                if not self._pending:
+                    self._condition.wait()
+                    continue
+                ident = min(self._pending, key=lambda key: self._pending[key][0])
+                due, attempt, token = self._pending[ident]
+                delay = due - monotonic()
+                if delay > 0:
+                    self._condition.wait(delay)
+                    continue
+            try:
+                side = metadata_winner(self._fetch(ident), ident)
+            except (OSError, ValueError, TypeError):
+                side = None
+            with self._condition:
+                if self._closed:
+                    return
+                if self._pending.get(ident, (None, None, None))[2] is not token:
+                    continue
+                if side is not None:
+                    self._pending.pop(ident, None)
+                    self._remember(ident)
+                    try:
+                        self._on_winner(ident, side)
+                    except (OSError, ValueError):
+                        # A failed durable observation is retried on restart.
+                        pass
+                elif attempt >= self._max_attempts:
+                    self._pending.pop(ident, None)
+                    self._remember(ident)
+                else:
+                    self._pending[ident] = (monotonic() + self._delays[min(attempt, len(self._delays) - 1)], attempt + 1, token)
+
+    def close(self):
+        with self._condition:
+            self._closed = True
+            self._pending.clear()
+            self._condition.notify_all()

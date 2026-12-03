@@ -93,7 +93,7 @@ def test_history_grouped_actions_still_expose_existing_workflows(history):
         action.text() for action in panel.export_menu.actions() if not action.isSeparator()}
     assert {'Турнир для матчей…'} <= {
         action.text() for action in panel.tournament_menu.actions() if not action.isSeparator()}
-    assert {'Синхронизация результатов HUD…', 'Обновить контекст Main', 'Повторить отправку', 'Финальные снимки HUD…'} == {
+    assert {'Синхронизация результатов HUD…', 'Обновить контекст Main', 'Повторить отправку', 'Финальные снимки HUD…', 'Промежуточные снимки HUD…'} == {
         action.text() for action in panel.sync_menu.actions() if not action.isSeparator()}
     assert next(action for action in panel.sync_menu.actions()
                 if action.text() == 'Финальные снимки HUD…').isEnabled()

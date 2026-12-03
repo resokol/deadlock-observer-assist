@@ -283,16 +283,16 @@ def _patron_readings(snapshot, source, combat_side=None):
         result[side] = {'current':hp,'maximum':maximum,'phase':phase}
     return result or None
 
-def _engagement(snapshot, source, replay, current, last_relay_ms, hit):
+def _engagement(snapshot, source, replay, current, clock_anchor_ms, hit):
     stamp = snapshot.get('sampledAt')
     if not (type(hit) in (float, int) and 0 <= hit <= source['gameSeconds'] and current - hit < 3
             and type(stamp) is int and stamp > 0):
         return {}
     expiry = stamp + round(1000 * (3 - (current - hit)))
-    # SourceTV may already have supplied subsequent, buffered game seconds.
-    # Bound stalled relays by their last arrival, and align each hit by game time.
-    if last_relay_ms is not None:
-        expiry = min(expiry, last_relay_ms + 3000)
+    # SourceTV may deliver several upcoming game seconds in one fragment.
+    # Expire against the observed playback clock, including when it freezes.
+    if clock_anchor_ms is not None:
+        expiry = min(expiry, clock_anchor_ms + 3000)
     if expiry <= stamp:
         return {}
     engagement = {'player': snapshot['selected']['player'], 'side': replay['team'], 'expiresAt': expiry}
@@ -303,7 +303,7 @@ def _engagement(snapshot, source, replay, current, last_relay_ms, hit):
     return engagement
 
 
-def _selected_boss_combat(snapshot, source, replay, native_player, current, last_relay_ms):
+def _selected_boss_combat(snapshot, source, replay, native_player, current, clock_anchor_ms):
     if (any(snapshot.get(flag) for flag in ('cameraSwitching', 'frameHeld', 'paused'))
             or (snapshot.get('matchId') and str(snapshot['matchId']) != str(source.get('matchId')))):
         return {}
@@ -314,13 +314,17 @@ def _selected_boss_combat(snapshot, source, replay, native_player, current, last
     if any(native_player.get(field) not in (None, 0, replay.get(relay_field)) for field, relay_field in fields):
         return {}
     result = {}
-    if snapshot.get('midBossAvailable') is True:
-        marker = _engagement(snapshot, source, replay, current, last_relay_ms, replay.get('midBossHitAt'))
+    hp = source.get('midBossHealth')
+    measured = (isinstance(hp, dict) and type(hp.get('current')) is int and type(hp.get('maximum')) is int
+                and 0 < hp['current'] <= hp['maximum'])
+    available = snapshot.get('midBossAvailable')
+    if available is True or (available is None and measured and not snapshot.get('midBossTimer')
+                             and not snapshot.get('midBossRespawnAt')):
+        marker = _engagement(snapshot, source, replay, current, clock_anchor_ms, replay.get('midBossHitAt'))
         if marker:
             result['midBossEngagement'] = marker
-            hp = source.get('midBossHealth')
-            if (isinstance(hp, dict) and type(hp.get('current')) is int and type(hp.get('maximum')) is int
-                    and 0 < hp['current'] <= hp['maximum']):
+            result['midBossAvailable'] = True
+            if measured:
                 result['midBossHealth'] = {'current': hp['current'], 'maximum': hp['maximum']}
 
     hit = replay.get('patronHit')
@@ -330,7 +334,7 @@ def _selected_boss_combat(snapshot, source, replay, native_player, current, last
     if (type(side) is not int or side not in (2, 3) or side == replay['team']
             or type(phase) is not int or phase not in (0, 1)):
         return result
-    marker = _engagement(snapshot, source, replay, current, last_relay_ms, hit.get('seconds'))
+    marker = _engagement(snapshot, source, replay, current, clock_anchor_ms, hit.get('seconds'))
     if not marker:
         return result
     side_key = str(side)
@@ -352,23 +356,57 @@ def _selected_boss_combat(snapshot, source, replay, native_player, current, last
     return result
 
 
-def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None):
+def _partial_roster_combat(snapshot, source, current, clock_anchor_ms):
+    # Objective hits already identify the controller and pawn. A missing KDA
+    # value or an unrelated unloaded card needn't suppress a verified POV.
+    match = str(snapshot.get('matchId') or '')
+    if (not match.isascii() or not match.isdecimal() or match != str(source.get('matchId'))
+            or snapshot.get('matchEnded') or current - source['gameSeconds'] > 2):
+        return snapshot
+    selected = snapshot.get('selected') or {}
+    name = _name(selected.get('player'))
+    if not name:
+        return snapshot
+    seen = [(team['side'], p) for team in snapshot.get('teams', ()) for p in team.get('players', ())
+            if _name(p.get('name')) == name]
+    candidates = [p for p in source['players'] if _name(p.get('name')) == name]
+    if len(seen) != 1 or len(candidates) != 1:
+        return snapshot
+    side, native = seen[0]
+    replay = candidates[0]
+    if side not in (2, 3) or side != replay.get('team') or selected.get('heroId') not in (None, 0, replay.get('heroId')):
+        return snapshot
+    account = selected.get('_accountId', selected.get('accountId'))
+    if account not in (None, 0, replay.get('accountId')):
+        return snapshot
+    combat = _selected_boss_combat(snapshot, source, replay, native, current, clock_anchor_ms)
+    if not combat:
+        return snapshot
+    selected = {**selected, 'side':side}
+    if type(replay.get('heroId')) is int and replay['heroId'] > 0:
+        selected['heroId'] = replay['heroId']
+    return {**snapshot, **combat, 'selected':selected}
+
+
+def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None, clock_anchor_ms=None):
     current = _clock(snapshot.get('gameClock'))
     if current is None:
         return _native_feed(snapshot, feed_memory)
     source = next((row for row in reversed(history) if 0 <= current - row['gameSeconds'] <= 7), None)
     if source is None:
         return _native_feed(snapshot, feed_memory)
+    if clock_anchor_ms is None:
+        clock_anchor_ms = history[-1].get('_receivedMs')
     identities = {}
     for player in source['players']:
         name = _name(player.get('name'))
         key = player.get('team'), name
         if not name or key in identities or any(type(player.get(field)) is not int for field in STATS):
-            return _native_feed(snapshot, feed_memory)
+            return _partial_roster_combat(_native_feed(snapshot, feed_memory), source, current, clock_anchor_ms)
         identities[key] = player
     native = [(team['side'], _name(player.get('name'))) for team in snapshot['teams'] for player in team['players']]
     if len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities):
-        return _native_feed(snapshot, feed_memory)
+        return _partial_roster_combat(_native_feed(snapshot, feed_memory), source, current, clock_anchor_ms)
 
     age = current - source['gameSeconds']
     world_fresh = age <= 2 and snapshot.get('matchEnded') is not True
@@ -464,7 +502,7 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             native_row = next(p for t in snapshot['teams'] if t['side'] == key[0]
                               for p in t['players'] if _name(p.get('name')) == selected_name)
             combat = _selected_boss_combat(snapshot, source, replay, native_row, current,
-                                           history[-1].get('_receivedMs'))
+                                           clock_anchor_ms)
             if combat:
                 result = {**result, **combat}
         purchases = by_player.get(key)
@@ -506,6 +544,7 @@ class BroadcastKda(QObject):
         self._item_catalog_check = 0
         self._feed_memory = {}
         self._feed_clock = None
+        self._clock_anchor_ms = None
 
     def _refresh_item_catalog(self, force=False):
         now = monotonic()
@@ -527,6 +566,7 @@ class BroadcastKda(QObject):
             self.history.clear()
             self._feed_memory.clear()
             self._feed_clock = None
+            self._clock_anchor_ms = None
             if source:
                 self._refresh_item_catalog(force=True)
             else:
@@ -554,9 +594,12 @@ class BroadcastKda(QObject):
                     for player in row['players']:
                         player.pop('midBossHitAt', None)
                         player.pop('patronHit', None)
+            if clock != self._feed_clock or self._clock_anchor_ms is None:
+                stamp = snapshot.get('sampledAt')
+                self._clock_anchor_ms = stamp if type(stamp) is int and stamp > 0 else None
             self._feed_clock = clock
         return fill_kda(snapshot, self.history, self._item_names, self._item_economy,
-                        feed_memory=self._feed_memory)
+                        feed_memory=self._feed_memory, clock_anchor_ms=self._clock_anchor_ms)
 
     def _read(self):
         while self.process.canReadLine():

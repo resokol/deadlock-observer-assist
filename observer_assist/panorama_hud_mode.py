@@ -1,5 +1,6 @@
 """Serve local HUD web packages and their current Panorama state."""
 
+from base64 import b64encode
 from copy import deepcopy
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,19 +12,20 @@ import re
 import sys
 from sqlite3 import Error as SqliteError
 from threading import Condition, Thread
-from time import monotonic
+from time import monotonic, time_ns
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .broadcast_tables import BROADCAST_ROUTES, broadcast_rows
 from .fight_recap import FIGHT_RECAP_ROUTE, FightRecap, example_recap
+from .final_winner import FinalWinnerLookup, NATIVE_FINAL_EVIDENCE
 from .hud_nicknames import clean_aliases, with_display_names, with_tournament_display_names
 from .hud_match_backup import merge_tournament_observation
 from .hud_packages import WEB_ROOT, is_battle_report_id
 from .hud_web_language import STOCK_PACKAGES, localize
 from .game_icons import icon_root, refresh
-from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry
+from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry, _match_metadata
 from .match_analytics import player_rates, win_estimate
-from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, OVERLAYS_ROUTE, FINAL_MATCHES_ROUTE, final_match_cursor, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
+from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, OVERLAYS_ROUTE, FINAL_MATCHES_ROUTE, INTERMEDIATE_MATCHES_ROUTE, final_match_cursor, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
 from .minimap_graphics import SpectatorMinimap, minimap_preview
 from .observer_fade import DEFAULT_FADE_MS, valid_fade_ms
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
@@ -124,8 +126,9 @@ def video_origin(url):
 
 
 class PanoramaTelemetryServer:
-    def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None, *, match_backup=None, tournament_provider=None):
+    def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None, *, match_backup=None, tournament_provider=None, winner_metadata=None):
         self._match_backup = match_backup
+        self._final_winner = FinalWinnerLookup(winner_metadata or _match_metadata, self._save_final_winner) if match_backup is not None else None
         self._tournament_provider = tournament_provider
         self._analytics = build_tournament_analytics(None)
         self._carousel_seconds = CAROUSEL_DEFAULT_SECONDS
@@ -168,6 +171,10 @@ class PanoramaTelemetryServer:
         self._closing = False
         self.packages = packages
         self._native_minimap_colors = True
+        self._minimap_state = None
+        self._minimap_status_seen = False
+        self._minimap_warm_key = None
+        self._minimap_warm_at = 0.0
         self._minimap = minimap
         if self._minimap is None and packages and sys.platform == 'win32':
             self._minimap = SpectatorMinimap()
@@ -232,6 +239,13 @@ class PanoramaTelemetryServer:
         self._server = ThreadingHTTPServer(('127.0.0.1', port), Request)
         self.port = self._server.server_port
         Thread(target=self._server.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
+        if self._final_winner is not None and hasattr(match_backup, 'pending_game_winners'):
+            try:
+                pending_winners = match_backup.pending_game_winners()
+            except (OSError, ValueError, SqliteError):
+                pending_winners = []
+            for ident, pending in pending_winners:
+                self._final_winner.observe(ident, pending)
         if packages and port and game_icons is None and sys.platform == 'win32':
             from .steam import find_deadlock_citadel
 
@@ -303,6 +317,14 @@ class PanoramaTelemetryServer:
                 self._updates.notify_all()
         if changed_match_data and self._match_backup is not None:
             self._match_backup.observe(value, match_id)
+            self._final_winner.observe(match_id, value)
+
+    def _save_final_winner(self, match_id, side):
+        # A delayed result belongs only to the durable archive of its own
+        # match. It must never put a new live match in a terminal state.
+        self._match_backup.observe({'matchId': match_id, 'matchEnded': True,
+                                    'finalEvidence': NATIVE_FINAL_EVIDENCE,
+                                    'winningSide': side}, match_id)
 
     def set_pov_source(self, url, media_format):
         if not isinstance(url, str) or media_format not in VIDEO_FORMATS or (url and not video_origin(url)):
@@ -471,6 +493,52 @@ class PanoramaTelemetryServer:
             result = self._recap_preview if preview else self._fight_recap.state(aliases)
             return {**result, **self._overlay_context(preview)}
 
+    def set_minimap_state(self, state):
+        # This small native lifecycle stream is independent of roster/HP
+        # publications, so an end cinematic cannot erase its own identity.
+        with self._updates:
+            self._minimap_state = dict(state) if isinstance(state,dict) else None
+            if self._minimap_state is not None:
+                self._minimap_status_seen = True
+
+    def _minimap_context(self):
+        with self._updates:
+            status = self._minimap_state
+            snapshot = self._hud_telemetry
+            match = self._fight_match
+            aware = self._minimap_status_seen
+        now = time_ns()//1_000_000
+        if snapshot and snapshot.get('matchEnded') is True:
+            return None
+        selected = (snapshot.get('selected') or {}).get('player') if snapshot else None
+        sides = [team['side'] for team in (snapshot.get('teams',[]) if snapshot else [])
+                 if selected and any(p.get('name') == selected for p in team.get('players',[]))]
+        perspective = sides[0] if len(sides)==1 else None
+        if status is None:
+            return ((match or 'spectator'),perspective,None,False) if not aware and snapshot and snapshot.get('teams') else None
+        until = status.get('terminalUntil',0)
+        terminal = type(until) is int and until > now and not status.get('ended',True)
+        stamp = status.get('sampledAt')
+        fresh = type(stamp) is int and -250 <= now-stamp <= 1250
+        if (status.get('enabled') is not True or status.get('ended') is True or
+                not isinstance(status.get('stream'),str) or type(status.get('generation')) is not int or
+                not fresh and not terminal):
+            return None
+        # Explicit stream + generation also distinguish anonymous private
+        # matches and replay seeks, even if Match ID hasn't reached the log.
+        key = (match or 'spectator',status['stream'],status['generation'])
+        return key,perspective,status,terminal
+
+    @staticmethod
+    def _same_minimap_context(before, after):
+        def key(context):
+            if context is None:
+                return None
+            match,perspective,status,terminal = context
+            return match,perspective,terminal,tuple((status or {}).get(field)
+                for field in ('enabled','visible','ended','terminalUntil'))
+        return key(before) == key(after)
+
     def set_native_minimap_colors(self, enabled):
         with self._updates:
             self._native_minimap_colors = bool(enabled)
@@ -483,6 +551,23 @@ class PanoramaTelemetryServer:
                 self._carousel_seconds = seconds
                 self._revision += 1
                 self._updates.notify_all()
+
+    def queue_intermediate_match(self):
+        with self._updates:
+            snapshot = deepcopy(self._tournament_match)
+            match_id = self._fight_match
+            live = self._hero_source
+            if (self._match_backup is None or not match_id or not snapshot or not live or
+                    not any(t.get('players') for t in live.get('teams', [])) or
+                    live.get('matchEnded') is True or live.get('final') is True):
+                raise ValueError('Нет данных текущего незавершённого матча.')
+        return self._match_backup.save_intermediate(snapshot, match_id)
+
+    def intermediate_match_page(self, query=''):
+        cursor = final_match_cursor(query)
+        if self._match_backup is None:
+            return {'version':1,'archiveId':'0'*32,'nextCursor':cursor,'records':[]}
+        return self._match_backup.intermediate_page(cursor)
 
     def final_match_page(self, query=''):
         cursor = final_match_cursor(query)
@@ -720,6 +805,8 @@ class PanoramaTelemetryServer:
             return self._json(self.telemetry)
         if path == FINAL_MATCHES_ROUTE:
             return self._json(self.final_match_page(address.query))
+        if path == INTERMEDIATE_MATCHES_ROUTE:
+            return self._json(self.intermediate_match_page(address.query))
         if path == '/api/v1/tournament-sync':
             return self._json(self.tournament_sync_snapshot())
         if path == '/api/v1/export':
@@ -743,24 +830,55 @@ class PanoramaTelemetryServer:
             return self._json(self.broadcast_stats(BROADCAST_ROUTES[path]))
         if self.packages is None:
             return None
-        if path == '/hud-minimap.png':
+        if path in ('/hud-minimap.png','/hud-minimap-transition'):
             active = self.packages.active() or {}
             settings = self.packages.settings(active.get('id'))
             if settings is None:
                 return None
             colors = None if self._native_minimap_colors else (
                 settings.get('leftColor', '#efad45'), settings.get('rightColor', '#94b8ff'))
-            if parse_qs(address.query).get('preview') == ['1']:
-                data = minimap_preview(colors)
-            elif self._minimap is not None and self._hud_telemetry and self._hud_telemetry.get('teams'):
-                selected = (self._hud_telemetry.get('selected') or {}).get('player')
-                sides = [team['side'] for team in self._hud_telemetry['teams']
-                         if selected and any(player.get('name') == selected for player in team.get('players', ()))]
-                perspective = sides[0] if len(sides) == 1 else None
-                data = self._minimap.frame(self._fight_match or 'spectator', perspective, colors)
+            transition = path == '/hud-minimap-transition'
+            if not transition and parse_qs(address.query).get('preview') == ['1']:
+                return minimap_preview(colors),'image/png'
+            context = self._minimap_context()
+            if self._minimap is None or context is None:
+                return self._json({'image':None}) if transition else None
+            match,perspective,status,terminal = context
+            if transition:
+                # During live play the active HUD warms only the existing
+                # verified native crop. Never overlay a second live map.
+                if status is None:
+                    return self._json({'image':None})
+                if status.get('visible') is True:
+                    # Multiple active/OBS clients share one bounded warmup.
+                    key = (match,perspective,colors)
+                    now = monotonic()
+                    with self._updates:
+                        warm = key != self._minimap_warm_key or now >= self._minimap_warm_at
+                        if warm:
+                            self._minimap_warm_key = key
+                            self._minimap_warm_at = now + .5
+                    if warm:
+                        self._minimap.frame(match,perspective,colors)
+                    return self._json({'image':None})
+                if not terminal:
+                    return self._json({'image':None})
+                held = self._minimap.transition_frame(match,perspective,colors)
+                # Recheck lifecycle after capture/foreground validation: a
+                # concurrent confirmed end or match switch must win.
+                if held is None or not self._same_minimap_context(context,self._minimap_context()):
+                    return self._json({'image':None})
+                data,rect = held
+                return self._json({'image':'data:image/png;base64,'+b64encode(data).decode('ascii'),
+                                   'rect':rect,'expiresAt':status['terminalUntil']})
+            if status is not None and status.get('visible') is not True:
+                held = self._minimap.transition_frame(match,perspective,colors) if terminal else None
+                data = held[0] if held else None
             else:
-                data = None
-            return (data, 'image/png') if data else None
+                data = self._minimap.frame(match,perspective,colors)
+            if not self._same_minimap_context(context,self._minimap_context()):
+                return None
+            return (data,'image/png') if data else None
         if path.startswith('/game-icons/'):
             name = path.removeprefix('/game-icons/')
             if name == 'catalog.json':
@@ -813,5 +931,7 @@ class PanoramaTelemetryServer:
             self._updates.notify_all()
         self._server.shutdown()
         self._server.server_close()
+        if self._final_winner is not None:
+            self._final_winner.close()
         if self._match_backup is not None:
             self._match_backup.close()

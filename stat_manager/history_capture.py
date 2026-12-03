@@ -104,6 +104,12 @@ class HistoryCapture:
                                   if frame.get(key) is not None})
         if frame.get('matchEnded') is True:
             self.metadata['matchEnded']=True
+            self.metadata['nativeMatchLive']=False
+            if frame.get('finalEvidence')=='native-visible-match-end':
+                self.metadata['finalEvidence']=frame['finalEvidence']
+        elif frame.get('nativeMatchLive') is True and frame.get('matchEnded') is False and not self.state.final:
+            self.metadata.update(nativeMatchLive=True,matchEnded=False)
+            self.metadata.pop('finalEvidence',None)
         return True
 
     @staticmethod

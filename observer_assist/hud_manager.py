@@ -72,7 +72,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40', '0.4.41', '0.4.42') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40', '0.4.41', '0.4.42', '0.4.43') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -116,6 +116,14 @@ class HudManager(QWidget):
         history_button = QPushButton('Резервная история матчей…')
         history_button.clicked.connect(self._open_match_history)
         match_layout.addWidget(history_button)
+        self.intermediate_match_button = QPushButton('Отправить промежуточный результат в Stat Manager')
+        self.intermediate_match_button.clicked.connect(self._send_intermediate_match)
+        match_layout.addWidget(self.intermediate_match_button)
+        self.intermediate_match_status = QLabel()
+        self.intermediate_match_status.setWordWrap(True)
+        self.intermediate_match_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.intermediate_match_status.hide()
+        match_layout.addWidget(self.intermediate_match_status)
         self.final_match_export_button = QPushButton('Экспорт финала матча для Stat Manager…')
         self.final_match_export_button.setObjectName('primary')
         self.final_match_export_button.clicked.connect(self._open_final_match_export)
@@ -453,6 +461,20 @@ class HudManager(QWidget):
 
     def _open_match_history(self):
         self._show_match_archive(final_only=False)
+
+    def _send_intermediate_match(self):
+        try:
+            if self._telemetry is None:
+                raise ValueError('Нет данных текущего незавершённого матча.')
+            sent = self._telemetry.queue_intermediate_match()
+        except (OSError, SqliteError, ValueError) as error:
+            message = ui_text(self, 'Не удалось сохранить промежуточный результат: {error}', error=str(error))
+        else:
+            message = ui_text(self,
+                'Снимок сохранён. Stat Manager получит его при подключении по LAN.' if sent else
+                'Этот снимок уже сохранён для Stat Manager.')
+        self.intermediate_match_status.setText(message)
+        self.intermediate_match_status.show()
 
     def _open_final_match_export(self):
         self._show_match_archive(final_only=True)
@@ -851,6 +873,7 @@ class HudManager(QWidget):
         if not enabled:
             self._broadcast_kda.update(None, None)
             if self._telemetry:
+                self._telemetry.set_minimap_state(None)
                 self._telemetry.telemetry = None
         self._start_panorama_log()
 
@@ -879,8 +902,12 @@ class HudManager(QWidget):
         telemetry = None
         if enabled:
             broadcast = self._health_log.broadcast_url
-            telemetry = self._broadcast_kda.update(broadcast, self._health_log.telemetry())
+            native = self._health_log.telemetry()
+            if native and match_id and not native.get('matchId'):
+                native = {**native, 'matchId': str(match_id)}
+            telemetry = self._broadcast_kda.update(broadcast or match_id, native)
             if self._telemetry:
+                self._telemetry.set_minimap_state(self._health_log.minimap_state())
                 self._telemetry.publish(telemetry, broadcast, match_id=match_id)
         self._refresh_local_minimap()
         match_text = ui_text(self, 'ID матча {match_id}', match_id=match_id or '—')

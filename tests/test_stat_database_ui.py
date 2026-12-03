@@ -190,10 +190,10 @@ def test_real_database_edit_backup_hide_and_restore_are_auditable(tmp_path, app,
         panel.query.setText('123')
         panel.table.setCurrentIndex(panel.table.model().index(0,0))
         assert panel.selected_record()['match_id'] == '123'
-        assert panel.delete_button.text() == 'Скрыть из статистики…'
+        assert panel.delete_button.text() == 'Удалить локально…'
         assert panel.edit_button.isEnabled()
         assert panel.selected_record()['localCorrection']
-        assert 'Локальная правка DSM' in panel.selection_note.text()
+        assert 'Изменения только в DSM' in panel.selection_note.text()
         correction = DatabaseEditDialog(panel, 'matches', panel.selected_record(), window.t, panel.apply_edit)
         correction.fields['duration_seconds'].setText('750')
         correction.save()
@@ -203,6 +203,9 @@ def test_real_database_edit_backup_hide_and_restore_are_auditable(tmp_path, app,
         monkeypatch.setattr(panel,'_confirm_delete',lambda *_: True)
         panel.delete_selected()
         assert {row['match_id'] for row in store.matches()} == {'987654321'}
+        assert panel.table.model().rowCount() == 0
+        panel.status_filter.setCurrentIndex(panel.status_filter.findData('deleted'))
+        panel.table.setCurrentIndex(panel.table.model().index(0,0))
         assert panel.selected_record()['hidden']
         assert panel.delete_button.text() == 'Восстановить в статистике…'
         assert store.hud_tournament_data()[0] == source
@@ -225,8 +228,10 @@ def test_real_database_edit_backup_hide_and_restore_are_auditable(tmp_path, app,
         panel.delete_selected()
         assert '123' in {row['match_id'] for row in store.matches()}
         assert next(row for row in store.matches() if row['match_id']=='123')['duration_seconds'] == 750
+        panel.status_filter.setCurrentIndex(panel.status_filter.findData('active'))
+        panel.table.setCurrentIndex(panel.table.model().index(0,0))
         assert panel.selected_record()['corrected']
-        assert panel.delete_button.text() == 'Скрыть из статистики…'
+        assert panel.delete_button.text() == 'Удалить локально…'
     finally:
         window.close()
 
@@ -246,3 +251,129 @@ def test_gold_player_removal_confirmation_names_only_selected_player(panel, monk
     assert 'Ada' in text
     assert 'только в выбранном матче' in detail
     assert 'Исходные данные HUD Gold сохранятся.' in detail
+
+
+def test_real_gold_tournament_clear_delete_restore_actions(tmp_path, app, monkeypatch):
+    from observer_assist.hud_export import full_export
+    from stat_manager.history import HistoryStore
+    from stat_manager.hud_import import apply_hud_import
+    from test_hud_import import tournament
+    store = HistoryStore(tmp_path/'history.sqlite')
+    widget = DatabasePanel(store, tr)
+    try:
+        source = tournament()
+        assert apply_hud_import(store, full_export(None,tournaments=[source]))['applied']
+        store.edit_match('123',duration_seconds=750,confirmed=True)
+        widget.kind.setCurrentIndex(widget.kind.findData('tournaments'))
+        widget.refresh()
+        widget.table.setCurrentIndex(widget.table.model().index(0,0))
+        assert not widget.edit_button.isEnabled()
+        assert widget.clear_button.isEnabled()
+        assert widget.delete_button.isEnabled()
+        assert widget.delete_button.text() == 'Удалить локально…'
+        monkeypatch.setattr(widget,'_confirm_clear',lambda *_: False)
+        widget.clear_selected_tournament()
+        assert store.matches()
+        monkeypatch.setattr(widget,'_confirm_clear',lambda *_: True)
+        widget.clear_selected_tournament()
+        assert not store.matches()
+        assert not widget.clear_button.isEnabled()
+        assert widget.last_backup.is_file()
+        # Additional destructive action needs an independent confirmation.
+        monkeypatch.setattr(widget,'_confirm_delete',lambda *_: False)
+        widget.delete_selected()
+        assert store.tournaments()
+        monkeypatch.setattr(widget,'_confirm_delete',lambda *_: True)
+        widget.delete_selected()
+        assert not store.tournaments()
+        assert widget.table.model().rowCount() == 0
+        widget.status_filter.setCurrentIndex(widget.status_filter.findData('deleted'))
+        widget.table.setCurrentIndex(widget.table.model().index(0,0))
+        assert widget.selected_record()['restorable']
+        assert widget.delete_button.text() == 'Восстановить в статистике…'
+        widget.delete_selected()
+        assert store.tournaments() and not store.matches()
+        widget.kind.setCurrentIndex(widget.kind.findData('matches'))
+        widget.status_filter.setCurrentIndex(widget.status_filter.findData('deleted'))
+        widget.table.setCurrentIndex(widget.table.model().index(0,0))
+        assert widget.selected_record()['restorable']
+        widget.delete_selected()
+        assert store.matches()[0]['duration_seconds'] == 750
+        widget.status_filter.setCurrentIndex(widget.status_filter.findData('active'))
+        widget.table.setCurrentIndex(widget.table.model().index(0,0))
+        assert widget.delete_button.text() == 'Удалить локально…'
+        widget.delete_selected()
+        assert not store.matches()
+        assert store.hud_tournament_data()[0] == source
+    finally:
+        widget.close()
+        store.close()
+
+
+def test_match_list_defaults_to_active_and_distinguishes_checkpoints_and_final(tmp_path, app, monkeypatch):
+    from stat_manager.history import HistoryStore
+    store = HistoryStore(tmp_path/'history.sqlite')
+    widget = DatabasePanel(store,tr)
+    try:
+        store.record_match({'matchId':'101','final':False,'gameClock':'10:00',
+                            'teams':[{'side':2,'players':[{'name':'Ada','accountId':1,'kills':3}]}]})
+        store.record_match({'matchId':'102','final':True,'winningSide':2,'gameClock':'20:00',
+                            'teams':[{'side':2,'players':[{'name':'Ben','accountId':2,'kills':7}]}]})
+        widget.refresh()
+        assert widget.kind.currentData() == 'matches'
+        assert widget.status_filter.currentData() == 'active'
+        assert widget.table.model().rowCount() == 2
+        widget.status_filter.setCurrentIndex(widget.status_filter.findData('intermediate'))
+        assert widget.table.model().rowCount() == 1
+        widget.table.setCurrentIndex(widget.table.model().index(0,0))
+        assert widget.selected_record()['match_id'] == '101'
+        assert widget.table.model().index(0,1).data() == 'Промежуточный'
+        assert not widget.edit_button.isEnabled()
+        assert widget.delete_button.isEnabled()
+        assert widget.players_button.isEnabled()
+        widget.players_button.click()
+        assert widget.kind.currentData() == 'players'
+        assert {p['match_id'] for p in widget.records} == {'101'}
+        widget.kind.setCurrentIndex(widget.kind.findData('matches'))
+        widget.query.clear()
+        widget.status_filter.setCurrentIndex(widget.status_filter.findData('final'))
+        assert widget.table.model().rowCount() == 1
+        assert widget.table.model().index(0,1).data() == 'Финальный'
+        widget.table.setCurrentIndex(widget.table.model().index(0,0))
+        assert widget.selected_record()['match_id'] == '102'
+        assert widget.edit_button.isEnabled() and widget.delete_button.isEnabled()
+        assert widget.delete_button.text() == 'Удалить локально…'
+        monkeypatch.setattr(widget, '_confirm_delete', lambda *_: True)
+        widget.delete_selected()
+        assert widget.table.model().rowCount() == 0
+        widget.status_filter.setCurrentIndex(widget.status_filter.findData('deleted'))
+        widget.table.setCurrentIndex(widget.table.model().index(0,0))
+        assert widget.selected_record()['match_id'] == '102'
+        assert widget.delete_button.text() == 'Восстановить в статистике…'
+        widget.delete_selected()
+        assert store.matches()[0]['match_id'] == '102'
+    finally:
+        widget.close()
+        store.close()
+
+
+def test_database_blocks_only_exact_current_live_match_even_legacy_final(panel):
+    widget, store = panel
+    widget.current_live_match = lambda: {'matchId':'10'}
+    widget.refresh()
+    widget.status_filter.setCurrentIndex(widget.status_filter.findData('intermediate'))
+    assert widget.table.model().rowCount() == 1
+    assert widget.selected_record()['match_id'] == '10'
+    assert widget.table.model().index(0,1).data() == 'Идёт матч'
+    assert widget.table.model().index(0,2).data() == '—'
+    assert not widget.edit_button.isEnabled()
+    with pytest.raises(ValueError):
+        widget.apply_edit('matches',widget.selected_record(),{'winning_side':3})
+    assert not store.calls
+    widget.current_live_match = lambda: {'matchId':'11'}
+    widget.status_filter.setCurrentIndex(widget.status_filter.findData('final'))
+    widget.query.setText('10 Cup')
+    widget.table.setCurrentIndex(widget.table.model().index(0,0))
+    assert widget.edit_button.isEnabled()
+    widget.apply_edit('matches',widget.selected_record(),{'winning_side':3})
+    assert store.calls[-1][0:2] == ('edit_match','10')

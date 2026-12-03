@@ -160,7 +160,7 @@ def export_value(value):
 
 class HistoryPanel(QWidget):
     def __init__(self, store, translate, parent=None, *, open_error='', configure_tournaments=None,
-                 copy_tournament_url=None, show_result_config=True):
+                 copy_tournament_url=None, show_result_config=True, current_match=lambda:None):
         super().__init__(parent)
         self.store = store
         self.open_error = open_error
@@ -172,6 +172,7 @@ class HistoryPanel(QWidget):
         self.matches = []
         self.teams = []
         self.copy_tournament_url = copy_tournament_url
+        self.current_match = current_match
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -278,6 +279,7 @@ class HistoryPanel(QWidget):
         self.result_sync = DsmResultSync(self.store, self.t, self)
         self.sync_menu = self._menu_button(actions, 'HUD')
         self._menu_action(self.sync_menu, 'Финальные снимки HUD…', self.open_final_matches).setEnabled(self.store is not None)
+        self._menu_action(self.sync_menu, 'Промежуточные снимки HUD…', lambda: self.open_final_matches(intermediate=True)).setEnabled(self.store is not None)
         self.sync_menu.addSeparator()
         sync_actions = []
         for caption, button in (
@@ -618,15 +620,17 @@ class HistoryPanel(QWidget):
         dialog.exec()
         dialog.deleteLater()
 
-    def open_final_matches(self):
+    def open_final_matches(self, *, intermediate=False):
         """The game-confirmed archive is separate from operator tournament results."""
         if self.store is None:
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle(self.t('Финальные снимки HUD…'))
+        dialog.setWindowTitle(self.t('Промежуточные снимки HUD…' if intermediate else 'Финальные снимки HUD…'))
         dialog.resize(1120, 580)
         layout = QVBoxLayout(dialog)
-        layout.addWidget(label(self.t('Автоматически сохранённые финальные данные игры. Не изменяют результаты турнира.'), subtle=True))
+        layout.addWidget(label(self.t(
+            'Снимки, отправленные оператором во время матча. Не подтверждают победителя.' if intermediate else
+            'Автоматически сохранённые финальные данные игры. Не изменяют результаты турнира.'), subtle=True))
         filters = QHBoxLayout()
         chooser = QComboBox()
         chooser.setAccessibleName(self.t('Match ID'))
@@ -650,6 +654,10 @@ class HistoryPanel(QWidget):
         captions = ('Match ID', 'Дата матча', 'Длительность', 'Победитель', 'Команда', 'Игрок', 'Герой',
                     'Убийства', 'Смерти', 'Ассисты', 'Души', 'Урон героям', 'Урон объектам', 'Лечение')
 
+        if intermediate:
+            fields = tuple(field for field in fields if field != 'winningSide')
+            captions = tuple(caption for caption in captions if caption != 'Победитель')
+
         def selected():
             ident = chooser.currentData()
             return [record for record in records if not ident or record['matchId'] == ident]
@@ -659,6 +667,8 @@ class HistoryPanel(QWidget):
                 snapshot = record['snapshot']
                 common = (record['matchId'], datetime.fromtimestamp(record['observedAt']).isoformat(sep=' ', timespec='seconds'),
                           snapshot.get('gameClock'), TEAMS.get(snapshot.get('winningSide')))
+                if intermediate:
+                    common = common[:-1]
                 has_players = False
                 for team in snapshot.get('teams', []):
                     for player in team.get('players', []):
@@ -679,18 +689,18 @@ class HistoryPanel(QWidget):
 
         def reload():
             try:
-                records[:] = self.store.final_matches()
+                records[:] = self.store.intermediate_matches() if intermediate else self.store.final_matches()
             except SqliteError:
                 notice.setText(self.t('Не удалось открыть локальную историю.'))
                 return
             options(chooser, [(None, self.t('Все матчи')),
-                              *((r['matchId'], '#' + r['matchId']) for r in records)], chooser.currentData())
-            notice.setText(self.t('Финальных снимков: {count}', count=len(records)))
+                              *((ident, '#' + ident) for ident in dict.fromkeys(r['matchId'] for r in records))], chooser.currentData())
+            notice.setText(self.t('Промежуточных снимков: {count}' if intermediate else 'Финальных снимков: {count}', count=len(records)))
             render()
 
         def export(fmt):
             path, _ = QFileDialog.getSaveFileName(dialog, self.t('Сохранить историю'),
-                                                  f'final-matches.{fmt}', f'{fmt.upper()} (*.{fmt})')
+                                                  f'{"intermediate" if intermediate else "final"}-matches.{fmt}', f'{fmt.upper()} (*.{fmt})')
             if not path:
                 return
             data = (json.dumps(selected(), ensure_ascii=False, indent=2) if fmt == 'json'
@@ -752,6 +762,11 @@ class HistoryPanel(QWidget):
                 names = {2: match.get('amber_team'), 3: match.get('sapphire_team')}
             options(outcome, [('', self.t('Выберите результат')), *((key, names.get(side) or self.t(caption))
                               for key, (caption, side, _) in OUTCOMES.items())], selected)
+            live=self.current_match()
+            if live and str(live.get('matchId'))==match_id.text().strip():
+                outcome.addItem(self.t('Возобновить автоматическое сохранение'),'resume')
+                if selected=='resume':
+                    outcome.setCurrentIndex(outcome.findData('resume'))
             for key, side in (('amber', 2), ('sapphire', 3)):
                 if names.get(side):
                     outcome.setItemData(outcome.findData(key), True, USER_TEXT_ROLE)
@@ -785,6 +800,23 @@ class HistoryPanel(QWidget):
             match_id = validate_match_id(match_id.strip())
         except ValueError:
             self.result_error = 'Укажите числовой Match ID.'
+            return False
+        current=self.current_match()
+        current_live=(current and str(current.get('matchId'))==match_id and
+                      current.get('nativeMatchLive') is True and current.get('matchEnded') is False)
+        if outcome=='resume':
+            try:
+                if not current_live or self.store is None:
+                    raise ValueError('Нет подтверждённых данных текущего матча.')
+                self.store.resume_legacy_final(match_id,current)
+            except (ValueError,SqliteError) as error:
+                self.result_error=str(error)
+                return False
+            self.result_error=''
+            self.refresh()
+            return True
+        if current_live:
+            self.result_error='Матч ещё идёт. Дождитесь подтверждённого завершения игры.'
             return False
         if outcome not in OUTCOMES:
             self.result_error = 'Выберите результат'

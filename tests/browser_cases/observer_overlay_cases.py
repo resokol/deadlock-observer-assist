@@ -624,7 +624,9 @@ def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer):
             assist:li.querySelector('.assist').textContent, reward:li.querySelector('.award').textContent,
             portrait:li.querySelector('.portrait').getBoundingClientRect().width
         }));
-        return {headers, events, count:document.querySelector('#timeline-range').textContent,
+        return {headers, events, rosterHeaders:[...document.querySelectorAll('.team:first-child th')].map(e=>e.textContent),
+            rosterAssists:[...document.querySelectorAll('.team td:nth-child(3)')].map(e=>e.textContent),
+            count:document.querySelector('#timeline-range').textContent,
             columns:document.querySelector('#event-columns').textContent,
             fit:board.scrollHeight<=board.clientHeight+1 && board.scrollWidth<=board.clientWidth+1 &&
                 [...document.querySelectorAll('#events li')].every(li=>li.getBoundingClientRect().bottom<=r.bottom+.5),
@@ -632,6 +634,8 @@ def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer):
     })())"""
     data=settled_layout_measure(page,measure)
     assert data['fit'],data
+    assert data['rosterHeaders'] == ['Участники', 'Уб.', 'Асс.', 'Урон'],data
+    assert any(value.isdigit() for value in data['rosterAssists']),data
     left,right=data['headers']
     assert left['name'][1]<=left['logo'][0]<=left['logo'][1]<=left['score'][0],data
     assert right['score'][1]<=right['logo'][0]<=right['logo'][1]<=right['name'][0],data
@@ -646,3 +650,72 @@ def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer):
     assert all('1' in row['assist'] for row in data['events'] if int(row['id'][4:])%2==1),data
     if observer:
         assert data['board'][0]>=.67 and data['board'][1]>=.22 and data['board'][3]<=.66,data
+
+
+@pytest.mark.parametrize('emd,observer', [(False, True), (True, False)])
+def test_fight_recap_first_kill_visible_on_open_without_waiting_for_second(hud, tmp_path, emd, observer):
+    from pathlib import Path
+    from runpy import run_path
+    view, page, packages, server, sample = hud
+    if emd:
+        archive = tmp_path / 'emd.zip'
+        run_path(str(Path(__file__).resolve().parents[2] / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
+        packages.install(archive)
+        packages.activate('battle-report-emd')
+    sample = deepcopy(sample)
+    killer, victim = (t['players'][0]['name'] for t in sample['teams'])
+    sample.update(gameClock='0:05', events=[{'id':'first', 'kind':'kill', 'gameClock':'0:05',
+                  'actor':killer, 'actorSide':2, 'target':victim, 'targetSide':3}])
+    server.publish(sample, match_id='12345')
+    view.setUrl(QUrl(server.url + '/fight-recap/' + ('?observer=1' if observer else '')))
+    wait_for(lambda:js(page, "document.documentElement.dataset.graphicReady === '1' && !document.querySelector('#board').hidden"))
+    assert js(page, "document.querySelector('#events li time').textContent") == '0:05'
+    assert js(page, "document.querySelector('.team th:nth-child(3)').textContent") == 'Асс.'
+    assert js(page, "document.querySelector('#events li .assist').textContent") == '—'
+    if emd:
+        assert js(page, "document.documentElement.dataset.hudTheme") == 'emd'
+
+
+def test_alt2_measured_headshots_and_precision_update_ready_table(hud, tmp_path):
+    from observer_assist.hero_stats import HeroStatistics
+    from observer_assist.tournaments import TournamentHistory, TournamentStore
+
+    view, page, _, server, frame = hud
+    frame = deepcopy(frame)
+    frame['matchId'] = '108575009'
+    frame['gameClock'] = '49:12'
+    for team in frame['teams']:
+        for index, player in enumerate(team['players']):
+            player.update(_accountId=team['side'] * 100 + index, heroId=index + 1,
+                          name=f'Player {team["side"]}-{index}')
+            player.pop('displayName', None)
+            player.pop('lane', None)
+    with TournamentStore(tmp_path / 'precision.sqlite') as db:
+        tid = db.create('Cup')
+        left, right, _ = db.import_match(tid, frame)
+        db.record(tid, left, right, 2, frame)
+        history = TournamentHistory(db.get(tid), left, right)
+    def metadata(ident):
+        return {'match_info': {'match_id': int(ident), 'duration_s': 2952, 'players': [
+            {'account_id': 200, 'hero_id': 1, 'team': 0, 'stats': [
+                {'time_stamp_s': 2952, 'shots_hit': 1444, 'shots_missed': 828,
+                 'hero_bullets_hit': 297, 'hero_bullets_hit_crit': 88},
+            ]}
+        ]}}
+    server._hero_statistics = HeroStatistics(lambda *_a, **_kw: [], match_metadata=metadata)
+    server.set_tournament_history(history)
+    server.set_hero_history_enabled(True)
+    frame['matchId'] = '108575010'
+    server.publish(frame, match_id=frame['matchId'])
+    view.setUrl(QUrl(server.url + '/hero-stats/?observer=1'))
+    script = """(() => {
+        const row = document.querySelector('#teams tbody tr');
+        if (!row) return false;
+        const cells = [...row.cells].slice(-2);
+        if (!cells.every(cell => cell.textContent.includes('%'))) return false;
+        return JSON.stringify(cells.map(cell => [cell.textContent, cell.title]));
+    })()"""
+    measured = json.loads(wait_for(lambda: js(page, script)))
+    assert [value.replace(' ', '').replace('\u00a0', '') for value, _ in measured] == ['29,6%', '63,6%']
+    assert all('1/1' in title for _, title in measured)
+    assert js(page, "document.querySelectorAll('#teams tbody tr')[1].cells[8].textContent") == '—'

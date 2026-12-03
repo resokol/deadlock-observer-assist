@@ -19,8 +19,18 @@ const nativeHudOptions = null;
     let bossSpawnedAt = null;
     let bossAvailableMap = null;
     let matchEnded = false;
+    let matchWinner = null;
     let matchMap = null;
     let matchHud = null;
+    let minimapGeneration = 0;
+    let terminalMapUntil = null;
+    let terminalMapTriggered = false;
+    let lastMapBases = {};
+    let lastMapClock = null;
+    let verifiedMinimap = null;
+    let lastMinimapState = '';
+    let lastMinimapStateAt = 0;
+    const terminalMapStyles = new Map();
     let lastFrame = 0;
     let lastFrameKey = '';
     let sequence = 0;
@@ -641,7 +651,7 @@ const nativeHudOptions = null;
         }
         let hideWarning = false;
         if (rift?.phase === 'warning' && riftWarningDeadline !== null) {
-            const seconds = clockSeconds(labelText(top?.FindChildTraverse('GameTime')));
+            const seconds = clockSeconds(labelText(top?.FindChildTraverse?.('GameTime')));
             if (seconds !== null) {
                 const remaining = riftWarningDeadline - seconds;
                 rift.secondsUntil = Math.min(20, Math.max(0, remaining));
@@ -1138,6 +1148,9 @@ const nativeHudOptions = null;
             ...(Object.keys(patronHealth).length ? {patronHealth} : {}),
             ...(bossAvailable && bossSpawnedAt !== null ? {midBossSpawnedAt: bossSpawnedAt} : {}),
             matchEnded,
+            sampledAt: now,
+            ...(matchEnded ? {finalEvidence:'native-visible-match-end', ...(matchWinner !== null ? {winningSide:matchWinner} : {})}
+                           : {nativeMatchLive: spectating && teams.some(team=>team.players.length > 0)}),
             ...(nativeObjectivesVisible ? {nativeObjectivesVisible: true} : {}),
             midBossRespawnAt: midBossTimer ? bossCountdown.deadline : null,
             teams,
@@ -1150,16 +1163,112 @@ const nativeHudOptions = null;
         const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded]);
         if (frameKey === lastFrameKey && now - lastFrame < 250) return;
         logTelemetry({ version: 1, kind: 'frame', stream: session, selection,
-                       sampledAt: now, gameClock, paused, matchEnded, selected, ...(switching ? {switching} : {}) });
+                       sampledAt: now, gameClock, paused, matchEnded,
+                       ...(matchEnded ? {finalEvidence:"native-visible-match-end", ...(matchWinner !== null ? {winningSide:matchWinner} : {})} : {}), selected, ...(switching ? {switching} : {}) });
         lastFrameKey = frameKey;
         lastFrame = now;
+    }
+
+    function restoreTerminalMap() {
+        for (const [panel, saved] of terminalMapStyles) {
+            try {
+                if (!validPanel(panel)) continue;
+                if (saved.visible !== undefined && panel.visible !== saved.visible) panel.visible = saved.visible;
+                for (const property of ['visibility','opacity']) {
+                    if (!saved[property] && typeof panel.ClearPropertyFromCode === 'function')
+                        panel.ClearPropertyFromCode(property);
+                    else panel.style[property] = saved[property];
+                }
+            } catch (_) { /* Valve can destroy its panel during the cinematic. */ }
+        }
+        terminalMapStyles.clear();
+    }
+
+    function resetMinimapLifecycle() {
+        restoreTerminalMap();
+        terminalMapUntil = null;
+        terminalMapTriggered = false;
+        lastMapBases = {};
+        lastMapClock = null;
+        verifiedMinimap = null;
+        minimapGeneration += 1;
+    }
+
+    function renderedMinimap(map) {
+        const area = p => validPanel(p) && p.actuallayoutwidth !== 0 && p.actuallayoutheight !== 0;
+        const container = validPanel(map) ? map.FindChildTraverse?.('minimap_container') : null;
+        const native = container?.FindChildTraverse?.('hud_minimap');
+        return Boolean(area(map) && area(container) && area(native) && visibleMap(native,true));
+    }
+
+    function terminalMinimap(minimap, hud, top, end, now) {
+        const enabled = nativeHudOptions?.elements?.minimap !== false;
+        const sameHud = matchHud === hud;
+        const seconds = clockSeconds(labelText(top?.FindChildTraverse('GameTime')));
+        if (!sameHud || (seconds !== null && lastMapClock !== null && seconds < lastMapClock)) {
+            resetMinimapLifecycle();
+        }
+        if (seconds !== null) lastMapClock = seconds;
+        const live = !matchEnded && sameHud && isSpectating(minimap) && renderedMinimap(minimap);
+        if (live) verifiedMinimap = minimap;
+        if (!matchEnded && sameHud && verifiedMinimap) {
+            const rows = top?.FindChildTraverse ? structureRows(top,true) || {} : {};
+            const coreFell = [2,3].some(side=>lastMapBases[side] === true && rows[side]?.base === false);
+            for (const side of [2,3])
+                if (typeof rows[side]?.base === 'boolean') lastMapBases[side] = rows[side].base;
+            const endVisible = end?.paneltype === 'CitadelHudMatchEnd' && end.BHasClass('ShowMatchEnd');
+            if (!terminalMapTriggered && (coreFell || endVisible)) {
+                terminalMapTriggered = true;
+                terminalMapUntil = now + 8000;
+            }
+        }
+        if (!enabled || !sameHud || matchEnded || terminalMapUntil === null || now >= terminalMapUntil) {
+            restoreTerminalMap();
+            if (matchEnded || now >= terminalMapUntil) terminalMapUntil = null;
+            return minimap;
+        }
+        // Keep the very same verified Valve panel, never any new/unknown HUD.
+        // If it has already been destroyed, the bounded image fallback is
+        // handled by the manager, not by reconstructing a fake minimap.
+        if ((wantsMinimapOnly || nativeHudOptions?.elements?.minimap === true) &&
+                (!minimap || minimap === verifiedMinimap) && validPanel(verifiedMinimap) &&
+                activeHud(verifiedMinimap) === hud) {
+            const container = verifiedMinimap.FindChildTraverse('minimap_container');
+            const native = container?.FindChildTraverse('hud_minimap');
+            if (validPanel(container) && validPanel(native)) {
+                for (const panel of [verifiedMinimap,container,native]) {
+                    if (!terminalMapStyles.has(panel)) terminalMapStyles.set(panel,{
+                        visible:panel.visible,visibility:panel.style.visibility || '',opacity:panel.style.opacity || '',
+                    });
+                    if (panel.visible === false) panel.visible = true;
+                    panel.style.visibility = 'visible';
+                    panel.style.opacity = '1.0';
+                }
+                return verifiedMinimap;
+            }
+        }
+        return minimap;
+    }
+
+    function publishMinimapState(minimap, now) {
+        if (!verifiedMinimap && !matchEnded && !matchHud) return;
+        const enabled = nativeHudOptions?.elements?.minimap !== false;
+        const visible = enabled && !matchEnded && renderedMinimap(minimap);
+        const until = enabled && !matchEnded && terminalMapUntil !== null && now < terminalMapUntil
+            ? terminalMapUntil : undefined;
+        const state = {generation:minimapGeneration,enabled,visible,ended:matchEnded,...(until ? {terminalUntil:until} : {})};
+        const key = JSON.stringify(state);
+        if (key === lastMinimapState && now-lastMinimapStateAt < 250) return;
+        lastMinimapState = key;
+        lastMinimapStateAt = now;
+        logTelemetry({version:1,kind:'minimap-state',stream:session,sampledAt:now,...state});
     }
 
     function sample() {
         if (!root.IsValid()) return;
         try {
             const now = Date.now();
-            const minimap = activeMinimap(now);
+            let minimap = activeMinimap(now);
             const hud = activeHud(minimap);
             if (previousHud && previousHud !== hud) {
                 // New live HUD tree: force a new selection and roster even if the
@@ -1172,24 +1281,32 @@ const nativeHudOptions = null;
             // is the stock terminal-state class, not a clock heuristic. Retain
             // the terminal state over transient class loss on the MVP screen.
             const end = hud.FindChildTraverse('MatchEnd');
-            const finished = end?.paneltype === 'CitadelHudMatchEnd' && end.BHasClass('MatchFinished');
+            const finished = validPanel(end) && end.paneltype === 'CitadelHudMatchEnd' &&
+                visibleMap(end) && end.BHasClass('ShowMatchEnd') && end.BHasClass('MatchFinished');
+            const team1Victory = finished && end.BHasClass('Team1Victory');
+            const team2Victory = finished && end.BHasClass('Team2Victory');
+            const winner = team1Victory !== team2Victory ? (team1Victory ? 2 : 3) : null;
             if (minimap?.IsValid() && isSpectating(minimap)) {
-                if (matchHud && (matchHud !== hud || matchMap !== minimap)) {
+                if (matchHud !== hud || matchMap !== minimap) {
+                    resetMinimapLifecycle();
                     matchEnded = false;
+                    matchWinner = null;
                     bossCountdown = null;
                     lastRoster = 0;
                 }
                 matchMap = minimap;
                 matchHud = hud;
             }
-            if (finished && !matchEnded) {
+            if (finished && (!matchEnded || matchWinner === null && winner !== null)) {
                 matchEnded = true;
+                if (matchWinner === null) matchWinner = winner;
                 bossCountdown = null;
                 lastRoster = 0;
                 // The native end flag must reach the durable backup even when
                 // the selected player and TopBar were already destroyed.
                 logTelemetry({version: 1, kind: 'match-end', stream: session,
-                              sampledAt: now, matchEnded: true});
+                              sampledAt: now, matchEnded: true, finalEvidence:"native-visible-match-end",
+                              ...(matchWinner !== null ? {winningSide:matchWinner} : {})});
             }
             previousHud = hud;
             const target = hud.FindChildTraverse('spectate_target');
@@ -1199,11 +1316,13 @@ const nativeHudOptions = null;
             const hp = readNumber(firstLabel(health, 'currentHealthLabel'));
             const maxHp = readNumber(firstLabel(health, 'totalHealthLabel'));
             const top = minimap && activeTopBar(minimap, hud) || hud.FindChildTraverse('TopBar');
+            minimap = terminalMinimap(minimap,hud,top,end,now);
+            publishMinimapState(minimap,now);
             updateNativeFeed(minimap, top, now);
             updateMidBoss(minimap, top, now);
             updateSpectatorMinimap(minimap, now);
             updateRift(minimap, top, now);
-            updateHud(minimap, !!player || nativeHudOptions && minimap?.IsValid() && isSpectating(minimap), now);
+            updateHud(minimap, !!player || nativeHudOptions && minimap?.IsValid() && (isSpectating(minimap) || terminalMapStyles.size > 0), now);
             const spectating = minimap?.IsValid() && isSpectating(minimap);
             // A disappearing target label alone is not a camera change while
             // the native roster still identifies the observed spectator target.
@@ -1276,6 +1395,7 @@ const nativeHudOptions = null;
                 reportedError = true;
                 $.Msg('[DOA-PANORAMA] sampler diagnostic: ' + String(error));
             }
+            restoreTerminalMap();
             if (appliedMap || hidden.size) restoreHud();
         } finally {
             $.Schedule(sampleInterval, sample);

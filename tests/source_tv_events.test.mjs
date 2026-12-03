@@ -43,6 +43,7 @@ test('uses the credited scorer and does not invent an unavailable soul award', (
     });
 
     assert.equal(events.kills.length, 1);
+    assert.equal(events.kills[0].assistsComplete, false);
     const { kind, gameSeconds, killer, victim: killed, assists, firstBlood, souls } = events.kills[0];
     assert.deepEqual({ kind, gameSeconds, killer, killed, assists, firstBlood, souls }, {
         kind: 'kill', gameSeconds: 205, killer: { team: 2, name: 'Buyer', heroId: 2 },

@@ -1600,6 +1600,18 @@ CATALOG.update({
     'Обновить историю': 'Refresh history',
     'Сохранить матч в JSON…': 'Export match as JSON…',
     'Сохранить матч в CSV…': 'Export match as CSV…',
+    'Промежуточные снимки HUD…': 'Intermediate HUD snapshots…',
+    'Промежуточных снимков: {count}': 'Intermediate snapshots: {count}',
+    'Снимки, отправленные оператором во время матча. Не подтверждают победителя.': 'Snapshots sent by the operator during a match. They do not confirm a winner.',
+    'Возобновить автоматическое сохранение': 'Resume automatic recording',
+    'Нет подтверждённых данных текущего матча.': 'No verified current match data.',
+    'Матч ещё идёт. Дождитесь подтверждённого завершения игры.': 'The match is still in progress. Wait for a confirmed game end.',
+    'Можно возобновить только ошибочный автоматический финал текущего матча.': 'Only an erroneous automatic final of the current match can be resumed.',
+    'Отправить промежуточный результат в Stat Manager': 'Send intermediate result to Stat Manager',
+    'Не удалось сохранить промежуточный результат: {error}': 'Could not save intermediate result: {error}',
+    'Снимок сохранён. Stat Manager получит его при подключении по LAN.': 'Snapshot saved. Stat Manager will receive it when connected via LAN.',
+    'Этот снимок уже сохранён для Stat Manager.': 'This snapshot is already saved for Stat Manager.',
+    'Нет данных текущего незавершённого матча.': 'No current unfinished match data.',
     'Экспорт финала матча для Stat Manager…': 'Export final match for Stat Manager…',
     'Импорт финала матча из файла…': 'Import final match from file…',
     'Выберите завершённый матч и сохраните один JSON-файл для Stat Manager. Только подтверждённые игрой финалы.':
@@ -1724,6 +1736,7 @@ TEMPLATES.update({
     'Файл сохранён: {path}': 'File saved: {path}',
     'Таблицы сохранены: {path}': 'Tables saved: {path}',
     'Некорректный JSON: {error}': 'Invalid JSON: {error}',
+    'Шаблон готов. Ожидаем данные HUD.': 'Template ready. Waiting for HUD data.',
     'Загружены данные оверлеев: {available} из {total}.': 'Loaded overlay data: {available} of {total}.',
     'Не удалось опубликовать JSON: {error}': 'Could not publish JSON: {error}',
 })
@@ -1956,6 +1969,84 @@ TEMPLATES.update({
     'Полей: {count}': 'Fields: {count}',
     'Элементов: {count}': 'Items: {count}',
     'Поле «{key}» уже существует. Выберите новое имя.': 'Field “{key}” already exists. Choose a new name.',
+})
+CATALOG.update({
+    'Очистить результаты…': 'Clear results…',
+    'Удалить локально…': 'Delete locally…',
+    'Удалить локально?': 'Delete locally?',
+    'Очистить результаты турнира?': 'Clear tournament results?',
+    'Восстановить турнир?': 'Restore tournament?',
+    'Турнир, составы и матчи будут убраны из локального DSM. Повторный импорт не восстановит их автоматически. HUD Main не изменится. Турнир можно восстановить.':
+        'The tournament, rosters and matches will be removed from local DSM. Re-import will not restore them automatically. HUD Main will not change. The tournament can be restored.',
+    'Команды и составы сохранятся. Новые матчи будут поступать как обычно. Старые не вернутся автоматически; их можно восстановить по отдельности. HUD Main не изменится.':
+        'Teams and rosters will be preserved. New matches will arrive as usual. Old matches will not return automatically; you can restore them individually. HUD Main will not change.',
+    'Турнир и его матчи снова появятся в DSM. Отдельно скрытые матчи останутся скрытыми.':
+        'The tournament and its matches will reappear in DSM. Individually hidden matches will stay hidden.',
+    'Матч с локальной правкой исчезнет из статистики и экспорта. Исходный HUD не изменится. Матч можно восстановить.':
+        'The locally corrected match will be removed from statistics and export. The original HUD will not change. The match can be restored.',
+    'Турнир удалён локально. Его можно восстановить.': 'Tournament deleted locally. It can be restored.',
+    'Матч скрыт вместе с турниром. Сначала восстановите турнир.': 'Match hidden with its tournament. Restore the tournament first.',
+    'Составы берутся из HUD Gold. Очистка и удаление действуют только в DSM.':
+        'Rosters come from HUD Gold. Clearing and deletion affect DSM only.',
+    'Результаты связаны с Main. Очистка и удаление действуют только в DSM.':
+        'Results are linked to Main. Clearing and deletion affect DSM only.',
+    'В турнире есть результат, ожидающий отправки в Main. Завершите синхронизацию.':
+        'A tournament result is awaiting submission to Main. Complete synchronization first.',
+    'Турнир нельзя удалить.': 'Tournament cannot be deleted.',
+    'Нет результатов для очистки.': 'No results to clear.',
+    'Турнир не удалён локально.': 'Tournament is not deleted locally.',
+    'Сначала восстановите скрытые матчи или турнир.': 'Restore the hidden matches or tournament first.',
+    'Все активные': 'All active',
+    'Промежуточные': 'Intermediate',
+    'Финальные': 'Final',
+    'Удалённые': 'Deleted',
+    'Промежуточный': 'Intermediate',
+    'Идёт матч': 'Match in progress',
+    'Финальный': 'Final',
+    'Удалён': 'Deleted',
+    'Игроки матча…': 'Match players…',
+    'К матчам': 'Back to matches',
+    'Победитель неизвестен': 'Unknown winner',
+    'Промежуточный снимок — финал сохранится после окончания матча.':
+        'Intermediate snapshot — the final will be saved after the match ends.',
+    'Изменения только в DSM. HUD Main останется без изменений.':
+        'Changes apply only to DSM. HUD Main is unchanged.',
+    'Исправлено локально. HUD Main останется без изменений.':
+        'Corrected locally. HUD Main is unchanged.',
+    'Матч исчезнет из статистики и экспорта. HUD Main не изменится. Восстановление доступно в разделе «Удалённые».':
+        'The match will be removed from statistics and export. HUD Main is unchanged. Restore it from Deleted.',
+    'Запись восстановлена. Выберите «Все активные».': 'Record restored. Choose All active.',
+    'Запись убрана. Восстановить её можно в фильтре «Удалённые».':
+        'Record removed. Restore it using the Deleted filter.',
+    'Матчи удалены из статистики. Восстановление: Матчи → Удалённые.':
+        'Matches removed from statistics. Restore: Matches → Deleted.',
+})
+TEMPLATES.update({
+    'Вернуть турнир {record} в локальную статистику?': 'Restore tournament {record} to local statistics?',
+    'Убрать все текущие матчи турнира {record} из DSM?': 'Remove all current matches of tournament {record} from DSM?',
+    'Удалить матч {record} из локальной базы DSM?': 'Delete match {record} from the local DSM database?',
+})
+CATALOG.update({
+    'JSON обновлён. Используйте ту же ссылку.': 'JSON updated. Keep using the same URL.',
+    'Автоматически обновлять блок из источника': 'Automatically refresh block from source',
+    'Блок добавлен. JSON обновлён по прежней ссылке.': 'Block added. JSON updated at the same URL.',
+    'Выше ↑': 'Move up ↑',
+    'Готово': 'Done',
+    'Данные': 'Data',
+    'Ниже ↓': 'Move down ↓',
+    'Порядок блоков (сверху вниз)': 'Block order (top to bottom)',
+    'Связанные данные обновлены. Ссылка не изменилась.': 'Linked data refreshed. The URL is unchanged.',
+    'Источник связанного блока недоступен. Сохранено последнее значение.': 'Linked block source is unavailable. The last value is retained.',
+    'Соберите JSON из готовых блоков. После первой публикации корректные изменения обновляют ту же ссылку автоматически.':
+        'Build JSON from ready blocks. After publishing once, valid edits update the same URL automatically.',
+    'Убрать блок': 'Remove block',
+    'Черновик изменён. JSON проверяется…': 'Draft changed. Validating JSON…',
+    '↻ В сети блок обновляется автоматически; черновик не меняется. Ручная правка отключает связь только этого блока.':
+        '↻ Linked blocks update on the network without changing the draft. A manual edit unlinks only that block.',
+})
+TEMPLATES.update({
+    'Некорректный JSON. В сети остаётся последний корректный документ: {error}':
+        'Invalid JSON. The last valid document remains online: {error}',
 })
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}

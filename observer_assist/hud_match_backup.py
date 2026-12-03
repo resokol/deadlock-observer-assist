@@ -7,6 +7,7 @@ result can mark a match final.
 
 from contextlib import closing
 from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -15,6 +16,7 @@ from threading import Condition, Thread
 from time import monotonic, time
 from uuid import uuid4
 
+from .match_lifecycle import VERIFIED_END, resumes_legacy_final
 from stat_manager.history import HistoryStore
 from stat_manager.stat_manager import MatchState, player_account
 
@@ -46,6 +48,10 @@ def _teams(value):
 
 def _frame(value, match_id):
     if not isinstance(value, dict):
+        return None
+    if value.get('terminalUnverified') is True:
+        # New manager running with an old mounted sampler: legacy terminal
+        # hints may hide game graphics but must not create a durable result.
         return None
     ident = _match_id(match_id if match_id is not None else value.get('matchId'))
     given = value.get('matchId')
@@ -172,11 +178,15 @@ def _game_final(previous, current, prior_live=None):
     candidate = {**current, 'matchEnded': True, 'final': True,
                  'winningSide': current.get('winningSide') if native else None}
     if previous is not None:
+        if previous.get('finalEvidence')==VERIFIED_END and (current.get('nativeMatchLive') is True or
+                native and current.get('finalEvidence')!=VERIFIED_END):
+            return previous  # a verified final cannot be changed by a live replay
         if not native and (_seconds(current.get('gameClock')) is None or
                            _seconds(previous.get('gameClock')) is None):
             return previous
         merged = _merge(previous, candidate) or previous
-        return {**merged, 'matchEnded': True, 'final': True,
+        return {**merged, 'matchEnded': True, 'final': True, 'nativeMatchLive':False,
+                **({'finalEvidence':VERIFIED_END} if VERIFIED_END in (previous.get('finalEvidence'),candidate.get('finalEvidence')) else {}),
                 'winningSide': previous.get('winningSide') or (candidate.get('winningSide') if native else None)}
     if prior_live is not None:
         # The backup may have an explicitly confirmed winner; it is not evidence
@@ -190,7 +200,8 @@ def _game_final(previous, current, prior_live=None):
             candidate = {**candidate, 'gameClock': current['gameClock']}
             if type(current.get('sampledAt')) is int:
                 candidate['sampledAt'] = max(current['sampledAt'], candidate.get('sampledAt') or 0)
-    return {**candidate, 'matchEnded': True, 'final': True,
+    return {**candidate, 'matchEnded': True, 'final': True, 'nativeMatchLive':False,
+            **({'finalEvidence':VERIFIED_END} if current.get('finalEvidence')==VERIFIED_END else {}),
             'winningSide': current.get('winningSide') if native else None}
 
 
@@ -206,6 +217,11 @@ def merge_tournament_observation(previous, value, match_id):
         return previous
     if previous is not None and previous.get('matchId') != candidate['matchId']:
         previous = None
+    if resumes_legacy_final(previous,candidate):
+        previous={**previous,'final':False,'matchEnded':False,'winningSide':None,'_legacyFinalRetracted':True}
+    if ((previous or {}).get('_legacyFinalRetracted') is True and candidate.get('matchEnded') is True and
+            candidate.get('finalEvidence')!=VERIFIED_END):
+        return previous
     if candidate.get('matchEnded') is True or (previous or {}).get('matchEnded') is True:
         return _game_final(previous if (previous or {}).get('matchEnded') is True else None,
                            candidate, prior_live=previous)
@@ -230,6 +246,11 @@ class MatchBackup:
                 db.execute('''CREATE TABLE IF NOT EXISTS hud_game_finals (
                     match_id TEXT PRIMARY KEY, revision INTEGER NOT NULL UNIQUE,
                     observed_at REAL NOT NULL, payload TEXT NOT NULL)''')
+                db.execute('''CREATE TABLE IF NOT EXISTS hud_retracted_game_finals (
+                    match_id TEXT PRIMARY KEY, observed_at REAL NOT NULL, payload TEXT NOT NULL)''')
+                db.execute('''CREATE TABLE IF NOT EXISTS hud_checkpoints (
+                    revision INTEGER PRIMARY KEY AUTOINCREMENT, match_id TEXT NOT NULL,
+                    digest TEXT NOT NULL UNIQUE, observed_at REAL NOT NULL, payload TEXT NOT NULL)''')
                 db.execute('CREATE TABLE IF NOT EXISTS hud_game_final_meta (id INTEGER PRIMARY KEY CHECK(id=1), archive_id TEXT NOT NULL)')
                 db.execute('INSERT OR IGNORE INTO hud_game_final_meta(id, archive_id) VALUES(1, ?)',
                            (uuid4().hex,))
@@ -262,11 +283,7 @@ class MatchBackup:
                 return False
             if ident in self._pending:
                 prior, _ = self._pending[ident]
-                if prior.get('matchEnded') is True or candidate.get('matchEnded') is True:
-                    merged = _game_final(prior if prior.get('matchEnded') is True else None,
-                                         candidate, prior_live=prior)
-                else:
-                    merged = _merge(prior, candidate)
+                merged = merge_tournament_observation(prior,candidate,ident)
                 if merged is prior:
                     return False
                 candidate = merged
@@ -334,8 +351,8 @@ class MatchBackup:
     def _persist(self, ident, candidate, observed_at):
         old = self._read_snapshot(ident)
         self._persist_game_final(ident, candidate, observed_at, old)
-        merged = _merge(old, candidate)
-        if merged is not None and candidate.get('matchEnded') is True:
+        merged = merge_tournament_observation(old,candidate,ident)
+        if merged is not None and candidate.get('matchEnded') is True and merged.get('matchEnded') is True:
             merged = {**merged, 'matchEnded': True, 'final': True}
         if merged is None or merged == old:
             return
@@ -348,6 +365,24 @@ class MatchBackup:
         with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
             row = db.execute('SELECT payload FROM hud_game_finals WHERE match_id=?', (ident,)).fetchone()
             previous = json.loads(row[0]) if row else None
+            if resumes_legacy_final(previous,candidate):
+                db.execute('INSERT OR REPLACE INTO hud_retracted_game_finals VALUES(?,?,?)',
+                           (ident,observed_at,row[0]))
+                db.execute('DELETE FROM hud_game_finals WHERE match_id=?',(ident,))
+                db.execute('UPDATE hud_game_final_meta SET archive_id=? WHERE id=1',(uuid4().hex,))
+                # A disconnected DSM can miss live SSE. Queue the actual
+                # advancing roster as a durable retraction in the existing
+                # bounded checkpoint feed, not as an operator snapshot.
+                recovery=merge_tournament_observation(previous,candidate,ident)
+                recovery={**recovery,'checkpointKind':'legacy-final-retraction','matchEnded':False,
+                          'final':False,'winningSide':None,'nativeMatchLive':True}
+                raw=json.dumps(recovery,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':'))
+                db.execute('INSERT OR IGNORE INTO hud_checkpoints(match_id,digest,observed_at,payload) VALUES(?,?,?,?)',
+                           (ident,sha256(raw.encode()).hexdigest(),observed_at,raw))
+                return
+            if candidate.get('matchEnded') is True and candidate.get('finalEvidence')!=VERIFIED_END and db.execute(
+                    'SELECT 1 FROM hud_retracted_game_finals WHERE match_id=?',(ident,)).fetchone():
+                return  # ignore replay of previously retracted legacy flag
             final = _game_final(previous, candidate, prior_live)
             if final is None or final == previous:
                 return
@@ -357,6 +392,37 @@ class MatchBackup:
                        ON CONFLICT(match_id) DO UPDATE SET revision=excluded.revision,
                        observed_at=excluded.observed_at, payload=excluded.payload""",
                        (ident, observed_at, payload))
+
+    def save_intermediate(self, value, match_id):
+        """An operator checkpoint is durable before acknowledging the click."""
+        snapshot = _frame(value, match_id)
+        if snapshot is None or not snapshot['teams'] or snapshot['final'] or snapshot.get('matchEnded'):
+            raise ValueError('Нет данных текущего незавершённого матча.')
+        snapshot.update(final=False, winningSide=None, matchEnded=False)
+        ident = snapshot['matchId']
+        payload = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(',', ':'))
+        digest = sha256(payload.encode('utf-8')).hexdigest()
+        with closing(sqlite3.connect(self.path,timeout=2)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM hud_game_finals WHERE match_id=?',(ident,)).fetchone():
+                raise ValueError('Матч уже завершён.')
+            return bool(db.execute('INSERT OR IGNORE INTO hud_checkpoints(match_id,digest,observed_at,payload) VALUES(?,?,?,?)',
+                                   (ident,digest,time(),payload)).rowcount)
+
+    def intermediate_page(self, after=0):
+        """Read bounded queued checkpoints only, not the automatic live archive."""
+        with closing(sqlite3.connect(self.path,timeout=2)) as db:
+            db.execute('BEGIN')
+            archive_id = db.execute('SELECT archive_id FROM hud_game_final_meta WHERE id=1').fetchone()[0]
+            records, size, cursor = [], 0, after
+            for revision, stamp, raw in db.execute('SELECT revision, observed_at, payload FROM hud_checkpoints '
+                                                    'WHERE revision>? ORDER BY revision LIMIT 16', (after,)):
+                size += len(raw.encode('utf-8'))
+                if records and size > 4 * 1024 * 1024:
+                    break
+                records.append({'revision': revision, 'observedAt': stamp, 'snapshot': json.loads(raw)})
+                cursor = revision
+        return {'version':1,'archiveId':archive_id,'nextCursor':cursor,'records':records}
 
     def game_final_page(self, after=0):
         """Fetch bounded changes from the game-only final archive, never the full history."""
@@ -399,6 +465,13 @@ class MatchBackup:
                      'players': sum(p is not None for t in snapshot.get('teams', []) for p in t.get('players', [])),
                      'final': True, 'winning_side': snapshot.get('winningSide')}
                     for ident, stamp, raw in rows for snapshot in [json.loads(raw)]]
+
+    def pending_game_winners(self, limit=16):
+        with closing(sqlite3.connect(self.path,timeout=2)) as db:
+            rows=db.execute("SELECT match_id,payload FROM hud_game_finals WHERE json_extract(payload,'$.winningSide') IS NULL "
+                            "AND json_extract(payload,'$.finalEvidence')=? ORDER BY observed_at DESC LIMIT ?",
+                            (VERIFIED_END,max(1,min(64,int(limit)))))
+            return [(ident,json.loads(raw)) for ident,raw in rows]
 
     def game_final_ids(self):
         with closing(sqlite3.connect(self.path, timeout=2)) as db:

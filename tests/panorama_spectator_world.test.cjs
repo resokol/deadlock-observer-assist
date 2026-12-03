@@ -325,3 +325,54 @@ test('measures active native Patron bars in their confirmed spectator team and s
     const duplicate=make([],100,50).objective;duplicate.parent=left;left.children.push(duplicate);
     assert.deepEqual(read(),{3:{phase:1,unavailable:true}});
 });
+
+test('retains only the verified native minimap during the bounded pre-end cinematic and reports actual loss', () => {
+    const time=panel('GameTime','Label');time.text='31:00';
+    const core=panel('Team1Core','Panel',['Icon','Team1','Core','Alive']);
+    const guardian=panel('Team2Tier1_1','Panel',['Icon','Team2','Tier1','Alive']);
+    const objectives=panel('ObjectivesMap','CitadelObjectivesMap',['ThreeLane'],[core,guardian]);
+    const top=panel('TopBar','CitadelHudTopBar',[],[time,objectives]);
+    const native=panel('hud_minimap','Panel');
+    const container=panel('minimap_container','Panel',[],[native]);
+    const map=panel('minimap_persp','Panel',['TeamSpectator'],[container]);
+    const end=panel('MatchEnd','CitadelHudMatchEnd');
+    const root=panel('Hud','Panel',[],[top,map,end]);
+    let mapValid=true;map.IsValid=()=>mapValid;
+    map.visible=container.visible=native.visible=true;
+    map.actuallayoutwidth=container.actuallayoutwidth=native.actuallayoutwidth=240;
+    map.actuallayoutheight=container.actuallayoutheight=native.actuallayoutheight=240;
+    let tick,now=1000;
+    const chunks=new Map(),packets=[];
+    const configured=source.replace('const nativeHudOptions = null;','const nativeHudOptions = {elements:{minimap:true},minimapBackground:true};')
+        .replace('const wantsMinimapOnly = false;','const wantsMinimapOnly = true;');
+    vm.runInNewContext(configured,{Date:{now:()=>now},$:{
+        GetContextPanel:()=>root,Schedule:(_,fn)=>{tick=fn;},
+        Msg(text) {
+            const prefix='[DOA-TELEMETRY-PART] ';
+            if (!text.startsWith(prefix)) return;
+            const p=JSON.parse(text.slice(prefix.length));
+            if (!chunks.has(p.sequence)) chunks.set(p.sequence,[]);
+            const parts=chunks.get(p.sequence);parts[p.index]=p.part;
+            if (parts.filter(Boolean).length===p.total) packets.push(JSON.parse(parts.join('')));
+        },
+    }});
+    const advance=ms=>{now+=ms;tick();return packets.filter(p=>p.kind==='minimap-state').at(-1);};
+    const live=advance(250);
+    assert.equal(live.visible,true);
+    assert.equal(live.terminalUntil,undefined);
+    // Verified Core falls and the engine hides the existing map before final screen.
+    core.classes.delete('Alive');map.visible=false;
+    const cinematic=advance(250);
+    assert.equal(cinematic.generation,live.generation);
+    assert(cinematic.terminalUntil>now);
+    assert.equal(map.visible,true,'the same known panel is retained before official end');
+    mapValid=false;
+    const lost=advance(250);
+    assert.equal(lost.visible,false);
+    assert.equal(lost.terminalUntil,cinematic.terminalUntil,'genuine destruction permits only the original bounded snapshot');
+    end.classes.add('MatchFinished');
+    end.classes.add('ShowMatchEnd');
+    const finished=advance(250);
+    assert.equal(finished.ended,true);
+    assert.equal(finished.terminalUntil,undefined);
+});

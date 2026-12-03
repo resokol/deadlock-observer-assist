@@ -527,3 +527,70 @@ def test_native_kill_log_delta_reaches_live_browser_before_next_roster(hud, tmp_
     # The test deliberately publishes no intervening roster/frame. The
     # 750ms native roster interval cannot be a prerequisite for live kills.
     assert js(page, "document.querySelector('#clock').textContent === '12:00'")
+
+
+@pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
+def test_terminal_minimap_snapshot_is_shared_by_desktop_and_actual_obs_only_until_end(hud,tmp_path,profile):
+    from time import time
+    from pathlib import Path
+    from runpy import run_path
+    from PySide6.QtCore import QObject, QCoreApplication, QEvent
+    from observer_assist.hud_desktop import ObsCaptureWindow
+    from observer_assist.minimap_graphics import minimap_preview
+    desktop_view,page,packages,server,sample=hud
+    if profile=='battle-report-emd':
+        archive=tmp_path/'map-emd.zip'
+        run_path(str(Path(__file__).resolve().parents[2]/'hud-presets/pack.py'))['pack'](profile,archive)
+        packages.install(archive);packages.activate(profile)
+    class Capture:
+        def __init__(self):
+            self.last=None
+            self.calls=[]
+        def frame(self,match,perspective=None,colors=None,*,hold=False):
+            self.last=match;self.calls.append(match)
+            return minimap_preview()
+        def transition_frame(self,match,perspective=None,colors=None):
+            return (minimap_preview(),(.78,.65,.20,.33)) if match==self.last else None
+    native=Capture();server._minimap=native
+    server.publish(sample,match_id='map-live')
+    desktop_view.resize(1280,720)
+    desktop_view.setUrl(QUrl(server.url+'/hud/?desktop=1'))
+    wait_for(lambda:js(page,"innerWidth===1280 && Boolean(document.querySelector('#overlay:not([hidden])')?.contentDocument?.querySelector('#hud:not([hidden])'))"))
+    owner=QObject()
+    obs=ObsCaptureWindow(server.url,owner,size=(1280,720))
+    obs.show()
+    try:
+        wait_for(lambda:js(obs.page,"Boolean(document.querySelector('#overlay:not([hidden])')?.contentDocument?.querySelector('#hud:not([hidden])'))"))
+        def state(**extra):
+            server.set_minimap_state({'stream':'sample-native','generation':1,'sampledAt':int(time()*1000),
+                'enabled':True,'visible':True,'ended':False,**extra})
+        state()
+        wait_for(lambda:len(native.calls)>0)
+        for surface in (page,obs.page):
+            assert js(surface,"document.querySelector('#terminal-minimap').hidden")
+        state(visible=False,terminalUntil=int(time()*1000)+8000)
+        # The native roster can already have disappeared; same match and
+        # explicit terminal marker still keep the last verified map.
+        server.publish(None,match_id='map-live')
+        for surface in (page,obs.page):
+            wait_for(lambda:js(surface,"!document.querySelector('#terminal-minimap').hidden && document.querySelector('#terminal-minimap').naturalWidth>0"))
+        measure="""JSON.stringify((() => {
+            const e=document.querySelector('#terminal-minimap'),r=e.getBoundingClientRect();
+            return {rect:[r.x/innerWidth,r.y/innerHeight,r.width/innerWidth,r.height/innerHeight],
+                image:e.getAttribute('src'),hidden:e.hidden};
+        })())"""
+        import json
+        left=json.loads(js(page,measure));right=json.loads(js(obs.page,measure))
+        assert left==right and left['hidden'] is False
+        assert all(abs(a-b)<.002 for a,b in zip(left['rect'],(.78,.65,.20,.33))),left
+        state(visible=False,ended=True)
+        for surface in (page,obs.page):
+            wait_for(lambda:js(surface,"document.querySelector('#terminal-minimap').hidden && !document.querySelector('#terminal-minimap').hasAttribute('src')"))
+        # A new match cannot reuse the old map, even on a terminal status.
+        server.publish(sample,match_id='map-next')
+        state(generation=2,visible=False,terminalUntil=int(time()*1000)+8000)
+        QTest.qWait(700)
+        assert all(js(surface,"document.querySelector('#terminal-minimap').hidden") for surface in (page,obs.page))
+    finally:
+        obs.close()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
