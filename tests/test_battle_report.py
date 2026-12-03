@@ -11,6 +11,6 @@ def test_battle_report_browser_regressions():
     result = subprocess.run(
         [sys.executable, '-m', 'pytest', 'tests/browser_cases/battle_report_cases.py', '-q'],
         cwd=root, env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'QTWEBENGINE_DISABLE_SANDBOX': '1'},
-        capture_output=True, text=True, timeout=360,  # Expanded matrix with settled viewport/font measurements; waits remain bounded.
+        capture_output=True, text=True, timeout=480,  # 80 real browser cases measured 377s; individual waits remain bounded.
     )
     assert result.returncode == 0, result.stdout + result.stderr
