@@ -806,18 +806,23 @@ def test_player_nickname_size_changes_only_that_player_and_follows_selection(hud
         server.publish(frame, match_id='12345')
         view.setUrl(QUrl(server.url + f'/hud/packages/{package_id}/' + (f'?variant={variant}' if variant else '')))
         wait_for(lambda: js(page, "document.querySelector('#player-name')?.textContent === 'Ada'"))
-        script = """JSON.stringify((() => {
+        script = """(() => {
             const roster = [...document.querySelectorAll('#left-roster .name')];
             const pick = name => roster.find(n => n.textContent === name);
-            const font = n => parseFloat(getComputedStyle(n).fontSize);
-            return [font(pick('Ada')), font(pick('Ben')), font(pick('P22')),
-                    font(document.querySelector('#player-name'))];
-        })())"""
+            const names = [pick('Ada'), pick('Ben'), pick('P22'), document.querySelector('#player-name')];
+            if (names.some(n => !n)) return null;
+            return JSON.stringify(names.map(n => parseFloat(getComputedStyle(n).fontSize)));
+        })()"""
+        def nickname_below(index, threshold):
+            raw = js(page, script)
+            values = json.loads(raw) if raw else None
+            return values is not None and values[index] < threshold
+
         before = settled_layout_measure(page, script)
         db.set_player_nickname_scale(tid, left, a['id'], 60)
         db.set_player_nickname_scale(tid, left, b['id'], 140)
         server.set_tournament_history(TournamentHistory(db.get(tid), left, right))
-        wait_for(lambda: float(json.loads(js(page, script))[0]) < before[0] * .7)
+        wait_for(lambda: nickname_below(0, before[0] * .7))
         after = settled_layout_measure(page, script)
         assert after[0] == pytest.approx(before[0] * .6, rel=.03)
         assert after[1] == pytest.approx(before[1] * 1.4, rel=.03)
@@ -830,7 +835,7 @@ def test_player_nickname_size_changes_only_that_player_and_follows_selection(hud
         assert settled_layout_measure(page, script)[3] > after[3] * 1.5
         db.set_player_nickname_scale(tid, left, b['id'], 100)
         server.set_tournament_history(TournamentHistory(db.get(tid), left, right))
-        wait_for(lambda: float(json.loads(js(page, script))[1]) < before[1] * 1.1)
+        wait_for(lambda: nickname_below(1, before[1] * 1.1))
         reset = settled_layout_measure(page, script)
         assert reset[1] == pytest.approx(before[1], rel=.03)
         assert reset[3] == pytest.approx(before[3], rel=.05)
