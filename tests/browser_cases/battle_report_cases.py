@@ -50,10 +50,17 @@ def settled_layout_measure(page, script):
     Geometry regressions still compare exact computed metrics; this merely
     prevents comparing the fallback-font or pre-resize frame to the final one.
     """
-    js(page, """window.__testFontsReady = false;
+    # QWebEngine may deliver the previous document's callback while a
+    # navigation is committing. Establish readiness on the current document
+    # on every poll, including the shared styles inserted by the HUD client.
+    # Do not retain a one-shot promise across a document replacement.
+    wait_for(lambda: js(page, """(() => {
+        if (!document.body || document.readyState !== 'complete' ||
+            document.querySelector('#hud')?.hidden === true) return false;
+        if ([...document.querySelectorAll('link[rel=stylesheet]')].some(link => !link.sheet)) return false;
         document.body.getBoundingClientRect();
-        document.fonts.ready.then(() => {window.__testFontsReady = true;});""")
-    wait_for(lambda: js(page, "window.__testFontsReady && document.fonts.status === 'loaded'"))
+        return document.fonts.status === 'loaded';
+    })()"""))
     previous = None
     since = None
 
@@ -536,18 +543,31 @@ def test_selected_health_reports_only_recent_verified_damage_without_duplicate_s
         packages.install(archive)
         packages.activate(profile)
     sample = deepcopy(sample)
-    sample.update(matchId='health-trail', selection=1, gameClock='12:01')
-    sample['selected'].update(hp=1000, maxHp=1000, hpPercent=100, stamina=3, maxStamina=5)
+    source_at = int(time()*1000)
+    sequence = 0
+    sample.update(matchId='health-trail', selection=1, gameClock='12:01', sampledAt=source_at)
+    sample['selected'].update(hp=1000, maxHp=1000, hpPercent=100, stamina=3, maxStamina=5, regen='+9.400')
     server.telemetry = sample
-    view.setUrl(QUrl(server.url + f'/hud/packages/{profile}/'))
-    wait_for(lambda: js(page, f"location.pathname.includes('{profile}/') && document.querySelector('#health-bar')?.getAttribute('aria-valuenow') === '1000'"))
+    target_url = server.url + f'/hud/packages/{profile}/?health-test=1'
+    view.setUrl(QUrl(target_url))
+    wait_for(lambda: js(page, f"location.href === {json.dumps(target_url)} && document.readyState === 'complete' && "
+        "document.querySelector('#health-bar')?.getAttribute('aria-valuenow') === '1000' && "
+        "document.querySelector('#regen')?.textContent === '+9.400'"))
     def update(hp, maximum=1000, **telemetry):
-        nonlocal sample
+        nonlocal sample, source_at, sequence
         sample = deepcopy(sample)
-        sample.update(telemetry)
-        sample['selected'].update(hp=hp, maxHp=maximum, hpPercent=None)
+        # Model the Panorama sampler's actual monotonic source times. A
+        # Windows resize or slow test host must not create a fictitious
+        # 1.5s hole in the source data. Require a unique rendered reading
+        # even if HP is unchanged so an older DOM cannot satisfy the wait.
+        source_at = telemetry.pop('sampledAt', source_at + 100)
+        sequence += 1
+        marker = f'+{9.4 + sequence / 1000:.3f}'
+        sample.update(telemetry, sampledAt=source_at)
+        sample['selected'].update(hp=hp, maxHp=maximum, hpPercent=None, regen=marker)
         server.telemetry = sample
-        wait_for(lambda: js(page, f"document.querySelector('#health-bar')?.getAttribute('aria-valuenow') === '{hp}'"))
+        wait_for(lambda: js(page, f"document.querySelector('#health-bar')?.getAttribute('aria-valuenow') === '{hp}' && "
+            f"document.querySelector('#regen')?.textContent === {json.dumps(marker)}"))
     query = "document.querySelector('#health-bar')"
     no_trail = lambda: js(page, f"!{query}.hasAttribute('data-recent-loss')")
     assert no_trail()
@@ -555,6 +575,8 @@ def test_selected_health_reports_only_recent_verified_damage_without_duplicate_s
     for width,height in ((1280,720),(1920,1080)):
         wait_for_viewport(view,page,width,height)
         update(1000)
+        if width == 1280 and profile == 'battle-report':
+            QTest.qWait(1900)  # A slow host must not invent a missing source sample.
         original = js(page, "document.querySelector('#player-details').getBoundingClientRect().height")
         update(650)
         wait_for(lambda: js(page, query + ".hasAttribute('data-recent-loss')"))
@@ -583,7 +605,7 @@ def test_selected_health_reports_only_recent_verified_damage_without_duplicate_s
     assert no_trail()
     update(600, maximum=1200, gameClock='11:59')
     assert no_trail()
-    now = int(time()*1000)
+    now = max(source_at+100, int(time()*1000))
     update(1200, maximum=1200, sampledAt=now)
     update(800, maximum=1200, sampledAt=now+2000)
     assert no_trail()
