@@ -1582,6 +1582,14 @@ TEMPLATES.update({
         'Delete match #{id} from the tournament? Statistics will be recalculated; backup data will be kept.',
     'Матч #{id} удалён из турнира.': 'Match #{id} deleted from the tournament.',
 })
+CATALOG.update({
+    'Добавить по Steam ID': 'Add by Steam ID',
+    'Ник не нужен: игрок определяется по Steam ID, актуальный ник обновляется из матча.':
+        'No nickname required: the Steam ID identifies the player, and the current nickname updates from the match.',
+    'Укажите Steam Account ID или SteamID64.': 'Enter a Steam Account ID or SteamID64.',
+    'Не получены Steam ID игроков. Дождитесь данных матча и повторите импорт.':
+        'Player Steam IDs are unavailable. Wait for match data and try the import again.',
+})
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}
 _SOURCE_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[0]), reverse=True)

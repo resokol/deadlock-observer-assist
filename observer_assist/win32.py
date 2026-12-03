@@ -31,6 +31,7 @@ class WindowsApi:
             'RegisterHotKey':([W.HWND,C.c_int,W.UINT,W.UINT],W.BOOL),
             'UnregisterHotKey':([W.HWND,C.c_int],W.BOOL),
             'SetWindowDisplayAffinity':([W.HWND,W.DWORD],W.BOOL),
+            'SetWindowPos':([W.HWND,W.HWND,C.c_int,C.c_int,C.c_int,C.c_int,W.UINT],W.BOOL),
             'GetWindowDisplayAffinity':([W.HWND,C.POINTER(W.DWORD)],W.BOOL),
             'MonitorFromWindow':([W.HWND,W.DWORD],W.HANDLE),
             'GetMonitorInfoW':([W.HANDLE,C.POINTER(MonitorInfo)],W.BOOL),
@@ -92,6 +93,26 @@ class WindowsApi:
             raise RuntimeError('Не удалось определить монитор игры')
         r=info.rcMonitor
         return Rect(r.left,r.top,r.right-r.left,r.bottom-r.top),info.szDevice
+
+    def overlay_needs_restore(self, hwnd, game_hwnd):
+        """Detect a missed visibility/z-order transition, without moving the game."""
+        if not self.u.IsWindowVisible(hwnd) or self.u.IsIconic(hwnd):
+            return True
+        # GW_HWNDPREV walks only windows above this overlay.
+        above = self.u.GetWindow(hwnd, 3)
+        seen = set()
+        while above and int(above) not in seen:
+            if int(above) == game_hwnd:
+                return True
+            seen.add(int(above))
+            above = self.u.GetWindow(above, 3)
+        return False
+
+    def reassert_overlay(self, hwnd):
+        """Restore our input-transparent overlay to topmost without activation."""
+        # HWND_TOPMOST, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW.
+        # Do not call SetForegroundWindow or manipulate the game's HWND.
+        return bool(self.u.SetWindowPos(hwnd, W.HWND(-1), 0, 0, 0, 0, 0x0053))
 
     def exclude_overlay(self,hwnd):
         # Older Windows can turn 0x11 into an opaque capture block. Do not

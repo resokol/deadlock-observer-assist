@@ -129,13 +129,16 @@ class TournamentPanel(QWidget):
         self.remove_player.clicked.connect(self._remove_player)
         form.addRow(self.edit_nickname, self.remove_player)
         self.player_name = QLineEdit(placeholderText='Игровой ник')
-        self.player_account = QLineEdit(placeholderText='Необязательно: Steam Account ID / SteamID64')
+        self.player_account = QLineEdit(placeholderText='Steam Account ID / SteamID64')
         self.add_player = QPushButton('Добавить игрока')
         self.add_player.setToolTip('Восстановите удалённого игрока, повторно добавив его с прежним ником и Steam ID.')
         self.add_player.clicked.connect(self._add_player)
         form.addRow('Ник', self.player_name)
         form.addRow('Steam ID', self.player_account)
-        form.addRow(self.add_player)
+        self.add_player_by_account = QPushButton('Добавить по Steam ID')
+        self.add_player_by_account.setToolTip('Ник не нужен: игрок определяется по Steam ID, актуальный ник обновляется из матча.')
+        self.add_player_by_account.clicked.connect(self._add_player_by_account)
+        form.addRow(self.add_player, self.add_player_by_account)
         layout.addWidget(roster)
 
         match = QGroupBox('Результат текущего матча')
@@ -185,7 +188,7 @@ class TournamentPanel(QWidget):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self._editors = (self.tournament, self.name, self.create, self.team_name, self.add_team,
-                         self.player_name, self.player_account, self.add_player, self.amber, self.sapphire,
+                         self.player_name, self.player_account, self.add_player, self.add_player_by_account, self.amber, self.sapphire,
                          self.winner, self.record, self.import_players, self.rename_team,
                          self.upload_logo, self.clear_logo, self.edit_nickname, self.remove_team, self.remove_player, self.recover_result,
                          self.live_result, self.pending_attempts, self.retry_result, self.delete_result)
@@ -296,6 +299,7 @@ class TournamentPanel(QWidget):
         team = self._selected_team()
         available = not self._slave and team is not None
         self.rename_team.setEnabled(available)
+        self.add_player_by_account.setEnabled(available)
         self.remove_team.setEnabled(available)
         self.remove_player.setEnabled(bool(available and self._selected_player()))
         self.upload_logo.setEnabled(available)
@@ -313,7 +317,7 @@ class TournamentPanel(QWidget):
                     continue
                 display = p.get('displayName')
                 label = f"{display} ({p['name']})" if display else p['name']
-                item = QListWidgetItem(label + (f" · {p['accountId']}" if p['accountId'] else ''))
+                item = QListWidgetItem(label + (f" · {p['accountId']}" if p['accountId'] and label != f"Steam #{p['accountId']}" else ''))
                 item.setData(Qt.ItemDataRole.UserRole, p['id'])
                 self.players.addItem(item)
                 if p['id'] == ident:
@@ -435,6 +439,12 @@ class TournamentPanel(QWidget):
         if self._action(lambda: self.store.add_player(self.tournament.currentData(), self.team.currentData(),
                                                      self.player_name.text(), self.player_account.text())):
             self.player_name.clear(); self.player_account.clear()
+
+    def _add_player_by_account(self):
+        if self._action(lambda: self.store.add_player_by_account(
+                self.tournament.currentData(), self.team.currentData(), self.player_account.text())):
+            self.player_account.clear()
+            self.player_name.clear()
 
     def _refresh_result_controls(self, *_):
         active = not self._slave and self.history.data is not None

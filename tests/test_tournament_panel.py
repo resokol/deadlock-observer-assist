@@ -108,6 +108,7 @@ def test_match_id_timer_stays_in_selected_language_without_rewriting_label(tmp_p
     root.language = LanguageController(root, settings)
     try:
         root.language.set_language('en')
+        assert panel.add_player_by_account.text() == 'Add by Steam ID'
         writes = []
         original = panel.current.setText
         monkeypatch.setattr(panel.current, 'setText', lambda text: (writes.append(text), original(text))[1])
@@ -119,6 +120,7 @@ def test_match_id_timer_stays_in_selected_language_without_rewriting_label(tmp_p
         panel._refresh_match()
         assert writes == ['Match ID 123 · 13:01']
         root.language.set_language('ru')
+        assert panel.add_player_by_account.text() == 'Добавить по Steam ID'
         panel._refresh_match()
         assert panel.current.text() == 'ID матча 123 · 13:01'
     finally:
@@ -194,3 +196,34 @@ def test_logo_import_keeps_512_rgba_resolution(tmp_path):
     encoded = read_team_logo(path)
     decoded = QImage.fromData(base64.b64decode(encoded.split(',', 1)[1]))
     assert decoded.width() == decoded.height() == 512
+
+
+def test_add_player_by_steam_id_without_nickname_and_disable_on_slave(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path / 'db.sqlite')
+    tid = store.create('Cup')
+    team = store.add_team(tid, 'Alpha')
+    settings = QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active', tid)
+    panel = TournamentPanel(store, settings, lambda: None)
+    try:
+        assert not panel.add_player_by_account.isEnabled()
+        panel.team.setCurrentIndex(panel.team.findData(team))
+        panel.player_account.setText('76561197960265829')
+        assert panel.player_name.text() == ''
+        panel.add_player_by_account.click()
+        assert store.get(tid)['teams'][0]['players'][0]['accountId'] == 101
+        assert panel.players.count() == 1
+        assert panel.player_account.text() == ''
+        panel.player_account.setText('not an id')
+        panel.add_player_by_account.click()
+        assert panel.status.text()
+        assert panel.players.count() == 1
+        panel.set_slave(True)
+        assert not panel.add_player_by_account.isEnabled()
+    finally:
+        panel.stop()
+        panel.close()
+        panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()

@@ -2,6 +2,7 @@
 
 import json
 import sys
+from time import monotonic
 
 from PySide6.QtCore import QEvent, QObject, QRect, QTimer, Qt, QUrl, QUrlQuery, Signal
 from PySide6.QtGui import QColor, QGuiApplication
@@ -9,7 +10,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout
 
-from .capture import physical_to_logical
+from .capture import WindowSnapshot, physical_to_logical
 from .win32 import WindowsApi
 
 
@@ -114,6 +115,14 @@ class DesktopHud(QObject):
         self._preview = None
         self._geometry = None
         self._closing = False
+        self._started = False
+        self._last_game = None
+        self._game_foreground = False
+        self._native_id = None
+        self._reassert_pending = False
+        self._reload_pending = False
+        self._retry_at = 0.0
+        self._last_reload = float("-inf")
 
         self.view = QWebEngineView()
         self.view.setWindowTitle('Deadlock HUD Overlay')
@@ -122,17 +131,58 @@ class DesktopHud(QObject):
         self.view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.view.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.view.setPage(HudPage(server_url, self.view, pov_navigation=pov_navigation))
+        self.page = HudPage(server_url, self.view, pov_navigation=pov_navigation)
+        self.view.setPage(self.page)
+        self.page.renderProcessTerminated.connect(self._renderer_terminated)
+        self.view.loadFinished.connect(self._load_finished)
         self.view.installEventFilter(self)
         self._timer = QTimer(self, interval=350)
         self._timer.timeout.connect(self.refresh)
 
     def start(self):
+        self._started = True
         self.refresh()
-        self.view.show()
-        if self.api is not None and self.exclude_capture:
-            self.api.exclude_overlay(int(self.view.winId()))
         self._timer.start()
+
+    def _renderer_terminated(self, *_):
+        if not self._closing:
+            self._reload_pending = True
+            self._retry_at = max(monotonic(), self._last_reload + 1.0)
+
+    def _load_finished(self, ok):
+        if not self._closing:
+            self._reload_pending = not ok
+            self._retry_at = monotonic() + 1.0 if not ok else 0.0
+
+    def _ensure_visible(self, reactivate=False):
+        # Qt can hide/minimize a transparent tool window during native window
+        # surface changes. Restore it without activating it or the game.
+        minimized = self.view.isMinimized()
+        if minimized:
+            self.view.setWindowState(self.view.windowState() & ~Qt.WindowState.WindowMinimized)
+        if not self.view.isVisible() or minimized or self._native_id is None:
+            self.view.show()
+            reactivate = True
+        hwnd = int(self.view.winId())
+        changed_handle = hwnd != self._native_id
+        if changed_handle:
+            self._native_id = hwnd
+        if self.api is not None and (reactivate or changed_handle or self._reassert_pending):
+            self._reassert_pending = not self.api.reassert_overlay(hwnd)
+            if self.exclude_capture and (changed_handle or not self.api.overlay_is_excluded(hwnd)):
+                self.api.exclude_overlay(hwnd)
+        if reactivate or changed_handle:
+            # A hidden page may have been frozen/discarded by WebEngine.
+            if self.page.lifecycleState() != QWebEnginePage.LifecycleState.Active:
+                self.page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
+            self.page.setVisible(True)
+            self.view.update()
+        if self._reload_pending and monotonic() >= self._retry_at:
+            # Retry only after show (not continuously while minimized); a
+            # failing load schedules its next bounded retry via loadFinished.
+            self._reload_pending = False
+            self._last_reload = monotonic()
+            self.view.reload()
 
     def set_monitor(self, monitor_id):
         if monitor_id != self._monitor_id:
@@ -158,12 +208,40 @@ class DesktopHud(QObject):
         return False
 
     def _game_window(self):
-        if self.api is not None:
-            return next((window for window in self.api.windows() if window.title.casefold() == 'deadlock'), None)
-        return None
+        if self.api is None:
+            return None
+        game = next((window for window in self.api.windows() if window.title.casefold() == 'deadlock'), None)
+        if game is None and self._last_game is not None:
+            # windows() deliberately excludes minimized and hidden windows.
+            # Retain the previously observed HWND only if it is still the
+            # same process and game; a closed/reused HWND means real idle.
+            candidate = self.api.snapshot(self._last_game.hwnd)
+            if (isinstance(candidate, WindowSnapshot) and candidate.pid == self._last_game.pid
+                    and candidate.title.casefold() == 'deadlock'):
+                game = candidate
+        self._last_game = game
+        return game
 
     def refresh(self):
+        if self._closing:
+            return
         game = self._game_window()
+        # A minimization is not a match close. Preserve the live navigation,
+        # screen and geometry, and don't draw the demo HUD over other apps.
+        if game is not None and (game.minimized or not game.visible):
+            self._game_foreground = False
+            if self.view.isVisible():
+                self.view.hide()
+            return
+        foreground = self.api.foreground_snapshot() if game is not None and self.api is not None else None
+        game_foreground = game is not None and isinstance(foreground, WindowSnapshot) and foreground.hwnd == game.hwnd
+        reactivate = game_foreground and not self._game_foreground
+        # A rapid focus switch can happen between timer ticks. Recover actual
+        # HWND visibility/z-order even if Qt's isVisible and focus are unchanged.
+        if (game_foreground and self._native_id is not None
+                and self.api.overlay_needs_restore(self._native_id, game.hwnd)):
+            reactivate = True
+        self._game_foreground = game_foreground
         screens = QGuiApplication.screens()
         preview = game is None and self.preview_when_idle
         selected = None
@@ -196,6 +274,7 @@ class DesktopHud(QObject):
         if geometry is not None and self._geometry != geometry:
             self.view.setGeometry(geometry)
             self._geometry = geometry
+            reactivate = True
         if preview != self._preview:
             url = QUrl(self.url)
             query = QUrlQuery(url)
@@ -204,5 +283,9 @@ class DesktopHud(QObject):
             if preview:
                 query.addQueryItem('preview', '1')
             url.setQuery(query)
+            self._reload_pending = False
             self.view.setUrl(url)
             self._preview = preview
+            reactivate = True
+        if self._started:
+            self._ensure_visible(reactivate)

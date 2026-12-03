@@ -237,3 +237,66 @@ def test_full_resolution_512_png_and_peer_data_are_accepted(tmp_path):
         data['teams'][0]['archived'] = 'yes'
         with pytest.raises(ValueError):
             validate_tournament(data)
+
+
+def test_account_only_registration_tracks_renamed_players_without_a_nickname(tmp_path):
+    path = tmp_path / 'db.sqlite'
+    with TournamentStore(path) as db:
+        tid = db.create('Cup')
+        left, right = db.add_team(tid, 'Alpha'), db.add_team(tid, 'Beta')
+        player_id = db.add_player_by_account(tid, left, '76561197960265829')
+        db.add_player_by_account(tid, left, '103')
+        db.add_player_by_account(tid, right, '102')
+        initial = db.get(tid)
+        assert initial['teams'][0]['players'][0] == {
+            'id': player_id, 'name': 'Steam #101', 'accountId': 101, 'accountOnly': True,
+        }
+        assert validate_tournament(initial) == initial
+        db.set_player_nickname(tid, left, player_id, 'Broadcast Ada')
+        db.record(tid, left, right, 2, frame())
+        for i in range(20):
+            snapshot = frame(str(102+i))
+            snapshot['teams'][0]['players'][0]['name'] = f'New nickname {i}'
+            assert db.import_match(tid, snapshot, left=left, right=right) == (left, right, 0)
+            db.record(tid, left, right, 2, snapshot)
+        data = db.get(tid)
+        assert data['teams'][0]['players'][0]['name'] == 'New nickname 19'
+        assert data['teams'][0]['players'][0]['id'] == player_id
+        history = TournamentHistory(data, left, right)
+        assert history.history(snapshot)[(101, 11)]['matches'] == 21
+        assert history.player_display_name(2, snapshot['teams'][0]['players'][0]) == 'Broadcast Ada'
+        assert history.player_display_name(2, {'name': 'New nickname 19'}) is None
+        assert history.player_display_name(2, {'name': 'New nickname 19', '_accountId': 999}) is None
+        with pytest.raises(ValueError):
+            db.add_player_by_account(tid, right, '101')
+        db.remove_player(tid, left, player_id)
+        assert db.add_player_by_account(tid, left, '101') == player_id
+        assert len(db.get(tid)['matches']) == 21
+    with TournamentStore(path) as db:
+        assert db.get(tid)['teams'][0]['players'][0]['accountId'] == 101
+
+
+@pytest.mark.parametrize('invalid', ['', 'nickname', '0', '76561197960265728', '4294967296'])
+def test_account_only_registration_rejects_invalid_ids(tmp_path, invalid):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        team = db.add_team(tid, 'Alpha')
+        with pytest.raises(ValueError):
+            db.add_player_by_account(tid, team, invalid)
+        assert db.get(tid)['teams'][0]['players'] == []
+
+
+def test_account_only_player_is_not_duplicated_when_live_steam_id_is_missing(tmp_path):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left, right = db.add_team(tid, 'Alpha'), db.add_team(tid, 'Beta')
+        db.add_player_by_account(tid, left, '101')
+        db.add_player_by_account(tid, left, '103')
+        db.add_player_by_account(tid, right, '102')
+        db.record(tid, left, right, 2, frame())
+        missing = frame('102')
+        missing['teams'][0]['players'][0] = {'name': 'Changed again', 'heroId': 11}
+        before = db.get(tid)
+        with pytest.raises(ValueError):
+            db.import_match(tid, missing, left=left, right=right)
+        assert db.get(tid) == before

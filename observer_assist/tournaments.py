@@ -262,8 +262,20 @@ def _matches(players, observed, *, include_archived=False):
     name = observed.get('name')
     if not isinstance(name, str):
         return []
-    return visible([p for p in players if name.strip().casefold() in _names(p)
+    if not account and any(p.get('accountOnly') and name.strip().casefold() in _names(p) for p in players):
+        return []
+    return visible([p for p in players if not p.get('accountOnly') and name.strip().casefold() in _names(p)
                     and (not account or not p['accountId'] or p['accountId'] == account)])
+
+
+def _remember_account_name(player, observed):
+    """Update the label, never the identity, from an exact Steam ID match."""
+    if not player.get('accountOnly') or _observed_account(observed) != player['accountId']:
+        return
+    try:
+        player['name'] = _name(observed.get('name'))
+    except ValueError:
+        pass
 
 
 def _resolve(players, observed):
@@ -430,6 +442,32 @@ class TournamentStore:
             self._save(data)
             return player['id']
 
+    def add_player_by_account(self, tournament_id, team_id, account_id):
+        """Register an account without requiring the player's current nickname."""
+        with self._lock:
+            account = _account(account_id.strip() if isinstance(account_id, str) else account_id)
+            if account is None:
+                raise ValueError('Укажите Steam Account ID или SteamID64.')
+            data = self._require(tournament_id)
+            team = _team(data, team_id)
+            for registered in data['teams']:
+                for player in registered['players']:
+                    if player['accountId'] != account:
+                        continue
+                    if registered is team and player.get('archived'):
+                        player['archived'] = False
+                        player['accountOnly'] = True
+                        self._save(data)
+                        return player['id']
+                    raise ValueError('Такой Steam Account ID уже зарегистрирован в турнире.')
+            if len(team['players']) >= 64:
+                raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
+            player = {'id': uuid4().hex, 'name': f'Steam #{account}',
+                      'accountId': account, 'accountOnly': True}
+            team['players'].append(player)
+            self._save(data)
+            return player['id']
+
     def remove_team(self, tournament_id, team_id):
         """Retire the team from future selections without changing history."""
         with self._lock:
@@ -468,7 +506,7 @@ class TournamentStore:
             nickname = _name(nickname) if isinstance(nickname, str) and nickname.strip() else None
             if nickname is not None and len(nickname) > 80:
                 raise ValueError('Эфирный ник не должен быть длиннее 80 символов.')
-            if nickname is None or nickname == player['name']:
+            if nickname is None or nickname == player['name'] and not player.get('accountOnly'):
                 player.pop('displayName', None)
             else:
                 player['displayName'] = nickname
@@ -559,6 +597,9 @@ class TournamentStore:
                     if not player.get('archived') and player['accountId'] is None and sum(
                             p['name'].casefold() in _names(player) for p in roster) > 1:
                         raise ValueError('Неоднозначный ник игрока. Укажите Steam ID.')
+                roster_accounts = {p['_accountId'] for p in roster if p['_accountId']}
+                unresolved_accounts = any(p.get('accountOnly') and not p.get('archived') and
+                                          p['accountId'] not in roster_accounts for p in team['players'])
                 for observed in roster:
                     account, name = observed['_accountId'], observed['name']
                     if account and any(p['accountId'] == account for t in teams if t is not team for p in t['players']):
@@ -570,12 +611,15 @@ class TournamentStore:
                         player = matches[0]
                         if account and player['accountId'] is None:
                             player['accountId'] = account
-                        if name.casefold() not in _names(player):
+                        _remember_account_name(player, observed)
+                        if not player.get('accountOnly') and name.casefold() not in _names(player):
                             known = player.setdefault('gameNames', [])
                             if len(known) >= _MAX_GAME_NAMES:
                                 raise ValueError('Достигнут лимит игровых ников игрока.')
                             known.append(name)
                     else:
+                        if not account and unresolved_accounts:
+                            raise ValueError('Не получены Steam ID игроков. Дождитесь данных матча и повторите импорт.')
                         if len(team['players']) >= 64:
                             raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
                         # A nickname with a different known account denotes a
@@ -788,6 +832,7 @@ class TournamentStore:
                     if player['id'] in seen:
                         raise ValueError('Один игрок присутствует в матче дважды.')
                     seen.add(player['id'])
+                    _remember_account_name(player, observed)
                     entries.append({'playerId': player['id'], 'side': side, 'hero': _hero(observed),
                                     'lane': observed.get('lane') if observed.get('lane') in (1, 4, 6) else None,
                                     **{k: _metric(observed.get(k)) for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate')},
@@ -842,6 +887,8 @@ def validate_tournament(data):
             if type(player.get('archived', False)) is not bool:
                 raise ValueError('Некорректная база турнира.')
             account = _account(player.get('accountId'))
+            if type(player.get('accountOnly', False)) is not bool or player.get('accountOnly') and not account:
+                raise ValueError('Некорректная база турнира.')
             if account and account in accounts:
                 raise ValueError('Такой Steam Account ID уже зарегистрирован в турнире.')
             if account:

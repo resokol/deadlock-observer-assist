@@ -222,3 +222,30 @@ def test_archived_hud_roster_disables_native_inference_keeps_history_and_can_res
         assert len(store.matches()) == 1
     finally:
         store.close()
+
+
+def test_account_only_hud_roster_uses_one_stat_identity_after_nickname_changes(tmp_path):
+    from observer_assist.tournaments import TournamentStore
+    with TournamentStore(tmp_path / 'hud.sqlite') as hud:
+        tid = hud.create('Cup')
+        left, right = hud.add_team(tid, 'A'), hud.add_team(tid, 'B')
+        player_id = hud.add_player_by_account(tid, left, '11')
+        hud.add_player_by_account(tid, right, '22')
+        store = HistoryStore(tmp_path / 'dsm.sqlite')
+        try:
+            assert apply_hud_import(store, full_export(None, tournaments=[hud.get(tid)]))['applied']
+            for match, name in [('123', 'First'), ('124', 'Second')]:
+                snapshot = {'matchId': match, 'gameClock': '10:00', 'teams': [
+                    {'side': 2, 'players': [{'name': name, '_accountId': 11, 'heroId': 1, 'kills': 2}]},
+                    {'side': 3, 'players': [{'name': 'Opponent', '_accountId': 22, 'heroId': 2}]},
+                ]}
+                hud.record(tid, left, right, 2, snapshot)
+                assert apply_hud_import(store, full_export(None, tournaments=[hud.get(tid)]))['applied']
+            assert len(store.matches()) == 2
+            assert {m['players'][0]['identity'] for m in store.matches()} == {'account:11'}
+            data = store.hud_tournament_data()[0]
+            assert data['teams'][0]['players'][0]['id'] == player_id
+            assert data['teams'][0]['players'][0]['name'] == 'Second'
+            assert data['teams'][0]['players'][0]['accountOnly'] is True
+        finally:
+            store.close()
