@@ -8,9 +8,12 @@ const variant = params.get('variant');
 const desktop = params.get('desktop') === '1';
 const endpoint = '/api/v1/huds/active' + (packageId ? '?package=' + encodeURIComponent(packageId) : '');
 let activeUrl;
+let failedSince = null;
+const failureGraceMs = 4000;
 
 function showFrame(candidate) {
-    if (candidate !== frame || !activeUrl) return;
+    if (candidate !== frame || !activeUrl ||
+            (failedSince !== null && Date.now() - failedSince >= failureGraceMs)) return;
     const child = candidate.contentDocument;
     if (!child?.documentElement || child.readyState !== 'complete' ||
             child.URL !== new URL(activeUrl, location.href).href) return;
@@ -25,6 +28,10 @@ async function update() {
         const response = await fetch(endpoint, { signal: AbortSignal.timeout(2000) });
         if (!response.ok) throw new Error('HUD unavailable');
         const active = await response.json();
+        if (!active || typeof active.id !== 'string' || !active.id ||
+                (!active.studio && (typeof active.revision !== 'string' || !active.revision)))
+            throw new Error('Invalid HUD state');
+        failedSince = null;
         const opacity = Number.isFinite(active.opacity) ? active.opacity / 100 : 1;
         const query = new URLSearchParams(active.studio ? { package: active.id } : { v: active.revision });
         if (preview) query.set('preview', '1');
@@ -53,11 +60,12 @@ async function update() {
             showFrame(frame);
         }
     } catch {
-        if (activeUrl) frame.removeAttribute('src');
-        frame.hidden = true;
-        activeUrl = undefined;
+        // Metadata is not telemetry. One busy local server request must not
+        // destroy the working frame, its EventSource or its rendered content.
+        if (failedSince === null) failedSince = Date.now();
+        if (Date.now() - failedSince >= failureGraceMs) frame.hidden = true;
     } finally {
-        setTimeout(update, 200);
+        setTimeout(update, failedSince === null ? 300 : 500);
     }
 }
 update();

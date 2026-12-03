@@ -298,3 +298,25 @@ def test_native_z_order_recovers_when_focus_switch_is_missed(monkeypatch):
         view.reload.assert_not_called()
     finally:
         overlay.close()
+
+
+def test_persistent_native_z_order_fault_does_not_raise_every_timer_tick(monkeypatch):
+    owner, view, page, api, game = overlay_fixture(monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(hud_desktop, 'monotonic', lambda: now[0])
+    overlay = hud_desktop.DesktopHud('http://127.0.0.1:53557', owner, api=api)
+    try:
+        overlay.start()
+        api.reassert_overlay.reset_mock()
+        api.overlay_needs_restore.return_value = True
+        overlay.refresh()
+        api.reassert_overlay.assert_called_once()
+        now[0] += .35
+        overlay.refresh()
+        api.reassert_overlay.assert_called_once()
+        now[0] += 1.3
+        overlay.refresh()
+        assert api.reassert_overlay.call_count == 2
+        view.reload.assert_not_called()
+    finally:
+        overlay.close()

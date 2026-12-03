@@ -107,6 +107,10 @@ window.DeadlockHUD = Object.freeze({
         let stopped = false;
         let timer;
         let stream;
+        let retryTimer;
+        let polling = false;
+        let pollingGeneration = 0;
+        let failedSince = null;
         let last;
         let latest;
         let riftNotice;
@@ -176,35 +180,101 @@ window.DeadlockHUD = Object.freeze({
             }
         }
 
-        async function update() {
+        const failureGraceMs = 4000;
+
+        function validState(state) {
+            return state && typeof state === 'object' && !Array.isArray(state) &&
+                Object.prototype.hasOwnProperty.call(state, 'telemetry');
+        }
+
+        function accept(state) {
+            failedSince = null;
+            deliver(state);
+        }
+
+        function unavailable() {
+            // Keep the last real snapshot through transient transport failures.
+            // Clear once after a sustained outage, keeping appearance settings.
+            if (failedSince === null) failedSince = Date.now();
+            if (Date.now() - failedSince >= failureGraceMs) {
+                deliver({...latest, preview, telemetry: null, settings: latest?.settings ?? {}});
+            }
+        }
+
+        function stopPolling() {
+            polling = false;
+            pollingGeneration += 1;
+            clearTimeout(timer);
+            timer = undefined;
+        }
+
+        function startPolling() {
+            if (stopped || polling) return;
+            polling = true;
+            update(pollingGeneration);
+        }
+
+        async function update(generation) {
             let state;
             try {
                 const response = await fetch(endpoint + '/state' + query, { signal: AbortSignal.timeout(2000) });
                 if (!response.ok) throw new Error('HUD unavailable');
-                state = await response.json();
+                const received = await response.json();
+                if (!validState(received)) throw new Error('Invalid HUD state');
+                state = received;
             } catch {
-                state = { preview, telemetry: null, settings: {} };
+                // A failed transport is not a new match snapshot.
             }
-            if (stopped) return;
-            timer = setTimeout(update, preview ? 200 : 50);
-            deliver(state);
+            if (stopped || !polling || generation !== pollingGeneration) return;
+            // Schedule first, so a rendering callback's exception does not
+            // stop data collection or masquerade as a transport failure.
+            timer = setTimeout(() => update(generation), state ? 200 : 500);
+            if (state) accept(state);
+            else unavailable();
+        }
+
+        function connectStream() {
+            if (stopped || stream) return;
+            const connection = new EventSource(endpoint + '/events' + query);
+            stream = connection;
+            connection.onmessage = ({ data }) => {
+                if (stopped || stream !== connection) return;
+                let state;
+                try {
+                    state = JSON.parse(data);
+                    if (!validState(state)) throw new Error('Invalid HUD state');
+                } catch {
+                    // A malformed message is not an explicit empty match.
+                    streamFailed(connection);
+                    return;
+                }
+                stopPolling();
+                clearTimeout(retryTimer);
+                retryTimer = undefined;
+                accept(state);
+            };
+            connection.onerror = () => streamFailed(connection);
+        }
+
+        function streamFailed(connection) {
+            if (stopped || stream !== connection) return;
+            connection.close();
+            stream = undefined;
+            unavailable();
+            startPolling();
+            clearTimeout(retryTimer);
+            retryTimer = setTimeout(connectStream, 5000);
         }
 
         if (typeof EventSource === 'function') {
-            stream = new EventSource(endpoint + '/events' + query);
-            stream.onmessage = ({ data }) => deliver(JSON.parse(data));
-            stream.onerror = () => {
-                if (stopped) return;
-                stream.close();
-                stream = undefined;
-                update();
-            };
+            connectStream();
         } else {
-            update();
+            startPolling();
         }
         return () => {
             stopped = true;
-            clearTimeout(timer);
+            stopPolling();
+            clearTimeout(retryTimer);
             stream?.close();
             riftNotice?.remove();
             midBossNotice?.remove();

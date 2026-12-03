@@ -20,6 +20,13 @@ RIFT_LIFETIME = 1.5
 MID_BOSS_LIFETIME = 1.5
 WORLD_FEED_LIFETIME = 3
 SOUL_READING_LIFETIME = 7
+# Nominal native samples are emitted every 250 ms and rosters every 750 ms.
+# Game/UI contention can delay log delivery for several normal intervals.
+# Keep the last real observation briefly, not a new fabricated sample.
+NATIVE_FRAME_NOMINAL = 0.65
+NATIVE_FRAME_GRACE = 2.5
+NATIVE_ROSTER_GRACE = 3.0
+CAMERA_SWITCH_GRACE = 0.65
 BROADCAST = re.compile(
     r'Playing Broadcast \((https?://(?:[a-z0-9-]+\.)?steamcontent\.com/tv/[0-9]+(?:_[0-9]+)?)',
     re.IGNORECASE,
@@ -376,6 +383,7 @@ class PanoramaHealthLog:
         self._time = None
         self.broadcast_url = None
         self._native_match = None
+        self._native_match_missing = False
         self._telemetry = self._telemetry_time = None
         self._camera_switch_since = None
         self._rift = self._rift_time = None
@@ -399,10 +407,20 @@ class PanoramaHealthLog:
     def match_id(self):
         if self.broadcast_url:
             return self.broadcast_url.rsplit('/', 1)[-1].partition('_')[0]
+        if self._native_match_missing and not self._recent_native_data(time.monotonic()):
+            return None
         return self._native_match or None
+
+    def _recent_native_data(self, now):
+        return self._stream is not None and (
+            self._frame_time is not None and now - self._frame_time <= NATIVE_FRAME_GRACE or
+            self._roster_time is not None and now - self._roster_time <= NATIVE_ROSTER_GRACE)
 
     def poll(self, *, include_telemetry=True, include_minimap=False):
         now = time.monotonic()
+        if self._native_match_missing and not self._recent_native_data(now):
+            self._native_match = None
+            self._clear()
         if not include_minimap:
             self._minimap = None
         try:
@@ -434,7 +452,18 @@ class PanoramaHealthLog:
                         self._minimap = None
                         self._clear()
                     elif MATCH_MARKER in text:
-                        self._native_match = _native_match(text)
+                        current = _native_match(text)
+                        # Only a different valid ID proves a new match. The
+                        # native debug label itself may temporarily be blank
+                        # while health and roster packets remain active.
+                        if current and self._native_match and current != self._native_match and not self.broadcast_url:
+                            self._clear()
+                            self._minimap = None
+                        if not current and self._native_match and not self.broadcast_url and self._recent_native_data(now):
+                            self._native_match_missing = True
+                        else:
+                            self._native_match_missing = False
+                            self._native_match = current
                     elif MINIMAP_MARKER in text:
                         if include_minimap:
                             frame = _parse_minimap_line(text)
@@ -454,19 +483,17 @@ class PanoramaHealthLog:
                         snapshot = parse_telemetry_line(text)
                         if snapshot is not None:
                             self._accept(snapshot, now)
-        except OSError:
+        except FileNotFoundError:
             self.broadcast_url = self._native_match = None
-            self._last = self._time = None
-            self._telemetry = self._telemetry_time = None
-            self._camera_switch_since = None
-            self._rift = self._rift_time = None
-            self._mid_boss = self._mid_boss_time = self._roster_time = None
-            self._world_events = self._world_feed_time = None
-            self._frame = self._frame_time = None
             self._minimap = None
-            self._respawns = _RespawnCountdowns()
-        self._soul_readings = _SoulReadings()
-        if self._time is None or now - self._time > 1.25:
+            self._clear()
+        except OSError:
+            # Windows may temporarily deny a console.log read while the game
+            # writes/rotates it. Existing observations keep their original age.
+            pass
+        lifetime = NATIVE_FRAME_GRACE if self._stream is not None else 1.25
+        if (self._time is None or now - self._time > lifetime or
+                self._camera_switch_since is not None and now - self._camera_switch_since > CAMERA_SWITCH_GRACE):
             return None
         return self._last
 
@@ -482,14 +509,12 @@ class PanoramaHealthLog:
     def telemetry(self):
         snapshot = self._current_telemetry()
         now = time.monotonic()
-        objectives = {}
-        if self._rift_time is not None and now - self._rift_time <= RIFT_LIFETIME:
-            objectives['rift'] = self._rift
-        if self._mid_boss_time is not None and now - self._mid_boss_time <= MID_BOSS_LIFETIME:
-            objectives['midBoss'] = self._mid_boss
-        if self._world_feed_time is not None and now - self._world_feed_time <= WORLD_FEED_LIFETIME:
-            objectives['events'] = self._world_events
-        if snapshot is None and self._roster_time is not None and now - self._roster_time <= MID_BOSS_LIFETIME:
+        if (snapshot is not None and self._stream is not None and self._camera_switch_since is None and
+                self._telemetry_time is not None and now - self._telemetry_time > NATIVE_FRAME_NOMINAL):
+            # Distinguish a retained presentation sample without moving its
+            # sampledAt or pretending the native HP was measured again.
+            snapshot = {**snapshot, 'frameHeld': True}
+        if snapshot is None and self._roster_time is not None and now - self._roster_time <= NATIVE_ROSTER_GRACE:
             clock = self._roster.get('gameClock')
             if clock is not None:
                 snapshot = {'version': 1, 'selected': {}, 'gameClock': clock,
@@ -497,14 +522,28 @@ class PanoramaHealthLog:
                             **({'nativeObjectivesVisible': True} if self._roster.get('nativeObjectivesVisible') is True else {}),
                             'teams': self._respawns.project(self._roster['teams'], clock),
                             **({'paused': self._roster['paused']} if type(self._roster.get('paused')) is bool else {})}
+        # Saved objective samples also survive a brief log stall during an
+        # active roster; standalone objective packets retain their normal TTL.
+        # They never extend frame or roster lifetimes.
+        objectives = {}
+        rift_lifetime = NATIVE_ROSTER_GRACE if snapshot is not None else RIFT_LIFETIME
+        boss_lifetime = NATIVE_ROSTER_GRACE if snapshot is not None else MID_BOSS_LIFETIME
+        if self._rift_time is not None and now - self._rift_time <= rift_lifetime:
+            objectives['rift'] = self._rift
+        if self._mid_boss_time is not None and now - self._mid_boss_time <= boss_lifetime:
+            objectives['midBoss'] = self._mid_boss
+        if self._world_feed_time is not None and now - self._world_feed_time <= WORLD_FEED_LIFETIME:
+            objectives['events'] = self._world_events
         if objectives:
             return {**(snapshot or {'version': 1, 'teams': [], 'selected': {}}), **objectives}
         return snapshot
 
     def _current_telemetry(self):
-        lifetime = 0.65 if self._stream is not None else 2
-        fresh_since = self._camera_switch_since if self._camera_switch_since is not None else self._telemetry_time
-        if fresh_since is None or time.monotonic() - fresh_since > lifetime:
+        now = time.monotonic()
+        lifetime = NATIVE_FRAME_GRACE if self._stream is not None else 2
+        if self._telemetry_time is None or now - self._telemetry_time > lifetime:
+            return None
+        if self._camera_switch_since is not None and now - self._camera_switch_since > CAMERA_SWITCH_GRACE:
             return None
         return self._telemetry
 
@@ -516,6 +555,7 @@ class PanoramaHealthLog:
         self._mid_boss = self._mid_boss_time = self._roster_time = None
         self._world_events = self._world_feed_time = None
         self._stream = self._roster = self._frame = self._frame_time = None
+        self._native_match_missing = False
         self._fragments.clear()
         self._respawns = _RespawnCountdowns()
         self._soul_readings = _SoulReadings()
@@ -530,6 +570,8 @@ class PanoramaHealthLog:
         if not isinstance(stream, str) or not stream or len(stream) > 64:
             return
         if stream != self._stream:
+            if self._native_match_missing:
+                self._native_match = None
             self._clear()
             self._stream = stream
         if kind == 'rift':

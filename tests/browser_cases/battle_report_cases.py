@@ -801,3 +801,91 @@ def test_compatible_legacy_dom_uses_graphic_series_without_replacing_custom_sour
     else:
         wait_for(lambda: js(page, "!document.querySelector('#series')?.hidden && document.querySelector('#series')?.textContent === 'BO3 · 2–0'"))
         assert js(page, "document.querySelector('.matchbar[data-team-plates]') === null") is True
+
+
+def test_live_overlay_does_not_blink_during_repeated_short_panorama_gaps(hud, tmp_path, monkeypatch):
+    """Exercise the real reader/server/Chromium chain, not just DOM helpers."""
+    import observer_assist.panorama_health as health
+    from observer_assist.panorama_health import PanoramaHealthLog
+
+    _, page, _, server, sample = hud
+    now = [100.0]
+    monkeypatch.setattr(health.time, 'monotonic', lambda: now[0])
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def append(kind, **fields):
+        packet = dict(version=1, kind=kind, stream='stable-match', **fields)
+        with path.open('a', encoding='utf-8') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps(packet) + '\n')
+        reader.poll()
+
+    def publish():
+        reader.poll()
+        server.publish(reader.telemetry(), match_id='123')
+
+    def send_live(clock):
+        append('roster', gameClock=clock, teams=sample['teams'],
+               midBossTimer='1:05', midBossRespawnAt=785)
+        append('frame', gameClock=clock, selection=1, selected=sample['selected'])
+        publish()
+        wait_for(lambda: js(page, f"document.querySelector('#clock').textContent === '{clock}'"))
+        assert js(page, "!document.querySelector('#hud').hidden && !document.querySelector('#player').hidden")
+
+    send_live('12:00')
+    for clock in ('12:03', '12:06', '12:09'):
+        for elapsed in (0.75, 0.65, 0.65):
+            now[0] += elapsed
+            # Objective heartbeats are not a replacement for a full roster/frame.
+            append('midboss', midBoss=None)
+            publish()
+            QTest.qWait(100)
+            assert js(page, "!document.querySelector('#hud').hidden && !document.querySelector('#player').hidden && document.querySelectorAll('.roster li').length === 12")
+        now[0] += .15
+        send_live(clock)
+
+    # A sustained outage is not an excuse to keep showing stale match data.
+    now[0] += 3.2
+    publish()
+    wait_for(lambda: js(page, "document.querySelector('#hud').hidden"))
+    send_live('12:13')
+
+    # A genuine game exit must still remove the overlay immediately.
+    with path.open('a', encoding='utf-8') as log:
+        log.write('[HostStateManager] Host activate: Loading (dl_hideout)\n')
+    reader.poll()
+    server.publish(reader.telemetry(), match_id=None)
+    wait_for(lambda: js(page, "document.querySelector('#hud').hidden"))
+
+
+def test_active_overlay_retains_rendered_iframe_on_repeated_metadata_failures(hud, monkeypatch):
+    _, page, _, server, sample = hud
+    page.setUrl(QUrl(server.url + '/hud/?package=battle-report&desktop=1'))
+    ready = """(() => {
+        const frame = document.querySelector('#overlay');
+        return !!(frame && !frame.hidden && frame.contentDocument?.querySelector('#clock')?.textContent === '12:00');
+    })()"""
+    wait_for(lambda: js(page, ready))
+    assert js(page, "(window.testLiveFrame = document.querySelector('#overlay')) !== null")
+    route = server._route
+    failing = [True]
+    failures = [0]
+
+    def flaky(address):
+        if failing[0] and address.path == '/api/v1/huds/active':
+            failures[0] += 1
+            return None
+        return route(address)
+
+    monkeypatch.setattr(server, '_route', flaky)
+    wait_for(lambda: failures[0] >= 3)
+    assert js(page, ready)
+    assert js(page, "document.querySelector('#overlay') === window.testLiveFrame")
+    failing[0] = False
+    server.telemetry = {**sample, 'gameClock': '12:30'}
+    wait_for(lambda: js(page, """(() => {
+        const frame = document.querySelector('#overlay');
+        return frame === window.testLiveFrame && !frame.hidden &&
+            frame.contentDocument?.querySelector('#clock')?.textContent === '12:30';
+    })()"""))

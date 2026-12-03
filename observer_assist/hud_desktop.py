@@ -120,6 +120,8 @@ class DesktopHud(QObject):
         self._game_foreground = False
         self._native_id = None
         self._reassert_pending = False
+        self._last_native_fault_repair = float('-inf')
+        self._next_reassert_retry = 0.0
         self._reload_pending = False
         self._retry_at = 0.0
         self._last_reload = float("-inf")
@@ -167,15 +169,18 @@ class DesktopHud(QObject):
         changed_handle = hwnd != self._native_id
         if changed_handle:
             self._native_id = hwnd
-        if self.api is not None and (reactivate or changed_handle or self._reassert_pending):
+        retry_native = self._reassert_pending and monotonic() >= self._next_reassert_retry
+        if self.api is not None and (reactivate or changed_handle or retry_native):
             self._reassert_pending = not self.api.reassert_overlay(hwnd)
+            self._next_reassert_retry = monotonic() + 1.5
             if self.exclude_capture and (changed_handle or not self.api.overlay_is_excluded(hwnd)):
                 self.api.exclude_overlay(hwnd)
         if reactivate or changed_handle:
             # A hidden page may have been frozen/discarded by WebEngine.
             if self.page.lifecycleState() != QWebEnginePage.LifecycleState.Active:
                 self.page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
-            self.page.setVisible(True)
+            if not self.page.isVisible():
+                self.page.setVisible(True)
             self.view.update()
         if self._reload_pending and monotonic() >= self._retry_at:
             # Retry only after show (not continuously while minimized); a
@@ -240,7 +245,13 @@ class DesktopHud(QObject):
         # HWND visibility/z-order even if Qt's isVisible and focus are unchanged.
         if (game_foreground and self._native_id is not None
                 and self.api.overlay_needs_restore(self._native_id, game.hwnd)):
-            reactivate = True
+            now = monotonic()
+            # Some native fullscreen surfaces repeatedly reorder themselves.
+            # Restore once promptly, then bound retries to avoid flashing the
+            # transparent compositor surface on every 350 ms poll.
+            if reactivate or now - self._last_native_fault_repair >= 1.5:
+                self._last_native_fault_repair = now
+                reactivate = True
         self._game_foreground = game_foreground
         screens = QGuiApplication.screens()
         preview = game is None and self.preview_when_idle

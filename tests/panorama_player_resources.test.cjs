@@ -314,8 +314,25 @@ test('exports native player resources and roster status without substituting una
     charges.children = [charge(10, -43.5), charge(56.5, -43.5)];
     assert.equal(tick(250).frame.selected.stamina, undefined, 'a different ring layout cannot report a false zero');
 
+    const hpLabel = root.FindChildTraverse('health_and_abilities_container').FindChildrenWithClassTraverse('currentHealthLabel')[0];
+    hpLabel.text = '—';
+    const hpGap = tick(750);
+    assert.equal(hpGap.frame, undefined, 'unmeasured HP is not a selected frame');
+    assert.equal(hpGap.roster.teams[0].players[0].name, 'Amber', 'a missing HP label must not interrupt the roster');
+    hpLabel.text = '123';
+    const selected = tick(250).frame;
+    player.classes.add('SpectatorTarget');
     name.text = '';
-    assert.equal(tick(750).roster.teams[0].players[0].name, 'Amber', 'the native roster also exists in free camera');
+    const nameGap = tick(750);
+    assert.equal(nameGap.frame, undefined, 'the native spectator card still confirms the target; no false deselection');
+    assert.equal(nameGap.roster.teams[0].players[0].name, 'Amber');
+    name.text = 'Amber';
+    assert.equal(tick(250).frame.selection, selected.selection, 'same camera resumes without incrementing selection');
+    player.classes.delete('SpectatorTarget');
+    name.text = '';
+    const free = tick(750);
+    assert.equal(free.frame.selected, null, 'confirmed free camera clears immediately');
+    assert.equal(free.roster.teams[0].players[0].name, 'Amber', 'the native roster also exists in free camera');
 });
 
 test('selected soul resources and roster totals follow the current visible HUD on reconnect', () => {

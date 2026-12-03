@@ -1051,10 +1051,22 @@ const nativeHudOptions = null;
             updateMidBoss(minimap, top, now);
             updateNativeFeed(minimap, top, now);
             updateHud(minimap, !!player || nativeHudOptions && minimap?.IsValid() && isSpectating(minimap), now);
-            if (player !== previousPlayer && (selectedPlayer || !player)) {
+            const spectating = minimap?.IsValid() && isSpectating(minimap);
+            // A disappearing target label alone is not a camera change while
+            // the native roster still identifies the observed spectator target.
+            // If the roster instead identifies a different target, the ordinary
+            // bounded camera-switch hold begins immediately.
+            const focused = !player && selectedPlayer && top && spectating
+                ? ['Friendly', 'Enemy'].flatMap(relation =>
+                    doaSpectatorCards(top.FindChildTraverse('Team' + relation)))
+                    .filter(card => card.BHasClass?.('SpectatorTarget')) : [];
+            const focusedName = focused.length === 1 ? labelText(firstLabel(focused[0], 'PlayerName')) : null;
+            const targetChanged = !!focusedName && focusedName !== selectedPlayer;
+            const unresolvedTarget = !player && !!selectedPlayer && (!top || focused.length > 0 && !targetChanged);
+            if (!unresolvedTarget && player !== previousPlayer && (selectedPlayer || !player)) {
                 // The spectator name can change before the health and loadout panels settle.
                 selectedPlayer = '';
-                publishFrame(top, null, now, !!player);
+                publishFrame(top, null, now, !!player || targetChanged);
                 if (!player) lastRoster = 0;
             }
             if (top && player && player === previousPlayer && hp !== null && maxHp > 0) {
@@ -1088,7 +1100,7 @@ const nativeHudOptions = null;
                     ...selectedResources(minimap, hud),
                     ...selectedDetails,
                 };
-                if (!lastRoster) {
+                if (!lastRoster || switched) {
                     publishRoster(top, minimap);
                     lastRoster = now;
                 }
@@ -1097,11 +1109,14 @@ const nativeHudOptions = null;
                     publishRoster(top, minimap);
                     lastRoster = now;
                 }
-            } else if (top && (matchEnded || !player && minimap?.IsValid() && isSpectating(minimap)) && (!lastRoster || now - lastRoster >= 750)) {
+            } else if (top && (matchEnded || spectating) && (!lastRoster || now - lastRoster >= 750)) {
+                // Roster and player health have independent native lifecycles.
+                // A temporarily unavailable health/name label must not stop
+                // the team clock, scoreboard or other independent graphics.
                 publishRoster(top, minimap);
                 lastRoster = now;
             }
-            previousPlayer = player;
+            if (!unresolvedTarget) previousPlayer = player;
         } catch (error) {
             previousPlayer = '';
             if (!reportedError) {

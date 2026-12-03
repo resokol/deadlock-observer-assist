@@ -10,6 +10,7 @@ async function viewer(search, initial) {
     const requests = [];
     const location = new URL('http://localhost:53557/hud/' + search);
     let active = initial;
+    let now = 100;
     let nextPoll;
     let current = createFrame();
 
@@ -31,15 +32,16 @@ async function viewer(search, initial) {
     }
 
     await vm.runInNewContext(script, {
-        AbortSignal, URL, URLSearchParams, location,
+        AbortSignal, URL, URLSearchParams, location, Date: {now: () => now},
         document: {getElementById: () => current, createElement: createFrame},
         fetch: async url => {
             requests.push(url);
+            if (active instanceof Error) throw active;
             return {ok: Boolean(active), json: async () => active};
         },
         setTimeout: callback => { nextPoll = callback; },
     });
-    return {requests, get frame() { return current; }, async poll(value) { active = value; await nextPoll(); }};
+    return {requests, get frame() { return current; }, async poll(value, elapsed = 200) { now += elapsed; active = value; await nextPoll(); }};
 }
 
 test('replaces a package frame and synchronizes the current scheme and opacity', async () => {
@@ -101,4 +103,49 @@ test('telemetry opens independently and never replaces the click-through game HU
     assert.equal(inspector.frame.src, '/hud/packages/battle-report/?v=one&variant=telemetry');
     const clone = await viewer('?desktop=1', {...active, id: 'battle-report-stock-2'});
     assert.equal(clone.frame.src, '/hud/packages/battle-report-stock-2/?v=one');
+});
+
+
+test('transient metadata failures never unload or hide a working HUD', async () => {
+    const active = {id: 'battle-report', revision: 'one', opacity: 100};
+    const hud = await viewer('', active);
+    const frame = hud.frame;
+    frame.finishLoad('dark');
+    const src = frame.src;
+    await hud.poll(new Error('temporary disconnect'));
+    assert.equal(hud.frame, frame);
+    assert.equal(frame.hidden, false);
+    assert.equal(frame.src, src);
+    await hud.poll(null, 500);
+    assert.equal(frame.hidden, false);
+    await hud.poll(active);
+    assert.equal(hud.frame, frame);
+    assert.equal(frame.hidden, false);
+    assert.equal(frame.src, src);
+});
+
+test('sustained outage hides once and recovery reuses the same frame without reload', async () => {
+    const active = {id: 'battle-report', revision: 'one', opacity: 100};
+    const hud = await viewer('', active);
+    const frame = hud.frame;
+    frame.finishLoad('dark');
+    await hud.poll(null);
+    await hud.poll(null, 4500);
+    assert.equal(frame.hidden, true);
+    assert.ok(frame.src);
+    await hud.poll(active);
+    assert.equal(hud.frame, frame);
+    assert.equal(frame.hidden, false);
+});
+
+test('malformed metadata never switches to a placeholder package revision', async () => {
+    const active = {id: 'battle-report', revision: 'one', opacity: 100};
+    const hud = await viewer('', active);
+    const frame = hud.frame;
+    frame.finishLoad('dark');
+    await hud.poll({id: 'battle-report'});
+    assert.equal(hud.frame, frame);
+    assert.equal(frame.hidden, false);
+    await hud.poll(active);
+    assert.equal(hud.frame, frame);
 });

@@ -154,7 +154,7 @@ def test_midboss_separates_kill_and_claim_and_keeps_roster_in_free_camera(tmp_pa
     state = append('roster', teams=roster, gameClock='14:02')
     assert state['selected'] == {} and state['teams'] == roster
     assert state['gameClock'] == '14:02'
-    now += 2
+    now += 3.1
     assert reader.telemetry() is None
     assert append('midboss', midBoss=objective)['teams'] == []
     assert append('midboss', midBoss=None) is None
@@ -422,3 +422,142 @@ def test_finished_match_clears_boss_deadline_despite_stale_roster(tmp_path):
     append('roster', stream='next', teams=[], gameClock='1:00', matchEnded=False, midBossTimer='8:00', midBossRespawnAt=540)
     assert reader.telemetry()['midBossTimer'] == '8:00'
     assert reader.telemetry().get('matchEnded') is not True
+
+
+def test_fight_log_gaps_keep_measured_snapshot_but_never_leak_into_next_match(tmp_path, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    log = tmp_path / 'console.log'
+    log.touch()
+    reader = PanoramaHealthLog(log)
+
+    def write(kind, **fields):
+        with log.open('a') as output:
+            packet = dict(version=1, kind=kind, stream='match', **fields)
+            output.write('[DOA-TELEMETRY] ' + json.dumps(packet) + '\n')
+        reader.poll()
+
+    teams = [{'side': 2, 'players': [{'name': 'A'}, {'name': 'B'}]}]
+    for index, gap in enumerate((.7, 1.1, 1.5, .9, 1.4)):
+        clock = f'12:{index:02d}'
+        write('roster', gameClock=clock, teams=teams)
+        write('frame', gameClock=clock, selection=1, sampledAt=int(now * 1000),
+              selected={'player': 'A', 'hp': 80 - index, 'maxHp': 100})
+        sample = reader.telemetry()
+        now += gap
+        assert reader.poll() is not None
+        held = reader.telemetry()
+        assert held['teams'] == teams and held['selected'] == sample['selected']
+        assert held['sampledAt'] == sample['sampledAt'], 'a held sample must not get a fresh timestamp'
+    # Roster continues while the selected HP label is unmeasurable.
+    now += 1.2
+    write('roster', gameClock='12:07', teams=teams)
+    assert reader.telemetry()['teams'] == teams
+    assert reader.telemetry()['selected'] == {}
+    # Objective-only messages do not extend the life of a roster.
+    now += 3.1
+    objective = {'id': 'm:1', 'phase': 'warning', 'spawnedAt': None, 'gameClock': '12:10'}
+    write('rift', rift=objective)
+    assert reader.telemetry()['teams'] == []
+    write('roster', gameClock='12:12', teams=teams)
+    write('frame', gameClock='12:12', selection=2, sampledAt=int(now * 1000),
+          selected={'player': 'B', 'hp': 22, 'maxHp': 100})
+    assert reader.telemetry()['selected']['player'] == 'B'
+    write('frame', gameClock='12:13', selection=2, selected=None)
+    assert reader.telemetry()['selected'] == {}, 'confirmed free camera clears immediately'
+    with log.open('a') as output:
+        output.write('[HostStateManager] Host activate: Loading (dl_hideout)\n')
+    reader.poll()
+    assert reader.telemetry() is None
+
+
+def test_real_match_id_change_clears_held_data_even_without_host_log(tmp_path, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    log = tmp_path / 'console.log'
+    log.touch()
+    reader = PanoramaHealthLog(log)
+    with log.open('a') as output:
+        output.write('[DOA-MATCH-ID] 147587077\n')
+        for kind, fields in [('roster', {'teams': [{'side': 2,'players': [{'name': 'A'}]}]}),
+                             ('frame', {'selection': 1, 'selected': {'player': 'A', 'hp': 50, 'maxHp': 100}})]:
+            output.write('[DOA-TELEMETRY] ' + json.dumps(dict(version=1, kind=kind, stream='same-hud', gameClock='10:30', **fields)) + '\n')
+    reader.poll()
+    assert reader.telemetry()['selected']['player'] == 'A'
+    now += .8
+    with log.open('a') as output:
+        output.write('[DOA-MATCH-ID] 147587078\n')
+    reader.poll()
+    assert reader.match_id == '147587078'
+    assert reader.telemetry() is None
+
+
+def test_partial_soul_values_survive_a_real_poll_roundtrip(tmp_path, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    log = tmp_path / 'console.log'
+    log.touch()
+    reader = PanoramaHealthLog(log)
+    def append(kind, **fields):
+        with log.open('a') as output:
+            output.write('[DOA-TELEMETRY] ' + json.dumps(dict(version=1, kind=kind, stream='m', gameClock='10:00', **fields)) + '\n')
+        reader.poll()
+    append('roster', teams=[{'side': 2, 'players': [{'name': 'A','souls':'10k'}]}])
+    append('frame', selection=1, selected={'player':'A','hp':25,'maxHp':100,'insecureSouls':0})
+    now += .25
+    append('roster', teams=[{'side':2, 'players':[{'name':'A','souls':None}]}])
+    append('frame', selection=1, selected={'player':'A','hp':24,'maxHp':100})
+    assert reader.telemetry()['selected']['insecureSouls'] == 0
+    assert reader.telemetry()['teams'][0]['players'][0]['souls'] == '10k'
+
+
+def test_transient_missing_native_id_does_not_reset_active_match(tmp_path, monkeypatch):
+    now = 100.
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+    with path.open('a') as output:
+        output.write('[DOA-MATCH-ID] 147587077\n')
+        for kind, fields in [('roster', {'teams': [{'side': 2,'players': [{'name':'A'}]}]}),
+                             ('frame', {'selection': 1,'selected':{'player':'A','hp':33,'maxHp':100}})]:
+            output.write('[DOA-TELEMETRY] ' + json.dumps(dict(version=1, kind=kind, stream='m', gameClock='12:00', **fields)) + '\n')
+    reader.poll()
+    now += .5
+    with path.open('a') as output:
+        output.write('[DOA-MATCH-ID] \n')
+    reader.poll()
+    assert reader.match_id == '147587077'
+    assert reader.telemetry()['selected']['player'] == 'A'
+    now += 3.1
+    assert reader.poll() is None
+    assert reader.match_id is None and reader.telemetry() is None
+
+
+def test_transient_console_sharing_error_does_not_discard_fresh_observation(tmp_path, monkeypatch):
+    from pathlib import Path
+    now = 100.
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+    with path.open('a') as output:
+        output.write('[DOA-MATCH-ID] 147587077\n')
+        for kind, fields in [('roster', {'teams': [{'side':2,'players': [{'name':'A'}]}]}),
+                             ('frame', {'selection':1, 'selected': {'player':'A','hp':34,'maxHp':100}})]:
+            output.write('[DOA-TELEMETRY] ' + json.dumps(dict(version=1, kind=kind, stream='m', gameClock='12:01', **fields)) + '\n')
+    reader.poll()
+    original_stat = Path.stat
+    def unavailable(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('temporary console sharing violation')
+        return original_stat(self, *args, **kwargs)
+    with monkeypatch.context() as permissions:
+        permissions.setattr(Path, 'stat', unavailable)
+        now += 1.2
+        assert reader.poll() == ('A',34,100)
+        assert reader.telemetry()['selected']['hp'] == 34
+        now += 3.1
+        assert reader.poll() is None and reader.telemetry() is None
+    path.unlink()
+    assert reader.poll() is None and reader.match_id is None
