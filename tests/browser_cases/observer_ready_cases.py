@@ -120,7 +120,7 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
     from pathlib import Path
     from PySide6.QtCore import QObject, QCoreApplication, QEvent
     from observer_assist.hud_desktop import ObsCaptureWindow
-    _, _, packages, server, sample = hud
+    desktop_view, desktop_page, packages, server, sample = hud
     archive = tmp_path / 'capture-emd.zip'
     run_path(str(Path(__file__).resolve().parents[2] / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
     packages.install(archive)
@@ -128,8 +128,10 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
     sample = deepcopy(sample)
     sample.update(matchId='123456', nativeObjectivesVisible=True)
     for team in sample['teams']:
-        team['structures'] = {'guardians': [True, True, False], 'walkers': [True, True, True]}
+        team['structures'] = {'guardians': [True, True, False], 'walkers': [True, True, True], 'base': True, 'titan': True}
     server.telemetry = sample
+    desktop_view.resize(1280, 720)
+    desktop_view.setUrl(QUrl(server.url + '/hud/?desktop=1'))
     owner = QObject()
     capture = ObsCaptureWindow(server.url, owner, size=(1280, 720))
     capture.show()
@@ -139,7 +141,7 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
             const f = document.querySelector('#overlay'), d = f?.contentDocument;
             const towers = d?.querySelector('.hud-structures');
             return Boolean(f && !f.hidden && d?.title === 'EMD.ONE' && towers && !towers.hidden &&
-                d.defaultView.getComputedStyle(towers).visibility === 'visible' && towers.getBoundingClientRect().height >= 55 &&
+                d.defaultView.getComputedStyle(towers).visibility === 'visible' && towers.getBoundingClientRect().height >= 50 &&
                 d.querySelectorAll('.hud-tower').length >= 12);
         })()"""
         wait_for(lambda: js(capture.page, "!document.querySelector('#overlay').hidden"))
@@ -149,6 +151,20 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
                 hidden:el.hidden, visibility:d.defaultView.getComputedStyle(el).visibility, markers:d.querySelectorAll('.hud-tower').length};
         })())""")
         assert capture.page.backgroundColor().alpha() == 0
+        wait_for(lambda: js(desktop_page, "innerWidth === 1280 && innerHeight === 720") and js(desktop_page, ready))
+        # At the same resolution, both consumers must paint the exact same
+        # structure layout and team colors, not a separate OBS approximation.
+        metric = """JSON.stringify((() => {
+            const d=document.querySelector('#overlay').contentDocument, panel=d.querySelector('.hud-structures');
+            const r=panel.getBoundingClientRect(), css=d.defaultView.getComputedStyle(panel);
+            return {diameter:Math.round(r.width), background:css.backgroundColor, border:css.borderColor,
+                markers:[...panel.querySelectorAll('.hud-tower')].map(m => {
+                    const b=m.getBoundingClientRect(), style=d.defaultView.getComputedStyle(m);
+                    return [m.className, Math.round(b.x-r.x),Math.round(b.y-r.y),Math.round(b.width),Math.round(b.height),
+                        style.backgroundColor,style.color,style.transform];
+                })};
+        })())"""
+        assert js(capture.page, metric) == js(desktop_page, metric)
         # The native widget may stop publishing while the match continues.
         # The capture must not suddenly lose the entire block as a result.
         gap = deepcopy(sample)
@@ -159,9 +175,12 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
         wait_for(lambda: js(capture.page, "document.querySelector('#overlay')?.contentDocument?.querySelector('#clock')?.textContent === '12:01'"))
         assert js(capture.page, ready)
         capture.set_size((1920, 1080))
+        desktop_view.resize(1920, 1080)
         wait_for(lambda: js(capture.page, "innerWidth === 1920 && innerHeight === 1080"))
         assert js(capture.page, ready)
-        wait_for(lambda: js(capture.page, "document.querySelector('#overlay').contentDocument.querySelector('.hud-structures').getBoundingClientRect().height >= 80"))
+        wait_for(lambda: js(capture.page, "document.querySelector('#overlay').contentDocument.querySelector('.hud-structures').getBoundingClientRect().height >= 68"))
+        wait_for(lambda: js(desktop_page, "innerWidth === 1920 && innerHeight === 1080 && document.querySelector('#overlay').contentDocument.querySelector('#clock').textContent === '12:01'"))
+        wait_for(lambda: js(desktop_page, metric) == js(capture.page, metric))
     finally:
         capture.close()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

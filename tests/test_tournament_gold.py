@@ -17,7 +17,7 @@ from observer_assist.tournament_result_sync import TournamentResultService, buil
 def frame(match='101'):
     return {'matchId': match, 'gameClock': '25:00', 'teams': [
         {'side': 2, 'kills': 3, 'netWorth': '42k',
-         'structures': {'guardians': [True, False, None], 'walkers': [True, True, False]},
+         'structures': {'guardians': [True, False, None], 'walkers': [True, True, False], 'base': True, 'titan': False},
          'players': [{'name': 'Ada', '_accountId': 101, 'hero': 'Haze', 'heroId': 11, 'heroDamage': 2000,
                       'heroHealing': 0, 'objectiveDamage': 90, 'netWorth': 42000, 'kills': 2, 'assists': 1,
                       'ownedItemIds': [50, 10], 'purchaseHistory': [
@@ -103,6 +103,8 @@ def test_confirmed_stats_keep_actual_build_and_optional_metrics(tmp_path):
         assert ben['hero'] is None and 'heroHealing' not in ben and 'purchaseHistory' not in ben
         assert saved['teamMetrics']['2']['kills'] == 3
         assert saved['teamMetrics']['2']['structures']['guardians'] == [True, False, None]
+        assert saved['teamMetrics']['2']['structures']['base'] is True
+        assert saved['teamMetrics']['2']['structures']['titan'] is False
 
 
 @pytest.fixture

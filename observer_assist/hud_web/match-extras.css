@@ -45,8 +45,10 @@
 .hud-outlook-left { background: var(--hud-side-2); }
 .hud-outlook-right { background: var(--hud-side-3); }
 
-/* Two mirrored halves of a compact circular objective badge. The
-   three lane columns run vertically, home toward the upper/lower edge. */
+/* Two mirrored halves of the compact circular objective diagram. Keep
+   the user's approved readable overall diameter, but use the original
+   tighter topology: base bars, tiny squares, shifted outside lanes and
+   a clear central space. This is the same drawing in HUD and OBS. */
 .hud-structures {
     box-sizing: border-box;
     --structure-diameter: clamp(46px, 6.5vh, 70px);
@@ -56,50 +58,111 @@
     display: grid;
     place-items: center;
     border-radius: 50%;
-    background: #171a20f5;
-    border: 1px solid #384651;
-    box-shadow: inset 0 0 0 1px #0c1014;
+    background: #151b20b8;
+    border: 1px solid transparent;
+    box-shadow: none;
 }
-/* The BR/EMD centre column has enough horizontal room for the same
-   readable badge on the game monitor and transparent Window Capture.
-   Do not inherit the tiny prediction-label font for its geometry. */
-html[data-custom-entry] .hud-structures {
-    --structure-diameter: clamp(64px, 9.8vh, 128px);
+/* The official BR and EMD centre columns provide more room; retain the
+   exact same subtle translucent circle rather than theme panel framing. */
+html[data-custom-entry] #hud .hud-structures {
+    /* The combined kill boxes occupy 26% of the stock centre column.
+       About four viewport-percent keeps this circle at ~0.8 of their
+       width rather than the oversized badge from the previous release. */
+    --structure-diameter: clamp(55px, 3.95vw, 132px);
+    background: #151b20b8;
+    border-color: transparent;
+    box-shadow: none;
 }
 .hud-structures[data-unknown] {
     color: #b8c5cd;
     font-size: clamp(17px, 2vh, 28px);
 }
-.hud-structure-map { display: flex; flex-direction: column; align-items: center; gap: .35em; }
-.hud-structure-team { display: flex; flex-direction: column; align-items: center; gap: .10em; }
-.hud-structure-team.hud-side-3 { flex-direction: column-reverse; }
-.hud-structure-lanes { display: grid; grid-template-columns: repeat(var(--hud-lanes, 3), max-content); gap: .24em; }
-.hud-structure-lane { display: flex; flex-direction: column; align-items: center; gap: .10em; }
-.hud-side-3 .hud-structure-lane { flex-direction: column-reverse; }
+.hud-structure-map {
+    --tower-mark: clamp(4.5px, calc(var(--structure-diameter) * .086), 10px);
+    --tower-gap: calc(var(--structure-diameter) * .030);
+    --lane-stagger: calc(var(--structure-diameter) * .045);
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.hud-structure-team {
+    position: relative;
+    min-height: 0;
+    min-width: 0;
+}
+.hud-structure-lanes {
+    position: absolute;
+    left: 50%;
+    top: 43%;
+    transform: translateX(-50%);
+    width: 58%;
+    display: grid;
+    grid-template-columns: repeat(var(--hud-lanes, 3), minmax(0, 1fr));
+    align-items: start;
+}
+.hud-structure-team[data-half="bottom"] .hud-structure-lanes {
+    top: auto;
+    bottom: 43%;
+    align-items: end;
+}
+.hud-structure-lane {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--tower-gap);
+    margin-top: var(--lane-stagger);
+}
+.hud-structure-team[data-half="bottom"] .hud-structure-lane {
+    flex-direction: column-reverse;
+    margin-top: 0;
+    margin-bottom: var(--lane-stagger);
+}
+/* Centre lane(s) stay closer to their own base in both halves. */
+.hud-structure-map[data-lanes="3"] .hud-structure-lane:nth-child(2),
+.hud-structure-map[data-lanes="4"] .hud-structure-lane:is(:nth-child(2), :nth-child(3)) {
+    margin-block: 0;
+}
 .hud-tower {
     display: block;
     position: relative;
     box-sizing: border-box;
-    width: .45em;
-    height: .45em;
+    width: var(--tower-mark);
+    height: var(--tower-mark);
     border: 1px solid currentColor;
+    border-radius: 1.5px;
     background: currentColor;
 }
-.hud-tower.guardians { width: .35em; height: .35em; transform: rotate(45deg); }
-.hud-tower.walkers { border-radius: .11em; }
-.hud-tower.base { width: .75em; height: .22em; border-radius: 2px; }
-.hud-tower.destroyed { background: transparent; opacity: .43; }
-.hud-tower.destroyed::after {
-    content: '';
+.hud-tower.guardians, .hud-tower.walkers {
+    transform: none;
+}
+.hud-tower.base, .hud-tower.titan {
     position: absolute;
-    left: -1px;
-    right: -1px;
-    top: calc(50% - .5px);
-    height: 1px;
-    background: currentColor;
-    transform: rotate(-45deg);
+    left: 50%;
+    top: 19%;
+    transform: translate(-50%, -50%);
 }
-.hud-tower.unknown { background: transparent; opacity: .70; border-style: dotted; }
+.hud-tower.base {
+    width: calc(var(--structure-diameter) * .21);
+    height: calc(var(--structure-diameter) * .035);
+    border-radius: 1px;
+}
+.hud-tower.titan { top: 32%; }
+.hud-structure-team[data-half="bottom"] :is(.hud-tower.base, .hud-tower.titan) {
+    top: auto;
+    bottom: 19%;
+    transform: translate(-50%, 50%);
+}
+.hud-structure-team[data-half="bottom"] .hud-tower.titan { bottom: 32%; }
+.hud-tower.destroyed {
+    background: #12171bb8;
+    border-color: color-mix(in srgb, currentColor 24%, #151b20);
+}
+.hud-tower.unknown {
+    background: transparent;
+    border-style: dotted;
+    opacity: .58;
+}
 
 .hud-boss-clock {
     width: 100%;

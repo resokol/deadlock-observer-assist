@@ -13,7 +13,7 @@ const words = {
     ru: {
         extras: 'Прогноз и состояние объектов', prediction: 'Прогноз победы ≈', outlook: 'Приблизительная оценка победы, не обученная модель',
         basis: 'Учитывает', economy: 'экономика', time: 'время', aliveHeroes: 'живые герои', structures: 'строения',
-        amber: 'Янтарные', sapphire: 'Сапфировые', guardian: 'Страж', walker: 'Ходок', base: 'База',
+        amber: 'Янтарные', sapphire: 'Сапфировые', guardian: 'Страж', walker: 'Ходок', base: 'База', titan: 'Титан',
         lane: 'линия', alive: 'стоит', destroyed: 'разрушен', unknown: 'нет данных',
         investment: 'Стоимость текущих предметов · оценка', atLeast: 'не менее', weapon: 'Оружие', vitality: 'Живучесть', spirit: 'Спирит',
         souls: 'душ', claims: 'Реювенатор · сферы по порядку захвата', orb: 'сфера', boss: 'Мид-босс',
@@ -21,7 +21,7 @@ const words = {
     en: {
         extras: 'Win estimate and objectives', prediction: 'Win prediction ≈', outlook: 'Approximate win estimate, not a trained model',
         basis: 'Inputs', economy: 'economy', time: 'time', aliveHeroes: 'living heroes', structures: 'structures',
-        amber: 'Amber', sapphire: 'Sapphire', guardian: 'Guardian', walker: 'Walker', base: 'Base',
+        amber: 'Amber', sapphire: 'Sapphire', guardian: 'Guardian', walker: 'Walker', base: 'Base', titan: 'Titan',
         lane: 'lane', alive: 'standing', destroyed: 'destroyed', unknown: 'no data',
         investment: 'Estimated value of currently owned items', atLeast: 'at least', weapon: 'Weapon', vitality: 'Vitality', spirit: 'Spirit',
         souls: 'souls', claims: 'Rejuvenator · orbs in claim order', orb: 'orb', boss: 'Mid Boss',
@@ -37,7 +37,7 @@ let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
 // Keep the confirmed lane layout for the current match, but never turn
 // missing tower state into a live/dead assertion.
-let structureMatch, structureSeconds, structureLanes, structureHasBase = false;
+let structureMatch, structureSeconds, structureLanes, structureHasTitan = false;
 let previousInvestment;
 const element = (tag, className, text) => {
     const el = document.createElement(tag);
@@ -126,17 +126,18 @@ function paintStructures(telemetry, settings) {
     if (!hasTeams || identity !== structureMatch ||
             Number.isFinite(seconds) && Number.isFinite(structureSeconds) && seconds < structureSeconds) {
         structureLanes = undefined;
-        structureHasBase = false;
+        structureHasTitan = false;
+        structureSeconds = undefined;
         lastStructures = undefined;
     }
     structureMatch = identity;
     if (seconds !== null) structureSeconds = seconds;
     else if (!hasTeams) structureSeconds = undefined;
-    const data = [2,3].map(side => teams?.find(t => t.side === side)?.structures);
+    const data = [2,3].map(side => hasTeams ? teams.find(t => t.side === side)?.structures : undefined);
     const laneSizes = new Set(data.flatMap(t => ['guardians', 'walkers'].map(group => t?.[group])
         .filter(values => Array.isArray(values) && [3, 4].includes(values.length)).map(values => values.length)));
     if (laneSizes.size === 1) structureLanes = [...laneSizes][0];
-    if (data.some(team => typeof team?.base === 'boolean')) structureHasBase = true;
+    if (data.some(team => typeof team?.titan === 'boolean')) structureHasTitan = true;
     const lanes = structureLanes;
 
     // The native badge is part of the game window, not this transparent HUD
@@ -160,21 +161,27 @@ function paintStructures(telemetry, settings) {
     }
     const labels = wordsFor();
     const names = [2, 3].map(side => teamName(side, settings, labels));
-    const key = JSON.stringify([lanes, structureHasBase, data, language(), names]);
+    const key = JSON.stringify([lanes, structureHasTitan, data, language(), names]);
     if (lastStructures === key) return;
     lastStructures = key;
     const map = element('div', 'hud-structure-map');
     map.setAttribute('role', 'group');
     map.setAttribute('aria-label', labels.structures);
     map.style.setProperty('--hud-lanes', lanes);
-    // Base state is not inferred from the lane towers. Include it only
-    // when at least one team actually reports a confirmed base state.
-    const showBase = structureHasBase;
+    map.dataset.lanes = String(lanes);
+    // Both base bars are part of the topology; use the unknown state
+    // unless there is actual base evidence. Titan is optional, and after
+    // its first observation keeps its position through incomplete packets.
+    const showTitan = structureHasTitan;
     structures.title = labels.structures;
     structures.setAttribute('aria-label', labels.structures);
-    for (const [index, side] of [2,3].entries()) {
+    // Preserve the reference map orientation: right/side 3 above,
+    // left/side 2 below. Color and data remain bound to the actual side.
+    for (const side of [3, 2]) {
+        const index = side === 2 ? 0 : 1;
         const team = data[index];
         const row = element('div', 'hud-structure-team hud-side-' + side);
+        row.dataset.half = side === 3 ? 'top' : 'bottom';
         const columns = element('div', 'hud-structure-lanes');
         for (let lane = 0; lane < lanes; lane++) {
             const column = element('div', 'hud-structure-lane');
@@ -187,7 +194,8 @@ function paintStructures(telemetry, settings) {
             }
             columns.append(column);
         }
-        if (showBase) row.append(structureMarker('base', team?.base, names[index] + ' · ' + labels.base));
+        row.append(structureMarker('base', team?.base, names[index] + ' · ' + labels.base));
+        if (showTitan) row.append(structureMarker('titan', team?.titan, names[index] + ' · ' + labels.titan));
         row.append(columns);
         map.append(row);
     }

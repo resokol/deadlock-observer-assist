@@ -330,7 +330,7 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
     sample['selected']['estimatedInvestment'] = {'weapon': 6000, 'vitality': 3000, 'spirit': 1000}
     QTest.qWait(1100)
     server.telemetry = sample
-    wait_for(lambda: js(page, "document.querySelectorAll('.hud-claim').length === 3 && document.querySelectorAll('.hud-tower').length === 12 && !document.querySelector('.hud-outlook').hidden"))
+    wait_for(lambda: js(page, "document.querySelectorAll('.hud-claim').length === 3 && document.querySelectorAll('.hud-tower').length === 14 && !document.querySelector('.hud-outlook').hidden"))
     assert js(page, "document.querySelector('.hud-outlook-row').textContent.match(/^[0-9]+%[0-9]+%$/) !== null")
     assert js(page, "document.querySelector('.hud-outlook-label').textContent.includes('Прогноз победы')")
     assert js(page, "document.querySelector('.hud-outlook').title.includes('оценка')")
@@ -342,7 +342,7 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
     assert js(page, "document.querySelectorAll('.hud-claim.hud-side-2').length") == 2
     assert js(page, "document.querySelectorAll('#event-feed > .hud-claims').length") == 1
     assert js(page, "document.querySelector('.hud-live-extras .hud-claims') === null")
-    assert js(page, "document.querySelectorAll('.hud-tower.unknown').length") == 2
+    assert js(page, "document.querySelectorAll('.hud-tower.unknown').length") == 4
     for size in [(1280,720),(1920,1080),(3440,1440)]:
         wait_for_viewport(view, page, *size)
         geometry = settled_layout_measure(page, '''JSON.stringify((() => {
@@ -372,7 +372,7 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
         assert b['meters']['left'] >= b['name']['right'] - 1
         assert 0 <= b['identity']['right'] - b['meters']['right'] <= 14
         assert 17 <= b['meters']['height'] <= b['identity']['height'] + 1
-        assert b['walker']['top'] < b['guardian']['top'] < b['guardianRight']['top'] < b['walkerRight']['top']
+        assert b['walkerRight']['top'] < b['guardianRight']['top'] < b['guardian']['top'] < b['walker']['top']
         assert abs(b['structures']['height'] - b['structures']['width']) < 1
         assert len(set(b['laneTops'])) == 3
 
@@ -383,11 +383,13 @@ def test_compact_extras_preserve_unknown_states_and_selected_team_colors(hud):
     settings = packages.settings('battle-report')
     packages.set_settings('battle-report', {**settings, 'leftColor': '#f54268', 'rightColor': '#55aaff'})
     sample = deepcopy(sample)
-    sample['teams'][0]['structures'] = {'guardians': [True, False, None], 'walkers': [True, None, True], 'base': True}
-    sample['teams'][1]['structures'] = {'guardians': [None, False, None], 'walkers': [None, True, False]}
+    sample['teams'][0]['structures'] = {'guardians': [True, False, None], 'walkers': [True, None, True], 'base': True, 'titan': True}
+    sample['teams'][1]['structures'] = {'guardians': [None, False, None], 'walkers': [None, True, False], 'titan': False}
     sample['selected']['estimatedInvestment'] = {'weapon': 2500}
     server.telemetry = sample
-    wait_for(lambda: js(page, "document.querySelectorAll('.hud-tower').length === 14"))
+    wait_for(lambda: js(page, "document.querySelectorAll('.hud-tower').length === 16"))
+    assert js(page, "document.querySelectorAll('.hud-tower.titan.alive').length") == 1
+    assert js(page, "document.querySelectorAll('.hud-tower.titan.destroyed').length") == 1
     assert js(page, "document.querySelectorAll('.hud-tower.base.alive').length") == 1
     assert js(page, "document.querySelectorAll('.hud-tower.base.unknown').length") == 1
     assert js(page, "document.querySelector('.hud-tower.unknown').getAttribute('aria-label').includes('нет данных')")
@@ -1100,7 +1102,7 @@ def test_forecast_and_towers_have_visible_gap_only_when_both_present(hud, native
         return root && !root.hidden && outlook && !outlook.hidden && towers && !towers.hidden
           && outlook.querySelector('.hud-outlook-row') !== null
           && getComputedStyle(towers).visibility === 'visible' &&
-          towers.querySelectorAll('.hud-tower').length === 12
+          towers.querySelectorAll('.hud-tower').length === 14
           && [root, outlook, towers].every(el => el.getBoundingClientRect().height > 0);
     }})()"""
     wait_for(lambda: js(page, ready))
@@ -1302,26 +1304,56 @@ def test_desktop_structure_badge_is_readable_and_survives_native_flag_and_partia
         team['structures'] = {'guardians': [True, True, False], 'walkers': [True, True, True]}
     sample.update(nativeObjectivesVisible=True, winEstimate={'left': 60, 'right': 40, 'method': 'heuristic'})
     server.telemetry = sample
-    wait_for(lambda: js(page, "document.querySelectorAll('.hud-tower').length === 12 && "
+    wait_for(lambda: js(page, "document.querySelectorAll('.hud-tower').length === 14 && "
         "getComputedStyle(document.querySelector('.hud-structures')).visibility === 'visible'"))
     for width, height in ((1280,720),(1920,1080),(3440,1440)):
         wait_for_viewport(view, page, width, height)
         geometry = settled_layout_measure(page, """JSON.stringify((() => {
             const badge=document.querySelector('.hud-structures'), r=badge.getBoundingClientRect();
-            const mark=badge.querySelector('.hud-tower').getBoundingClientRect();
+            const mark=badge.querySelector('.hud-tower.guardians').getBoundingClientRect();
+            const side = n=>badge.querySelector('.hud-structure-team.hud-side-'+n);
+            const lanes = n=>[...side(n).querySelectorAll('.hud-structure-lane')].map(e=>e.getBoundingClientRect());
+            const first=lanes(3), second=lanes(2);
+            const topBase=side(3).querySelector('.hud-tower.base').getBoundingClientRect();
+            const bottomBase=side(2).querySelector('.hud-tower.base').getBoundingClientRect();
+            const correctOrientation=badge.querySelector('.hud-structure-team').classList.contains('hud-side-3') &&
+                getComputedStyle(side(3)).color===getComputedStyle(document.querySelector('.hud-side-3')).color;
+            const paint=getComputedStyle(badge);
             const score=document.querySelector('.match-score').getBoundingClientRect();
+            const kills=document.querySelector('.match-kills').getBoundingClientRect();
             const outlook=document.querySelector('.hud-outlook').getBoundingClientRect();
-            return {width:r.width,height:r.height,marker:mark.width,above:score.bottom<=r.top,
-                gap:outlook.top-r.bottom,visible:getComputedStyle(badge).visibility,
+            return {width:r.width,height:r.height,killsWidth:kills.width,marker:mark.width,above:score.bottom<=r.top,
+                gap:outlook.top-r.bottom,visible:paint.visibility,
+                background:paint.backgroundColor,border:paint.borderTopColor,shadow:paint.boxShadow,
+                diamond:getComputedStyle(badge.querySelector('.hud-tower.guardians')).transform,
+                stagger:[first[0].top-first[1].top,first[2].top-first[1].top,
+                    second[1].top-second[0].top,second[1].top-second[2].top],
+                midGap:Math.min(...second.map(e=>e.top))-Math.max(...first.map(e=>e.bottom)),
+                baseWidth:topBase.width,baseHeight:topBase.height,
+                correctOrientation, baseAtHome:topBase.bottom<Math.min(...first.map(e=>e.top)) &&
+                    bottomBase.top>Math.max(...second.map(e=>e.bottom)),
                 fit:[...badge.querySelectorAll('.hud-tower')].every(t=>{
                     const m=t.getBoundingClientRect();
                     return m.left>=r.left && m.right<=r.right && m.top>=r.top && m.bottom<=r.bottom;
                 })};
         })())""")
         assert abs(geometry['width']-geometry['height']) <= 1, geometry
-        assert geometry['width'] >= (95 if height >= 1080 else 65), geometry
-        assert geometry['marker'] >= 7 and geometry['gap'] >= 6 and geometry['above'] and geometry['fit'], geometry
+        assert geometry['width'] >= (72 if height >= 1080 else 55), geometry
+        # Reference circle is ~0.8 of the combined kill boxes. At 720p
+        # the 55px readability floor may approach, but never exceed, them.
+        assert .70 <= geometry['width']/geometry['killsWidth'] <= .95, geometry
+        assert .055 <= geometry['marker']/geometry['width'] <= .09, geometry
+        assert geometry['diamond'] == 'none' and geometry['shadow'] == 'none', geometry
+        assert geometry['background'].startswith('rgba('), geometry
+        assert geometry['border'] == 'rgba(0, 0, 0, 0)', geometry
+        assert all(v/geometry['width'] >= .035 for v in geometry['stagger']), geometry
+        assert geometry['midGap']/geometry['width'] >= .045, geometry
+        assert .18 <= geometry['baseWidth']/geometry['width'] <= .25, geometry
+        assert geometry['baseHeight'] < geometry['marker'] and geometry['baseAtHome'] and geometry['correctOrientation'], geometry
+        assert geometry['gap'] >= 6 and geometry['above'] and geometry['fit'], geometry
         assert geometry['visible'] == 'visible'
+        if height == 1080:
+            assert view.grab().save(str(tmp_path / f'{profile}-structures.png'))
     # A one-sided or missing packet never removes the layout and never
     # invents a live/dead value for an unobserved tower.
     partial = deepcopy(sample)
@@ -1330,7 +1362,7 @@ def test_desktop_structure_badge_is_readable_and_survives_native_flag_and_partia
     for team in partial['teams']:
         team.pop('structures', None)
     server.telemetry = partial
-    wait_for(lambda: js(page, "document.querySelectorAll('.hud-tower.unknown').length === 12 && "
+    wait_for(lambda: js(page, "document.querySelectorAll('.hud-tower.unknown').length === 14 && "
         "!document.querySelector('.hud-structures').hidden"))
     partial['gameClock'] = '12:02'
     partial['nativeObjectivesVisible'] = True

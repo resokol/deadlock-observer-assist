@@ -26,7 +26,9 @@ test('reads the live native three-lane objective map and actual pause state; tin
     const removed = panel('Team1Tier1_3', 'Panel', ['Icon','Team1','Tier1']);
     const fourth = panel('Team2Tier2_4', 'Panel', ['Icon','Team2','Tier2','Alive']);
     const unused = panel('Team2Tier1_2', 'Panel', ['Icon','Team2','Tier1','Alive']);
-    const objectives = panel('ObjectivesMap','CitadelObjectivesMap',['ThreeLane'],[amber,removed,fourth,unused]);
+    const core = panel('Team1Core', 'Panel', ['Icon','Team1','Core','Alive']);
+    const titan = panel('Team1Titan', 'Panel', ['Icon','Team1','Titan']);
+    const objectives = panel('ObjectivesMap','CitadelObjectivesMap',['ThreeLane'],[amber,removed,fourth,unused,core,titan]);
     const time = panel('GameTime','Label'); time.text='10:00';
     const top = panel('TopBar','CitadelHudTopBar',[],[objectives,time]);
     const label = panel('PausedLabel','Label');
@@ -57,6 +59,10 @@ test('reads the live native three-lane objective map and actual pause state; tin
     let packet=snapshot();
     assert.deepEqual(packet.teams[0].structures.guardians,[true,false,null]);
     assert.deepEqual(packet.teams[1].structures.walkers,[null,null,true]);
+    assert.equal(packet.teams[0].structures.base,true);
+    assert.equal(packet.teams[0].structures.titan,false);
+    assert.equal(packet.teams[1].structures.base,undefined);
+    assert.equal(packet.teams[1].structures.titan,undefined);
     assert.equal(packet.paused,false);
     assert.equal(icon.style.washColor,'#aa2211');
     assert.equal(neutral.style.washColor,undefined);
@@ -65,7 +71,7 @@ test('reads the live native three-lane objective map and actual pause state; tin
     guardian.classes.delete('team1');guardian.classes.add('team2');
     assert.equal(snapshot().paused,true);
     assert.equal(icon.style.washColor,'#3344ff');
-    amber.classes.delete('Alive');fourth.classes.delete('Alive');
+    amber.classes.delete('Alive');fourth.classes.delete('Alive');core.classes.delete('Alive');
     assert.equal(snapshot().teams[0].structures,undefined,'an uninitialized map is not an all-destroyed result');
     objectives.classes.delete('ThreeLane');objectives.classes.add('FourLane');
     assert.deepEqual(snapshot().teams[1].structures.guardians,[null,true,null,null]);

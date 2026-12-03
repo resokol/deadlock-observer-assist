@@ -1689,6 +1689,13 @@ CATALOG.update({
 TEMPLATES.update({
     'Добавлено игроков: {count}. Составы: {left} — {right}.': 'Players added: {count}. Rosters: {left} — {right}.',
     'Составы уже зарегистрированы: {left} — {right}. Данные проверены.': 'Rosters already registered: {left} — {right}. Data verified.',
+    'Восстановить состав из архива': 'Restore archived roster',
+    'В текущем матче найдены архивные игроки или команды. Восстановить только совпавшие регистрации и добавить новых игроков? История и эфирные ники сохранятся.':
+        'Archived players or teams were found in the current match. Restore matching registrations and add new players? History and broadcast nicknames will be preserved.',
+    'Импорт отменён. Архивные записи не изменены.': 'Import cancelled. Archived registrations are unchanged.',
+    'Матч или турнир изменился. Повторите импорт.': 'The match or tournament changed. Retry the import.',
+    'Восстановлены составы: {left} — {right}. Добавлено или восстановлено игроков: {count}.':
+        'Rosters restored: {left} — {right}. Players added or restored: {count}.',
 })
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}

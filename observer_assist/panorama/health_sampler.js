@@ -968,11 +968,13 @@ const nativeHudOptions = null;
                 if (alive) initialized = true;
                 return alive;
             };
-            read('Core', 'Core');
-            read('Titan', 'Titan');
+            const base = read('Core', 'Core');
+            const titan = read('Titan', 'Titan');
             rows[side] = {
                 guardians: lanes.map(lane => read('Tier1_' + lane, 'Tier1')),
                 walkers: lanes.map(lane => read('Tier2_' + lane, 'Tier2')),
+                ...(base !== null ? {base} : {}),
+                ...(titan !== null ? {titan} : {}),
             };
         }
         // A newly attached or stale widget has only the default inactive styles.

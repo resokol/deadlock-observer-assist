@@ -191,7 +191,7 @@ def confirmed_team_extras(team):
     if isinstance(structures, dict):
         observed = {}
         for key, value in structures.items():
-            if key not in ('guardians', 'walkers', 'base', 'shrines', 'patron'):
+            if key not in ('guardians', 'walkers', 'base', 'titan', 'shrines', 'patron'):
                 continue
             if isinstance(value, list) and len(value) <= 12 and all(v is None or type(v) is bool for v in value):
                 observed[key] = value
@@ -331,8 +331,16 @@ def can_import_match(snapshot):
         return False
 
 
-def _team(data, team_id):
-    found = next((team for team in data['teams'] if team['id'] == team_id and not team.get('archived')), None)
+class ArchivedRosterError(ValueError):
+    """The operator must explicitly approve restoring registrations from the archive."""
+
+    def __init__(self):
+        super().__init__('Игрок или команда находится в архиве. Добавьте вручную для восстановления.')
+
+
+def _team(data, team_id, *, include_archived=False):
+    found = next((team for team in data['teams'] if team['id'] == team_id and
+                  (include_archived or not team.get('archived'))), None)
     if found is None:
         raise ValueError('Выберите команду турнира.')
     return found
@@ -551,7 +559,7 @@ class TournamentStore:
                 raise ValueError('Достигнут общий лимит логотипов турнира.')
             self._save(data)
 
-    def known_match_teams(self, tournament_id, snapshot):
+    def known_match_teams(self, tournament_id, snapshot, *, include_archived=False):
         """Identify both sides from existing unambiguous roster identities.
 
         This is only a suggestion for a new match. Never move a registration
@@ -560,17 +568,18 @@ class TournamentStore:
         sides = _live_rosters(snapshot)
         with self._lock:
             data = self._require(tournament_id)
-            teams = [team for team in data['teams'] if not team.get('archived')]
+            teams = [team for team in data['teams'] if include_archived or not team.get('archived')]
             detected = {}
             for side, (_, roster) in sides.items():
                 ids = set()
                 for observed in roster:
                     account = observed['_accountId']
                     candidates = [(team, player) for team in teams for player in team['players']
-                                  if account and player['accountId'] == account and not player.get('archived')]
+                                  if account and player['accountId'] == account and
+                                  (include_archived or not player.get('archived'))]
                     if not candidates:
                         candidates = [(team, player) for team in teams
-                                      for player in _matches(team['players'], observed)]
+                                      for player in _matches(team['players'], observed, include_archived=include_archived)]
                     if len(candidates) > 1:
                         return None
                     if candidates:
@@ -580,7 +589,7 @@ class TournamentStore:
                 detected[side] = ids.pop()
             return (detected[2], detected[3]) if detected[2] != detected[3] else None
 
-    def import_match(self, tournament_id, snapshot, *, left=None, right=None):
+    def import_match(self, tournament_id, snapshot, *, left=None, right=None, restore_archived=False):
         """Import the actual two side lineups in one atomic change.
 
         Match known identities before inventing a label for a new team; an
@@ -591,9 +600,12 @@ class TournamentStore:
         with self._lock:
             data = self._require(tournament_id)
             teams = data['teams']
-            chosen = {2: _team(data, left) if left else None, 3: _team(data, right) if right else None}
+            chosen = {2: _team(data, left, include_archived=True) if left else None,
+                      3: _team(data, right, include_archived=True) if right else None}
             if left and left == right:
                 raise ValueError('Выберите две разные команды.')
+            if not restore_archived and any(team and team.get('archived') for team in chosen.values()):
+                raise ArchivedRosterError()
             # Check archived registrations even with manually selected teams.
             # An exact account outranks nickname matches across all teams.
             for side, (_, roster) in sides.items():
@@ -601,10 +613,23 @@ class TournamentStore:
                 for observed in roster:
                     account = observed['_accountId']
                     candidates = [(t, p) for t in teams for p in t['players'] if account and p['accountId'] == account]
+                    exact = bool(candidates)
                     if not candidates:
                         candidates = [(t, p) for t in teams for p in _matches(t['players'], observed, include_archived=True)]
+                    if exact and chosen[side] is not None and any(t is not chosen[side] for t, _ in candidates):
+                        raise ValueError('Игроки текущей стороны зарегистрированы в разных командах.')
+                    # An explicit side assignment disambiguates nickname-only
+                    # matches within that team, not an account in another team.
+                    if restore_archived and chosen[side] is not None and not exact:
+                        local = [(t, p) for t, p in candidates if t is chosen[side]]
+                        if not account and not local and any(t.get('archived') or p.get('archived') for t, p in candidates):
+                            raise ValueError('Неоднозначный ник игрока. Укажите команды и Steam ID.')
+                        candidates = local
                     if any(t.get('archived') or p.get('archived') for t, p in candidates):
-                        raise ValueError('Игрок или команда находится в архиве. Добавьте вручную для восстановления.')
+                        if not restore_archived:
+                            raise ArchivedRosterError()
+                        if len(candidates) != 1:
+                            raise ValueError('Неоднозначный ник игрока. Укажите команды и Steam ID.')
                     if chosen[side] is not None:
                         continue
                     if len(candidates) > 1:
@@ -614,7 +639,7 @@ class TournamentStore:
                 if len(matches) > 1:
                     raise ValueError('Игроки текущей стороны зарегистрированы в разных командах.')
                 if matches:
-                    chosen[side] = _team(data, next(iter(matches)))
+                    chosen[side] = _team(data, next(iter(matches)), include_archived=restore_archived)
             if chosen[2] is not None and chosen[2] is chosen[3]:
                 raise ValueError('Выберите две разные команды.')
             for side, (given_name, _) in sides.items():
@@ -626,7 +651,10 @@ class TournamentStore:
                 # A real team name from telemetry may identify an empty team.
                 same = next((t for t in teams if t['name'].casefold() == name.casefold() and t is not other), None)
                 if same is not None and same.get('archived') and given_name:
-                    raise ValueError('Игрок или команда находится в архиве. Добавьте вручную для восстановления.')
+                    if not restore_archived:
+                        raise ArchivedRosterError()
+                    chosen[side] = same
+                    continue
                 if same is not None and not same.get('archived') and (not same['players'] or given_name):
                     chosen[side] = same
                     continue
@@ -642,6 +670,10 @@ class TournamentStore:
                 teams.append(chosen[side])
             if chosen[2] is chosen[3]:
                 raise ValueError('Выберите две разные команды.')
+            if restore_archived:
+                for team in chosen.values():
+                    if team.get('archived'):
+                        team['archived'] = False
             total = 0
             seen = set()
             for side, (_, roster) in sides.items():
@@ -649,7 +681,7 @@ class TournamentStore:
                 # Do not arbitrarily bind an existing name-only registration
                 # to one of two new accounts with the same game nickname.
                 for player in team['players']:
-                    if not player.get('archived') and player['accountId'] is None and sum(
+                    if (restore_archived or not player.get('archived')) and player['accountId'] is None and sum(
                             p['name'].casefold() in _names(player) for p in roster) > 1:
                         raise ValueError('Неоднозначный ник игрока. Укажите Steam ID.')
                 roster_accounts = {p['_accountId'] for p in roster if p['_accountId']}
@@ -659,11 +691,14 @@ class TournamentStore:
                     account, name = observed['_accountId'], observed['name']
                     if account and any(p['accountId'] == account for t in teams if t is not team for p in t['players']):
                         raise ValueError('Игроки текущей стороны зарегистрированы в разных командах.')
-                    matches = _matches(team['players'], observed)
+                    matches = _matches(team['players'], observed, include_archived=restore_archived)
                     if len(matches) > 1:
                         raise ValueError('Неоднозначный ник игрока. Укажите Steam ID.')
                     if matches:
                         player = matches[0]
+                        if player.get('archived'):
+                            player['archived'] = False
+                            total += 1
                         if account and player['accountId'] is None:
                             player['accountId'] = account
                         _remember_account_name(player, observed)
@@ -673,7 +708,8 @@ class TournamentStore:
                                 raise ValueError('Достигнут лимит игровых ников игрока.')
                             known.append(name)
                     else:
-                        if not account and unresolved_accounts:
+                        if not account and (unresolved_accounts or any(
+                                p.get('accountOnly') and name.casefold() in _names(p) for p in team['players'])):
                             raise ValueError('Не получены Steam ID игроков. Дождитесь данных матча и повторите импорт.')
                         if len(team['players']) >= 64:
                             raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')

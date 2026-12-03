@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, Q
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
-from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, TournamentHistory,
+from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, ArchivedRosterError, TournamentHistory,
                           can_import_match, validate_team_logo, validate_tournament, _account, _name, _observed_account)
 from .steam_profiles import lookup_steam_nickname
 from .i18n_qt import USER_TEXT_ROLE, ui_text
@@ -360,20 +360,34 @@ class TournamentPanel(QWidget):
     def _import_match(self):
         if self._slave:
             return
-        snapshot = self._recovered if self._recovered is not None else self.current_match()
+        snapshot = deepcopy(self._recovered if self._recovered is not None else self.current_match())
         count, assigned = 0, (None, None)
+        restored = False
         match_id = str(snapshot.get('matchId') or '') if isinstance(snapshot, dict) else ''
         def operation():
-            nonlocal count, assigned
+            nonlocal count, assigned, restored
             tid = self.tournament.currentData()
             left, right = self.amber.currentData(), self.sapphire.currentData()
             # A selection persisted from a previous match must not block a
             # confirmed reversal of the same registered rosters on the map.
             if self.settings.value('tournament/sideMatchId', '', type=str) != match_id:
-                known = self.store.known_match_teams(tid, snapshot)
+                known = self.store.known_match_teams(tid, snapshot, include_archived=True)
                 if known is not None:
                     left, right = known
-            left, right, count = self.store.import_match(tid, snapshot, left=left, right=right)
+            try:
+                left, right, count = self.store.import_match(tid, snapshot, left=left, right=right)
+            except ArchivedRosterError:
+                if QMessageBox.question(self, ui_text(self, 'Восстановить состав из архива'),
+                    ui_text(self, 'В текущем матче найдены архивные игроки или команды. Восстановить только совпавшие регистрации и добавить новых игроков? История и эфирные ники сохранятся.'),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                    raise ValueError('Импорт отменён. Архивные записи не изменены.')
+                current = self._recovered if self._recovered is not None else self.current_match()
+                if self._slave or self.tournament.currentData() != tid or not isinstance(current, dict) or str(current.get('matchId') or '') != match_id:
+                    raise ValueError('Матч или турнир изменился. Повторите импорт.')
+                left, right, count = self.store.import_match(tid, deepcopy(current), left=left, right=right,
+                                                             restore_archived=True)
+                restored = True
             assigned = left, right
             self.settings.setValue('tournament/amber', left)
             self.settings.setValue('tournament/sapphire', right)
@@ -384,7 +398,10 @@ class TournamentPanel(QWidget):
             if self.team.currentData() not in assigned:
                 self.team.setCurrentIndex(self.team.findData(assigned[0]))
             names = (self.amber.currentText(), self.sapphire.currentText())
-            if count:
+            if restored:
+                text = ui_text(self, 'Восстановлены составы: {left} — {right}. Добавлено или восстановлено игроков: {count}.',
+                               left=names[0], right=names[1], count=count)
+            elif count:
                 text = ui_text(self, 'Добавлено игроков: {count}. Составы: {left} — {right}.',
                                count=count, left=names[0], right=names[1])
             else:

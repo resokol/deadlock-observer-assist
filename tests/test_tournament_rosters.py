@@ -223,6 +223,76 @@ def test_archived_roster_cannot_be_implicitly_reactivated_or_transferred(tmp_pat
         assert db.get(tid)['teams'][0]['players'][0]['archived'] is True
 
 
+def test_confirmed_import_restores_only_observed_archived_roster_with_stable_ids(tmp_path):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left, right, _ = db.import_match(tid, frame())
+        db.record(tid, left, right, 2, frame())
+        before = db.get(tid)
+        player_id = before['teams'][0]['players'][0]['id']
+        unused = db.add_player(tid, left, 'Absent', 999)
+        db.set_player_nickname(tid, left, player_id, 'On-air Ada')
+        db.remove_player(tid, left, player_id)
+        db.remove_player(tid, left, unused)
+        db.remove_team(tid, right)
+        archived = db.get(tid)
+        snap = frame('102')
+        snap['teams'][0]['players'][0]['name'] = 'Changed Steam name'
+        snap['teams'][0]['players'].append({'name': 'New', '_accountId': 104})
+        assert db.known_match_teams(tid, snap, include_archived=True) == (left, right)
+        with pytest.raises(ValueError):
+            db.import_match(tid, snap, left=left, right=right)
+        assert db.get(tid) == archived
+        assert db.import_match(tid, snap, left=left, right=right, restore_archived=True) == (left, right, 2)
+        data = db.get(tid)
+        assert data['matches'] == before['matches']
+        assert not data['teams'][1].get('archived')
+        assert data['teams'][0]['players'][0]['id'] == player_id
+        assert not data['teams'][0]['players'][0].get('archived')
+        assert data['teams'][0]['players'][0]['displayName'] == 'On-air Ada'
+        assert data['teams'][0]['players'][2]['archived'] is True
+        assert db.import_match(tid, snap, restore_archived=True) == (left, right, 0)
+        assert db.get(tid) == data
+
+
+def test_confirmed_archive_restore_does_not_move_players_between_teams(tmp_path):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left, right, _ = db.import_match(tid, frame())
+        player = db.get(tid)['teams'][0]['players'][0]
+        db.remove_player(tid, left, player['id'])
+        before = db.get(tid)
+        with pytest.raises(ValueError):
+            db.import_match(tid, frame('102'), left=right, right=left, restore_archived=True)
+        assert db.get(tid) == before
+
+
+def test_confirmed_restore_can_reuse_unique_legacy_nickname_without_duplicating(tmp_path):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left, right = db.add_team(tid, 'Alpha'), db.add_team(tid, 'Beta')
+        legacy = db.add_player(tid, left, 'Ada')
+        db.remove_player(tid, left, legacy)
+        db.add_player(tid, right, 'Ben', 102)
+        assert db.import_match(tid, frame(), left=left, right=right, restore_archived=True) == (left, right, 2)
+        player = db.get(tid)['teams'][0]['players'][0]
+        assert player['id'] == legacy and player['accountId'] == 101 and not player.get('archived')
+
+
+def test_archived_account_only_player_requires_the_actual_steam_id(tmp_path):
+    with TournamentStore(tmp_path / 'db.sqlite') as db:
+        tid = db.create('Cup')
+        left, right = db.add_team(tid, 'Alpha'), db.add_team(tid, 'Beta')
+        player_id = db.add_player_by_account(tid, left, 101, nickname='Ada')
+        db.remove_player(tid, left, player_id)
+        before = db.get(tid)
+        missing = frame()
+        missing['teams'][0]['players'][0].pop('_accountId')
+        with pytest.raises(ValueError, match='Steam ID'):
+            db.import_match(tid, missing, left=left, right=right, restore_archived=True)
+        assert db.get(tid) == before
+
+
 def test_full_resolution_512_png_and_peer_data_are_accepted(tmp_path):
     with TournamentStore(tmp_path / 'db.sqlite') as db:
         tid = db.create('Cup')

@@ -94,6 +94,41 @@ def test_import_edit_rosters_logo_and_slave_readonly(tmp_path, monkeypatch):
         store.close()
 
 
+def test_match_import_can_confirm_archive_restore_without_duplicate_or_history_loss(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path / 'db.sqlite')
+    tid = store.create('Cup')
+    snapshot = {'matchId': '123', 'gameClock': '12:00', 'teams': [
+        {'side': 2, 'players': [{'name': 'Ada', '_accountId': 101}]},
+        {'side': 3, 'players': [{'name': 'Ben', '_accountId': 102}]},
+    ]}
+    left, right, _ = store.import_match(tid, snapshot)
+    ident = store.get(tid)['teams'][0]['players'][0]['id']
+    store.remove_player(tid, left, ident)
+    archived = store.get(tid)
+    settings = QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active', tid)
+    panel = TournamentPanel(store, settings, lambda: snapshot)
+    try:
+        monkeypatch.setattr(QMessageBox, 'question', lambda *a, **kw: QMessageBox.StandardButton.No)
+        panel.import_players.click()
+        assert store.get(tid) == archived
+        monkeypatch.setattr(QMessageBox, 'question', lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        panel.import_players.click()
+        player = store.get(tid)['teams'][0]['players'][0]
+        assert player['id'] == ident and not player.get('archived')
+        assert panel.amber.currentData() == left and panel.sapphire.currentData() == right
+        assert panel.players.count() == 1 and 'Ada' in panel.players.item(0).text()
+        assert 'Восстанов' in panel.import_status.text()
+        panel.import_players.click()
+        assert len(store.get(tid)['teams'][0]['players']) == 1
+    finally:
+        panel.stop(); panel.close(); panel.deleteLater()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        store.close()
+
+
 def test_match_id_timer_stays_in_selected_language_without_rewriting_label(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QWidget
     from observer_assist.i18n_qt import LanguageController
