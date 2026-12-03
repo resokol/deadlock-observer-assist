@@ -69,6 +69,13 @@ def test_composite_shares_operator_selection_and_reuses_prepared_frames(hud):
     terminated = []
     page.renderProcessTerminated.connect(lambda status, code: terminated.append((str(status), code)))
     view.setUrl(QUrl(server.url + '/hud/'))
+    # Essential HUD navigation precedes observer prewarming by design.
+    # Independently bound both stages so a cold Windows Chromium base
+    # navigation does not consume the child's entire preparation budget.
+    wait_for(lambda: js(page, """(() => {
+        const base=document.querySelector('#overlay');
+        return Boolean(base && !base.hidden && base.contentDocument?.querySelector('#clock')?.textContent === '12:00');
+    })()"""))
     try:
         wait_for(lambda: js(page, """Boolean(document.querySelector('#observer-layer')?.contentDocument?.querySelector('[data-graphic="/overview/"]')
             ?.contentDocument?.documentElement?.dataset.graphicReady === '1')"""))
