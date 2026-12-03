@@ -14,7 +14,7 @@ def test_operator_sections_and_narrow_navigation(tmp_path):
     try:
         assert window.sections.currentIndex() == window.page_indexes['dashboard']
         assert set(window.page_indexes) == {
-            'dashboard', 'connection', 'players', 'incoming', 'exports', 'history', 'analytics', 'import_gold'}
+            'dashboard', 'connection', 'players', 'incoming', 'exports', 'manual_json', 'history', 'analytics', 'import_gold'}
         for width in (710, 1120):
             window.resize(width, 760)
             window.show()
