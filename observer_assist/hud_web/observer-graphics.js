@@ -21,7 +21,7 @@ function mount(entry) {
     entry.frame.src = entry.url;
     document.body.append(entry.frame);
     // A failed document must not hold all the remaining preparation hostage.
-    entry.mountTimer = setTimeout(() => loaded(entry), 3000);
+    entry.mountTimer = setTimeout(() => loaded(entry), 7000);
 }
 function loaded(entry) {
     if (!entry.mounting) return;
@@ -31,7 +31,7 @@ function loaded(entry) {
     prepareNext();
 }
 function prepareNext() {
-    while (loading < 2 && waiting.length) {
+    while (loading < 1 && waiting.length) {
         const next = waiting.shift();
         if (!next.mounted) mount(next);
     }
@@ -103,16 +103,21 @@ function choose(key) {
     }
 }
 window.addEventListener('message', event => {
-    if (event.origin !== location.origin || event.data?.type !== 'deadlock-graphic-warm') return;
+    if (event.origin !== location.origin || !['deadlock-graphic-warm', 'deadlock-graphic-prepared'].includes(event.data?.type)) return;
     const entry = [...frames.values()].find(item => item.frame.contentWindow === event.source);
     if (!entry) return;
+    if (event.data.type === 'deadlock-graphic-prepared') {
+        loaded(entry);
+        return;
+    }
     entry.ready = true;
-    loaded(entry);
     const root = entry.frame.contentDocument?.documentElement;
     if (root) entry.frame.style.colorScheme = entry.frame.contentWindow.getComputedStyle(root).colorScheme;
     dispatch(entry, true);
 });
-prepareNext();
+// Establish the single shared stream before launching child documents and
+// their asset requests. Each prepared child can then immediately receive the
+// latest snapshot when its scripts announce readiness.
 const stream = new EventSource('/api/v1/observer-graphics/events');
 stream.onmessage = ({data}) => {
     try {
@@ -120,6 +125,7 @@ stream.onmessage = ({data}) => {
         clearTimeout(disconnectTimer);
         disconnectTimer = undefined;
         for (const entry of frames.values()) dispatch(entry);
+        prepareNext();
         choose(latest.route === '/tournament-analytics/' && latest.mode === 'carousel'
             ? latest.route + 'carousel' : latest.route);
     } catch {}

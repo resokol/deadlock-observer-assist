@@ -6,7 +6,7 @@ window.DeadlockGraphic = (() => {
     const assets = [];
     const imageCache = new Map();
     const jsonCache = new Map();
-    let pending, building = false, ready = false;
+    let pending, building = false, ready = false, assetsPrepared = false;
     const timeoutMs = 3500;
     function bounded(task, ms = timeoutMs) {
         let timer;
@@ -60,6 +60,10 @@ window.DeadlockGraphic = (() => {
         building = true;
         try {
             await Promise.all(assets);
+            if (!assetsPrepared) {
+                assetsPrepared = true;
+                if (sharedAssets()) window.parent.postMessage({type:'deadlock-graphic-prepared'}, location.origin);
+            }
             while (pending) {
                 const [render, snapshot] = pending;
                 pending = null;
