@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, ParserConfiguration } from '@deademx/deadlock';
 import { MatchEvents, SnapshotGate } from './match_events.mjs';
-import { bridgeEffects, midBossHealth } from './objectives.mjs';
+import { bridgeEffects, midBossHealth, patronHealth } from './objectives.mjs';
 import { readLoadout, readOwnedItems } from './player_upgrades.mjs';
 
 const emit = record => process.stdout.write(`${JSON.stringify(record)}\n`);
@@ -264,7 +264,7 @@ async function follow(input, historySeconds) {
         if (!players.length) return;
         gate.sent(packet.tick, sync.tps);
         emit({ type: 'snapshot', tick: packet.tick, gameSeconds: gameClock(demo, packet.tick, sync.tps),
-               players, midBossHealth: midBossHealth(demo), events: events.kills });
+               players, midBossHealth: midBossHealth(demo), patronHealth: patronHealth(demo), events: events.kills });
     });
     try {
         await parser.parse(Readable.from(fragments()), DemoSource.HTTP_BROADCAST);

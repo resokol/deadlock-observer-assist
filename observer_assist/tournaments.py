@@ -335,12 +335,16 @@ def _live_rosters(snapshot):
     return sides
 
 
-def can_import_match(snapshot):
+def import_match_issue(snapshot):
     try:
         _live_rosters(snapshot)
-        return True
-    except (TypeError, ValueError):
-        return False
+        return None
+    except (TypeError, ValueError) as error:
+        return str(error)
+
+
+def can_import_match(snapshot):
+    return import_match_issue(snapshot) is None
 
 
 class ArchivedRosterError(ValueError):
@@ -355,6 +359,13 @@ class RosterTransferError(ValueError):
 
     def __init__(self):
         super().__init__('Игроки текущей стороны зарегистрированы в разных командах.')
+
+
+class RosterIdentityError(ValueError):
+    """Missing source Steam identity requires an explicit match-local choice."""
+    def __init__(self, missing):
+        super().__init__('Не получены Steam ID игроков. Сопоставьте игроков только для этого матча.')
+        self.missing = tuple(missing)
 
 
 def player_team_chain(player, current_team):
@@ -381,6 +392,13 @@ class TournamentStore:
         self._db.execute('CREATE TABLE IF NOT EXISTS result_receipts (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL)')
         self._db.execute('CREATE TABLE IF NOT EXISTS attempt_receipts (id TEXT PRIMARY KEY, tournamentId TEXT NOT NULL, matchId TEXT NOT NULL)')
         self._db.execute('CREATE TABLE IF NOT EXISTS deleted_matches (tournamentId TEXT NOT NULL, matchId TEXT NOT NULL, deletedAt INTEGER NOT NULL, PRIMARY KEY(tournamentId, matchId))')
+        self._db.execute('''CREATE TABLE IF NOT EXISTS match_identity_bindings (
+            id INTEGER PRIMARY KEY, tournamentId TEXT NOT NULL, matchId TEXT NOT NULL,
+            side INTEGER NOT NULL, nameKey TEXT NOT NULL, observedName TEXT NOT NULL,
+            teamId TEXT NOT NULL, playerId TEXT NOT NULL, accountId INTEGER,
+            source TEXT NOT NULL, confirmedAt INTEGER NOT NULL)''')
+        self._db.execute('''CREATE INDEX IF NOT EXISTS match_identity_lookup ON match_identity_bindings
+            (tournamentId, matchId, side, nameKey, id)''')
         self._db.commit()
 
     def close(self):
@@ -663,11 +681,13 @@ class TournamentStore:
             chosen = {2: _team(data, left) if left else None, 3: _team(data, right) if right else None}
             return self._roster_transfer_plan(data, sides, chosen)
 
-    def _apply_roster_transfers(self, tournament_id, data, moves):
+    def _apply_roster_transfers(self, tournament_id, data, moves, match_id):
         # An uncommitted older result must still be recoverable under its old
         # team assignment. Ask the operator to recover that result first.
         departing = {move['playerId'] for move in moves}
         for attempt in self.pending_results(tournament_id):
+            if attempt['matchId'] == match_id and attempt.get('request') is None:
+                continue  # locally confirmed correction of THIS match; original journal remains intact
             for raw_team in attempt['snapshot'].get('teams') or []:
                 if not isinstance(raw_team, dict) or raw_team.get('side') not in (2, 3):
                     continue
@@ -694,8 +714,29 @@ class TournamentStore:
                 raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
             target['players'].append(player)
 
+    def _binding_row(self, tournament_id, match_id, side, name):
+        return self._db.execute("""SELECT teamId, playerId, accountId FROM match_identity_bindings
+            WHERE tournamentId=? AND matchId=? AND side=? AND nameKey=? ORDER BY id DESC LIMIT 1""",
+            (tournament_id, match_id, side, name.casefold())).fetchone()
+
+    def _bound_player(self, tournament_id, match_id, side, observed, team, *, include_archived=False):
+        if _observed_account(observed) is not None or not isinstance(observed.get('name'), str):
+            return None
+        row = self._binding_row(tournament_id, match_id, side, observed['name'].strip())
+        if row is None or row[0] != team['id']:
+            return None
+        return next((p for p in team['players'] if p['id'] == row[1] and
+                     (include_archived or not p.get('archived'))), None)
+
+    def _append_binding(self, tournament_id, match_id, side, name, team, player, source='operator'):
+        self._db.execute("""INSERT INTO match_identity_bindings
+            (tournamentId,matchId,side,nameKey,observedName,teamId,playerId,accountId,source,confirmedAt)
+            VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (tournament_id,match_id,side,name.casefold(),name,team['id'],player['id'],
+             player.get('accountId'),source,time.time_ns()))
+
     def import_match(self, tournament_id, snapshot, *, left=None, right=None, restore_archived=False,
-                     confirmed_transfers=None):
+                     confirmed_transfers=None, confirmed_bindings=None):
         """Import the actual two side lineups in one atomic change.
 
         Match known identities before inventing a label for a new team; an
@@ -704,6 +745,9 @@ class TournamentStore:
         sides and their stable player IDs never change.
         """
         sides = _live_rosters(snapshot)
+        match_id = _match_identifier(snapshot['matchId'])
+        if confirmed_bindings is not None and not isinstance(confirmed_bindings, dict):
+            raise ValueError('Некорректное сопоставление состава.')
         with self._lock:
             data = self._require(tournament_id)
             teams = data['teams']
@@ -718,7 +762,7 @@ class TournamentStore:
                 plan = self._roster_transfer_plan(data, sides, chosen)
                 if not plan or plan != confirmed_transfers or not restore_archived:
                     raise ValueError('Состав изменился. Подтвердите переходы игроков заново.')
-                self._apply_roster_transfers(tournament_id, data, plan)
+                self._apply_roster_transfers(tournament_id, data, plan, match_id)
                 moved = len(plan)
             # Check archived registrations even with manually selected teams.
             # An exact account outranks nickname matches across all teams.
@@ -729,6 +773,9 @@ class TournamentStore:
                     account = observed['_accountId']
                     candidates = [(t, p) for t in teams for p in t['players'] if account and p['accountId'] == account]
                     exact = bool(candidates)
+                    if not candidates:
+                        candidates = [(t,p) for t in teams if (p := self._bound_player(
+                            tournament_id,match_id,side,observed,t,include_archived=True))]
                     if not candidates:
                         candidates = [(t, p) for t in teams for p in _matches(t['players'], observed, include_archived=True)]
                     if exact and chosen[side] is not None and any(t is not chosen[side] for t, _ in candidates):
@@ -793,6 +840,7 @@ class TournamentStore:
                         team['archived'] = False
             total = moved
             seen = set()
+            missing, journal, used_bindings = [], [], set()
             for side, (_, roster) in sides.items():
                 team = chosen[side]
                 # Do not arbitrarily bind an existing name-only registration
@@ -808,7 +856,32 @@ class TournamentStore:
                     account, name = observed['_accountId'], observed['name']
                     if account and any(p['accountId'] == account for t in teams if t is not team for p in t['players']):
                         raise RosterTransferError()
-                    matches = _matches(team['players'], observed, include_archived=restore_archived)
+                    bound = self._bound_player(tournament_id,match_id,side,observed,team,
+                                               include_archived=restore_archived)
+                    matches = [bound] if bound else _matches(team['players'], observed, include_archived=restore_archived)
+                    ambiguous = not account and (len(matches)>1 or not matches and (
+                        unresolved_accounts or any(p.get('accountOnly') and name.casefold() in _names(p)
+                                                   for p in team['players'])))
+                    operator_binding = False
+                    if ambiguous:
+                        key = (side,name)
+                        if confirmed_bindings is None or key not in confirmed_bindings:
+                            missing.append({'side':side,'name':name,'teamId':team['id'],
+                                            'teamName':team['name'],'players':[
+                                                {'id':p['id'],'name':p['name'],'accountId':p.get('accountId')}
+                                                for p in team['players'] if restore_archived or not p.get('archived')]})
+                            continue
+                        selected = confirmed_bindings[key]
+                        used_bindings.add(key)
+                        operator_binding = True
+                        if selected is None:
+                            matches = []
+                        else:
+                            chosen_player = next((p for p in team['players'] if p['id']==selected and
+                                                  (restore_archived or not p.get('archived'))), None)
+                            if chosen_player is None:
+                                raise ValueError('Состав изменился. Подтвердите сопоставление игроков заново.')
+                            matches = [chosen_player]
                     if len(matches) > 1:
                         raise ValueError('Неоднозначный ник игрока. Укажите Steam ID.')
                     if matches:
@@ -819,15 +892,12 @@ class TournamentStore:
                         if account and player['accountId'] is None:
                             player['accountId'] = account
                         _remember_account_name(player, observed)
-                        if not player.get('accountOnly') and name.casefold() not in _names(player):
+                        if not operator_binding and not bound and not player.get('accountOnly') and name.casefold() not in _names(player):
                             known = player.setdefault('gameNames', [])
                             if len(known) >= _MAX_GAME_NAMES:
                                 raise ValueError('Достигнут лимит игровых ников игрока.')
                             known.append(name)
                     else:
-                        if not account and (unresolved_accounts or any(
-                                p.get('accountOnly') and name.casefold() in _names(p) for p in team['players'])):
-                            raise ValueError('Не получены Steam ID игроков. Дождитесь данных матча и повторите импорт.')
                         if len(team['players']) >= 64:
                             raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
                         # A nickname with a different known account denotes a
@@ -838,9 +908,24 @@ class TournamentStore:
                     if player['id'] in seen:
                         raise ValueError('Один игрок присутствует в матче дважды.')
                     seen.add(player['id'])
+                    if operator_binding:
+                        journal.append((side,name,team,player,'operator'))
+                    elif account:
+                        old_binding = self._binding_row(tournament_id,match_id,side,name)
+                        if old_binding is not None and old_binding[:2] != (team['id'],player['id']):
+                            # Actual Steam ID supersedes an unconfirmed manual binding.
+                            # Keep the original audit row; confirmed past matches stay untouched.
+                            journal.append((side,name,team,player,'steam'))
+            if missing:
+                raise RosterIdentityError(missing)
+            if confirmed_bindings is not None and set(confirmed_bindings) != used_bindings:
+                raise ValueError('Состав изменился. Подтвердите сопоставление игроков заново.')
             if moved:
                 validate_tournament(data)
-            self._save(data)
+            with self._db:
+                self._write(data)
+                for side,name,team,player,source in journal:
+                    self._append_binding(tournament_id,match_id,side,name,team,player,source)
             return chosen[2]['id'], chosen[3]['id'], total
 
     @staticmethod
@@ -900,7 +985,7 @@ class TournamentStore:
             raise ValueError('ID матча или данные результата не совпадают.')
         return value
 
-    def stage_result(self, tournament_id, left, right, winner, snapshot, *, request=None):
+    def stage_result(self, tournament_id, left, right, winner, snapshot, *, request=None, _supersedes=None):
         """Durably journal exact confirmed input before applying roster/DB validation."""
         with self._lock:
             data = self._require(tournament_id)
@@ -920,8 +1005,27 @@ class TournamentStore:
                        'createdAt': time.time_ns(), 'snapshot': snapshot}
             if request is not None:
                 payload['request'] = request
+            if _supersedes is not None:
+                payload['supersedes'] = _supersedes
             self._archive(path, payload)
             return attempt_id
+
+    def _superseded_attempts(self, attempt):
+        """Validate the durable local correction chain before retiring receipts."""
+        result = []
+        original = attempt
+        while attempt.get('supersedes') is not None:
+            ident = attempt['supersedes']
+            if len(result) >= 100 or ident in result or ident == original['attemptId']:
+                raise ValueError('Некорректный снимок результата.')
+            prior = self._attempt(ident)
+            if (prior.get('request') is not None or original.get('request') is not None or
+                    any(prior.get(key) != original.get(key) for key in ('matchId','tournamentId','winner')) or
+                    prior.get('createdAt',0) >= attempt.get('createdAt',0)):
+                raise ValueError('Некорректный снимок результата.')
+            result.append(ident)
+            attempt = prior
+        return result
 
     def _deleted_after(self, attempt):
         row = self._db.execute('SELECT deletedAt FROM deleted_matches WHERE tournamentId=? AND matchId=?',
@@ -947,7 +1051,14 @@ class TournamentStore:
                 except (OSError, ValueError, TypeError, KeyError, AttributeError):
                     # Corrupt files are never deleted; operator can inspect the archive.
                     continue
-            return sorted(pending, key=lambda row: row['createdAt'], reverse=True)
+            superseded = set()
+            for attempt in pending:
+                try:
+                    superseded.update(self._superseded_attempts(attempt))
+                except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                    continue  # a damaged replacement must not hide its original recovery
+            return sorted((row for row in pending if row['attemptId'] not in superseded),
+                          key=lambda row: row['createdAt'], reverse=True)
 
     def has_pending_request(self, request):
         """Allow an exact, previously accepted DSM request to retry after live ends."""
@@ -977,8 +1088,24 @@ class TournamentStore:
                 if existing is not None:
                     return existing['matchId']
                 receipt = (request, {k: request[k] for k in ('requestId', 'tournamentId', 'left', 'right', 'matchId', 'winner')})
+            superseded = self._superseded_attempts(attempt)
             return self.record(attempt['tournamentId'], attempt['left'], attempt['right'], attempt['winner'],
-                               attempt['snapshot'], _receipt=receipt, _attempt=attempt_id)
+                               attempt['snapshot'], _receipt=receipt, _attempt=attempt_id, _superseded=superseded)
+
+    def retry_local_attempt(self, attempt_id, snapshot, left, right):
+        """Explicitly re-confirm one local pending match with corrected roster data."""
+        with self._lock:
+            attempt = self._attempt(attempt_id)
+            if attempt.get('request') is not None or self._deleted_after(attempt):
+                raise ValueError('Нельзя изменить подтверждённый сетевой результат.')
+            if _match_identifier((snapshot or {}).get('matchId')) != attempt['matchId']:
+                raise ValueError('ID матча или данные результата не совпадают.')
+            existing = self._db.execute('SELECT matchId FROM attempt_receipts WHERE id=?', (attempt_id,)).fetchone()
+            if existing:
+                return existing[0]
+            replacement = self.stage_result(attempt['tournamentId'],left,right,attempt['winner'],snapshot,
+                                            _supersedes=attempt_id)
+            return self.commit_attempt(replacement)
 
     def record_confirmed_result(self, request):
         """Store result and idempotent receipt in exactly one SQLite transaction."""
@@ -1010,7 +1137,7 @@ class TournamentStore:
                                  (tournament_id, match_id, timestamp))
             return path
 
-    def record(self, tournament_id, left, right, winner, snapshot, *, _receipt=None, _attempt=None):
+    def record(self, tournament_id, left, right, winner, snapshot, *, _receipt=None, _attempt=None, _superseded=()):
         """Capture current match at operator confirmation, not on connection or restart."""
         with self._lock:
             data = self._require(tournament_id)
@@ -1036,7 +1163,10 @@ class TournamentStore:
                         continue
                     if not isinstance(observed, dict):
                         raise ValueError('Некорректный игрок матча.')
-                    player = _resolve(team['players'], observed)
+                    # Conflicting/invalid source account data cannot be treated
+                    # as an absent ID to fall through to a manual binding.
+                    _observed_account(observed, strict=True)
+                    player = self._bound_player(tournament_id,match_id,side,observed,team) or _resolve(team['players'], observed)
                     if player is None:
                         raise ValueError(f"Игрок {observed.get('name', '—')} не найден в команде {team['name']}.")
                     if player['id'] in seen:
@@ -1064,6 +1194,8 @@ class TournamentStore:
                                      (request['requestId'], self._fingerprint(request), json.dumps(receipt, ensure_ascii=False)))
                 if _attempt is not None:
                     self._db.execute('INSERT INTO attempt_receipts VALUES (?,?,?)', (_attempt, tournament_id, match_id))
+                self._db.executemany('INSERT OR IGNORE INTO attempt_receipts VALUES (?,?,?)',
+                                     ((ident,tournament_id,match_id) for ident in _superseded))
             return match_id
 
 

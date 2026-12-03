@@ -447,3 +447,45 @@ def test_account_only_player_is_not_duplicated_when_live_steam_id_is_missing(tmp
         with pytest.raises(ValueError):
             db.import_match(tid, missing, left=left, right=right)
         assert db.get(tid) == before
+
+
+def test_missing_steam_ids_use_explicit_match_only_bindings_to_recover_pending_result(tmp_path):
+    from observer_assist.tournaments import RosterIdentityError
+    path = tmp_path/'tournament.sqlite'
+    snapshot = frame('148037787')
+    for team in snapshot['teams']:
+        for player in team['players']:
+            player.pop('_accountId', None); player.pop('accountId', None)
+    with TournamentStore(path) as db:
+        tid = db.create('Cup')
+        left, right = db.add_team(tid,'Alpha'), db.add_team(tid,'Beta')
+        a = db.add_player_by_account(tid,left,101)
+        b = db.add_player_by_account(tid,right,102)
+        before = db.get(tid)
+        attempt = db.stage_result(tid,left,right,2,snapshot)
+        original = db.attempt_path(attempt).read_bytes()
+        with pytest.raises(ValueError):
+            db.commit_attempt(attempt)
+        with pytest.raises(RosterIdentityError) as error:
+            db.import_match(tid,snapshot,left=left,right=right)
+        assert {(r['side'],r['name']) for r in error.value.missing} == {(2,'Ada'),(2,'Cyd'),(3,'Ben')}
+        assert db.get(tid)==before
+        # Explicitly identify two existing accounts; explicitly register the
+        # remaining participant as a new name-only player. Never inject IDs
+        # into the original observed frame.
+        bindings = {(2,'Ada'):a,(2,'Cyd'):None,(3,'Ben'):b}
+        assert db.import_match(tid,snapshot,left=left,right=right,confirmed_bindings=bindings)==(left,right,1)
+        assert db.attempt_path(attempt).read_bytes() == original
+        assert all('_accountId' not in p and 'accountId' not in p for t in snapshot['teams'] for p in t['players'])
+    with TournamentStore(path) as db:
+        assert db.import_match(tid,snapshot,left=left,right=right) == (left,right,0)
+        assert db.commit_attempt(attempt) == '148037787'
+        saved = db.get(tid)
+        assert {p['playerId'] for p in saved['matches'][0]['players']} >= {a,b}
+        assert len(saved['matches'][0]['players'])==3
+        assert db.pending_results(tid)==[]
+        assert db.attempt_path(attempt).read_bytes()==original
+        later = {**snapshot,'matchId':'148037788'}
+        with pytest.raises(RosterIdentityError):
+            db.import_match(tid,later,left=left,right=right)
+        assert db.get(tid)==saved

@@ -1174,6 +1174,16 @@ URL живого предпросмотра скопирован.	Live preview U
 Некорректный игрок матча.	Invalid match player.
 Некорректный ответ Main.	Invalid primary response.
 Некорректный показатель матча.	Invalid match metric.
+Не получены Steam ID игроков. Сопоставьте игроков только для этого матча.	Player Steam IDs are unavailable. Assign players for this match only.
+Некорректное сопоставление состава.	Invalid roster mapping.
+Состав изменился. Подтвердите сопоставление игроков заново.	Roster changed. Confirm the player mapping again.
+Нельзя изменить подтверждённый сетевой результат.	A confirmed network result cannot be changed.
+Сопоставление игроков матча	Match player mapping
+Новый игрок без Steam ID	New player without Steam ID
+Подтвердить состав	Confirm roster
+Переходы не нужны. Будут выбраны указанные команды.	No transfers needed. The selected teams will be used.
+Повторная запись результата	Retry result recording
+Теперь повторите сохранение результата в списке несохранённых матчей.	Retry the result in the list of unsaved matches.
 Некорректный результат матча.	Invalid match result.
 Некорректный состав команды.	Invalid team roster.
 Некорректный счёт серии Main.	Invalid series score from primary.
@@ -1377,6 +1387,9 @@ K / D / A игроков	Player K / D / A
 CATALOG = dict(line.split('\t', 1) for block in (_ROWS, _HUD_ROWS, _POV_ROWS, _STAT_ROWS, _TOURNAMENT_ROWS, _OBSERVER_ROWS, _HUD_LAYOUT_ROWS)
                for line in block.splitlines())
 TEMPLATES = {
+    'Матч #{id}: Steam ID части игроков недоступны. Выберите существующую регистрацию или нового игрока. Сопоставление действует только в этом матче и не изменяет предыдущую историю.': 'Match #{id}: Steam IDs are unavailable for some players. Choose an existing registration or a new player. This mapping applies only to this match and does not change prior history.',
+    'Использовать исправленные составы и сохранённые данные матча #{id}? Победившая сторона и исходная резервная запись останутся неизменными.': 'Use corrected rosters and saved data for match #{id}? The winning side and original recovery record will remain unchanged.',
+    'Сопоставлено игроков для этого матча: {count}.': 'Players mapped for this match: {count}.',
     'Некорректный показатель матча {match_id}: {field}.': 'Invalid metric in match {match_id}: {field}.',
     'Финальных снимков: {count}': 'Final snapshots: {count}',
     'Новые матчи: {name}': 'New matches: {name}',
@@ -1764,6 +1777,97 @@ CATALOG.update({
     'Код DSM берётся в HUD Manager → Синхронизация наблюдателей по LAN. Это код записи результатов, не ключ выдачи JSON.':
         'Get the DSM code in HUD Manager → Observer LAN synchronization. This is the result submission code, not the JSON export key.',
     'Ключ выдачи DSM (чтение JSON)': 'DSM export key (read JSON)',
+})
+CATALOG.update({
+    'Управление базой': 'Database management',
+    'База данных': 'Database',
+    'Игроки матча': 'Match players',
+    'Составы': 'Rosters',
+    'Неопознанные наблюдения': 'Unidentified observations',
+    'Тип записей': 'Record type',
+    'Имя / название': 'Name',
+    'Игроков в составе': 'Roster size',
+    'Сопоставленная запись': 'Matched record',
+    'Доступ': 'Access',
+    'Можно изменять': 'Editable',
+    'Можно удалить': 'Deletable',
+    'Только чтение': 'Read-only',
+    'Неизвестен': 'Unknown',
+    'Неизвестно (пусто)': 'Unknown (blank)',
+    'Введите неотрицательное число: {field}': 'Enter a non-negative number: {field}',
+    'Введите название или имя.': 'Enter a name.',
+    'Введите Steam Account ID или SteamID64.': 'Enter a Steam Account ID or SteamID64.',
+    'Изменить запись': 'Edit record',
+    'Изменить запись…': 'Edit record…',
+    'Удалить запись…': 'Delete record…',
+    'Удалить запись?': 'Delete record?',
+    'Удалить: {record}?': 'Delete: {record}?',
+    'Перед изменением автоматически создаётся резервная копия.': 'A backup is created automatically before changes.',
+    'Подтвердите результат незавершённого матча во вкладке «История».': 'Confirm an incomplete match in History.',
+    'Подтверждённый Steam ID нельзя заменить.': 'A confirmed Steam ID cannot be replaced.',
+    'Показатели матча': 'Match statistics',
+    'Аккаунты состава': 'Roster accounts',
+    'Один Steam Account ID или SteamID64 в строке': 'One Steam Account ID or SteamID64 per line',
+    'Локальные записи базы: выберите тип данных, найдите строку, затем измените или удалите её.': 'Local database records: choose a record type, find a row, then edit or delete it.',
+    'Поиск по ID, имени, команде…': 'Search by ID, name, team…',
+    'Записей: {visible} из {total}': 'Records: {visible} of {total}',
+    'По вашему запросу ничего не найдено.': 'No records match your search.',
+    'Выберите запись в таблице.': 'Select a record in the table.',
+    'История недоступна. Изменения отключены.': 'History unavailable. Editing is disabled.',
+    'Запись больше недоступна. Обновите список.': 'This record is no longer available. Refresh the list.',
+    'Изменения сохранены. Резервная копия: {path}': 'Changes saved. Backup: {path}',
+    'Изменения сохранены.': 'Changes saved.',
+    'Открыть папку резервных копий': 'Open backup folder',
+    'Папка резервных копий: {path}': 'Backup folder: {path}',
+    'Эта запись доступна только для чтения.': 'This record is read-only.',
+    'Матч и его локальные показатели будут удалены и не восстановятся при повторном получении данных. Исходный финальный снимок HUD и другие матчи сохранятся.':
+        'The match and its local statistics will be deleted and will not be restored by later data intake. The original HUD final snapshot and other matches are preserved.',
+    'Будут удалены показатели этого игрока только в выбранном матче.': 'Only this player’s statistics in the selected match will be deleted.',
+    'Турнир и его составы будут удалены. Матчи сохранятся без назначения турниру.': 'The tournament and its rosters will be deleted. Matches will remain without a tournament assignment.',
+    'Команда и её состав будут удалены. Матчи сохранятся, ссылки на эту команду будут сняты.': 'The team and its roster will be deleted. Matches are kept, but links to this team are removed.',
+    'Будет удалена только привязка аккаунта к составу команды.': 'Only the account’s team roster membership will be deleted.',
+    'Данные получены из HUD Gold. Измените их в исходном HUD и повторите импорт.': 'These records came from HUD Gold. Edit them in the original HUD and import again.',
+    'Результат отправлен или ожидает отправки в Main. Измените его в исходном HUD.': 'The result has been submitted or is queued for Main. Edit it in the original HUD.',
+    'Архив исходного наблюдения. Для изменения используйте подтверждённую запись матча.': 'Original archived observation. Use the confirmed match record to make corrections.',
+    'Матч ещё не завершён. Подтвердите результат после окончания.': 'This match is not finished. Confirm the result after it ends.',
+    'Неизвестный раздел базы данных.': 'Unknown database record type.',
+    'Введите непустое название или имя.': 'Enter a non-empty name.',
+    'Показатель должен быть неотрицательным числом или пустым.': 'The statistic must be non-negative or blank.',
+    'Подтвердите изменение базы данных.': 'Confirm the database change.',
+    'Нарушена целостность базы данных; изменения отменены.': 'Database integrity check failed; changes cancelled.',
+    'Не удалось проверить резервную копию.': 'Could not verify the backup.',
+    'Не удалось создать резервную копию. Изменения отменены.': 'Could not create the backup. Changes cancelled.',
+    'Выберите корректного победителя.': 'Choose a valid winner.',
+    'Игрок не найден в этом матче.': 'Player not found in this match.',
+    'Некорректный ID героя.': 'Invalid hero ID.',
+    'Неизвестный показатель игрока.': 'Unknown player statistic.',
+    'Введите корректный Steam Account ID или SteamID64.': 'Enter a valid Steam Account ID or SteamID64.',
+    'Подтверждённый Steam ID нельзя заменить другим аккаунтом.': 'A confirmed Steam ID cannot be replaced by another account.',
+    'Этот Steam-аккаунт уже присутствует в данном матче.': 'This Steam account already appears in this match.',
+    'Последнего игрока нельзя убрать отдельно. Удалите весь матч.': 'The last player cannot be removed individually. Delete the match instead.',
+    'Турнир с таким названием уже существует.': 'A tournament with this name already exists.',
+    'Команда не найдена в этом турнире.': 'Team not found in this tournament.',
+    'Steam-аккаунт уже зарегистрирован в другой команде турнира.': 'The Steam account belongs to another team in this tournament.',
+    'Команда с таким названием уже существует.': 'A team with this name already exists.',
+})
+CATALOG.update({
+    'Скрыт локально': 'Hidden locally',
+    'Матч скрыт из локальной статистики.': 'This match is hidden from local statistics.',
+    'Скрыть': 'Hide',
+    'Восстановить': 'Restore',
+    'Можно скрыть': 'Can hide',
+    'Скрыть из статистики…': 'Hide from statistics…',
+    'Восстановить в статистике…': 'Restore to statistics…',
+    'Восстановить матч?': 'Restore match?',
+    'Вернуть матч {record} в статистику и экспорт?': 'Restore match {record} to statistics and export?',
+    'Исходные данные Gold снова будут видны в локальных отчётах.': 'Original Gold data will be visible in local reports again.',
+    'Скрыть матч?': 'Hide match?',
+    'Скрыть матч {record} из локальной статистики и экспорта?': 'Hide match {record} from local statistics and export?',
+    'Исходный HUD Gold и архив не изменятся. Повторный импорт не вернёт матч в отчёты.':
+        'Original HUD Gold data and archive are unchanged. Re-import will not restore this match to reports.',
+    'Gold сохранён · новые: {new} · существующие: {existing} · локально пропущено: {skipped}':
+        'Gold saved · new: {new} · existing: {existing} · skipped locally: {skipped}',
+    'Локальные решения сохранены · пропущено матчей: {count}': 'Local decisions preserved · matches skipped: {count}',
 })
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}

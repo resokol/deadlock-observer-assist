@@ -72,7 +72,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -430,8 +430,14 @@ class HudManager(QWidget):
         backup = self._ensure_match_backup()
         backup.flush()
         if match_id is None:
-            matches = backup.matches()
-            match_id = matches[0]['match_id'] if matches else None
+            # The game-confirmed final archive can survive normalized-history
+            # or roster failures. Choose the latest durable observation.
+            candidates = [*backup.matches(), *backup.game_final_index()]
+            latest = max(candidates, key=lambda m: m.get('last_observed') or 0, default=None)
+            match_id = latest['match_id'] if latest else None
+        final = backup.game_final_record(match_id) if match_id else None
+        if final:
+            return final['records'][0]['snapshot']
         record = backup.match(match_id) if match_id else None
         return record.get('snapshot') if record else None
 

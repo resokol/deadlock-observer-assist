@@ -216,11 +216,20 @@ def number(value):
 
 
 def player_account(player):
+    accounts = set()
     for key in ('accountId', '_accountId'):
-        value = str(player.get(key))
-        if re.fullmatch(r'[0-9]{1,10}', value) and 0 < int(value) <= 0xffffffff:
-            return int(value)
-    return None
+        value = player.get(key)
+        if value is None or value == '' or type(value) in (int, str) and str(value) == '0':
+            continue
+        if not re.fullmatch(r'[0-9]{1,20}', str(value)):
+            return None
+        account = int(value)
+        if account >= 76561197960265728:
+            account -= 76561197960265728
+        if not 0 < account <= 0xffffffff:
+            return None
+        accounts.add(account)
+    return next(iter(accounts)) if len(accounts) == 1 else None
 
 
 def player_match_score(player, candidate):
@@ -235,6 +244,12 @@ def player_match_score(player, candidate):
     hero, other_hero = player.get('heroId'), candidate.get('heroId')
     if hero is not None and other_hero is not None:
         return 2 if str(hero) == str(other_hero) else 0
+    # A native packet may contain the known hero label but lose the
+    # SourceTV numeric ID. Do not carry account identity to a different
+    # hero merely because another player shares the same nickname.
+    label, other_label = player.get('hero'), candidate.get('hero')
+    if isinstance(label, str) and label.strip() and isinstance(other_label, str) and other_label.strip():
+        return 2 if label.strip().casefold() == other_label.strip().casefold() else 0
     return 1
 
 

@@ -39,7 +39,13 @@ test('reads the live native three-lane objective map and actual pause state; tin
     const midBoss = panel('M','Panel',['map_button','boss','mid_boss'],[neutral]);
     const canvas = panel('canvas','UICanvas');
     const minimap = panel('minimap_persp','Panel',['TeamSpectator'],[guardian,midBoss,canvas]);
-    const root = panel('Hud','Panel',[],[top,minimap,pause]);
+    const fill=panel('','Panel',['ProgressBarLeft']);fill.actuallayoutwidth=145;
+    const bar=panel('healthbar_progress','ProgressBarWithMiddle',[],[fill]);bar.actuallayoutwidth=200;
+    const throne=panel('','Panel',['objective','is_active','is_titan','is_weakened'],[bar]);
+    const hpPanel=panel('objectives_health_friendly','TeamObjectiveHealthPanel',[],[
+        panel('team_enemy_container','Panel',[],[panel('base_boss_container','Panel',[],[throne])]),
+    ]);
+    const root = panel('Hud','Panel',[],[top,minimap,pause,hpPanel]);
     let tick, now=2000;
     const chunks = new Map(), packets = [];
     const configured = source.replace('const nativeHudOptions = null;', 'const nativeHudOptions = {minimapTeamColors:{left:"#aa2211",right:"#3344ff"}};')
@@ -64,6 +70,7 @@ test('reads the live native three-lane objective map and actual pause state; tin
     assert.equal(packet.teams[1].structures.base,undefined);
     assert.equal(packet.teams[1].structures.titan,undefined);
     assert.equal(packet.paused,false);
+    assert.deepEqual(packet.patronHealth,{3:{phase:1,percent:73}});
     assert.equal(icon.style.washColor,'#aa2211');
     assert.equal(neutral.style.washColor,undefined);
     assert.equal(canvas.style.washColor,undefined);
@@ -288,4 +295,33 @@ test('native world feed follows the current spectator HUD and clears old events 
     add(fresh.feed,row('After seek','Target'));advance(50);
     assert.equal(deltas().length,3);
     assert.equal(deltas()[2].events[0].actor,'After seek');
+});
+
+test('measures active native Patron bars in their confirmed spectator team and stage only', () => {
+    const make = (classes,width,filledWidth) => {
+        const fill=panel('','Panel',['ProgressBarLeft']);fill.actuallayoutwidth=filledWidth;
+        const bar=panel('healthbar_progress','ProgressBarWithMiddle',[],[fill]);bar.actuallayoutwidth=width;
+        return {objective:panel('','Panel',['objective','is_titan','is_active',...classes],[bar]),bar,fill};
+    };
+    const a=make([],200,130), b=make(['is_weakened'],100,30);
+    const left=panel('base_boss_container','Panel',[],[a.objective]);
+    const right=panel('base_boss_container','Panel',[],[b.objective]);
+    const groups=panel('objectives_health_friendly','TeamObjectiveHealthPanel',[],[
+        panel('team_friendly_container','Panel',[],[left]),
+        panel('team_enemy_container','Panel',[],[right]),
+    ]);
+    const hud=panel('Hud','Panel',[],[groups]);
+    const native=fs.readFileSync(path.join(__dirname,'../observer_assist/panorama/native_objectives.js'),'utf8');
+    const read=()=>JSON.parse(vm.runInNewContext(native+'\nJSON.stringify(doaPatronHealth(hud))',{hud}));
+    assert.deepEqual(read(),{2:{phase:0,percent:65},3:{phase:1,percent:30}});
+    a.objective.classes.add('ObjectiveInvulnerable'); b.objective.classes.add('is_transforming');
+    assert.deepEqual(read(),{2:{phase:0,unavailable:true},3:{phase:2,unavailable:true}});
+    a.objective.classes.delete('ObjectiveInvulnerable'); a.fill.actuallayoutwidth=210;
+    b.objective.classes.delete('is_transforming'); b.objective.classes.add('is_dead');
+    assert.deepEqual(read(),{2:{phase:0},3:{phase:1,unavailable:true}});
+    a.objective.classes.add('out_of_combat');
+    assert.deepEqual(read(),{3:{phase:1,unavailable:true}});
+    a.objective.classes.delete('out_of_combat');a.fill.actuallayoutwidth=100;
+    const duplicate=make([],100,50).objective;duplicate.parent=left;left.children.push(duplicate);
+    assert.deepEqual(read(),{3:{phase:1,unavailable:true}});
 });

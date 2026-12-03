@@ -46,3 +46,26 @@ export function midBossHealth(demo) {
     return Number.isSafeInteger(current) && Number.isSafeInteger(maximum) && current > 0 && current <= maximum
         ? {current, maximum} : null;
 }
+
+// Verified CNPC_Boss_Tier3 in real SourceTV snapshots, with distinct team
+// ownership and the same HP netvars as Mid Boss. Phase 2 is transforming;
+// unrecognized phases, dead entities and ambiguous duplicate owners are
+// not a stable HP reading. Phase 0 requires native visibility corroboration
+// downstream; phase 1 is the documented final, killable phase.
+export function patronHealth(demo) {
+    const result = {};
+    const seen = new Set();
+    for (const entity of demo.getEntitiesByClassName('CNPC_Boss_Tier3')) {
+        const side = entity.getField('m_iTeamNum');
+        if (![2,3].includes(side)) continue;
+        if (seen.has(side)) { delete result[side]; continue; }
+        seen.add(side);
+        const current = entity.getField('m_iHealth'), maximum = entity.getField('m_iMaxHealth');
+        const phase = entity.getField('m_ePhase'), life = entity.getField('m_lifeState');
+        if (life !== 0 || ![0,1].includes(phase) ||
+            !Number.isSafeInteger(current) || !Number.isSafeInteger(maximum) ||
+            current <= 0 || current > maximum) continue;
+        result[side] = {current,maximum,phase};
+    }
+    return result;
+}

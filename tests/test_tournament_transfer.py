@@ -251,3 +251,26 @@ def test_panel_requires_confirmation_and_shows_both_transfer_targets(tmp_path, m
             panel.close()
             panel.deleteLater()
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_same_match_local_pending_result_does_not_deadlock_confirmed_team_correction(tmp_path):
+    with TournamentStore(tmp_path/'hud.sqlite') as store:
+        tid,left,right = registered(store)
+        old = previous_frame()
+        old['matchId']='102'
+        attempt=store.stage_result(tid,left,right,2,old)
+        original=store.attempt_path(attempt).read_bytes()
+        prior=store.get(tid)['matches']
+        plan=store.plan_roster_transfers(tid,current_frame(),left=left,right=right)
+        store.import_match(tid,current_frame(),left=left,right=right,
+                           restore_archived=True,confirmed_transfers=plan)
+        assert store.attempt_path(attempt).read_bytes()==original
+        assert store.retry_local_attempt(attempt,current_frame(),left,right)=='102'
+        data=store.get(tid)
+        assert data['matches'][0]==prior[0]
+        assert data['matches'][1]['id']=='102' and data['matches'][1]['winner']==2
+        assert store.attempt_path(attempt).read_bytes()==original
+        assert not store.pending_results(tid)
+        assert store.commit_attempt(attempt)=='102'
+        assert store.retry_local_attempt(attempt,current_frame(),left,right)=='102'
+        assert len(store.get(tid)['matches'])==2

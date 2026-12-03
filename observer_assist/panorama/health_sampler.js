@@ -149,6 +149,15 @@ const nativeHudOptions = null;
         if (wasHidden) $.Msg('[DOA-PANORAMA] HUD restored');
     }
 
+    // These are siblings of HudCore in Valve's hud.xml. Escape and Settings
+    // change their visibility through stock CSS and native input handlers.
+    const menuLayers = new Map([
+        ['EscapeMenu', 'CitadelHudEscapeMenu'],
+        ['PopupManager', 'PopupManager'],
+        ['ContextMenuManager', 'CitadelContextMenuManager'],
+        ['TooltipManager', 'CitadelTooltipManager'],
+    ]);
+
     function updateHud(minimap, observing, now) {
         if (!observing || (!wantsMinimapOnly && !nativeHudOptions) || !minimap) {
             if (appliedMap || hidden.size) restoreHud();
@@ -213,6 +222,7 @@ const nativeHudOptions = null;
             for (let index = 0; index < parent.GetChildCount(); index += 1) {
                 const panel = parent.GetChild(index);
                 if (!panel || !panel.IsValid() || keep.has(panel)) continue;
+                if (menuLayers.has(panel.id) && menuLayers.get(panel.id) === panel.paneltype) continue;
                 desired.add(panel);
             }
         }
@@ -1091,6 +1101,8 @@ const nativeHudOptions = null;
         const now = Date.now();
         const spectating = !!minimap?.IsValid() && isSpectating(minimap);
         const structures = structureRows(top, spectating);
+        const patronHealth = spectating && !matchEnded && typeof doaPatronHealth === 'function'
+            ? doaPatronHealth(activeHud(minimap)) : {};
         const teams = [[2, 'Friendly'], [3, 'Enemy']].map(([side, relation]) => {
             const team = top.FindChildTraverse('Team' + relation);
             const score = top.FindChildTraverse('TeamScore' + relation);
@@ -1123,6 +1135,7 @@ const nativeHudOptions = null;
             midBossTimer,
             ...(bossAvailable ? {midBossAvailable: true} : {}),
             ...(midBossPercent !== null ? {midBossPercent} : {}),
+            ...(Object.keys(patronHealth).length ? {patronHealth} : {}),
             ...(bossAvailable && bossSpawnedAt !== null ? {midBossSpawnedAt: bossSpawnedAt} : {}),
             matchEnded,
             ...(nativeObjectivesVisible ? {nativeObjectivesVisible: true} : {}),

@@ -73,10 +73,44 @@ function doaMidBossPercent(hud) {
     const active = neutral?.FindChildrenWithClassTraverse('objective').filter(p => p.IsValid() &&
         p.visible !== false && p.BHasClass('is_active') && p.BHasClass('show_roar_threshold') && !p.BHasClass('is_dead'));
     if (active?.length !== 1) return null;
-    const bar = active[0].FindChildTraverse('healthbar_progress');
-    if (!bar?.IsValid() || bar.paneltype !== 'ProgressBarWithMiddle') return null;
+    return doaObjectivePercent(active[0]);
+}
+
+function doaObjectivePercent(objective) {
+    const bar = objective.FindChildTraverse('healthbar_progress');
+    if (!bar?.IsValid() || bar.paneltype !== 'ProgressBarWithMiddle' || bar.visible === false) return null;
     const filled = bar.FindChildrenWithClassTraverse('ProgressBarLeft');
     const width = bar.actuallayoutwidth, current = filled.length === 1 ? filled[0].actuallayoutwidth : null;
     if (!Number.isFinite(width) || !Number.isFinite(current) || width <= 0 || current <= 0 || current > width) return null;
     return Math.max(1, Math.round(100 * current / width));
+}
+
+function doaPatronHealth(hud) {
+    // Stock TeamObjectiveHealthPanel: TeamSpectator maps Friendly to team1
+    // and Enemy to team2. The is_titan marker identifies the Patron, never
+    // the walker, shield generator or neutral boss. Read its active HP bar,
+    // not the decorative fakeHealthbars or bullet shield.
+    const panel = hud?.FindChildTraverse('objectives_health_friendly');
+    const result = {};
+    if (!panel?.IsValid() || panel.paneltype !== 'TeamObjectiveHealthPanel') return result;
+    for (const [side,relation] of [[2,'friendly'],[3,'enemy']]) {
+        const group = panel.FindChildTraverse('team_' + relation + '_container')?.FindChildTraverse('base_boss_container');
+        const patrons = group?.FindChildrenWithClassTraverse('objective').filter(p => p.IsValid() &&
+            p.BHasClass('is_titan') && (p.BHasClass('is_active') || p.BHasClass('is_dead') ||
+                p.BHasClass('is_transforming') || p.BHasClass('ObjectiveInvulnerable')));
+        if (patrons?.length !== 1) continue;
+        const patron = patrons[0];
+        const phase = patron.BHasClass('is_transforming') ? 2 : patron.BHasClass('is_weakened') ? 1 : 0;
+        if (phase === 2 || patron.BHasClass('is_dead') || patron.BHasClass('ObjectiveInvulnerable')) {
+            result[side] = {phase, unavailable: true};
+            continue;
+        }
+        // Stock CSS collapses the out-of-combat Patron unless damaged; a
+        // retained layout width is not evidence of current visible HP.
+        const visible = patron.visible !== false && !(patron.BHasClass('out_of_combat') && !patron.BHasClass('on_damaged'));
+        const percent = visible ? doaObjectivePercent(patron) : null;
+        if (!visible && phase === 0) continue;
+        result[side] = percent === null ? {phase} : {phase,percent};
+    }
+    return result;
 }

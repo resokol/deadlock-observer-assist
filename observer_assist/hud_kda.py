@@ -247,6 +247,41 @@ def _native_feed(snapshot, memory):
     return {**snapshot, 'events': events} if events != original else snapshot
 
 
+
+def _patron_readings(snapshot, source):
+    relay = source.get('patronHealth')
+    if not isinstance(relay, dict):
+        return None
+    native = snapshot.get('patronHealth')
+    result = {**native} if isinstance(native, dict) else {}
+    for team in snapshot['teams']:
+        side = str(team['side'])
+        exact = relay.get(side)
+        if not isinstance(exact, dict):
+            continue
+        phase, hp, maximum = exact.get('phase'), exact.get('current'), exact.get('maximum')
+        if (type(phase) is not int or phase not in (0,1) or
+                type(hp) is not int or type(maximum) is not int or not 0 < hp <= maximum):
+            continue
+        structure = team.get('structures')
+        if isinstance(structure, dict) and structure.get('base' if phase == 1 else 'titan') is False:
+            continue
+        reading = result.get(side)
+        if isinstance(reading, dict):
+            if reading.get('unavailable') is True or reading.get('phase') != phase:
+                continue
+            percent = reading.get('percent')
+            if type(percent) is int and abs(percent - 100*hp/maximum) > 2:
+                # Native current-phase bar is more timely than a replay
+                # snapshot; display its real percent instead of stale HP.
+                continue
+        elif phase == 0:
+            # Normal Patron can exist shielded at full HP from match start.
+            # Only a native active reading corroborates this phase.
+            continue
+        result[side] = {'current':hp,'maximum':maximum,'phase':phase}
+    return result or None
+
 def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None):
     current = _clock(snapshot.get('gameClock'))
     if current is None:
@@ -331,6 +366,9 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             and type(boss.get('current')) is int and type(boss.get('maximum')) is int
             and 0 < boss['current'] <= boss['maximum']):
         result = {**result, 'midBossHealth': {'current': boss['current'], 'maximum': boss['maximum']}}
+    patrons = _patron_readings(snapshot, source) if world_fresh else None
+    if patrons is not None:
+        result = {**result,'patronHealth':patrons}
     if changed:
         result['kdaSource'] = 'panorama+sourcetv'
     if source.get('events') or any('heroDamage' in player for player in source['players']):

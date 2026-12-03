@@ -12,6 +12,7 @@ from observer_assist.hud_sync import lan_address
 from observer_assist.tournament_result_sync import build_request
 
 from .stat_manager import number
+from .database_editor import DatabaseEditor
 
 
 METRICS = ('kills', 'deaths', 'assists', 'souls', 'hero_damage', 'objective_damage',
@@ -62,7 +63,7 @@ def _duration(snapshot):
     return None
 
 
-class HistoryStore:
+class HistoryStore(DatabaseEditor):
     def __init__(self, path, *, timezone=None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,11 +71,22 @@ class HistoryStore:
         self._lock = RLock()
         self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
         self._db.row_factory = sqlite3.Row
-        if self._db.execute('PRAGMA user_version').fetchone()[0] > 3:
+        version = self._db.execute('PRAGMA user_version').fetchone()[0]
+        if version > 4:
             self._db.close()
             raise ValueError('This history database requires a newer application version.')
         self._db.execute('PRAGMA foreign_keys=ON')
         self._db.execute('PRAGMA journal_mode=WAL')
+        # Additive v4 protects local tombstones from older DSM writers. Copy
+        # the pre-migration database, including WAL, before changing schema.
+        if version < 4 and self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
+            try:
+                with self._db:
+                    self._db.execute('BEGIN IMMEDIATE')
+                    self._edit_backup()
+            except BaseException:
+                self._db.close()
+                raise
         with self._db:
             self._db.executescript('''
                 CREATE TABLE IF NOT EXISTS hud_final_matches (
@@ -143,6 +155,14 @@ class HistoryStore:
                 CREATE TABLE IF NOT EXISTS hud_gold_history (
                     match_id TEXT PRIMARY KEY REFERENCES matches(match_id), payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS history_local_changes (
+                    match_id TEXT PRIMARY KEY, action TEXT NOT NULL CHECK(action IN ('edited','deleted','hidden')), changed_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS hud_unidentified_results (
+                    match_id TEXT NOT NULL REFERENCES matches(match_id) ON DELETE CASCADE,
+                    identity TEXT NOT NULL, payload TEXT NOT NULL, confirmed_identity TEXT,
+                    PRIMARY KEY(match_id, identity)
+                );
                 CREATE TABLE IF NOT EXISTS tournament_result_outbox (
                     match_id TEXT PRIMARY KEY REFERENCES matches(match_id), request_id TEXT NOT NULL UNIQUE,
                     address TEXT NOT NULL, port INTEGER NOT NULL, request TEXT NOT NULL, receipt TEXT
@@ -152,7 +172,7 @@ class HistoryStore:
             if 'result_source' not in columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
-            self._db.execute('PRAGMA user_version=3')
+            self._db.execute('PRAGMA user_version=4')
 
     def save_final_matches(self, records):
         """Save game-confirmed snapshots independently of history/tournament results."""
@@ -259,8 +279,12 @@ class HistoryStore:
         sampled = _numeric(snapshot.get('sampledAt'))
         with self._lock, self._db:
             self._db.execute('BEGIN IMMEDIATE')
+            if self._db.execute('SELECT 1 FROM history_local_changes WHERE match_id=?', (match_id,)).fetchone():
+                return 0
             existing = self._db.execute('SELECT final, sampled_at, last_observed FROM matches WHERE match_id=?',
                                         (match_id,)).fetchone()
+            if existing and existing['final'] and self._authoritative_match(match_id):
+                return 0
             if not records and not (existing and final):
                 return 0
             if existing and existing['final'] and not final:
@@ -352,6 +376,19 @@ class HistoryStore:
                 _on_record(self._db)
         return len(records)
 
+    def unidentified_results(self, match_id=None):
+        """Detached original unidentified observations superseded by Gold."""
+        with self._lock:
+            query = 'SELECT * FROM hud_unidentified_results'
+            args = ()
+            if match_id is not None:
+                query += ' WHERE match_id=?'
+                args = (str(match_id),)
+            rows = self._db.execute(query + ' ORDER BY match_id, identity', args)
+            return [{'matchId': row['match_id'], 'identity': row['identity'],
+                     'confirmedIdentity': row['confirmed_identity'], 'player': json.loads(row['payload'])}
+                    for row in rows]
+
     def hud_tournament_data(self, tournament_id=None):
         """Return detached canonical HUD Gold data; local ID is DSM's integer ID."""
         with self._lock:
@@ -379,7 +416,10 @@ class HistoryStore:
                     continue
                 gold = self.hud_tournament_data(local_id)
                 if gold is not None:
-                    result.append({**gold, 'localId': local_id})
+                    hidden = {row['match_id'] for row in self._db.execute(
+                        "SELECT match_id FROM history_local_changes WHERE action='hidden'")}
+                    matches = [match for match in gold['matches'] if str(match['id']) not in hidden]
+                    result.append({**gold, 'matches': matches, 'localId': local_id})
                     continue
                 teams = {t['id']: {'id': str(t['id']), 'name': t['name'], 'players': {}}
                          for t in self._tournament_teams(local_id)}
@@ -536,8 +576,11 @@ class HistoryStore:
                 self._detect_match_teams(key)
 
     def _filter(self, *, start=None, end=None, season=None, account_id=None, hero_id=None,
-                include_incomplete=False, tournament_id=None, team_id=None, opponent_id=None, own_team_only=False):
+                include_incomplete=False, tournament_id=None, team_id=None, opponent_id=None, own_team_only=False,
+                include_hidden=False):
         clauses, values = [], []
+        if not include_hidden:
+            clauses.append("NOT EXISTS (SELECT 1 FROM history_local_changes hc WHERE hc.match_id=m.match_id AND hc.action='hidden')")
         if tournament_id == 0:
             clauses.append('tm.tournament_id IS NULL')
         elif tournament_id is not None:

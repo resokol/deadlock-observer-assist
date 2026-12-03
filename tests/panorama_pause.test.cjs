@@ -74,7 +74,7 @@ function spectatorHud(pauseChildren) {
         Schedule: (_, next) => { tick = next; },
         Msg: () => {},
     }});
-    return {map, pauseParent, pregame, mainSibling, crosshair, alive, tick: () => {
+    return {hud, map, pauseParent, pregame, mainSibling, crosshair, alive, tick: () => {
         now += 250;
         const next = tick;
         tick = undefined;
@@ -160,4 +160,36 @@ test('a late stock map inside a previously masked sibling appears even when the 
     assert.equal(newMap.style.opacity, '');
     assert.equal(renderer.style.opacity, '');
     assert.equal(otherWidget.style.opacity, '0.0');
+});
+
+
+test('leaves Escape, settings, and quit confirmation under stock control throughout a managed observer session', () => {
+    const {hud, mainSibling, tick} = spectatorHud([]);
+    const menu = panel('EscapeMenu', ['settings', 'disconnect', 'quit', 'EscapeButton'].map(id => panel(id)));
+    menu.paneltype = 'CitadelHudEscapeMenu';
+    const dialogs = panel('PopupManager');
+    dialogs.paneltype = 'PopupManager';
+    const context = panel('ContextMenuManager');
+    context.paneltype = 'CitadelContextMenuManager';
+    const tooltips = panel('TooltipManager');
+    tooltips.paneltype = 'CitadelTooltipManager';
+    for (const layer of [menu, dialogs, context, tooltips]) hud.add(layer);
+    tick();
+    // In the stock CSS a closed menu has opacity 0; ShowEscapeMenu raises it,
+    // SettingsOpen hides it behind the popup. An inline 0 breaks this cascade.
+    assert.equal(menu.style.opacity, '');
+    for (const id of ['settings', 'disconnect', 'quit', 'EscapeButton']) {
+        assert.equal(menu.FindChildTraverse(id).style.opacity, '');
+    }
+    const confirmation = panel('Confirmation');
+    dialogs.add(confirmation);
+    tick();
+    for (const layer of [dialogs, confirmation, context, tooltips]) assert.equal(layer.style.opacity, '');
+    assert.equal(mainSibling.style.opacity, '0.0', 'ordinary observer masking continues');
+    const next = panel('PopupManager', [panel('Settings')]);
+    next.paneltype = 'PopupManager';
+    hud.replace(dialogs, next);
+    tick();
+    assert.equal(next.style.opacity, '');
+    assert.equal(next.FindChildTraverse('Settings').style.opacity, '');
 });

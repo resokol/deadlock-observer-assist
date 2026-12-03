@@ -200,14 +200,27 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
         assert js(capture.page, metric) == js(desktop_page, metric)
         from time import time
         sample.update(midBossAvailable=True, midBossHealth={'current': 6300, 'maximum': 13000},
-                      midBossSpawnedAt=int(time() * 1000))
+                      midBossSpawnedAt=int(time() * 1000),
+                      patronHealth={'2':{'phase':1,'current':6300,'maximum':12000},
+                                    '3':{'phase':0,'percent':40}})
         server.telemetry = sample
         for surface in (capture.page, desktop_page):
             wait_for(lambda: js(surface, """(() => {
                 const doc = document.querySelector('#overlay').contentDocument;
                 return !doc.querySelector('.hud-spawn-notice')?.hidden &&
-                    doc.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow') === '6300';
+                    doc.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow') === '6300' &&
+                    doc.querySelector('.hud-patron-hp [data-side="2"] [role=meter]')?.getAttribute('aria-valuenow') === '6300' &&
+                    doc.querySelector('.hud-patron-hp [data-side="3"] [role=meter]')?.getAttribute('aria-valuenow') === '40';
             })()"""))
+        patron_metrics = """JSON.stringify((() => {
+            const d=document.querySelector('#overlay').contentDocument;
+            const board=d.querySelector('.hud-patron-hp'),r=board.getBoundingClientRect();
+            return {geometry:[r.left,r.top,r.width,r.height].map(Math.round),
+                bars:[...board.querySelectorAll('[role=meter]')].map(m=>[m.getAttribute('aria-valuenow'),
+                    m.getAttribute('aria-valuemax'),m.firstElementChild.style.width,
+                    d.defaultView.getComputedStyle(m.firstElementChild).backgroundColor])};
+        })())"""
+        assert js(capture.page,patron_metrics)==js(desktop_page,patron_metrics)
         # Test the actual window capture surface, not just the standalone URL.
         wait_for(lambda: js(capture.page, "document.querySelector('#observer-layer')?.contentDocument?.querySelector('[data-graphic=\"/overview/\"]')?.contentDocument?.documentElement?.dataset.graphicReady === '1'"))
         QTest.qWait(100)
@@ -222,11 +235,13 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
         # The capture must not suddenly lose the entire block as a result.
         gap = deepcopy(sample)
         gap['gameClock'] = '12:01'
+        gap.pop('patronHealth',None)
         for team in gap['teams']:
             team.pop('structures')
         server.telemetry = gap
         wait_for(lambda: js(capture.page, "document.querySelector('#overlay')?.contentDocument?.querySelector('#clock')?.textContent === '12:01'"))
         assert js(capture.page, ready)
+        assert js(capture.page,"document.querySelector('#overlay').contentDocument.querySelector('.hud-patron-hp').hidden")
         capture.set_size((1920, 1080))
         desktop_view.resize(1920, 1080)
         wait_for(lambda: js(capture.page, "innerWidth === 1920 && innerHeight === 1080"))

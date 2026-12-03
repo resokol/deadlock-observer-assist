@@ -16,7 +16,7 @@ const words = {
         amber: 'Янтарные', sapphire: 'Сапфировые', guardian: 'Страж', walker: 'Ходок', base: 'База', titan: 'Титан',
         lane: 'линия', alive: 'стоит', destroyed: 'разрушен', unknown: 'нет данных',
         investment: 'Стоимость текущих предметов · оценка', atLeast: 'не менее', weapon: 'Оружие', vitality: 'Живучесть', spirit: 'Спирит',
-        souls: 'душ', claims: 'Реювенатор · сферы по порядку захвата', orb: 'сфера', boss: 'Мид-босс',
+        souls: 'душ', claims: 'Реювенатор · сферы по порядку захвата', orb: 'сфера', boss: 'Мид-босс', patron: 'Трон',
     },
     en: {
         extras: 'Win estimate and objectives', prediction: 'Win prediction ≈', outlook: 'Approximate win estimate, not a trained model',
@@ -24,7 +24,7 @@ const words = {
         amber: 'Amber', sapphire: 'Sapphire', guardian: 'Guardian', walker: 'Walker', base: 'Base', titan: 'Titan',
         lane: 'lane', alive: 'standing', destroyed: 'destroyed', unknown: 'no data',
         investment: 'Estimated value of currently owned items', atLeast: 'at least', weapon: 'Weapon', vitality: 'Vitality', spirit: 'Spirit',
-        souls: 'souls', claims: 'Rejuvenator · orbs in claim order', orb: 'orb', boss: 'Mid Boss',
+        souls: 'souls', claims: 'Rejuvenator · orbs in claim order', orb: 'orb', boss: 'Mid Boss', patron: 'Patron',
     },
 };
 const language = () => english() ? 'en' : 'ru';
@@ -33,7 +33,7 @@ const colors = {2: '#efad45', 3: '#94b8ff'};
 let latest = null;
 let latestCatalog, latestAssets;
 let styleReady = false;
-let root, outlook, structures, investment, ownTimer;
+let root, outlook, structures, investment, ownTimer, patrons;
 let lastStructures, lastInvestment;
 let bossHp, spawnNotice, lastWorldMatch, worldInitialized = false;
 let lastSpawn = {}, displayed = new Map();
@@ -57,8 +57,9 @@ function attach() {
     outlook = element('div', 'hud-outlook');
     structures = element('div', 'hud-structures');
     ownTimer = element('div', 'hud-boss-clock');
-    ownTimer.hidden = true;
-    root.append(outlook, structures, ownTimer);
+    patrons = element('div', 'hud-patron-hp');
+    ownTimer.hidden = patrons.hidden = true;
+    root.append(outlook, structures, patrons, ownTimer);
     bossHp = element('div', 'hud-boss-hp');
     spawnNotice = element('aside', 'hud-spawn-notice');
     spawnNotice.setAttribute('role', 'status');
@@ -205,6 +206,60 @@ function paintStructures(telemetry, settings) {
     }
     structures.replaceChildren(map);
 }
+function paintPatrons(telemetry, settings) {
+    const labels = wordsFor();
+    const sides = [2,3].map(side => {
+        const value = telemetry?.patronHealth?.[side];
+        const structure = telemetry?.teams?.find(team => team.side === side)?.structures;
+        const phase = value?.phase;
+        let reading;
+        if ([0,1].includes(phase) && value.unavailable !== true &&
+            structure?.[phase === 1 ? 'base' : 'titan'] !== false) {
+            const exact = Number.isSafeInteger(value.current) && Number.isSafeInteger(value.maximum) &&
+                value.current > 0 && value.current <= value.maximum;
+            if (exact) reading = {current:value.current,maximum:value.maximum,exact:true};
+            else if (Number.isInteger(value.percent) && value.percent > 0 && value.percent <= 100)
+                reading = {current:value.percent,maximum:100,exact:false};
+        }
+        return {side, reading, name:teamName(side,settings,labels)};
+    });
+    patrons.hidden = !telemetry || telemetry.matchEnded === true || settings?.showObjectives === false ||
+        !sides.some(entry => entry.reading);
+    if (patrons.hidden) return;
+    const signature = JSON.stringify([language(),sides]);
+    if (patrons.dataset.reading === signature) return;
+    patrons.dataset.reading = signature;
+    const row = element('div','hud-patron-pair');
+    for (const {side,reading,name} of sides) {
+        const cell = element('div','hud-patron-side hud-side-' + side);
+        cell.dataset.side = side;
+        const formatter = numbers[language()];
+        const caption = reading?.exact ? formatter.format(reading.current) + ' / ' + formatter.format(reading.maximum)
+            : reading ? reading.current + '%' : '—';
+        cell.title = name + ' · ' + labels.patron + ' · ' + (reading ? caption : labels.unknown);
+        cell.append(element('b','hud-patron-value',caption));
+        const meter = element('span','hud-patron-meter');
+        if (reading) {
+            meter.setAttribute('role','meter');
+            meter.setAttribute('aria-label',name + ' · ' + labels.patron + ' HP');
+            meter.setAttribute('aria-valuemin','0');
+            meter.setAttribute('aria-valuenow',reading.current);
+            meter.setAttribute('aria-valuemax',reading.maximum);
+            const fill = element('i');
+            fill.style.width = (100*reading.current/reading.maximum) + '%';
+            meter.append(fill);
+        } else {
+            cell.dataset.unknown = 'true';
+            meter.setAttribute('aria-label',labels.unknown);
+        }
+        cell.append(meter);
+        row.append(cell);
+    }
+    patrons.setAttribute('role','group');
+    patrons.setAttribute('aria-label',labels.patron + ' HP');
+    patrons.replaceChildren(element('small','hud-patron-label',labels.patron + ' HP'),row);
+}
+
 function paintInvestment(telemetry, settings, catalog, assets) {
     if (!investment) return;
     const selected = telemetry?.selected;
@@ -346,7 +401,7 @@ function updateTimer() {
         ownTimer.hidden = !text;
         if (text) ownTimer.textContent = wordsFor().boss + ' · ' + text;
     }
-    root.hidden = [outlook, structures, ownTimer].every(e => e.hidden);
+    root.hidden = [outlook, structures, patrons, ownTimer].every(e => e.hidden);
 }
 export function renderMatchExtras(state, catalog, assets) {
     attach();
@@ -361,6 +416,7 @@ export function renderMatchExtras(state, catalog, assets) {
     for (const side of [2,3]) root.style.setProperty('--hud-side-' + side, teamColor(side, state?.settings));
     paintOutlook(telemetry?.winEstimate, state?.settings);
     paintStructures(telemetry, state?.settings);
+    paintPatrons(telemetry, state?.settings);
     paintInvestment(telemetry, state?.settings, catalog, assets);
     updateTimer();
 }

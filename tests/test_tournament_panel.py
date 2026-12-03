@@ -384,3 +384,52 @@ def test_import_confirms_existing_rosters_and_reselects_visible_team_on_side_swa
         panel.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         store.close()
+
+
+def test_import_missing_ids_opens_match_local_mapping_then_pending_retry_succeeds(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog,QComboBox,QDialogButtonBox
+    from PySide6.QtCore import QTimer
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path/'db.sqlite')
+    tid=store.create('Cup')
+    left,right=store.add_team(tid,'Alpha'),store.add_team(tid,'Beta')
+    a=store.add_player_by_account(tid,left,101)
+    b=store.add_player_by_account(tid,right,102)
+    live={'matchId':'148037787','gameClock':'25:00','teams':[
+        {'side':2,'players':[{'name':'Alice','hero':'Haze','kills':8}]},
+        {'side':3,'players':[{'name':'Bob','hero':'Lash','kills':5}]}
+    ]}
+    attempt=store.stage_result(tid,left,right,2,live)
+    original=store.attempt_path(attempt).read_bytes()
+    settings=QSettings(str(tmp_path/'ui.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active',tid)
+    settings.setValue('tournament/amber',left); settings.setValue('tournament/sapphire',right)
+    panel=TournamentPanel(store,settings,lambda:live)
+    try:
+        def approve_dialog():
+            dialog=app.activeModalWidget()
+            assert isinstance(dialog,QDialog)
+            combos=dialog.findChildren(QComboBox)
+            assert len(combos)==2
+            assert combos[0].currentData() is None and combos[1].currentData() is None
+            combos[0].setCurrentIndex(combos[0].findData(a))
+            combos[1].setCurrentIndex(combos[1].findData(b))
+            box=dialog.findChild(QDialogButtonBox)
+            for button in box.buttons():
+                if box.buttonRole(button)==QDialogButtonBox.ButtonRole.AcceptRole:
+                    assert button.isEnabled()
+                    button.click()
+                    break
+        QTimer.singleShot(0,approve_dialog)
+        panel.import_players.click()
+        assert 'Сопоставлено игроков' in panel.import_status.text()
+        assert panel.retry_result.isEnabled()
+        panel.retry_result.click()
+        assert not store.pending_results(tid)
+        assert store.get(tid)['matches'][0]['winner']==2
+        assert {p['playerId'] for p in store.get(tid)['matches'][0]['players']}=={a,b}
+        assert store.attempt_path(attempt).read_bytes()==original
+    finally:
+        panel.stop(); panel.close(); panel.deleteLater()
+        app.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        store.close()

@@ -5,6 +5,7 @@ Current/overlay rows are never tournament results. No nickname joins.
 """
 
 import csv
+from collections import Counter
 from copy import deepcopy
 import io
 import json
@@ -601,6 +602,62 @@ def _put_result(db, match_id, identity, side, slot, name, hero, metrics, *, pref
                (match_id, side, slot, identity, name, str(hero) if hero is not None else None, *values))
 
 
+def _hero_key(value):
+    # Only a concrete numeric game hero ID identifies a participant within
+    # one side of the same match. Names/aliases/absent IDs are not proof.
+    if type(value) in (str, int) and re.fullmatch(r'[1-9][0-9]*', str(value)):
+        return str(value)
+    return None
+
+
+def _reconcile_local_roster(db, match, roster):
+    """Archive unidentified observations without discarding measurements.
+
+    A local observation may contribute statistics only when its hero ID is
+    an exact, unique match in both lineups on the same side. Preserve even
+    linked observations for inspection. Never join by nickname.
+    """
+    match_id = match['id']
+    confirmed = [(player, roster[player['playerId']][0]) for player in match['players']]
+    local = db.execute('''SELECT r.*,p.account_id FROM player_results r
+                          JOIN players p USING(identity) WHERE match_id=?
+                          ORDER BY side,slot''', (match_id,)).fetchall()
+    linked = {}
+    for side in {player['side'] for player, _ in confirmed}:
+        incoming = [(player, identity) for player, identity in confirmed if player['side'] == side]
+        observed = [row for row in local if row['side'] == side]
+        incoming_counts = Counter(_hero_key(player.get('hero')) for player, _ in incoming)
+        observed_counts = Counter(_hero_key(row['hero_id']) for row in observed)
+        targets = {_hero_key(player.get('hero')): identity for player, identity in incoming}
+        for row in observed:
+            hero = _hero_key(row['hero_id'])
+            target = targets.get(hero) if hero and incoming_counts[hero] == observed_counts[hero] == 1 else None
+            if not row['identity'].startswith('unknown:') or row['account_id'] is not None:
+                if target and target != row['identity'] and row['account_id'] is not None:
+                    _conflict('Conflicting verified player identity in Match ID ' + match_id +
+                              '. Check Steam IDs in the HUD roster and the local match.')
+                continue
+            payload = dict(row)
+            archived = _one(db, '''SELECT payload,confirmed_identity FROM hud_unidentified_results
+                                   WHERE match_id=? AND identity=?''', (match_id, row['identity']))
+            if archived:
+                if _load(archived['payload']) != payload or (
+                        target and archived['confirmed_identity'] not in (None, target)):
+                    _conflict('Conflicting archived observation in Match ID ' + match_id)
+                if target and archived['confirmed_identity'] is None:
+                    db.execute('''UPDATE hud_unidentified_results SET confirmed_identity=?
+                                  WHERE match_id=? AND identity=?''', (target, match_id, row['identity']))
+            else:
+                db.execute('''INSERT INTO hud_unidentified_results(match_id,identity,payload,confirmed_identity)
+                              VALUES(?,?,?,?)''', (match_id, row['identity'], _json(payload), target))
+            if target:
+                linked[target] = row
+            # Remove from canonical analytics only after durable archival.
+            db.execute('DELETE FROM player_results WHERE match_id=? AND identity=?',
+                       (match_id, row['identity']))
+    return linked
+
+
 def _merge_account_identity(db, source, target):
     for row in db.execute('SELECT * FROM player_results WHERE identity=?', (source,)).fetchall():
         existing = _one(db, 'SELECT side,hero_id FROM player_results WHERE match_id=? AND identity=?', (row['match_id'], target))
@@ -612,10 +669,17 @@ def _merge_account_identity(db, source, target):
                         row['hero_id'], dict(row))
             db.execute('DELETE FROM player_results WHERE match_id=? AND identity=?', (row['match_id'], source))
     db.execute('INSERT OR IGNORE INTO nicknames SELECT ?,name FROM nicknames WHERE identity=?', (target, source))
+    db.execute('UPDATE hud_unidentified_results SET confirmed_identity=? WHERE confirmed_identity=?', (target, source))
 
 
 def _import_tournament(db, tournament):
     local_id, canonical = _tournament_mapping(db, tournament)
+    # Previously retained canonical payloads are never a reason to undo a
+    # local edit/deletion. Suppressed matches do not supply mapping evidence.
+    canonical = {**canonical, 'matches': [
+        match for match in canonical['matches'] if not _one(
+            db, "SELECT 1 FROM history_local_changes WHERE match_id=? AND action IN ('edited','deleted')",
+            (match['id'],))]}
     teams = _team_mapping(db, canonical, local_id)
     roster = {}
     for team in canonical['teams']:
@@ -653,14 +717,9 @@ def _import_tournament(db, tournament):
         db.execute('''INSERT INTO tournament_matches VALUES(?,?,?,?,1) ON CONFLICT(match_id) DO UPDATE SET
                      amber_team_id=excluded.amber_team_id,sapphire_team_id=excluded.sapphire_team_id,manual=1''',
                    (ident, local_id, *local_pair))
+        linked = _reconcile_local_roster(db, match, roster)
         for player in match['players']:
             identity, person = roster[player['playerId']]
-            existing = _one(db, 'SELECT 1 FROM player_results WHERE match_id=? AND identity=?', (ident, identity))
-            if not existing:
-                unresolved = _one(db, '''SELECT 1 FROM player_results WHERE match_id=? AND side=?
-                                         AND identity LIKE 'unknown:%' ''', (ident, player['side']))
-                if unresolved:
-                    _conflict('Cannot link unidentified local player to a HUD roster by nickname: ' + ident)
             metrics = {field: player.get(PLAYER_FIELDS.get(field, field)) for field in METRICS}
             if metrics['healing'] is None:
                 metrics['healing'] = player.get('heroHealing')
@@ -668,7 +727,13 @@ def _import_tournament(db, tournament):
                 metrics['souls'] = player.get('netWorth')
             if metrics['souls_per_minute'] is None and metrics['souls'] is not None and match.get('durationSeconds'):
                 metrics['souls_per_minute'] = 60 * metrics['souls'] / match['durationSeconds']
-            _put_result(db, ident, identity, player['side'], None, person['name'], player.get('hero'), metrics,
+            source = linked.get(identity)
+            if source is not None:
+                for field in METRICS:
+                    if source[field] is not None and (metrics[field] is None or bool(old and old['final'])):
+                        metrics[field] = source[field]
+            _put_result(db, ident, identity, player['side'], source['slot'] if source is not None else None,
+                        person['name'], player.get('hero'), metrics,
                         prefer_new=not bool(old and old['final']))
         # An extra unlinked local identity stays separate; no forced name join.
         # A second full lineup cannot be inserted (slot capacity checked above).
@@ -724,18 +789,27 @@ def _import(store, document, *, commit):
               'teams': sum(len(t['teams']) for t in data['tournaments']),
               'players': len(identities),
               'matches': len(matches), 'new_matches': 0, 'existing_matches': 0,
-              'conflicts': [], 'applied': False}
+              'conflicts': [], 'skipped_local_matches': [], 'applied': False}
     # The preview is exactly the same operation inside a rolled-back SQLite
     # transaction. Apply rechecks conflicts against current durable state.
     with store._lock:
         db = store._db
         db.execute('BEGIN IMMEDIATE')
         try:
-            report['existing_matches'] = sum(bool(_one(db, 'SELECT 1 FROM matches WHERE match_id=?', (ident,))) for ident in matches)
-            report['new_matches'] = report['matches'] - report['existing_matches']
+            for ident in sorted(matches):
+                change = _one(db, "SELECT action FROM history_local_changes WHERE match_id=? AND action IN ('edited','deleted')", (ident,))
+                if change:
+                    report['skipped_local_matches'].append({'match_id': ident, 'action': change['action']})
+            suppressed = {row['match_id'] for row in report['skipped_local_matches']}
+            eligible = matches - suppressed
+            report['existing_matches'] = sum(bool(_one(db, 'SELECT 1 FROM matches WHERE match_id=?', (ident,))) for ident in eligible)
+            report['new_matches'] = len(eligible) - report['existing_matches']
+            tournaments = [{**t, 'matches': [m for m in t['matches'] if m['id'] not in suppressed]}
+                           for t in data['tournaments']]
+            history = [r for r in data['history'] if str(r['match']['match_id']) not in suppressed]
             for index, (function, value) in enumerate(
-                [(_import_tournament, t) for t in data['tournaments']] +
-                [(_import_history, record) for record in data['history']]
+                [(_import_tournament, t) for t in tournaments] +
+                [(_import_history, record) for record in history]
             ):
                 savepoint = 'hud_import_' + str(index)
                 db.execute('SAVEPOINT ' + savepoint)

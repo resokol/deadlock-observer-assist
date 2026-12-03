@@ -122,7 +122,7 @@ def test_backup_adds_raw_table_to_existing_history_without_losing_results(tmp_pa
         store.close()
     from contextlib import closing
     with closing(connect(path)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 3
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 4
 
 
 def test_raw_and_normalized_backup_commit_together(tmp_path):
@@ -310,3 +310,70 @@ def test_final_collector_resets_cursor_on_archive_recreation(monkeypatch):
     collector.poll_final_matches('http://127.0.0.1:5000/api/v1/final-matches', save, stop)
     assert requests == [0, 1, 0]
     assert len(saved) == 2
+
+
+def test_tournament_snapshot_retains_verified_roster_through_native_only_end(tmp_path):
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    from observer_assist.tournaments import TournamentStore
+    from copy import deepcopy
+
+    initial = frame('20:00', 1000)
+    backup = MatchBackup(tmp_path/'hud-history.sqlite')
+    server = PanoramaTelemetryServer(port=0, match_backup=backup)
+    try:
+        server.publish(initial, match_id='148037787')
+        # Later native roster arrives while SourceTV is unavailable: exact same
+        # players, no account IDs, then only one side and final flag.
+        native = deepcopy(initial)
+        native.update(gameClock='20:01', sampledAt=2000)
+        for team in native['teams']:
+            for player in team['players']:
+                player.pop('_accountId', None)
+                player['accountId'] = 0
+        server.publish(native, match_id='148037787')
+        current = server.tournament_match()
+        assert current['teams'][0]['players'][0]['_accountId'] == 11
+        server.publish({'matchEnded': True, 'gameClock':'20:02', 'sampledAt':3000,
+                        'teams':[native['teams'][0]]}, match_id='148037787')
+        current = server.tournament_match()
+        assert current['matchEnded'] is True and len(current['teams']) == 2
+        assert current['teams'][1]['players'][0]['_accountId'] == 21
+        backup.flush()
+        final = backup.game_final_record('148037787')['records'][0]['snapshot']
+        assert final['matchEnded'] is True and final['winningSide'] is None
+        assert len(final['teams']) == 2
+        with TournamentStore(tmp_path/'tournaments.sqlite') as tournament:
+            tid = tournament.create('Cup')
+            left = tournament.add_team(tid,'A')
+            right = tournament.add_team(tid,'B')
+            for side, target, ids in ((2,left,[11,12]),(3,right,[21])):
+                for account in ids:
+                    tournament.add_player_by_account(tid,target,account)
+            assert tournament.import_match(tid,current,left=left,right=right) == (left,right,0)
+            attempt = tournament.stage_result(tid,left,right,2,current)
+            assert tournament.commit_attempt(attempt) == '148037787'
+        server.publish(native, match_id='148037788')
+        assert server.tournament_match()['matchId'] == '148037788'
+        assert '_accountId' not in server.tournament_match()['teams'][0]['players'][0]
+    finally:
+        server.close()
+        backup.close()
+
+
+def test_same_match_unique_hero_and_observed_slot_retains_renamed_player_not_ambiguous():
+    from observer_assist.hud_match_backup import merge_tournament_observation
+    from copy import deepcopy
+    before=frame('10:00',1000)
+    before['teams'][0]['players'][0]['portraitX']=100
+    current=deepcopy(before); current['gameClock']='10:01'; current['sampledAt']=2000
+    incoming=current['teams'][0]['players'][0]
+    incoming.pop('_accountId')
+    incoming['name']='Renamed'
+    merged=merge_tournament_observation(merge_tournament_observation(None,before,'123'),current,'123')
+    assert merged['teams'][0]['players'][0]['name']=='Renamed'
+    assert merged['teams'][0]['players'][0]['_accountId']==11
+    # A different observed slot must never inherit the account simply by hero.
+    incoming['portraitX']=200
+    unmatched=merge_tournament_observation(merge_tournament_observation(None,before,'123'),current,'123')
+    assert all(p.get('_accountId')!=11 for t in unmatched['teams'] for p in t['players']
+               if p and p['name']=='Renamed')

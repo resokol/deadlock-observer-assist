@@ -164,6 +164,37 @@ def _boss_countdown(roster, game_clock=None, *, match_ended=False):
     return fields
 
 
+
+def _patron_fields(roster, game_clock=None, *, match_ended=False):
+    if roster.get('matchEnded') is True or match_ended:
+        return {}
+    if game_clock is not None:
+        clocks = [re.fullmatch(r'(\d{1,4}):([0-5]\d)', value) if isinstance(value, str) else None
+                  for value in (roster.get('gameClock'), game_clock)]
+        if not all(clocks):
+            return {}
+        roster_at, frame_at = (int(clock[1])*60 + int(clock[2]) for clock in clocks)
+        if not 0 <= frame_at-roster_at <= 2:
+            return {}
+    readings = roster.get('patronHealth')
+    result = {}
+    if isinstance(readings, dict):
+        for side in ('2','3'):
+            reading = readings.get(side)
+            if not isinstance(reading, dict):
+                continue
+            phase = reading.get('phase')
+            if type(phase) is not int or phase not in (0,1,2):
+                continue
+            if reading.get('unavailable') is True or phase == 2:
+                result[side] = {'phase':phase,'unavailable':True}
+                continue
+            result[side] = {'phase':phase}
+            percent = reading.get('percent')
+            if type(percent) is int and 1 <= percent <= 100:
+                result[side]['percent'] = percent
+    return {'patronHealth':result} if result else {}
+
 def _rift_state(value):
     if not isinstance(value, dict):
         return None
@@ -532,6 +563,7 @@ class PanoramaHealthLog:
                 # selected health panel disappear on the victory/MVP screen.
                 snapshot = {'version': 1, 'selected': {}, 'gameClock': clock,
                             **_boss_countdown(self._roster),
+                            **_patron_fields(self._roster),
                             **({'nativeObjectivesVisible': True} if self._roster.get('nativeObjectivesVisible') is True else {}),
                             'teams': self._respawns.project(self._roster['teams'], clock),
                             **({'paused': self._roster['paused']} if type(self._roster.get('paused')) is bool else {})}
@@ -541,7 +573,7 @@ class PanoramaHealthLog:
                         'matchEnded': True, 'midBossTimer': None, 'midBossRespawnAt': None}
         if snapshot and (snapshot.get('matchEnded') or self._roster_time is None or now - self._roster_time > NATIVE_ROSTER_GRACE):
             snapshot = {key: value for key, value in snapshot.items()
-                        if key not in ('midBossAvailable', 'midBossSpawnedAt', 'midBossPercent')}
+                        if key not in ('midBossAvailable', 'midBossSpawnedAt', 'midBossPercent', 'patronHealth')}
         # Saved objective samples also survive a brief log stall during an
         # active roster; standalone objective packets retain their normal TTL.
         # They never extend frame or roster lifetimes.
@@ -674,6 +706,7 @@ class PanoramaHealthLog:
             'gameClock': clock,
             **({'paused': paused} if type(paused) is bool else {}),
             **_boss_countdown(self._roster, clock, match_ended=self._frame.get('matchEnded') is True),
+            **_patron_fields(self._roster, clock, match_ended=self._frame.get('matchEnded') is True),
             **({'nativeObjectivesVisible': True} if self._roster.get('nativeObjectivesVisible') is True else {}),
             'teams': self._respawns.project(self._roster['teams'], clock),
             'sampledAt': self._frame.get('sampledAt'),

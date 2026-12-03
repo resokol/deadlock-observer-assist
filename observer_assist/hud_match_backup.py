@@ -16,7 +16,7 @@ from time import monotonic, time
 from uuid import uuid4
 
 from stat_manager.history import HistoryStore
-from stat_manager.stat_manager import MatchState
+from stat_manager.stat_manager import MatchState, player_account
 
 
 def _match_id(value):
@@ -55,11 +55,59 @@ def _frame(value, match_id):
         return None
     snapshot = deepcopy(value)
     teams = _teams(snapshot.get('teams'))
+    for team in teams:
+        for player in team['players']:
+            if player is not None:
+                for key in ('_accountId', 'accountId'):
+                    if type(player.get(key)) in (str, int) and str(player[key]) == '0':
+                        player.pop(key)
     final = value.get('final') is True or value.get('matchEnded') is True
     snapshot.update(matchId=ident, teams=teams, final=final,
                     winningSide=value.get('winningSide') if final and type(value.get('winningSide')) is int
                     and value['winningSide'] in (2, 3) else None)
     return snapshot
+
+
+def _same_hero(first, second):
+    if not isinstance(first,dict) or not isinstance(second,dict):
+        return False
+    left,right = first.get('heroId'),second.get('heroId')
+    if left is not None and right is not None:
+        return str(left)==str(right)
+    left,right = first.get('hero'),second.get('hero')
+    return (isinstance(left,str) and isinstance(right,str) and bool(left.strip())
+            and left.strip().casefold()==right.strip().casefold())
+
+
+def _retain_slot_accounts(previous, current):
+    """A renamed player can retain an actual observed ID only in their unique hero/slot."""
+    if previous.get('matchId') != current.get('matchId'):
+        return current
+    teams = {t['side']:t['players'] for t in previous.get('teams', [])}
+    result = None
+    for team_index,team in enumerate(current['teams']):
+        prior = teams.get(team['side'], [])
+        roster = team['players']
+        if len(prior)!=len(roster):
+            continue  # compact/partial lists are not stable slot coordinates
+        for slot,observed in enumerate(roster):
+            old = prior[slot]
+            if not isinstance(observed,dict) or not isinstance(old,dict):
+                continue
+            if any(observed.get(key) not in (None,'',0,'0') for key in ('_accountId','accountId')):
+                continue
+            account = player_account(old)
+            if account is None or not _same_hero(old,observed):
+                continue
+            if sum(_same_hero(old,p) for p in prior)!=1 or sum(_same_hero(observed,p) for p in roster)!=1:
+                continue
+            x,y=old.get('portraitX'),observed.get('portraitX')
+            if not (type(x) in (int,float) and type(y) in (int,float) and abs(x-y)<=1):
+                continue  # require actual unchanged spectator slot, not list order alone
+            if result is None:
+                result=deepcopy(current)
+            result['teams'][team_index]['players'][slot]['_accountId']=account
+    return result if result is not None else current
 
 
 def _merge(previous, current):
@@ -86,6 +134,7 @@ def _merge(previous, current):
                 previous.get('winningSide') is None and current.get('winningSide') in (2, 3)):
             return {**previous, 'winningSide': current['winningSide']}
         return previous
+    current = _retain_slot_accounts(previous,current)
     state = MatchState()
     state.update(previous)
     if not state.update(current):
@@ -143,6 +192,24 @@ def _game_final(previous, current, prior_live=None):
                 candidate['sampledAt'] = max(current['sampledAt'], candidate.get('sampledAt') or 0)
     return {**candidate, 'matchEnded': True, 'final': True,
             'winningSide': current.get('winningSide') if native else None}
+
+
+def merge_tournament_observation(previous, value, match_id):
+    """Retain the verified same-match roster for operator result/registration.
+
+    The public live graphics still use raw current telemetry. A transient
+    missing SourceTV ID or partial postgame roster must not replace the
+    authoritative earlier observation for this exact Match ID.
+    """
+    candidate = _frame(value, match_id)
+    if candidate is None:
+        return previous
+    if previous is not None and previous.get('matchId') != candidate['matchId']:
+        previous = None
+    if candidate.get('matchEnded') is True or (previous or {}).get('matchEnded') is True:
+        return _game_final(previous if (previous or {}).get('matchEnded') is True else None,
+                           candidate, prior_live=previous)
+    return _merge(previous, candidate) or previous
 
 
 class MatchBackup:

@@ -36,6 +36,7 @@ from .network_export import (
     VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
 )
 from .qt_history import HistoryPanel
+from .qt_database import DatabasePanel
 from .qt_gold_import import GoldImportPanel
 from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
 from .qt_tournaments import TournamentSetupDialog, choice, identity_choices
@@ -52,7 +53,7 @@ SETTINGS = APP_DIR / 'settings.json'
 APP_ICON = Path(__file__).with_name('dsm.ico')
 THEMES = {'light': 'Светлая тема', 'dark': 'Тёмная тема'}
 PAGES = {'dashboard': 'Обзор', 'connection': 'Подключение', 'players': 'Игроки', 'incoming': 'Входящие данные',
-         'exports': 'Экспорт', 'manual_json': 'Ручной JSON', 'history': 'История', 'analytics': 'Аналитика', 'import_gold': 'Импорт Gold'}
+         'exports': 'Экспорт', 'manual_json': 'Ручной JSON', 'history': 'История', 'database': 'Управление базой', 'analytics': 'Аналитика', 'import_gold': 'Импорт Gold'}
 FIELD_HEADERS = ('Источник', 'Показатель', 'Значение', 'Путь JSON')
 HERO_HISTORY_HINTS = {
     None: 'История героев ещё не получена. Её передаёт HUD Manager.',
@@ -194,6 +195,9 @@ class StatManagerWindow(QWidget):
                                           copy_tournament_url=self.copy_tournament_url)
         self.history_panel.result_sync.set_settings(self.settings)
         self.add_page('history', scrolling=True).addWidget(self.history_panel, 1)
+        self.database_panel = DatabasePanel(self.history_store, self.t, self, open_error=history_error)
+        self.database_panel.changed.connect(self.database_data_changed)
+        self.add_page('database', nav_caption='База данных').addWidget(self.database_panel, 1)
         from .qt_gold_analytics import GoldAnalyticsPanel
         self.analytics_panel = GoldAnalyticsPanel(
             lambda: self.history_store.tournament_analytics_data() if self.history_store else [], self.t, self)
@@ -283,7 +287,7 @@ class StatManagerWindow(QWidget):
         self.header_layout.addLayout(controls)
         return header
 
-    def add_page(self, key, *, scrolling=False):
+    def add_page(self, key, *, scrolling=False, nav_caption=None):
         panel = QWidget()
         panel.setObjectName('workspace')
         layout = QVBoxLayout(panel)
@@ -302,7 +306,7 @@ class StatManagerWindow(QWidget):
             frame = panel
         index = self.sections.addWidget(frame)
         self.page_indexes[key] = index
-        button = self.texts.bind(QPushButton(), PAGES[key])
+        button = self.texts.bind(QPushButton(), nav_caption or PAGES[key])
         button.setObjectName('section')
         button.setCheckable(True)
         self.section_buttons.addButton(button, index)
@@ -326,6 +330,8 @@ class StatManagerWindow(QWidget):
             self.manual_panel.refresh_network()
         if key == 'history':
             self.history_panel.refresh()
+        if key == 'database':
+            self.database_panel.refresh()
         if key == 'analytics':
             self.analytics_panel.refresh_tournaments()
         if key == 'dashboard':
@@ -499,9 +505,14 @@ class StatManagerWindow(QWidget):
         self.gold_sync_report.setText(self.t(self.gold_sync_report_message[0], **self.gold_sync_report_message[1]))
         self.gold_sync_report.setVisible(bool(self.gold_sync_report_message[0]))
 
-    def gold_data_changed(self):
+    def database_data_changed(self):
         self.refresh_tournaments()
         self.history_panel.refresh()
+
+    def gold_data_changed(self):
+        self.database_data_changed()
+        if self.sections.currentIndex() == self.page_indexes['database']:
+            self.database_panel.refresh()
 
     def import_sync_gold(self, document):
         """Use the same atomic importer as manual previews, off the GUI thread."""
@@ -525,8 +536,13 @@ class StatManagerWindow(QWidget):
                 self.gold_sync_report_message = ('Конфликты синхронизации: {details}', {
                     'details': '\n'.join(map(str, report['conflicts']))})
             elif report.get('applied'):
-                self.gold_sync_report_message = ('Gold сохранён · новые матчи: {new} · существующие: {existing}',
-                    {'new': report.get('new_matches', 0), 'existing': report.get('existing_matches', 0)})
+                skipped = len(report.get('skipped_local_matches') or ())
+                counts = {'new': report.get('new_matches', 0), 'existing': report.get('existing_matches', 0)}
+                if skipped:
+                    self.gold_sync_report_message = ('Gold сохранён · новые: {new} · существующие: {existing} · локально пропущено: {skipped}',
+                        {**counts, 'skipped': skipped})
+                else:
+                    self.gold_sync_report_message = ('Gold сохранён · новые матчи: {new} · существующие: {existing}', counts)
                 self.gold_data_changed()
         conflict = bool(error or (report and report.get('conflicts')))
         self.gold_sync_notice.setVisible(conflict)
@@ -786,6 +802,7 @@ class StatManagerWindow(QWidget):
         self.render_players()
         self.refresh_tournaments(refresh_history=False)
         self.history_panel.retranslate()
+        self.database_panel.retranslate()
         self.analytics_panel.retranslate()
         self.gold_import_panel.retranslate()
         self.manual_panel.retranslate()

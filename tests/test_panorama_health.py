@@ -611,3 +611,31 @@ def test_world_feed_delta_upserts_one_event_and_preserves_other_confirmed_rows(t
     assert reader.telemetry()['events'] == [{**a,'souls':123},b]
     append('world-feed', [])
     assert not reader.telemetry()
+
+
+def test_native_patron_health_follows_current_roster_and_validates_stage(tmp_path, monkeypatch):
+    import observer_assist.panorama_health as ph
+    path=tmp_path/'console.log'
+    path.touch()
+    ticks=[100.0]
+    monkeypatch.setattr(ph.time,'monotonic',lambda:ticks[0])
+    reader=PanoramaHealthLog(path)
+    def append(kind,**fields):
+        with path.open('a') as f:
+            f.write('[DOA-TELEMETRY] '+json.dumps(dict(version=1,kind=kind,stream='test',**fields))+'\n')
+        reader.poll()
+        return reader.telemetry()
+    valid={'2':{'phase':0,'percent':60},'3':{'phase':1,'percent':25},'4':{'phase':1,'percent':55}}
+    state=append('roster',gameClock='12:00',teams=[],patronHealth=valid)
+    assert state['patronHealth']=={'2':valid['2'],'3':valid['3']}
+    blocked={'2':{'phase':2,'percent':99},'3':{'phase':1,'percent':-1}}
+    state=append('roster',gameClock='12:01',teams=[],patronHealth=blocked)
+    assert state['patronHealth']=={'2':{'phase':2,'unavailable':True},'3':{'phase':1}}
+    state=append('roster',gameClock='12:02',teams=[],patronHealth=valid)
+    assert 'patronHealth' in state
+    ticks[0]+=3.1
+    assert not reader.telemetry() or 'patronHealth' not in reader.telemetry()
+    state=append('roster',gameClock='12:03',teams=[],patronHealth=valid,matchEnded=True)
+    assert 'patronHealth' not in state
+    state=append('roster',gameClock='1:00',teams=[],matchEnded=False)
+    assert 'patronHealth' not in state

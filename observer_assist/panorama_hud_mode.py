@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .broadcast_tables import BROADCAST_ROUTES, broadcast_rows
 from .fight_recap import FIGHT_RECAP_ROUTE, FightRecap, example_recap
 from .hud_nicknames import clean_aliases, with_display_names, with_tournament_display_names
+from .hud_match_backup import merge_tournament_observation
 from .hud_packages import WEB_ROOT, is_battle_report_id
 from .hud_web_language import STOCK_PACKAGES, localize
 from .game_icons import icon_root, refresh
@@ -272,9 +273,13 @@ class PanoramaTelemetryServer:
                     self._fight_recap.observe(value, match_id)
                 if match_id != self._fight_match:
                     self._tournament_match = None
-                if match_id and value and value.get('teams') and all(t.get('players') for t in value['teams']):
-                    snapshot = match_stats(value, broadcast_url)
-                    self._tournament_match = {**value, **snapshot, 'matchId': str(match_id)}
+                if match_id and value:
+                    # Preserve raw game fields (including a rosterless native
+                    # end clock), with the version/status envelope from match_stats.
+                    observation = {**match_stats(value, broadcast_url), **value}
+                    if not value.get('matchId'):
+                        observation['matchId'] = str(match_id)
+                    self._tournament_match = merge_tournament_observation(self._tournament_match, observation, match_id)
                 self._fight_match = match_id
                 self._hero_source = value
                 self._telemetry = public

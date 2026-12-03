@@ -12,9 +12,9 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, ArchivedRosterError,
-                          RosterTransferError, TournamentHistory,
+                          RosterTransferError, RosterIdentityError, TournamentHistory,
                           DEFAULT_NICKNAME_SCALE, MIN_NICKNAME_SCALE, MAX_NICKNAME_SCALE,
-                          can_import_match, validate_team_logo, validate_tournament, _account, _name, _observed_account)
+                          can_import_match, import_match_issue, validate_team_logo, validate_tournament, _account, _name, _observed_account)
 from .steam_profiles import lookup_steam_nickname
 from .i18n_qt import USER_TEXT_ROLE, ui_text
 from .tournament_result_sync import TournamentResultService
@@ -375,10 +375,10 @@ class TournamentPanel(QWidget):
             return
         snapshot = deepcopy(self._recovered if self._recovered is not None else self.current_match())
         count, assigned = 0, (None, None)
-        restored, transferred = False, 0
+        restored, transferred, bound = False, 0, 0
         match_id = str(snapshot.get('matchId') or '') if isinstance(snapshot, dict) else ''
         def operation():
-            nonlocal count, assigned, restored, transferred
+            nonlocal count, assigned, restored, transferred, snapshot, bound
             tid = self.tournament.currentData()
             left, right = self.amber.currentData(), self.sapphire.currentData()
             # A selection persisted from a previous match must not block a
@@ -392,26 +392,41 @@ class TournamentPanel(QWidget):
                 if self._slave or self.tournament.currentData() != tid or not isinstance(current, dict) or str(current.get('matchId') or '') != match_id:
                     raise ValueError('Матч или турнир изменился. Повторите импорт.')
                 return deepcopy(current)
-            try:
+            restore_archived, plan, bindings = False, None, None
+            while True:
                 try:
-                    left, right, count = self.store.import_match(tid, snapshot, left=left, right=right)
+                    left, right, count = self.store.import_match(
+                        tid, snapshot, left=left, right=right, restore_archived=restore_archived,
+                        confirmed_transfers=plan or None, confirmed_bindings=bindings)
+                    break
                 except ArchivedRosterError:
+                    if restore_archived:
+                        raise
                     if QMessageBox.question(self, ui_text(self, 'Восстановить состав из архива'),
                         ui_text(self, 'В текущем матче найдены архивные игроки или команды. Восстановить только совпавшие регистрации и добавить новых игроков? История и эфирные ники сохранятся.'),
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                         QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                         raise ValueError('Импорт отменён. Архивные записи не изменены.')
-                    left, right, count = self.store.import_match(tid, current_snapshot(), left=left, right=right,
-                                                                restore_archived=True)
-                    restored = True
-            except RosterTransferError:
-                selection = self._confirm_roster_transfers(tid, current_snapshot(), left, right)
-                if selection is None:
-                    raise ValueError('Импорт отменён. Составы не изменены.')
-                left, right, plan = selection
-                left, right, count = self.store.import_match(tid, current_snapshot(), left=left, right=right,
-                                                            restore_archived=True, confirmed_transfers=plan)
-                transferred = len(plan)
+                    restore_archived = restored = True
+                except RosterTransferError:
+                    if plan is not None:
+                        raise
+                    selection = self._confirm_roster_transfers(tid, current_snapshot(), left, right)
+                    if selection is None:
+                        raise ValueError('Импорт отменён. Составы не изменены.')
+                    left, right, plan = selection
+                    transferred = len(plan)
+                    restore_archived = True
+                except RosterIdentityError as error:
+                    if bindings is not None:
+                        raise
+                    bindings = self._confirm_match_identities(error.missing, match_id)
+                    if bindings is None:
+                        raise ValueError('Импорт отменён. Составы не изменены.')
+                    bound = len(bindings)
+                # If the game or lineup changed while the operator approved
+                # the plan, the store revalidates it against actual data.
+                snapshot = current_snapshot()
             assigned = left, right
             self.settings.setValue('tournament/amber', left)
             self.settings.setValue('tournament/sapphire', right)
@@ -434,12 +449,59 @@ class TournamentPanel(QWidget):
             else:
                 text = ui_text(self, 'Составы уже зарегистрированы: {left} — {right}. Данные проверены.',
                                left=names[0], right=names[1])
+            if bound:
+                text += ' ' + ui_text(self,'Сопоставлено игроков для этого матча: {count}.',count=bound)
+            if self.pending_attempts.currentData():
+                text += ' ' + ui_text(self,'Теперь повторите сохранение результата в списке несохранённых матчей.')
             self.import_status.setText(text)
             self.status.setText(text)
         else:
             # The roster action lives above a long scroll area. Its failure
             # must be visible next to the clicked control, not only at bottom.
             self.import_status.setText(self.status.text())
+
+    def _confirm_match_identities(self, missing, match_id):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(ui_text(self, 'Сопоставление игроков матча'))
+        layout = QVBoxLayout(dialog)
+        hint = QLabel(ui_text(self, 'Матч #{id}: Steam ID части игроков недоступны. Выберите существующую регистрацию или нового игрока. Сопоставление действует только в этом матче и не изменяет предыдущую историю.', id=match_id))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        form = QFormLayout()
+        choices = {}
+        for row in missing:
+            combo = QComboBox(dialog)
+            combo.addItem(ui_text(self, 'Выберите игрока'), None)
+            for player in row['players']:
+                caption = player['name'] + (f" · Steam {player['accountId']}" if player.get('accountId') else '')
+                combo.addItem(caption, player['id'])
+            combo.addItem(ui_text(self, 'Новый игрок без Steam ID'), '')
+            name = QLabel(row['teamName'] + ' · ' + row['name'])
+            name.setTextFormat(Qt.TextFormat.PlainText)
+            name.setWordWrap(True)
+            form.addRow(name, combo)
+            choices[row['side'],row['name']] = combo
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(dialog)
+        accept = buttons.addButton(ui_text(self, 'Подтвердить состав'), QDialogButtonBox.ButtonRole.AcceptRole)
+        accept.setObjectName('primary')
+        buttons.addButton(ui_text(self, 'Отмена'), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        def refresh():
+            values = [combo.currentData() for combo in choices.values()]
+            assigned = [value for value in values if value not in (None,'')]
+            accept.setEnabled(None not in values and len(assigned)==len(set(assigned)))
+
+        for combo in choices.values():
+            combo.currentIndexChanged.connect(refresh)
+        refresh()
+        result = ({key:combo.currentData() or None for key,combo in choices.items()}
+                  if dialog.exec()==QDialog.DialogCode.Accepted and accept.isEnabled() else None)
+        dialog.deleteLater()
+        return result
 
     def _confirm_roster_transfers(self, tid, snapshot, left, right):
         data = self.store.get(tid)
@@ -480,8 +542,6 @@ class TournamentPanel(QWidget):
             accept.setEnabled(False)
             try:
                 moves = self.store.plan_roster_transfers(tid, snapshot, left=amber.currentData(), right=sapphire.currentData())
-                if not moves:
-                    raise ValueError('Нет подтверждённых переходов между выбранными командами.')
             except (ValueError, OSError, sqlite3.Error) as exc:
                 preview.setText(ui_text(self, str(exc)))
                 return
@@ -494,7 +554,7 @@ class TournamentPanel(QWidget):
         sapphire.currentIndexChanged.connect(refresh_plan)
         refresh_plan()
         result = (amber.currentData(), sapphire.currentData(), plan) if (
-            dialog.exec() == QDialog.DialogCode.Accepted and plan) else None
+            dialog.exec() == QDialog.DialogCode.Accepted and plan is not None) else None
         dialog.deleteLater()
         return result
 
@@ -703,7 +763,10 @@ class TournamentPanel(QWidget):
         if self.current.text() != text:
             self.current.setText(text)
         self.record.setEnabled(bool(not self._slave and self.history.data and ident and snap.get('teams')))
-        self.import_players.setEnabled(bool(not self._slave and self.history.data and can_import_match(snap)))
+        problem = import_match_issue(snap)
+        self.import_players.setEnabled(bool(not self._slave and self.history.data and problem is None))
+        if not self._slave and self.history.data and ident and self._import_status_match is None:
+            self.import_status.setText(ui_text(self,problem) if problem else '')
         self._refresh_result_controls()
 
     def _result_error(self, exc, attempt=None):
@@ -776,6 +839,27 @@ class TournamentPanel(QWidget):
             return
         try:
             ident = self.store.commit_attempt(attempt)
+        except ValueError as exc:
+            try:
+                journal = next((row for row in self.store.pending_results(self.tournament.currentData())
+                                if row['attemptId']==attempt and row.get('request') is None), None)
+                if journal is None:
+                    raise exc
+                snapshot = self._recovered if self._recovered is not None else self.current_match()
+                if not isinstance(snapshot,dict) or str(snapshot.get('matchId') or '') != journal['matchId']:
+                    snapshot = self.recover_match(journal['matchId']) if self.recover_match else None
+                left,right = self.amber.currentData(),self.sapphire.currentData()
+                if not isinstance(snapshot,dict) or str(snapshot.get('matchId') or '') != journal['matchId'] or not left or not right or left==right:
+                    raise exc
+                if QMessageBox.question(self,ui_text(self,'Повторная запись результата'),
+                    ui_text(self,'Использовать исправленные составы и сохранённые данные матча #{id}? Победившая сторона и исходная резервная запись останутся неизменными.',id=journal['matchId']),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                    return
+                ident = self.store.retry_local_attempt(attempt,deepcopy(snapshot),left,right)
+            except Exception as retry_error:
+                self._result_error(retry_error,attempt)
+                return
         except Exception as exc:
             self._result_error(exc, attempt)
             return

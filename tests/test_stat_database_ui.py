@@ -1,0 +1,221 @@
+"""The operator edits an explicitly selected durable record, never a sorted row index."""
+import os
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from stat_manager.qt_database import DatabasePanel, DatabaseEditDialog
+
+
+def tr(text, **values):
+    return text.format(**values) if values else text
+
+
+class Records:
+    def __init__(self):
+        self.calls = []
+        self.rows = {
+            'matches': [
+                {'match_id':'10','played_at':'2026-12-03','season':'Cup','final':True,'winning_side':2,
+                 'duration_seconds':100,'tournament':'Tournament','editable':True,'reason':''},
+                {'match_id':'2','played_at':'2026-12-03','season':'Gold','final':True,'winning_side':3,
+                 'duration_seconds':200,'tournament':'Gold','editable':False,'reason':'Gold-owned row'},
+            ],
+            'players': [
+                {'match_id':'10','identity':'steam:42','name':'Ada','account_id':'42','hero_id':'8',
+                 'side':2,'team_name':'Team A','kills':1,'deaths':2,'assists':3,'editable':True,'reason':''},
+            ],
+            'teams': [{'tournament_id':1,'tournament':'Cup','id':3,'name':'Team A','accounts':['42','43'],
+                       'editable':True,'reason':''}],
+            'rosters': [{'tournament_id':1,'tournament':'Cup','team_id':3,'team_name':'Team A','account_id':'42',
+                         'editable':True,'reason':''}],
+            'unidentified': [{'match_id':'10','identity':'anonymous','name':'Unknown','hero_id':'8',
+                              'confirmed_identity':None,'editable':False,'reason':'Read-only observation'}],
+        }
+
+    def database_records(self, kind):
+        return list(self.rows.get(kind, []))
+
+    def delete_match(self, match_id, *, confirmed=False):
+        self.calls.append(('delete_match',match_id,confirmed))
+        self.rows['matches'] = [row for row in self.rows['matches'] if row['match_id'] != match_id]
+        return {'backupPath':'backup.sqlite3','affected':1}
+
+    def edit_match(self, match_id, **values):
+        self.calls.append(('edit_match', match_id, values))
+        return {'backupPath':'backup.sqlite3','affected':1}
+
+    def edit_team(self, tournament_id, team_id, name, accounts, *, confirmed=False):
+        self.calls.append(('edit_team',tournament_id,team_id,name,accounts,confirmed))
+        return {'backupPath':'backup.sqlite3','affected':1}
+
+    def edit_player_result(self, match_id, identity, **values):
+        self.calls.append(('edit_player_result',match_id,identity,values))
+        return {'backupPath':'backup.sqlite3','affected':1}
+
+
+@pytest.fixture(scope='module')
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def panel(app):
+    store = Records()
+    panel = DatabasePanel(store, tr)
+    panel.refresh()
+    yield panel, store
+    panel.close()
+
+
+def test_search_sort_and_gold_lock_are_based_on_identity(panel):
+    widget, store = panel
+    model = widget.table.model()
+    widget.table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+    widget.table.setCurrentIndex(model.index(0,0))
+    assert widget.selected_record()['match_id'] == '2'
+    assert not widget.edit_button.isEnabled()
+    assert not widget.delete_button.isEnabled()
+    assert 'Gold-owned row' in widget.selection_note.text()
+    widget.query.setText('10 Cup')
+    assert model.rowCount() == 1
+    widget.table.setCurrentIndex(model.index(0,0))
+    assert widget.selected_record()['match_id'] == '10'
+    assert widget.edit_button.isEnabled()
+    widget.refresh()
+    assert widget.selected_record()['match_id'] == '10'
+    assert widget.query.text() == '10 Cup'
+
+
+def test_delete_is_cancelled_by_default_and_calls_only_confirmed_record(panel, monkeypatch):
+    widget, store = panel
+    widget.query.setText('10')
+    widget.table.setCurrentIndex(widget.table.model().index(0,0))
+    monkeypatch.setattr(widget, '_confirm_delete', lambda *_: False)
+    widget.delete_selected()
+    assert not store.calls
+    monkeypatch.setattr(widget, '_confirm_delete', lambda *_: True)
+    widget.delete_selected()
+    assert store.calls == [('delete_match','10',True)]
+    assert widget.table.model().rowCount() == 0
+    assert 'backup.sqlite3' in widget.notice.text()
+
+
+def test_edit_dialog_validates_values_and_preserves_missing_or_immutable_fields(panel):
+    widget, store = panel
+    row = store.rows['matches'][0]
+    dialog = DatabaseEditDialog(widget, 'matches', row, tr, widget.apply_edit)
+    dialog.fields['duration_seconds'].setText('-3')
+    dialog.save()
+    assert not store.calls
+    assert dialog.notice.text()
+    dialog.fields['duration_seconds'].clear()
+    dialog.fields['winning_side'].setCurrentIndex(dialog.fields['winning_side'].findData(3))
+    dialog.save()
+    assert store.calls == [('edit_match','10',{'duration_seconds':None,'winning_side':3,'confirmed':True})]
+    row = store.rows['players'][0]
+    player = DatabaseEditDialog(widget, 'players', row, tr, widget.apply_edit)
+    assert player.fields['account_id'].isReadOnly()
+    player.fields['kills'].setText('4')
+    player.fields['assists'].clear()
+    player.save()
+    assert store.calls[-1] == ('edit_player_result','10','steam:42',{'metrics':{'kills':4.0,'assists':None},'confirmed':True})
+
+
+def test_roster_removal_preserves_other_accounts_and_unknown_observations_read_only(panel, monkeypatch):
+    widget, store = panel
+    widget.kind.setCurrentIndex(widget.kind.findData('rosters'))
+    widget.table.setCurrentIndex(widget.table.model().index(0,0))
+    monkeypatch.setattr(widget, '_confirm_delete', lambda *_: True)
+    widget.delete_selected()
+    assert store.calls[-1] == ('edit_team',1,3,'Team A',['43'],True)
+    widget.kind.setCurrentIndex(widget.kind.findData('unidentified'))
+    widget.table.setCurrentIndex(widget.table.model().index(0,0))
+    assert widget.selected_record()['name'] == 'Unknown'
+    assert not widget.edit_button.isEnabled()
+    assert not widget.delete_button.isEnabled()
+
+
+def test_database_page_is_integrated_at_minimum_window_size(tmp_path, app):
+    from stat_manager.stat_manager_ui import StatManagerWindow
+    window = StatManagerWindow(tmp_path/'settings.json', start_workers=False)
+    try:
+        window.resize(710,590)
+        window.show()
+        window.open_section('database')
+        app.processEvents()
+        assert window.sections.currentIndex() == window.page_indexes['database']
+        assert window.database_panel.isVisible()
+        assert window.width() == 710
+        assert window.rail.rect().contains(window.section_buttons.button(window.page_indexes['database']).geometry())
+        window.language.set_language('en')
+        assert window.section_buttons.button(window.page_indexes['database']).text() == 'Database'
+        assert window.database_panel.query.placeholderText() == 'Search by ID, name, team…'
+    finally:
+        window.close()
+
+
+def test_real_database_edit_backup_hide_and_restore_are_auditable(tmp_path, app, monkeypatch):
+    import sqlite3
+    from observer_assist.hud_export import full_export
+    from stat_manager.stat_manager_ui import StatManagerWindow
+    from test_hud_import import tournament
+    window = StatManagerWindow(tmp_path/'settings.json', start_workers=False)
+    try:
+        store = window.history_store
+        store.record_match({'matchId':'987654321','final':True,'winningSide':2,'durationSeconds':100,
+                            'teams':[{'side':2,'players':[{'name':'Ada','accountId':42,'kills':3}]}]})
+        window.open_section('database')
+        panel = window.database_panel
+        panel.query.setText('987654321')
+        panel.table.setCurrentIndex(panel.table.model().index(0,0))
+        dialog = DatabaseEditDialog(panel,'matches',panel.selected_record(),window.t,panel.apply_edit)
+        dialog.fields['duration_seconds'].setText('150')
+        dialog.save()
+        assert store.matches()[0]['duration_seconds'] == 150
+        backup = panel.last_backup
+        assert backup.is_file()
+        with sqlite3.connect(backup) as db:
+            assert db.execute('SELECT duration_seconds FROM matches WHERE match_id=?',
+                              ('987654321',)).fetchone()[0] == 100
+        assert 'history-backups' in panel.notice.text()
+
+        source = tournament()
+        document = full_export(None,tournaments=[source])
+        window.sync_gold(window.import_sync_gold(document))
+        panel.query.setText('123')
+        panel.table.setCurrentIndex(panel.table.model().index(0,0))
+        assert panel.selected_record()['match_id'] == '123'
+        assert panel.delete_button.text() == 'Скрыть из статистики…'
+        assert not panel.edit_button.isEnabled()
+        monkeypatch.setattr(panel,'_confirm_delete',lambda *_: True)
+        panel.delete_selected()
+        assert {row['match_id'] for row in store.matches()} == {'987654321'}
+        assert panel.selected_record()['hidden']
+        assert panel.delete_button.text() == 'Восстановить в статистике…'
+        assert store.hud_tournament_data()[0] == source
+        assert panel.last_backup.is_file()
+
+        # The local Gold hide does not change canonical source data. A
+        # separate operator-edited match must be explicitly skipped at import.
+        from copy import deepcopy
+        with_local = deepcopy(source)
+        with_local['matches'].append({**deepcopy(source['matches'][0]),'id':'987654321'})
+        report = window.import_sync_gold(full_export(None,tournaments=[with_local]))
+        window.sync_gold(report)
+        assert not window.gold_sync_notice.isVisible()
+        assert 'локально пропущено: 1' in window.gold_sync_report.text()
+        assert {row['match_id'] for row in store.matches()} == {'987654321'}
+        window.gold_import_panel.report = report[0]
+        window.gold_import_panel.render()
+        assert 'пропущено матчей: 1' in window.gold_import_panel.skipped_local.text()
+
+        panel.delete_selected()
+        assert '123' in {row['match_id'] for row in store.matches()}
+        assert panel.delete_button.text() == 'Скрыть из статистики…'
+    finally:
+        window.close()

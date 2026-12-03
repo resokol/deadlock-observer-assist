@@ -297,3 +297,25 @@ def test_measured_world_values_require_fresh_compatible_relay_and_native_boss_av
         result = fill_kda({**state, **change}, [source])
         assert 'midBossHealth' not in result
         assert 'bridgeBuffs' not in result['teams'][0]['players'][0]
+
+
+def test_patron_health_requires_fresh_relay_and_never_overrides_native_stage_or_destroyed_base():
+    teams = [{'side': side, 'players': [{'name': f'{side}-{i}'} for i in range(6)], 'structures':{'base':True}} for side in (2,3)]
+    players = [dict(team=t['side'],name=p['name'],kills=0,deaths=0,assists=0) for t in teams for p in t['players']]
+    source = {'gameSeconds':230,'players':players,'patronHealth':{
+        '2':{'current':6500,'maximum':10000,'phase':0},
+        '3':{'current':2400,'maximum':8000,'phase':1},
+    }}
+    state = {'teams':teams,'gameClock':'3:51'}
+    assert fill_kda(state,[source])['patronHealth']=={'3':source['patronHealth']['3']}
+    state['patronHealth']={'2':{'phase':0,'percent':65},'3':{'phase':1,'percent':30}}
+    assert fill_kda(state,[source])['patronHealth']==source['patronHealth']
+    native = {'2':{'phase':1,'percent':20},'3':{'phase':2,'unavailable':True}}
+    assert fill_kda({**state,'patronHealth':native},[source])['patronHealth']==native
+    native = {'2':{'phase':0,'percent':10}}
+    result = fill_kda({**state,'patronHealth':native},[source])['patronHealth']
+    assert result['2']==native['2'] and result['3']==source['patronHealth']['3']
+    for change in ({'gameClock':'3:53'},{'matchEnded':True},{'teams':teams[:1]}):
+        assert fill_kda({**state,**change},[source]).get('patronHealth')==state['patronHealth']
+    destroyed = [{**team,'structures':{'base':False}} for team in teams]
+    assert 'patronHealth' not in fill_kda({'teams':destroyed,'gameClock':'3:51'},[source])
