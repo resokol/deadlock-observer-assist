@@ -343,3 +343,44 @@ def test_stock_migration_preserves_operator_edited_shared_assets(tmp_path):
     assert not package.stock_center_vitals
     assert package.version == '1.7.3'
     assert packages.asset(package.id, 'signals.js').endswith(b'\n// custom\n')
+
+
+def test_emd_profile_reuses_battle_report_with_independent_palette_and_settings(tmp_path):
+    from runpy import run_path
+    from observer_assist import hud_packages as hp
+    pack = run_path(str(hp.WEB_ROOT.parents[1] / 'hud-presets' / 'pack.py'))['pack']
+    packages = HudPackages(tmp_path / 'library')
+    pack('battle-report', tmp_path / 'battle.zip')
+    battle = packages.install(tmp_path / 'battle.zip')
+    packages.activate(battle.id)
+    packages.set_settings(battle.id, {'leftColor': '#123456', 'showSeries': False})
+
+    pack('battle-report-emd', tmp_path / 'emd.zip')
+    emd = packages.install(tmp_path / 'emd.zip')
+    assert emd.id == 'battle-report-emd' and emd.name == 'EMD.ONE'
+    assert emd.stock_center_vitals and hp.is_battle_report_id(emd.id)
+    assert emd.variants == battle.variants
+    assert [(f.key, f.kind, f.minimum, f.maximum) for f in emd.fields] == [
+        (f.key, f.kind, f.minimum, f.maximum) for f in battle.fields]
+    assert packages.settings(emd.id) == {
+        **{f.key: f.default for f in battle.fields},
+        'leftColor': '#8b38d5', 'rightColor': '#fba632'}
+    assert packages.active()['id'] == battle.id
+    assert packages.settings(battle.id)['leftColor'] == '#123456'
+    for name in ('battle-report.js', 'overlay.js', 'signals.js', 'minimap.js', 'broadcast.css', 'overlay.css'):
+        assert packages.asset(emd.id, name) == packages.asset(battle.id, name)
+    assert b'href="emd.css"' in packages.asset(emd.id, 'index.html')
+    assert packages.asset(emd.id, 'emd.css')
+    packages.set_settings(emd.id, {'leftColor': '#654321', 'showSeries': True})
+    packages.activate(emd.id)
+    assert packages.settings(battle.id)['leftColor'] == '#123456'
+    assert packages.settings(battle.id)['showSeries'] is False
+    assert packages.settings(emd.id)['leftColor'] == '#654321'
+
+    # Installed EMD archives remain editable without changing the standard HUD.
+    packages.update_sources(emd.id, {'emd.css': packages.asset(emd.id, 'emd.css') + b'\n/* edited */'},
+                            expected_revision=packages.active(emd.id)['revision'])
+    reopened = HudPackages(packages.directory)
+    assert reopened.asset(emd.id, 'emd.css').endswith(b'/* edited */')
+    assert b'href="emd.css"' in reopened.asset(emd.id, 'index.html')
+    assert b'href="emd.css"' not in reopened.asset(battle.id, 'index.html')

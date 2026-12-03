@@ -342,3 +342,21 @@ def test_overview_panel_fits_all_maximum_loadouts_with_translucent_surroundings(
     server.telemetry = None
     wait_for(lambda: js(page, "document.querySelector('#board').hidden"))
     assert js(page, "document.querySelector('#backdrop').hidden")
+
+
+@pytest.mark.parametrize('route', ['/stats/', '/hero-stats/', '/player-card/', '/fight-recap/', '/purchases/', '/overview/', '/tournament-analytics/'])
+def test_emd_theme_follows_active_profile_on_external_graphics(hud, route, tmp_path):
+    from pathlib import Path
+    from runpy import run_path
+    view, page, packages, server, _ = hud
+    archive = tmp_path / 'emd.zip'
+    root = Path(__file__).resolve().parents[2]
+    run_path(str(root / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
+    emd = packages.install(archive)
+    packages.activate(emd.id)
+    view.setUrl(QUrl(server.url + route + '?preview=1'))
+    wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme === 'emd'"))
+    assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()") == '#ead8cd'
+    assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--amber').trim()") == '#8b38d5'
+    packages.activate('battle-report')
+    wait_for(lambda: js(page, "document.documentElement.dataset.hudTheme !== 'emd'"))

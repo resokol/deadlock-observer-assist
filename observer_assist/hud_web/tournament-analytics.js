@@ -166,6 +166,7 @@ function showSlide() {
     node('slide').textContent = carousel && children.length ? (slideIndex + 1) + ' / ' + children.length : '';
 }
 function render(data, disconnected = false) {
+    if (data) window.DeadlockPalette.apply(data);
     const tournament = data?.tournamentName;
     const changed = latest?.tournamentId !== data?.tournamentId;
     if (changed) slideIndex = 0;

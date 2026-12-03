@@ -24,7 +24,7 @@ $sourceTv = Join-Path $root 'observer_assist\source_tv'
 $parser = Join-Path $sourceTv 'node_modules\@deademx\deadlock'
 $nodeLicense = Join-Path (Split-Path -Parent $Node) 'LICENSE'
 $icon = Join-Path $root 'observer_assist\assets\dhm.ico'
-$presets = @('amber-sapphire.zip', 'contour-esports.zip', 'deadlock-sideline.zip', 'battle-report.zip')
+$presets = @('amber-sapphire.zip', 'contour-esports.zip', 'deadlock-sideline.zip', 'battle-report.zip', 'battle-report-emd.zip')
 $required = @(
   (Join-Path $parser 'package.json'),
   (Join-Path $Assets 'Panorama\normal.vpk'),

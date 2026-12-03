@@ -5,6 +5,11 @@ window.DeadlockPalette = (() => {
     return {
         apply(snapshot) {
             names = snapshot?.teamNames ?? {};
+            // Only the selected EMD profile changes the broadcast styling.
+            const root = document.documentElement;
+            const emd = snapshot?.hudPackage === 'battle-report-emd';
+            if (emd && root.dataset.hudTheme !== 'emd') root.dataset.hudTheme = 'emd';
+            else if (!emd && root.dataset.hudTheme === 'emd') delete root.dataset.hudTheme;
             for (const [key, property] of [['left', '--amber'], ['right', '--sapphire']]) {
                 const color = snapshot?.teamColors?.[key];
                 if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color))

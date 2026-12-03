@@ -1,0 +1,14 @@
+{
+  "id": "battle-report-emd",
+  "name": "EMD.ONE",
+  "author": "Deadlock HUD Manager",
+  "version": "1.0.0",
+  "game": "deadlock",
+  "variants": [
+    "scoreboard",
+    "player",
+    "telemetry",
+    "minimap",
+    "center-vitals"
+  ]
+}

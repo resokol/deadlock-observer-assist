@@ -2,3 +2,43 @@
 .sapphire { --team: var(--sapphire, #96daec); }
 #card[data-side="2"], main[data-side="2"] { --accent: var(--amber, #efad45); }
 #card[data-side="3"], main[data-side="3"] { --accent: var(--sapphire, #94b8ff); }
+
+/* EMD.ONE broadcast identity. All sizing, data and settings remain inherited
+   from the corresponding report. Never paint the transparent page itself. */
+:root[data-hud-theme="emd"] {
+    --emd-purple: #8b38d5;
+    --emd-orange: #fba632;
+    --emd-frame: #947c91;
+    --paper: #ead8cd;
+    --muted: #c6bcb6;
+    --ink: #192427;
+    --bg: #192427f7;
+    --surface: #243337;
+    --sheet: #243337;
+    --panel: #243337;
+    --rule: #655967;
+    --accent: #fba632;
+    color: var(--paper);
+}
+html[data-hud-theme="emd"] :is(main#board, main#report, main#card) {
+    border-radius: 0;
+    box-shadow: inset 0 0 0 1px var(--emd-frame), inset 0 0 0 4px #192427, inset 0 0 0 5px #b6a17a80, 0 6px 20px #0b121655;
+}
+html[data-hud-theme="emd"] :is(main#report, main#card, main#board:has(#history)) {
+    background: var(--bg);
+}
+html[data-hud-theme="emd"] :is(.masthead, .title, .top, .section-head) {
+    background-color: var(--panel);
+    border-bottom-color: var(--emd-frame);
+}
+html[data-hud-theme="emd"] :is(.section, .player-card, .summary, table.team) {
+    border-radius: 0;
+    box-shadow: inset 0 0 0 1px #947c9180;
+}
+html[data-hud-theme="emd"] :is(.masthead, .title, .top) h1 {
+    letter-spacing: .035em;
+}
+html[data-hud-theme="emd"] :is(.section, .player-card) {
+    border-inline-color: var(--emd-frame);
+}
+html[data-hud-theme="emd"] #card :is(dt, footer) { color: var(--muted); }

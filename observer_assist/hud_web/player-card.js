@@ -18,7 +18,7 @@ function render(snapshot) {
     window.DeadlockPalette.apply(snapshot);
     const {player, preview, fields, tournamentName, hudPackage, hudVariant} = snapshot;
     document.documentElement.classList.toggle('center-vitals',
-        /^battle-report(?:-stock(?:-[0-9]{1,8})?)?$/.test(hudPackage ?? '') && hudVariant === 'center-vitals');
+        /^battle-report(?:-emd|-stock(?:-[0-9]{1,8})?)?$/.test(hudPackage ?? '') && hudVariant === 'center-vitals');
     if (!player) {
         card.hidden = true;
         return;

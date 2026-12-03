@@ -889,3 +889,27 @@ def test_active_overlay_retains_rendered_iframe_on_repeated_metadata_failures(hu
         return frame === window.testLiveFrame && !frame.hidden &&
             frame.contentDocument?.querySelector('#clock')?.textContent === '12:30';
     })()"""))
+
+
+def test_emd_live_hud_has_themed_blocks_and_preserves_data_and_visibility(hud, tmp_path):
+    view, page, packages, server, _ = hud
+    expected = js(page, "JSON.stringify(['#clock','#left-worth','#right-worth','#player-name'].map(s=>document.querySelector(s).textContent))")
+    archive = tmp_path / 'emd.zip'
+    run_path(str(ROOT / 'hud-presets/pack.py'))['pack']('battle-report-emd', archive)
+    emd = packages.install(archive)
+    packages.activate(emd.id)
+    view.setUrl(QUrl(server.url + '/hud/packages/battle-report-emd/'))
+    wait_for(lambda: js(page, "document.title === 'EMD.ONE' && document.querySelector('#player-name')?.textContent?.startsWith('Начало')"))
+    assert js(page, "JSON.stringify(['#clock','#left-worth','#right-worth','#player-name'].map(s=>document.querySelector(s).textContent))") == expected
+    assert js(page, "Array.from(document.styleSheets).some(s=>s.href?.endsWith('/emd.css') && s.cssRules.length>0)")
+    assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--left').trim()") == '#8b38d5'
+    settings = packages.settings(emd.id)
+    settings.update(showPlayerCard=False, leftColor='#123456')
+    packages.set_settings(emd.id, settings)
+    wait_for(lambda: js(page, "getComputedStyle(document.querySelector('#player-details')).display === 'none'"))
+    assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--left').trim()") == '#123456'
+    # Switching back does not affect the existing Battle Report profile.
+    packages.activate('battle-report')
+    view.setUrl(QUrl(server.url + '/hud/packages/battle-report/'))
+    wait_for(lambda: js(page, "document.title !== 'EMD.ONE' && document.querySelector('#player-name')?.textContent?.startsWith('Начало')"))
+    assert js(page, "getComputedStyle(document.querySelector('#player-details')).display !== 'none'")

@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 import hashlib
 import json
 import re
+from runpy import run_path
 from pathlib import Path
 import shutil
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -39,6 +40,7 @@ def prepare(app, user_assets, destination):
                 content = (WEB / 'default' / renderer).read_bytes() if renderer else original.read(name)
             output.writestr(name, content)
     staged.replace(battle)
+    run_path(str(ROOT / "hud-presets" / "pack.py"))["pack"]("battle-report-emd", destination / "HUDs" / "battle-report-emd.zip")
 
     panorama = destination / 'Panorama'
     panorama.mkdir(exist_ok=True)

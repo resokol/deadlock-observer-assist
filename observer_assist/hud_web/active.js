@@ -38,7 +38,7 @@ async function update() {
         let selectedVariant = variant ?? active.variant;
         // The game overlay stays click-through. The telemetry inspector is a
         // separate interactive window, never a screen-covering game overlay.
-        if (desktop && selectedVariant === 'telemetry' && /^battle-report(?:-stock(?:-[0-9]+)?)?$/.test(active.id))
+        if (desktop && selectedVariant === 'telemetry' && /^battle-report(?:-emd|-stock(?:-[0-9]+)?)?$/.test(active.id))
             selectedVariant = '';
         if (selectedVariant) query.set('variant', selectedVariant);
         const path = active.studio ? '/hud-editor/overlay.html' : '/hud/packages/' + encodeURIComponent(active.id) + '/';

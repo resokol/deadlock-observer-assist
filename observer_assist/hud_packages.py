@@ -102,10 +102,11 @@ STOCK_PANEL_DIGESTS = {
 }
 BATTLE_COPY_SLUG = re.compile(r'battle-report-stock(?:-[0-9]{1,8})?')
 BATTLE_COPY_NAME = 'Боевая сводка (стандартная копия)'
+EMD_ID = 'battle-report-emd'
 
 
 def is_battle_report_id(package_id):
-    return isinstance(package_id, str) and (package_id == 'battle-report' or
+    return isinstance(package_id, str) and (package_id in ('battle-report', EMD_ID) or
                                            BATTLE_COPY_SLUG.fullmatch(package_id) is not None)
 
 
@@ -118,7 +119,7 @@ def _source_digest(payload):
 def _stock_primary(data, read, files):
     if not is_battle_report_id(data.get('id')):
         return False
-    if data['id'] == 'battle-report':
+    if data['id'] in ('battle-report', EMD_ID):
         manifest = read('hud.json')
     elif data.get('name') == BATTLE_COPY_NAME:
         manifest = (json.dumps({**data, 'id': 'battle-report', 'name': 'Боевая сводка'},
@@ -130,6 +131,10 @@ def _stock_primary(data, read, files):
     if any(name in files and _source_digest(read(name)) not in (*hashes, _source_digest((WEB_ROOT / 'default' / shared).read_bytes()))
            for name, (hashes, shared) in STOCK_SHARED.items()):
         return False
+    if data['id'] == EMD_ID:
+        return 'emd.css' in files and STOCK_BATTLE_REFRESH.keys() <= files and all(
+            _source_digest(read(name)) == _source_digest(_current_battle_asset(EMD_ID, name))
+            for name in STOCK_BATTLE_REFRESH)
     current = {name: _source_digest((WEB_ROOT / mirror).read_bytes()) for name, mirror in STOCK_BATTLE_REFRESH.items()}
     for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, current,
                   {**STOCK_BATTLE_REPORT_113, 'battle-report.js': '4bafbc56b2ed9e2a498f22b6aac07ba2fb16e94a89dfdfd3b3c2c40da39dd6af'},
@@ -146,9 +151,22 @@ def _current_manifest(package_id):
     content = (WEB_ROOT / STOCK_BATTLE_REFRESH['hud.json']).read_bytes()
     if package_id == 'battle-report':
         return content
+    if package_id == EMD_ID:
+        return (WEB_ROOT / 'battle-report-emd.json').read_bytes()
     data = json.loads(content)
     data.update(id=package_id, name=BATTLE_COPY_NAME)
     return (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode()
+
+
+def _current_battle_asset(package_id, name):
+    if name == 'hud.json':
+        return _current_manifest(package_id)
+    content = (WEB_ROOT / STOCK_BATTLE_REFRESH[name]).read_bytes()
+    if package_id == EMD_ID and name == 'index.html':
+        content = content.replace(b'<title>' + 'Боевая сводка'.encode() + b'</title>', b'<title>EMD.ONE</title>').replace(
+            b'<link rel="stylesheet" href="overlay.css">',
+            b'<link rel="stylesheet" href="overlay.css">\n<link rel="stylesheet" href="emd.css">')
+    return content
 
 
 def _battle_panel(panel, compatible):
@@ -450,8 +468,7 @@ class HudPackages:
                     for entry in source.infolist():
                         content = changes.get(entry.filename)
                         if content is None and package.stock_center_vitals and entry.filename in STOCK_BATTLE_REFRESH:
-                            content = (_current_manifest(package.id) if entry.filename == 'hud.json' else
-                                       (WEB_ROOT / STOCK_BATTLE_REFRESH[entry.filename]).read_bytes())
+                            content = _current_battle_asset(package.id, entry.filename)
                         if content is None and is_battle_report_id(package.id) and entry.filename == 'panel.json':
                             content = _battle_panel(source.read(entry), package.stock_center_vitals)
                         if content is not None:
@@ -460,7 +477,7 @@ class HudPackages:
                             with source.open(entry) as original, target.open(copy(entry), 'w') as preserved:
                                 shutil.copyfileobj(original, preserved)
                 saved = replace(_read_zip(temporary), path=package.path)
-                if saved != replace(package, stock_center_vitals=False):
+                if saved != replace(package, stock_center_vitals=saved.stock_center_vitals if package.id == EMD_ID else False):
                     raise ValueError('Состав пакета HUD изменился. Откройте его заново.')
                 temporary.replace(package.path)
                 self._register(saved)
@@ -556,8 +573,7 @@ class HudPackages:
             if package.built_in:
                 return (package.path / name).read_bytes()
             if package.stock_center_vitals and name in STOCK_BATTLE_REFRESH:
-                return (_current_manifest(package_id) if name == 'hud.json' else
-                        (WEB_ROOT / STOCK_BATTLE_REFRESH[name]).read_bytes())
+                return _current_battle_asset(package_id, name)
             try:
                 with ZipFile(package.path) as archive:
                     payload = archive.read(name)
