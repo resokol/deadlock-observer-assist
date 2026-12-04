@@ -701,3 +701,21 @@ def test_new_exact_native_id_supersedes_stale_broadcast_and_clears_terminal(tmp_
     reader.poll()
     assert reader.match_id=='141283359' and reader.broadcast_url is None and reader.telemetry() is None
     assert PanoramaHealthLog(path).match_id=='141283359'
+
+
+def test_native_dead_camera_without_health_remains_director_ready(tmp_path):
+    log=tmp_path/'console.log'
+    log.write_text('')
+    reader=PanoramaHealthLog(log)
+    reader.poll()
+    packets=[dict(kind='roster',teams=[{'side':2,'players':[{'name':'A','hpPercent':0,'respawn':'15'}]},
+                                      {'side':3,'players':[{'name':'B','hpPercent':100}]}],
+                  nativeMatchLive=True,matchEnded=False),
+             dict(kind='frame',selection=1,directorReady=True,selected={'player':'A','side':2,'dead':True})]
+    with log.open('a') as f:
+        for p in packets:
+            f.write('[DOA-TELEMETRY] '+json.dumps(dict(version=1,stream='live',gameClock='5:10',sampledAt=1000,**p))+'\n')
+    reader.poll()
+    assert reader.director_ready()
+    assert reader.telemetry()['selected']['dead'] is True
+    assert 'hp' not in reader.telemetry()['selected']

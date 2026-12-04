@@ -76,10 +76,12 @@ test('reads the live native three-lane objective map and actual pause state; tin
     assert.equal(packet.teams[1].structures.titan,undefined);
     assert.equal(packet.paused,false);
     assert.deepEqual(packet.patronHealth,{3:{phase:1,percent:73}});
-    assert.equal(hpPanel.style.opacity,'0.82','native health keeps original opacity');
-    assert.notEqual(objectiveBranch.style.opacity,'0.0','native parent path stays visible');
-    assert.notEqual(hpEnemy.style.opacity,'0.0');
-    assert.equal(unrelated.style.opacity,'0.0','unrelated siblings still hidden');
+    assert.equal(hpPanel.style.opacity,'0.0','native bar is hidden under the custom HUD');
+    assert.equal(packet.objectiveBars[0].kind,'patron');
+    assert.equal(packet.objectiveBars[0].percent,73);
+    assert.equal(objectiveBranch.style.opacity,'0.0','native branch is hidden');
+    assert.equal(hpEnemy.style.opacity,'0.0');
+    assert.equal(objectiveBranch.style.opacity,'0.0','unrelated siblings still hidden with their branch');
     assert.equal(hpEnemy.visible,false,'native visibility is never forced');
     assert.equal(icon.style.washColor,'#aa2211');
     assert.equal(neutral.style.washColor,undefined);

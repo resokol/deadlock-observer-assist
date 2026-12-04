@@ -1,24 +1,176 @@
 {
   "fields": [
-    {"key": "leftName", "label": "Название левой команды", "type": "text", "default": "Янтарные"},
-    {"key": "rightName", "label": "Название правой команды", "type": "text", "default": "Сапфировые"},
-    {"key": "leftColor", "label": "Цвет левой команды", "type": "color", "default": "#f5b868"},
-    {"key": "rightColor", "label": "Цвет правой команды", "type": "color", "default": "#81c6ed"},
-    {"key": "rosterNameScale", "label": "Размер ников в составах, %", "type": "number", "default": 100, "min": 50, "max": 150, "group": "Размеры текста"},
-    {"key": "selectedNameScale", "label": "Размер ника выбранного игрока, %", "type": "number", "default": 100, "min": 50, "max": 150, "group": "Размеры текста"},
-    {"key": "teamNameScale", "label": "Размер названий команд, %", "type": "number", "default": 100, "min": 50, "max": 150, "group": "Размеры текста"},
-    {"key": "teamLogoScale", "label": "Размер логотипов команд, %", "type": "number", "default": 100, "min": 50, "max": 180, "group": "Верхняя панель"},
-    {"key": "showSeries", "label": "Формат и счёт серии BO", "type": "toggle", "default": true},
-    {"key": "showTeamNames", "label": "Названия команд", "type": "toggle", "default": true},
-    {"key": "showRoster", "label": "Показывать составы команд", "type": "toggle", "default": true},
-    {"key": "showPlayer", "label": "Показывать выбранного героя", "type": "toggle", "default": true},
-    {"key": "showItemPurchases", "label": "Показывать уведомления о покупке", "type": "toggle", "default": true},
-    {"key": "showPurchaseHistory", "label": "Показывать порядок покупок", "type": "toggle", "default": false},
-    {"key": "showEventFeed", "label": "Показывать ленту событий", "type": "toggle", "default": true},
-    {"key": "showWinEstimate", "label": "Прогноз победы", "type": "toggle", "default": true, "group": "Цели карты"},
-    {"key": "showRiftTimer", "label": "Время и состояние рифта", "type": "toggle", "default": true, "group": "Цели карты"},
-    {"key": "showStructures", "label": "Состояние строений", "type": "toggle", "default": true, "group": "Цели карты"},
-    {"key": "showRejuvenatorClaims", "label": "Захват каждой сферы", "type": "toggle", "default": true, "group": "Цели карты"},
-    {"key": "showInvestment", "label": "Стоимость предметов по категориям", "type": "toggle", "default": true, "group": "Выбранный игрок"}
+    {
+      "key": "leftName",
+      "label": "Название левой команды",
+      "type": "text",
+      "default": "Янтарные"
+    },
+    {
+      "key": "rightName",
+      "label": "Название правой команды",
+      "type": "text",
+      "default": "Сапфировые"
+    },
+    {
+      "key": "leftColor",
+      "label": "Цвет левой команды",
+      "type": "color",
+      "default": "#f5b868"
+    },
+    {
+      "key": "rightColor",
+      "label": "Цвет правой команды",
+      "type": "color",
+      "default": "#81c6ed"
+    },
+    {
+      "key": "rosterNameScale",
+      "label": "Размер ников в составах, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
+      "key": "selectedNameScale",
+      "label": "Размер ника выбранного игрока, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
+      "key": "teamNameScale",
+      "label": "Размер названий команд, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 150,
+      "group": "Размеры текста"
+    },
+    {
+      "key": "teamLogoScale",
+      "label": "Размер логотипов команд, %",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 180,
+      "group": "Верхняя панель"
+    },
+    {
+      "key": "showSeries",
+      "label": "Формат и счёт серии BO",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showTeamNames",
+      "label": "Названия команд",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showRoster",
+      "label": "Показывать составы команд",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showPlayer",
+      "label": "Показывать выбранного героя",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showItemPurchases",
+      "label": "Показывать уведомления о покупке",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showPurchaseHistory",
+      "label": "Показывать порядок покупок",
+      "type": "toggle",
+      "default": false
+    },
+    {
+      "key": "showEventFeed",
+      "label": "Показывать ленту событий",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "showWinEstimate",
+      "label": "Прогноз победы",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты"
+    },
+    {
+      "key": "showRiftTimer",
+      "label": "Время и состояние рифта",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты"
+    },
+    {
+      "key": "showStructures",
+      "label": "Состояние строений",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты"
+    },
+    {
+      "key": "showRejuvenatorClaims",
+      "label": "Захват каждой сферы",
+      "type": "toggle",
+      "default": true,
+      "group": "Цели карты"
+    },
+    {
+      "key": "showInvestment",
+      "label": "Стоимость предметов по категориям",
+      "type": "toggle",
+      "default": true,
+      "group": "Выбранный игрок"
+    },
+    {
+      "key": "healthSegments",
+      "label": "Секции полосы HP героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Здоровье и объекты"
+    },
+    {
+      "key": "healthGradient",
+      "label": "Градиент полосы HP героя",
+      "type": "toggle",
+      "default": true,
+      "group": "Здоровье и объекты"
+    },
+    {
+      "key": "showObjectiveHealth",
+      "label": "Полоски HP объектов",
+      "type": "toggle",
+      "default": true,
+      "group": "Здоровье и объекты"
+    },
+    {
+      "key": "objectiveSegments",
+      "label": "Секции полос HP объектов",
+      "type": "toggle",
+      "default": true,
+      "group": "Здоровье и объекты"
+    },
+    {
+      "key": "objectiveGradient",
+      "label": "Градиент полос HP объектов",
+      "type": "toggle",
+      "default": true,
+      "group": "Здоровье и объекты"
+    }
   ]
 }

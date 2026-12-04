@@ -345,6 +345,18 @@ test('exports native player resources and roster status without substituting una
     assert.equal(nameGap.roster.teams[0].players[0].name, 'Amber');
     name.text = 'Amber';
     assert.equal(tick(250).frame.selection, returned.selection, 'same camera resumes without incrementing selection');
+    player.classes.add('Dead');
+    name.text='';
+    hpLabel.text='—';
+    const dead=tick(750);
+    assert.equal(dead.frame.selected.player,'Amber');
+    assert.equal(dead.frame.selected.dead,true);
+    assert.equal(dead.frame.selected.hp,undefined);
+    assert.equal(dead.frame.directorReady,true);
+    player.classes.delete('Dead');
+    name.text='Amber';hpLabel.text='123';
+    tick(250);
+
     player.classes.delete('SpectatorTarget');
     name.text = '';
     const free = tick(750);

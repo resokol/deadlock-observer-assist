@@ -1396,6 +1396,17 @@ K / D / A игроков	Player K / D / A
 Время и состояние рифта	Rift time and status
 Команда, забравшая босса / Rejuvenator	Team that claimed the boss / Rejuvenator
 Предупреждение о рифте	Rift warning
+Рифт появится через	Rift appears in
+Здоровье и объекты	Health and objectives
+Секции полосы HP героя	Hero HP segments
+Градиент полосы HP героя	Hero HP gradient
+Полоски HP объектов	Objective HP bars
+Секции полос HP объектов	Objective HP segments
+Градиент полос HP объектов	Objective HP gradient
+Вся статистика турнира · единый источник	Tournament statistics · unified source
+Копировать LAN URL JSON	Copy LAN JSON URL
+Копировать LAN URL CSV	Copy LAN CSV URL
+Одна таблица: матчи, игроки, команды, герои, лидеры и рекорды. LAN-URL обновляется из базы автоматически.	One table: matches, players, teams, heroes, leaders and records. The LAN URL refreshes from the database automatically.
 Уведомления о боссе / Rejuvenator	Boss / Rejuvenator notifications
 Лента событий матча	Match event feed
 Уведомления о покупке	Purchase notifications

@@ -181,6 +181,8 @@ JS_COPY = {
     "'Предмет куплен'": "'Item purchased'",
     "'Предмет'": "'Item'",
     "'Предметы'": "'Items'",
+    "'Рифт появится через'": "'Rift appears in'",
+    "'Ожидается рифт'": "'Rift expected'",
     "'Предупреждение о рифте'": "'Rift warning'",
     "'Приблизительная оценка победы, не обученная модель'": "'Estimated win probability, not a trained model'",
     "'Приблизительное время появления рифта'": "'Estimated rift spawn time'",

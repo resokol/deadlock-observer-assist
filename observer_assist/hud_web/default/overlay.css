@@ -548,9 +548,9 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
    continuous graduated edge and broad tongues, never disconnected sparks. */
 #hud :is(.roster-portrait, .player-portrait)[data-streak]::before {
     inset: -10% -10% -10%;
-    background: url('/hud-streak-ring.svg') no-repeat 0 0 / 3200% 100%;
+    background: url('/hud-streak-ring.svg') no-repeat 0 0 / 6400% 100%;
     mask-image: none;
-    animation: hud-streak-flow 1s steps(32, jump-none) infinite;
+    animation: hud-streak-flow 1s steps(64, jump-none) infinite;
     animation-delay: calc(var(--streak-phase, 0ms) + var(--streak-offset, 0ms));
 }
 @keyframes hud-streak-flow {
@@ -621,4 +621,13 @@ html[data-critical] #hud .health-bar > #health-fill { background: var(--warning)
 #hud #health-effects .effect-value {
     display: block; color: var(--effect-color); background: transparent;
     padding: 0; margin: 0; font: inherit; text-shadow: 0 1px 2px #101719;
+}
+
+html[data-health-segments-off] #hud .health-bar::after { display:none; }
+html[data-health-gradient] #hud .health-bar > #health-fill {
+    background: linear-gradient(90deg,#2c9e6b,#87e6b4);
+}
+html[data-health-gradient][data-critical] #hud .health-bar > #health-fill,
+html[data-health-gradient][data-low-hp] #hud .health-bar > #health-fill {
+    background:linear-gradient(90deg,#b53d4a,#ff8490)!important;
 }

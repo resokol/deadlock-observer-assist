@@ -1824,7 +1824,7 @@ def test_mid_boss_hp_and_witnessed_spawn_banners(hud):
                       'midBossEngagement':marker,'midBossSpawnedAt':int(time()*1000)}
     wait_for(lambda:js(page,"!document.querySelector('.hud-spawn-notice')?.hidden"))
     assert js(page,"document.querySelector('.hud-spawn-notice').textContent.includes('Мид-босс')")
-    assert js(page,"!document.querySelector('.hud-boss-hp,.hud-boss-meter')")
+    assert js(page,"!!document.querySelector('.hud-objective-meter[data-kind=midboss]')")
     server.telemetry={**sample,'rift':{'id':'game:spawn:1','phase':'warning','secondsUntil':10}}
     wait_for(lambda:js(page,"!document.querySelector('#rift-warning').hidden"))
     server.telemetry={**sample,'rift':{'id':'game:spawn:1','phase':'spawned','spawnedAt':int(time()*1000)}}
@@ -1835,7 +1835,7 @@ def test_mid_boss_hp_and_witnessed_spawn_banners(hud):
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
-def test_native_objective_hp_only_no_custom_center_card(hud,tmp_path,profile):
+def test_custom_objective_hp_only_during_verified_combat(hud,tmp_path,profile):
     from copy import deepcopy
     view,page,packages,server,sample=hud
     if profile=='battle-report-emd':
@@ -1865,10 +1865,24 @@ def test_native_objective_hp_only_no_custom_center_card(hud,tmp_path,profile):
                           'patronHealth':{str(target):{'phase':1,'current':6100,'maximum':10000}},
                           'patronEngagement':{**marker,'targetSide':target,'phase':1,'expiresAt':now+3000}}
         wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='24:{36+i}'"))
-        assert js(page,"!document.querySelector('.hud-boss-hp,.hud-boss-meter,.hud-patron-pair')")
+        assert js(page,"document.querySelectorAll('.hud-objective-meter').length===1")
+        assert js(page,"document.querySelector('.hud-objective-meter[data-kind=patron]').getBoundingClientRect().height < document.querySelector('.health-bar').getBoundingClientRect().height")
         assert settled_layout_measure(page,layout)==before
     # No browser-only HP recreation even when a native overlay is unavailable.
     assert 'midBossEngagement' in server.telemetry and 'patronEngagement' in server.telemetry
+    # Four simultaneously active game widgets cannot stack or overlap the HUD.
+    server.telemetry={**sample, 'objectiveSelection':31,'objectiveBars':[
+        {'kind':'walker','side':target,'percent':84},
+        {'kind':'patron','side':target,'phase':1,'percent':26,'damaged':True},
+        {'kind':'shield','side':target,'percent':55},
+        {'kind':'midboss','percent':71}]}
+    wait_for(lambda:js(page,"document.querySelectorAll('.hud-objective-meter').length===1 && document.querySelector('.hud-objective-meter').getAttribute('aria-valuenow')==='26'"))
+    packages.set_settings(profile,{**packages.settings(profile),
+        'healthSegments':False,'healthGradient':False,'objectiveSegments':False,'objectiveGradient':False})
+    wait_for(lambda:js(page,"document.documentElement.hasAttribute('data-objective-segments-off') && document.documentElement.hasAttribute('data-health-segments-off')"))
+    assert js(page,"getComputedStyle(document.querySelector('.health-bar'),'::after').display==='none' && getComputedStyle(document.querySelector('.hud-objective-meter'),'::after').display==='none'")
+    server.telemetry={**sample,'selection':32,'objectiveSelection':31,'objectiveBars':[{'kind':'patron','side':target,'phase':1,'percent':26}]}
+    wait_for(lambda:js(page,"document.querySelector('.hud-objective-meters').hidden"))
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
@@ -1883,7 +1897,7 @@ def test_streak_ring_continuously_changes_outer_contour(hud,tmp_path,profile):
     view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?animated-ring=1'))
     wait_for(lambda:js(page,"location.search.includes('animated-ring=1') && !!document.querySelector('.roster-portrait[data-streak=\"4\"]')"))
     wait_for_viewport(view,page,1920,1080)
-    js(page,"window.ringLoaded=false; const icon=new Image(); icon.onload=()=>window.ringLoaded=icon.naturalWidth===3200; icon.src='/hud-streak-ring.svg';")
+    js(page,"window.ringLoaded=false; const icon=new Image(); icon.onload=()=>window.ringLoaded=icon.naturalWidth===6400; icon.src='/hud-streak-ring.svg';")
     wait_for(lambda:js(page,"window.ringLoaded===true"))
     position="getComputedStyle(document.querySelector('.roster-portrait[data-streak]'),'::before').backgroundPositionX"
     first=js(page,position)
@@ -1934,4 +1948,4 @@ def test_recorded_combat_reaches_telemetry_without_reintroducing_custom_hp(hud, 
         combat=fill_kda(native,[relay]);server.telemetry=combat
         assert ('midBossEngagement' if kind=='midboss' else 'patronEngagement') in combat
         wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='{clock}'"))
-        assert js(page,"!document.querySelector('.hud-boss-hp,.hud-boss-meter')")
+        assert js(page,"!!document.querySelector('.hud-objective-meter[data-kind=midboss]')")

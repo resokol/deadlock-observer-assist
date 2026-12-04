@@ -1,7 +1,7 @@
 """Reproduce the approved continuous cyan flame ring with flowing tips.
 
 The portrait opening, inner edge and gradients remain fixed. Only the outer
-quadratic control points move, periodically and continuously, in 32 frames.
+quadratic control points move, periodically and continuously, in 64 frames.
 """
 from math import sin, tau
 from pathlib import Path
@@ -16,7 +16,7 @@ HOLE = ' M11 15 H89 V89 H11 Z'
 CORE = ('M10 14Q20 11 29 14 Q39 10 49 14 Q60 11 69 14 Q81 10 90 14V90'
         'Q79 94 69 90 Q59 94 49 90 Q39 94 29 90 Q20 94 10 90Z')
 HIGHLIGHTS = 'M11 17Q10 12 18 6Q15 13 20 14L24 16ZM45 15Q52 10 56 5Q52 12 62 15ZM79 15Q85 11 90 7Q87 15 94 18Z'
-FRAMES = 32
+FRAMES = 64
 DEFS = ('<defs><linearGradient id="flame" x1="0" y1="1" x2="0" y2="0" gradientUnits="objectBoundingBox">'
         '<stop stop-color="#027969"/><stop offset=".45" stop-color="#17bfa7"/>'
         '<stop offset=".8" stop-color="#78ffce"/><stop offset="1" stop-color="#e5ffe2"/></linearGradient>'

@@ -954,8 +954,8 @@ function renderRiftWarning(rift, settings) {
     const current = riftWarningState(rift, settings);
     warning.hidden = !current;
     if (!current) return;
-    const seconds = current.seconds !== undefined ? ' · ' + (current.estimated ? '≈ ' : '') + current.seconds + ' с' : '';
-    const message = 'Предупреждение о рифте' + seconds +
+    const seconds = current.seconds !== undefined ? ' ' + (current.estimated ? '≈ ' : '') + current.seconds + ' с' : '';
+    const message = (current.seconds !== undefined ? 'Рифт появится через' : 'Ожидается рифт') + seconds +
         (current.location ? ' · ' + current.location : '');
     if (warning.textContent !== message) warning.textContent = message;
 }

@@ -45,7 +45,7 @@ from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_
 from .source_tv import validate_match_id
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
-from .tournament_exports import tournament_table
+from .tournament_exports import tournament_table, export_id
 from .win_probability import win_probability
 
 
@@ -785,6 +785,20 @@ class StatManagerWindow(QWidget):
                                    'не публикуйте их вне доверенной локальной сети.'))
         page.addWidget(links)
 
+        tournament, form = self.group('Вся статистика турнира · единый источник')
+        self.broadcast_tournament = QComboBox()
+        self.form_row(form, 'Турнир', self.broadcast_tournament)
+        for file_format in ('json','csv'):
+            row = QHBoxLayout()
+            row.addWidget(self.button('Сохранить '+file_format.upper()+'…',
+                                      lambda _=False, fmt=file_format:self.save_tournament_broadcast(fmt)))
+            row.addWidget(self.button('Копировать LAN URL '+file_format.upper(),
+                                      lambda _=False, fmt=file_format:self.copy_tournament_broadcast(fmt)))
+            form.addRow(row)
+        form.addRow(self.texts.bind(label('', subtle=True),
+            'Одна таблица: матчи, игроки, команды, герои, лидеры и рекорды. LAN-URL обновляется из базы автоматически.'))
+        page.addWidget(tournament)
+
         self.export_tabs = QTabWidget()
         self.overlay_tables = OverlayTablesPanel(self._current_export_payload, self.t, self)
         self.export_tabs.addTab(self.overlay_tables, self.t('Таблицы оверлеев'))
@@ -853,6 +867,9 @@ class StatManagerWindow(QWidget):
         options(self.capture_tournament, [(0, self.t('Обычные матчи')), *identity_choices(events)],
                 self.tournament_context)
         self.change_tournament_context()
+        if hasattr(self, 'broadcast_tournament'):
+            options(self.broadcast_tournament, identity_choices(events),
+                    self.broadcast_tournament.currentData() or self.tournament_context)
         if refresh_history:
             self.history_panel.refresh_tournaments()
         if hasattr(self, 'analytics_panel'):
@@ -875,6 +892,29 @@ class StatManagerWindow(QWidget):
                     self.database_tabs.currentIndex() == self.database_tab_indexes['records']):
                 self.database_panel.refresh()
         dialog.deleteLater()
+
+    def tournament_broadcast_identifier(self):
+        tournament_id = self.broadcast_tournament.currentData()
+        return export_id(tournament_id, 'broadcast') if tournament_id else None
+
+    def save_tournament_broadcast(self, file_format):
+        identifier = self.tournament_broadcast_identifier()
+        table = tournament_table(self.history_store, identifier) if identifier else None
+        if table is None:
+            self.set_status('Выберите турнир.')
+            return
+        name, _ = QFileDialog.getSaveFileName(self, self.t('Сохранить '+file_format.upper()+'…'),
+                                             identifier+'.'+file_format, file_format.upper()+' (*.'+file_format+')')
+        if name:
+            document = csv_text(*table) if file_format == 'csv' else json.dumps(profile_rows(*table), ensure_ascii=False, indent=2)
+            self.save_file(name, document)
+
+    def copy_tournament_broadcast(self, file_format):
+        identifier = self.tournament_broadcast_identifier()
+        if not identifier:
+            self.set_status('Выберите турнир.')
+        elif not self.copy_tournament_url(identifier,file_format):
+            self.set_status('Откройте LAN-доступ для получения URL')
 
     def copy_tournament_url(self, identifier, file_format):
         if self.export is None:

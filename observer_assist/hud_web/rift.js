@@ -1,4 +1,4 @@
-const announcementMs = 7000;
+const announcementMs = 3000;
 
 function applyStyle() {
     if (document.getElementById('hud-rift-style')) return;

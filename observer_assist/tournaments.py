@@ -155,6 +155,9 @@ def confirmed_player_extras(player):
         value = _metric(player.get(key))
         if value is not None:
             result[key] = value
+    streak = player.get('bestKillStreakObserved')
+    if type(streak) is int and 0 <= streak <= 1000:
+        result['bestKillStreakObserved'] = streak
     name = player.get('heroName') or player.get('hero')
     if isinstance(name, str) and 0 < len(name.strip()) <= 120:
         result['heroName'] = name.strip()
@@ -1527,7 +1530,7 @@ def validate_tournament(data):
             match_players.add(p['playerId'])
             extras = confirmed_player_extras(p)
             for key in ('heroName', 'heroHealing', 'selfHealing', 'healing', 'objectiveDamage', 'netWorth',
-                        'killParticipation', 'ownedItems', 'purchaseHistory', 'loadout'):
+                        'killParticipation', 'ownedItems', 'purchaseHistory', 'loadout', 'bestKillStreakObserved'):
                 if key in p and (key not in extras or extras[key] != p[key]):
                     raise _match_metric_error(match, f'players[{row_number}].{key}')
             for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate'):

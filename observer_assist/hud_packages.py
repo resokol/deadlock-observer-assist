@@ -98,6 +98,15 @@ STOCK_EMD_PRIMARY_GOLD046 = {**STOCK_BATTLE_REPORT_GOLD046,
     'hud.json': STOCK_EMD_PRIMARY_10['hud.json'],
     'index.html': '30e4bc0f7a2c4d8a031b2ec9685c5aa1490613e80c84c102b5a07f58c6c7ae1d',
 }
+STOCK_BATTLE_REPORT_GOLD047 = {**STOCK_BATTLE_REPORT_GOLD046,
+    'battle-report.js': 'cd93f6534b493025821f311cef6a371ec28daf90bc7fac51688354395125004c',
+    'overlay.css': 'e57b97883bb90ec2b312a5e9ec12dcf37aab4072d446b47e4ce828c8ad47bf69',
+    'index.html': '3af5a35e72293e92228c80099fe1b0145029a03610f77f7fad5977e3cd868ed2',
+}
+STOCK_EMD_PRIMARY_GOLD047 = {**STOCK_BATTLE_REPORT_GOLD047,
+    'hud.json': STOCK_EMD_PRIMARY_10['hud.json'],
+    'index.html': '109cd9bbab1b2270852d65142e9a9cbb16be44271793bb0652b83a3154fc24bd',
+}
 STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'battle-report.js': 'battle-report-stock.js',
                         'overlay.css': 'battle-report-stock.css',
@@ -114,7 +123,8 @@ STOCK_SHARED = {
                      'e10b5f8216fe88565b5dabc817bbf2c43793cf1e37de1e0946d2614ca7cb8b03',
                      '148ec4656fef5128bd0688fe8087f3516092ce2f3fac7484ac8c43ba606e9755',
                      '7dffcd0b7173bbe518ef9ab4b09105dbb0390aad5ae737ca53f90f98195af0e6',
-                     '7d5fb4041f1221dfd16541eb4138df11bb16c3d1166bfdab6080c5616e18018c'), 'overlay.js'),
+                     '7d5fb4041f1221dfd16541eb4138df11bb16c3d1166bfdab6080c5616e18018c',
+                     'f18ae73eaab1452092695f51e0456ad191fc47462c09ed76e0cd3631045811c5'), 'overlay.js'),
     'broadcast.css': (('9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
                        '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
                        'a8b8b7201b5dd921a5933e6054bbb10e589d60773ff90ea91c40ef04713c753f',
@@ -125,7 +135,8 @@ STOCK_SHARED = {
                        '72fff6a775beed04170b494d19ce8c56b3f5827881c152762b373607e40acdd3',
                        '15d293c0efdbd4b1055a4b1ec68238d44191a6dbb554a7011a6323d758741a0a',
                        'a52a945f75b063fa7e3e9dfc7043a68f7ff9896784d909f9b6ff4cf098cb1d48',
-                       '85ad68a4e91b6d84e21810660d71a705751f757c6f20a74ba9d2e5809d126a4d'), 'overlay.css'),
+                       '85ad68a4e91b6d84e21810660d71a705751f757c6f20a74ba9d2e5809d126a4d',
+                     'e68cc6342b8514e3d538770db1fe504f21a7a058cde7d0f1d6955308fe80ee4f'), 'overlay.css'),
     'signals.js': (('aeb750be0a298b4c8161d8d599f30a41fe9ce4fca0d5383aef48ceac6d0e844d',
                     '0c2ecb7189acfda13fd8a0ff51e9acafbcc3b31399b53e46c5ba19ad7fb8ad07',
                     'e34367b77207f64ee18cf2e65b265e8753fc746d1322126485d0e137b989cc80',
@@ -188,9 +199,9 @@ def _stock_primary(data, read, files):
             return False
         current_emd = {name: _source_digest(_current_battle_asset(EMD_ID, name)) for name in STOCK_BATTLE_REFRESH}
         return any(all(_source_digest(read(name)) == digest for name, digest in stock.items())
-                   for stock in (current_emd, STOCK_EMD_PRIMARY_10, STOCK_EMD_PRIMARY_GOLD040, STOCK_EMD_PRIMARY_GOLD046))
+                   for stock in (current_emd, STOCK_EMD_PRIMARY_10, STOCK_EMD_PRIMARY_GOLD040, STOCK_EMD_PRIMARY_GOLD046, STOCK_EMD_PRIMARY_GOLD047))
     current = {name: _source_digest((WEB_ROOT / mirror).read_bytes()) for name, mirror in STOCK_BATTLE_REFRESH.items()}
-    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, STOCK_BATTLE_REPORT_115, STOCK_BATTLE_REPORT_GOLD040, STOCK_BATTLE_REPORT_GOLD046, current,
+    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, STOCK_BATTLE_REPORT_115, STOCK_BATTLE_REPORT_GOLD040, STOCK_BATTLE_REPORT_GOLD046, STOCK_BATTLE_REPORT_GOLD047, current,
                   {**STOCK_BATTLE_REPORT_113, 'battle-report.js': '4bafbc56b2ed9e2a498f22b6aac07ba2fb16e94a89dfdfd3b3c2c40da39dd6af'},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': STOCK_BATTLE_REPORT_110['overlay.css']},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': '16f3b3a07f6eba5d373d707ed3f8ce61f5780727e2492fa187e4c601a6ea74e0'}):

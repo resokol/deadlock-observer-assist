@@ -117,6 +117,11 @@ def test_tournament_export_route_keeps_pair_and_data_family_stable(tmp_path):
             rows = list(csv.DictReader(StringIO(response.read().decode('utf-8'))))
             assert rows[0]['name'] == 'Player 100'
             assert json.loads(rows[0]['team_names']) == ['X']
+        with urlopen(server.profile_url(export_id(event,'broadcast')), timeout=5) as response:
+            all_rows=json.load(response)
+        assert any(r['record_type']=='match_record' and r['metric']=='hero_damage' for r in all_rows)
+        with urlopen(server.profile_url(export_id(event,'broadcast'),'csv'), timeout=5) as response:
+            assert 'record_type,section,tournament_id' in response.read().decode('utf-8')
         with pytest.raises(HTTPError) as error:
             urlopen(server.profile_url(profile).replace('test-token', 'wrong'), timeout=5)
         assert error.value.code == 403
@@ -146,4 +151,23 @@ def test_upgrade_from_v2_keeps_existing_games_and_can_assign_them(tmp_path):
     assert db.matches(tournament_id=event)[0]['winner_team'] == 'Y'
     assert db.matches(tournament_id=0) == []
     assert {row['team_id'] for row in db.team_summary(tournament_id=event)} == {x, y}
+    db.close()
+
+def test_unified_tournament_export_final_only_and_live_updates(tmp_path):
+    from stat_manager.tournament_exports import tournament_table, export_id
+    from stat_manager.export_profiles import profile_rows
+    db=HistoryStore(tmp_path/'all.db')
+    event=db.save_tournament('Cup')
+    db.save_team(event,'X',['100']);db.save_team(event,'Y',['200'])
+    db.record_match(frame('1',100,200),tournament_id=event)
+    db.record_match({**frame('2',100,200),'final':False},tournament_id=event)
+    db.record_match(frame('3',100,200))
+    ident=export_id(event,'broadcast')
+    rows=profile_rows(*tournament_table(db,ident))
+    assert {r['match_id'] for r in rows if r['record_type']=='match'}=={'1'}
+    assert next(r for r in rows if r['record_type']=='match_record' and r['metric']=='hero_damage')['value']==3000
+    assert next(r for r in rows if r['record_type']=='player' and r['account_id']=='100')['total_kills']==6
+    assert not any(r['metric']=='best_kill_streak_observed' for r in rows)
+    db.record_match(frame('2',100,200),tournament_id=event)
+    assert next(r for r in profile_rows(*tournament_table(db,ident)) if r['record_type']=='tournament')['matches']==2
     db.close()

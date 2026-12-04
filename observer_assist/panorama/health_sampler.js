@@ -228,16 +228,12 @@ const nativeHudOptions = null;
         nextHudRefresh = now + 200;
         const hud = activeHud(minimap);
         const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions) : {show: [], hide: []};
-        // Mid Boss and Patron HP belong to the game's own objective widgets.
-        // Preserve their complete branch even in minimap-only spectator mode.
-        // Do not force visibility or alter layout/opacity: the stock game
-        // determines when health is visible and where it is positioned.
-        const nativeHealth = isSpectating(minimap)
-            ? ['objectives_health_friendly', 'objectives_health_enemy']
-                .map(id => hud.FindChildTraverse(id))
-                .filter(panel => validPanel(panel) && panel.paneltype === 'TeamObjectiveHealthPanel')
-            : [];
-        show.push(...nativeHealth);
+        // Custom objective HP is rendered from Panorama readings. Never
+        // leave the game-native yellow bars underneath the broadcast HUD.
+        const nativeHealth = ['objectives_health_friendly', 'objectives_health_enemy']
+            .map(id => hud.FindChildTraverse(id))
+            .filter(panel => validPanel(panel) && panel.paneltype === 'TeamObjectiveHealthPanel');
+        hide.push(...nativeHealth);
         // A live renderer may attach under another layout while the previous
         // minimap_persp is still valid. Hiding that renderer's parent makes the
         // entire map disappear, even though its own opacity is untouched.
@@ -278,7 +274,7 @@ const nativeHudOptions = null;
         }
         // Keep the exact native objective branches, including any shared
         // parent hidden by another managed HUD section.
-        for (const target of [nativeObjectives, ...nativeHealth]) {
+        for (const target of [nativeObjectives]) {
             for (let panel = target; panel && panel !== hud; panel = panel.GetParent()) desired.delete(panel);
         }
         for (const parent of parents) {
@@ -1204,6 +1200,8 @@ const nativeHudOptions = null;
                     seconds!==null && seconds>=urnCarry.seconds) matches[0].urnCarriedSeconds=seconds-urnCarry.seconds;
             }
         }
+        const objectiveBars = spectating && !matchEnded && typeof doaVisibleObjectiveBars === 'function'
+            ? doaVisibleObjectiveBars(activeHud(minimap)) : [];
         const midBossTimer = midBossCountdown(top, minimap, gameClock);
         const midBossPercent = bossAvailable && typeof doaMidBossPercent === 'function'
             ? doaMidBossPercent(activeHud(minimap)) : null;
@@ -1217,6 +1215,7 @@ const nativeHudOptions = null;
             ...(bossAvailable ? {midBossAvailable: true} : {}),
             ...(midBossPercent !== null ? {midBossPercent} : {}),
             ...(Object.keys(patronHealth).length ? {patronHealth} : {}),
+            objectiveBars, objectiveSelection: selection,
             ...(bossAvailable && bossSpawnedAt !== null ? {midBossSpawnedAt: bossSpawnedAt} : {}),
             matchEnded,
             sampledAt: now,
@@ -1471,7 +1470,13 @@ const nativeHudOptions = null;
             const focusedName = focused.length === 1 ? labelText(firstLabel(focused[0].card, 'PlayerName')) : null;
             // spectate_target can omit a literal terminal '<' that PlayerName
             // retains. Require the actual camera marker before using its name.
+            const deadCard = !!focusedName && focused[0].card.BHasClass('Dead');
+            // Death can remove the in-eye health labels before the director
+            // gets a chance to cut. A unique native Dead + SpectatorTarget
+            // card is independent proof of the actual observed hero.
+            if (!player && deadCard) player=focusedName;
             const confirmedCard = !!player && (focusedName === player || focusedName === player + '<');
+            const confirmedDead = confirmedCard && deadCard;
             const side = confirmedCard ? focused[0].side : null;
             if (confirmedCard) player = focusedName;
             const sideChanged = player === selectedPlayer && side !== null && selectedSide !== null && side !== selectedSide;
@@ -1484,7 +1489,7 @@ const nativeHudOptions = null;
                 publishFrame(top, null, now, !!player || targetChanged);
                 if (!player) lastRoster = 0;
             }
-            if (top && player && !sideChanged && player === previousPlayer && hp !== null && maxHp > 0) {
+            if (top && player && !sideChanged && player === previousPlayer && (hp !== null && maxHp > 0 || confirmedDead)) {
                 const switched = player !== selectedPlayer;
                 const refreshRoster = !lastRoster || now - lastRoster >= 750;
                 if (switched) {
@@ -1502,8 +1507,10 @@ const nativeHudOptions = null;
                         items: visibleLabels(items, 16),
                     };
                 }
-                const selected = {
-                    player, hp, maxHp, ...(side !== null ? {side} : {}),
+                const selected = confirmedDead && !(hp !== null && maxHp > 0) ? {
+                    player, side, dead:true,
+                } : {
+                    player, hp, maxHp, ...(confirmedDead ? {dead:true} : {}), ...(side !== null ? {side} : {}),
                     regen: labelText(firstLabel(health, 'healthRegenLabel')),
                     bulletShield: visibleLabels(health.FindChildTraverse('BulletShieldNumbers'), 2),
                     techShield: visibleLabels(health.FindChildTraverse('TechShieldNumbers'), 2),

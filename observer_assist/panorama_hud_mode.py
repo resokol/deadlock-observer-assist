@@ -483,10 +483,14 @@ class PanoramaTelemetryServer:
     def _purchase_setting(self, package_id, settings):
         saved = settings.get('showPurchaseHistory') is True
         override = self._purchase_visibility.get(package_id)
-        if override is not None:
-            if override[0] == saved:
-                return override[1]
-            self._purchase_visibility.pop(package_id, None)
+        if override is None:
+            # Alt+5 is always closed when a new broadcast session starts.
+            self._purchase_visibility[package_id] = (saved, False)
+            return False
+        if override[0] == saved:
+            return override[1]
+        # Explicit changes from the settings page are honoured immediately.
+        self._purchase_visibility[package_id] = (saved, saved)
         return saved
 
     def toggle_purchase_history(self):

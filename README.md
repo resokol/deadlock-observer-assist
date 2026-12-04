@@ -465,3 +465,15 @@ Stat Manager 1.0.13 может получать подтверждённый а�
 5. Минимальная длительность кадра регулируется (3–15 с, по умолчанию 5). Ручная смена героя или активный ввод временно останавливает авто. Авто использует штатные клавиши 1–9, 0, −, = только в активном окне Deadlock, проверяет фактический переход и не нажимает новые клавиши, пока игра не подтвердила выбор. Неуправляемый переход при отсутствии подтверждения блокирует режим до повторного включения.
 
 Main заранее назначает один включённый Slave резервным. При отсутствии здорового Main в течение 5 с резервный продолжает локальную режиссуру, избегая последних известных ракурсов остальных Slave; другие удерживают кадры. Main возвращается после повторного подтверждения связи, а резервный автоматически становится ведомым. При физическом разделении сети старая сторона не может гарантированно знать о ручных переключениях и перезапусках другой; проверяйте статус перед эфиром. Это резервирование **только камеры**, не перенос прав на базу турнира.
+
+### Tournament graphics feed (Stat Manager)
+
+In **Export → Tournament statistics · unified source**, select the tournament.
+Save the JSON or CSV for offline use, or enable LAN export and copy the JSON/CSV URL.
+The identical rectangular schema includes final match rows, per-player and team
+performances, aggregated player/team/hero results, rankings, and records.
+Filter by `record_type`, `section`, `metric` and `rank` on the graphics station.
+A LAN request reads the current database, including local corrections and removals;
+intermediate results do not enter tournament rankings. Missing measurements are blank.
+`best_kill_streak_observed` is the highest directly recorded streak during
+available telemetry, not an estimate from total kills; older matches may lack it.

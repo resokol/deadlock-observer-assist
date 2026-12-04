@@ -233,3 +233,25 @@ def test_native_camera_slots_allow_partial_roster_without_manual_calibration():
     assert choices[0].slot==9
     f['teams'][1]['players'][1]['cameraSlot']=1
     assert not roster(f)
+
+def test_death_cuts_immediately_to_living_fight_or_quiet_fallback():
+    d=AutoDirector(); f=frame()
+    d.propose(f,now=0,wall=100000)
+    d.cut_at=0
+    f['sampledAt']+=250
+    f['teams'][0]['players'][0].update(hpPercent=0,respawn=17)
+    f['teams'][1]['players'][4]['hpPercent']=50
+    _,choices=d.propose(f,now=.25,wall=100250)
+    assert choices[0].player=='3:B4'
+    assert all(s.player!='2:A0' for s in choices)
+    d.activity.clear()
+    _,choices=d.propose(f,now=.5,wall=100250)
+    assert choices and all(s.player!='2:A0' for s in choices)
+
+def test_idle_shot_gives_way_to_fight_before_full_hold():
+    d=AutoDirector(); f=frame()
+    d.propose(f,now=0,wall=100000)
+    d.cut_at=0
+    f['sampledAt']+=2500
+    f['teams'][1]['players'][4]['hpPercent']=50
+    assert d.propose(f,now=2.5,wall=102500)[1][0].player=='3:B4'

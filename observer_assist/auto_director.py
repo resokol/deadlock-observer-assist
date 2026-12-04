@@ -279,13 +279,25 @@ class AutoDirector:
             shots.append(Shot(key,slot,score,reason,tuple(sorted(group))))
         shots.sort(key=lambda s:(-s.score,s.slot))
         current=next((s for s in shots if s.player==selected),None)
+        observed_player = players[selected][1]
+        dead = (observed_player.get('respawn') not in (None,'',0,'0') or
+                observed_player.get('hpPercent') == 0 or (frame.get('selected') or {}).get('hp') == 0
+                or (frame.get('selected') or {}).get('dead') is True)
         current=current or Shot(selected,players[selected][0],0,'idle',(selected,))
         self.shots=shots
         if self.failed: self.status='failed'; return current,[]
         if self.pending: self.status='switching'; return current,[]
         if now<self.manual_until: self.status='manual'; return current,[]
         elapsed=now-self.cut_at
-        urgent=shots and shots[0].reason=='throne' and elapsed>=2.5
+        # A dead POV is never a useful shot. Leave immediately, preferring
+        # actual fights even if the only living options are currently quiet.
+        if dead:
+            self.status='active' if shots else 'quiet'
+            return current,[s for s in shots if s.player != selected]
+        # Cut from travelling/idle POVs to confirmed activity ahead of the
+        # normal hold time; keep a short dwell to avoid rapid camera oscillation.
+        urgent=bool(shots and elapsed>=2.5 and (
+            shots[0].reason=='throne' or (current.score<12 and shots[0].score>=24)))
         if elapsed<hold and not urgent: self.status='hold'; return current,[]
         eligible=[s for s in shots if s.player!=selected and s.score>=24 and (current.score<18 or s.score>=current.score+16)]
         self.status='active' if eligible else 'quiet'

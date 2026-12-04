@@ -130,7 +130,7 @@ function accountId(controller) {
     return id > 0n && id <= 0xffffffffn ? Number(id) : null;
 }
 
-function readPlayers(demo, streaks, events, buffs, bossHits, patronHits) {
+function readPlayers(demo, streaks, peaks, events, buffs, bossHits, patronHits) {
     return demo.getEntitiesByClassName('CCitadelPlayerController').flatMap(controller => {
         const team = controller.getField('m_iTeamNum');
         if (team !== 2 && team !== 3) return [];
@@ -138,6 +138,10 @@ function readPlayers(demo, streaks, events, buffs, bossHits, patronHits) {
         const hero = Number.isInteger(handle) ? demo.getEntityByHandle(handle) : null;
         const stats = key => controller.getField(`m_PlayerDataGlobal.${key}`) ?? null;
         const killStreak = stats('m_iKillStreak');
+        const observedStreak = Number.isSafeInteger(killStreak) && killStreak >= 0 ? killStreak : streaks.get(handle);
+        const key = accountId(controller) ?? controller.handle;
+        if (key != null && Number.isSafeInteger(observedStreak) && observedStreak >= 0)
+            peaks.set(key, Math.max(peaks.get(key) ?? 0, observedStreak));
         return [{
             team,
             name: controller.getField('m_iszPlayerName') || '',
@@ -152,7 +156,8 @@ function readPlayers(demo, streaks, events, buffs, bossHits, patronHits) {
             kills: stats('m_iPlayerKills'),
             deaths: stats('m_iDeaths'),
             assists: stats('m_iPlayerAssists'),
-            killStreak: Number.isSafeInteger(killStreak) && killStreak >= 0 ? killStreak : streaks.get(handle) ?? null,
+            killStreak: observedStreak ?? null,
+            bestKillStreakObserved: peaks.get(key) ?? null,
             netWorth: stats('m_iGoldNetWorth'),
             health: hero?.getField('m_iHealth') ?? stats('m_iHealth'),
             maxHealth: hero?.getField('m_iMaxHealth') ?? stats('m_iHealthMax'),
@@ -238,6 +243,7 @@ async function follow(input, historySeconds) {
 
     const parser = new Parser(ParserConfiguration.DEFAULT, Logger.NOOP);
     const streaks = new Map();
+    const peaks = new Map();
     const matchId = /\/([0-9]{1,20})(?:_[0-9]+)?$/.exec(base.pathname)?.[1] ?? 'match';
     const events = new MatchEvents(matchId);
     const gate = new SnapshotGate();
@@ -269,7 +275,7 @@ async function follow(input, historySeconds) {
         if (!gate.wants(packet.tick)) return;
         const demo = parser.getDemo();
         const seconds = gameClock(demo, packet.tick, sync.tps);
-        const players = readPlayers(demo, streaks, events, bridgeEffects(demo, sync.tps), combat.recent(demo, seconds), patronCombat.recent(demo, seconds));
+        const players = readPlayers(demo, streaks, peaks, events, bridgeEffects(demo, sync.tps), combat.recent(demo, seconds), patronCombat.recent(demo, seconds));
         if (!players.length) return;
         gate.sent(packet.tick, sync.tps);
         emit({ type: 'snapshot', tick: packet.tick, gameSeconds: seconds, ...(matchId !== 'match' && {matchId}),

@@ -114,3 +114,41 @@ function doaPatronHealth(hud) {
     }
     return result;
 }
+
+// Preserve readings, not the native painted widget. Only a currently active
+// objective with a real progress bar and a known type can be drawn.
+function doaVisibleObjectiveBars(hud) {
+    const result = [];
+    const seen = new Set();
+    for (const id of ['objectives_health_friendly','objectives_health_enemy']) {
+        const root = hud?.FindChildTraverse(id);
+        if (!root?.IsValid() || root.paneltype !== 'TeamObjectiveHealthPanel') continue;
+        for (const row of root.FindChildrenWithClassTraverse('objective')) {
+            if (!row.IsValid() || row.visible === false || !row.BHasClass('is_active') ||
+                row.BHasClass('is_dead') || row.BHasClass('is_transforming') ||
+                row.BHasClass('ObjectiveInvulnerable') || row.BHasClass('cant_damage') ||
+                (row.BHasClass('out_of_combat') && !row.BHasClass('on_damaged'))) continue;
+            const kind = row.BHasClass('show_roar_threshold') ? 'midboss' :
+                row.BHasClass('is_titan') ? 'patron' :
+                row.BHasClass('is_tier2') ? 'walker' :
+                row.BHasClass('is_shield_generator') ? 'shield' : null;
+            if (!kind) continue;
+            let side = null;
+            for (let parent = row; parent && parent !== root; parent = parent.GetParent?.()) {
+                if (parent.BHasClass('team1') || parent.id === 'team_friendly_container') { side=2; break; }
+                if (parent.BHasClass('team2') || parent.id === 'team_enemy_container') { side=3; break; }
+            }
+            if (kind !== 'midboss' && side === null) continue;
+            const percent = doaObjectivePercent(row);
+            if (percent === null) continue;
+            const phase = kind === 'patron' ? (row.BHasClass('is_weakened') ? 1 : 0) : undefined;
+            const key = [kind,side,phase,percent].join(':');
+            if (seen.has(key)) continue;
+            seen.add(key);
+            result.push({kind, ...(side !== null && kind !== 'midboss' ? {side} : {}), percent,
+                damaged: row.BHasClass('on_damaged'),
+                ...(phase !== undefined ? {phase} : {})});
+        }
+    }
+    return result.slice(0,6);
+}

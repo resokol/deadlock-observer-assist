@@ -17,7 +17,7 @@ from .source_tv_panel import SOURCE_TV, node_executable
 
 STATS = ('kills', 'deaths', 'assists')
 PROFILE_STATS = {
-    'heroId': 1, 'heroDamage': 0, 'rank': 1, 'lane': 1, 'killStreak': 0,
+    'heroId': 1, 'heroDamage': 0, 'rank': 1, 'lane': 1, 'killStreak': 0, 'bestKillStreakObserved': 0,
     'heroHealing': 0, 'selfHealing': 0, 'objectiveDamage': 0, 'netWorth': 0,
 }
 

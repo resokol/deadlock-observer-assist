@@ -35,7 +35,7 @@ let latestCatalog, latestAssets;
 let styleReady = false;
 let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
-let spawnNotice, lastWorldMatch, worldInitialized = false;
+let spawnNotice, objectiveMeter, lastWorldMatch, worldInitialized = false;
 let lastSpawn = {}, displayed = new Map();
 // Keep the confirmed lane layout for the current match, but never turn
 // missing tower state into a live/dead assertion.
@@ -64,6 +64,9 @@ function attach() {
     spawnNotice.hidden = true;
     const notices = node('scoreboard')?.querySelector('.match-notices') || node('scoreboard');
     notices?.append(spawnNotice);
+    objectiveMeter = element('aside', 'hud-objective-meters');
+    objectiveMeter.hidden = true;
+    seal.append(objectiveMeter);
     const score = seal.querySelector('.match-score');
     if (score) score.after(root);
     else seal.append(root);
@@ -291,17 +294,94 @@ function paintWorld(state) {
         if (!enabled || !allowed || !stamp) displayed.delete(kind);
         if (Number.isSafeInteger(stamp) && stamp > (lastSpawn[kind] || 0)) {
             lastSpawn[kind] = stamp;
-            if (!baseline && allowed && now >= stamp && now - stamp < 4500) displayed.set(kind, stamp);
+            if (!baseline && allowed && now >= stamp && now - stamp < 3000) displayed.set(kind, stamp);
         }
     }
     lastWorldMatch = match;
     worldInitialized = enabled;
+    paintObjectiveMeters(state, now);
     paintSpawn(now);
 }
+
+function paintObjectiveMeters(state, now) {
+    const t = state?.telemetry, settings = state?.settings || {};
+    const selected = t?.selected;
+    const root = document.documentElement;
+    root.toggleAttribute('data-health-segments-off', settings.healthSegments === false);
+    root.toggleAttribute('data-health-gradient', settings.healthGradient !== false);
+    root.toggleAttribute('data-objective-segments-off', settings.objectiveSegments === false);
+    root.toggleAttribute('data-objective-gradient', settings.objectiveGradient !== false);
+    if (!objectiveMeter) return;
+    const valid = t && !t.matchEnded && !t.cameraSwitching && !t.frameHeld &&
+        selected?.player && !selected.dead && selected.hp !== 0 && settings.showObjectives !== false && settings.showObjectiveHealth !== false;
+    const selectionSide=selected?.side ?? selected?.team ?? selectedRosterMember(selected,t?.teams)?.side;
+    const records = valid && Array.isArray(t.objectiveBars) &&
+        (t.objectiveSelection == null || t.objectiveSelection===t.selection)
+        ? t.objectiveBars.filter(r=>r.kind==='midboss'||r.side===5-selectionSide).slice(0,6) : [];
+    const exact = value => Number.isFinite(value?.current) && Number.isFinite(value?.maximum) &&
+        value.current > 0 && value.current <= value.maximum;
+    const match = marker => marker?.player === selected?.player &&
+        marker.side === (selected.side ?? selected.team ?? selectedRosterMember(selected,t.teams)?.side) &&
+        (marker.selection == null || marker.selection === t.selection) &&
+        Number.isFinite(marker.expiresAt) && marker.expiresAt > now;
+    // Native visibility is authoritative. For older samplers only, a verified
+    // POV combat event may supply a bar while its short TTL is still current.
+    if (valid && !Array.isArray(t.objectiveBars)) {
+        if (t.midBossAvailable && match(t.midBossEngagement) && exact(t.midBossHealth))
+            records.push({kind:'midboss',percent:100*t.midBossHealth.current/t.midBossHealth.maximum});
+        const hit=t.patronEngagement, hp=t.patronHealth?.[hit?.targetSide];
+        if (match(hit) && hp?.phase===hit.phase && !hp.unavailable && (exact(hp) || Number.isFinite(hp.percent)))
+            records.push({kind:'patron',side:hit.targetSide,phase:hit.phase,
+                percent:hp.percent ?? 100*hp.current/hp.maximum});
+    }
+    const labels = english() ? {midboss:'Mid Boss',patron:'Patron',walker:'Walker',shield:'Shield Generator'} :
+        {midboss:'Мид-босс',patron:'Трон',walker:'Ходок',shield:'Генератор щита'};
+    const confirmed = r => r.kind==='midboss' ? match(t?.midBossEngagement) :
+        r.kind==='patron' && match(t?.patronEngagement) && t.patronEngagement.targetSide===r.side &&
+        t.patronEngagement.phase===r.phase;
+    // Never stack several different objective bars. Prefer a verified hit by
+    // this camera, then a visible damaged native objective, then the sole
+    // active candidate. Stable priorities avoid jumping between equal rows.
+    const priority = r => (confirmed(r)?100:0)+(r.damaged?20:0)+
+        ({patron:r.phase===1?8:5,midboss:6,walker:3,shield:2}[r.kind]||0);
+    const candidates=records.filter(r=>labels[r?.kind] && Number.isFinite(r.percent) && r.percent>0 && r.percent<=100)
+        .sort((a,b)=>priority(b)-priority(a));
+    const rows = candidates.slice(0,1)
+        .map(r=>{
+            const reading=r.kind==='midboss'? t.midBossHealth : r.kind==='patron'?t.patronHealth?.[r.side]:null;
+            const measured=exact(reading) && Math.abs(100*reading.current/reading.maximum-r.percent)<=2;
+            return {kind:r.kind, side:r.side, label:labels[r.kind], percent:r.percent,
+                text:measured ? numbers[language()].format(reading.current)+' / '+numbers[language()].format(reading.maximum)+' HP' : Math.round(r.percent)+'%'};
+        });
+    objectiveMeter.hidden = rows.length===0;
+    if (!rows.length) { objectiveMeter.replaceChildren(); return; }
+    // Reuse the nodes between samples so the damage edge can ease down.
+    rows.forEach((r,i)=>{
+        let bar=objectiveMeter.children[i];
+        if (!bar) {
+            bar=element('div','hud-objective-meter');
+            bar.append(element('i','hud-objective-fill'),element('strong','hud-objective-value'));
+            objectiveMeter.append(bar);
+        }
+        const key=[r.kind,r.side].join(':');
+        if (bar.dataset.key!==key) { bar.dataset.key=key;bar.style.setProperty('--objective-hp',r.percent+'%'); }
+        bar.style.setProperty('--objective-hp',r.percent+'%');
+        bar.style.setProperty('--objective-color',r.kind==='midboss'?'#e46769':teamColor(r.side,settings));
+        bar.dataset.kind=r.kind;
+        bar.setAttribute('role','meter');bar.setAttribute('aria-label',r.label);
+        bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.setAttribute('aria-valuenow',String(r.percent));
+        const text=r.label+' · '+r.text;
+        if (bar.lastElementChild.textContent!==text) bar.lastElementChild.textContent=text;
+    });
+    while(objectiveMeter.children.length>rows.length) objectiveMeter.lastElementChild.remove();
+}
+
 function paintSpawn(now) {
-    for (const [kind, stamp] of displayed) if (now - stamp >= 4500) displayed.delete(kind);
+    for (const [kind, stamp] of displayed) if (now - stamp >= 3000) displayed.delete(kind);
     spawnNotice.hidden = !displayed.size;
     if (!displayed.size) return;
+    const meterBottom=objectiveMeter && !objectiveMeter.hidden?objectiveMeter.getBoundingClientRect().bottom:0;
+    spawnNotice.style.top=Math.max(innerHeight*.24,meterBottom+8)+'px';
     const text = [...displayed.keys()].map(kind => kind === 'boss'
         ? (english() ? 'Mid Boss spawned' : 'Появился Мид-босс')
         : (english() ? 'Rift opened' : 'Рифт открыт')).join(' · ');
@@ -310,6 +390,7 @@ function paintSpawn(now) {
 function updateTimer() {
     if (!root || !latest || !styleReady) return;
     const now = Date.now();
+    paintObjectiveMeters(latest, now);
     paintSpawn(now);
     const enabled = latest.settings?.showObjectives !== false && latest.settings?.showMidBossTimer !== false;
     const text = enabled ? visibleBossCountdown(clock.text()) : null;

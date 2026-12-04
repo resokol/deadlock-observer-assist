@@ -145,3 +145,21 @@ def test_individual_native_delete_is_recoverable_and_restores_verified_final(tmp
         match, = store.matches()
         assert match['final'] and match['duration_seconds'] == 900
         assert next(p for p in match['players'] if p['account_id']=='22')['kills'] == 9
+
+
+def test_broadcast_export_observed_streak_and_local_gold_corrections(tmp_path):
+    from stat_manager.export_profiles import profile_rows
+    raw=tournament()
+    raw['matches'][0]['players'][0]['bestKillStreakObserved']=4
+    with closing(HistoryStore(tmp_path/'broadcast.sqlite')) as store:
+        assert apply_hud_import(store,full_export(None,tournaments=[raw]))['applied']
+        tid=store.tournaments()[0]['id']
+        ident=export_id(tid,'broadcast')
+        rows=profile_rows(*tournament_table(store,ident))
+        record=next(r for r in rows if r['metric']=='best_kill_streak_observed')
+        assert record['value']==4 and record['match_id']=='123'
+        store.edit_player_result('123','account:11',metrics={'kills':19},confirmed=True)
+        rows=profile_rows(*tournament_table(store,ident))
+        assert next(r for r in rows if r['record_type']=='match_record' and r['metric']=='kills')['value']==19
+        store.clear_tournament_results(tid,confirmed=True)
+        assert {r['record_type'] for r in profile_rows(*tournament_table(store,ident))}=={'tournament'}

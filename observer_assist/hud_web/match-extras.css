@@ -479,11 +479,30 @@ html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-lega
     width: max-content;
     max-width: 90vw;
     padding: .3em .85em;
-    border-block: 2px solid #d6bd8b;
-    background: #16191ff0;
+    border: 1px solid var(--rule,#384852);
+    border-top: 2px solid var(--hud-side-2,#ffd08b);
+    border-radius: 2px;
+    background: var(--sheet,#19252f);
     color: #fff3dc;
     font: 800 clamp(18px, 2.15vw, 48px)/1.15 Bahnschrift, 'Segoe UI', sans-serif;
     text-align: center;
     pointer-events: none;
     z-index: 4;
 }
+
+/* Floating objective health, no stock in-game bar or layout shift. */
+.hud-objective-meters { position:absolute; top:100%; left:50%; translate:-50% 0;
+    margin-top:4px; width:clamp(150px,19vw,330px); display:grid; gap:3px; pointer-events:none; }
+.hud-objective-meters[hidden] { display:none; }
+.match-seal { position:relative; }
+.hud-objective-meter { position:relative; overflow:hidden; isolation:isolate;
+    height:clamp(17px,1.25vw,24px); border:1px solid #819795; background:#142324;
+    font:800 clamp(10px,.86vw,16px)/1 Bahnschrift,'Segoe UI',sans-serif; color:#fff; }
+.hud-objective-fill { position:absolute; inset:0 auto 0 0; width:var(--objective-hp);
+    background:var(--objective-color); transition:width 180ms linear; }
+html[data-objective-gradient] .hud-objective-fill {background:linear-gradient(90deg,color-mix(in srgb,var(--objective-color),#142324 30%),var(--objective-color));}
+.hud-objective-meter::after {content:''; position:absolute; inset:0; z-index:1;
+    background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#172d2988 calc(10% - 1px) 10%);}
+html[data-objective-segments-off] .hud-objective-meter::after {display:none;}
+.hud-objective-value {position:absolute; inset:0; z-index:2; display:grid; place-items:center;
+    text-shadow:0 1px 2px #102020; white-space:nowrap;}

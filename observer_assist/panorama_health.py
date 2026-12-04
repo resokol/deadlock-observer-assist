@@ -228,7 +228,22 @@ def _patron_fields(roster, game_clock=None, *, match_ended=False):
             percent = reading.get('percent')
             if type(percent) is int and 1 <= percent <= 100:
                 result[side]['percent'] = percent
-    return {'patronHealth':result} if result else {}
+    fields = {'patronHealth':result} if result else {}
+    if isinstance(roster.get('objectiveBars'), list):
+        fields['objectiveBars'] = [
+            {'kind':row['kind'],'percent':row['percent'],
+             **({'side':row['side']} if row['kind']!='midboss' else {}),
+             **({'phase':row['phase']} if row['kind']=='patron' else {}),
+             'damaged':row.get('damaged') is True}
+            for row in roster['objectiveBars'][:6]
+            if isinstance(row, dict) and row.get('kind') in ('midboss','patron','walker','shield')
+            and type(row.get('percent')) is int and 1 <= row['percent'] <= 100
+            and (row['kind'] == 'midboss' or row.get('side') in (2,3))
+            and (row['kind'] != 'patron' or row.get('phase') in (0,1))
+        ]
+        if type(roster.get('objectiveSelection')) is int:
+            fields['objectiveSelection'] = roster['objectiveSelection']
+    return fields
 
 def _rift_state(value):
     if not isinstance(value, dict):
@@ -680,7 +695,7 @@ class PanoramaHealthLog:
                 snapshot['terminalSampledAt']=terminal.get('terminalSampledAt')
         if snapshot and (snapshot.get('matchEnded') or self._roster_time is None or now - self._roster_time > NATIVE_ROSTER_GRACE):
             snapshot = {key: value for key, value in snapshot.items()
-                        if key not in ('midBossAvailable', 'midBossSpawnedAt', 'midBossPercent', 'patronHealth')}
+                        if key not in ('midBossAvailable', 'midBossSpawnedAt', 'midBossPercent', 'patronHealth', 'objectiveBars', 'objectiveSelection')}
         # Saved objective samples also survive a brief log stall during an
         # active roster; standalone objective packets retain their normal TTL.
         # They never extend frame or roster lifetimes.
@@ -941,7 +956,10 @@ class PanoramaHealthLog:
                 return
             self._camera_switch_since = None
             hp = _health_sample(selected)
-            self._frame = self._soul_readings.hold_selected(packet, now) if hp else None
+            dead = (isinstance(selected, dict) and selected.get('dead') is True
+                    and isinstance(selected.get('player'), str) and 0 < len(selected['player']) <= 256
+                    and selected.get('side') in (2,3) and packet.get('directorReady') is True)
+            self._frame = self._soul_readings.hold_selected(packet, now) if hp else packet if dead else None
             if not hp:
                 self._soul_readings.selected = None
             self._frame_time = now if self._frame is not None else None

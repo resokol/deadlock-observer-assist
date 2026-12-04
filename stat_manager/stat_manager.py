@@ -468,6 +468,10 @@ class MatchState:
                     if any((number(current.get(key)) or 0) > 0 for key in KDA):
                         for key in KDA:
                             updates.pop(key)
+                peak = [v for v in (current.get('bestKillStreakObserved'), updates.get('bestKillStreakObserved'))
+                        if type(v) is int and 0 <= v <= 1000]
+                if peak:
+                    updates['bestKillStreakObserved'] = max(peak)
                 slots[index] = {**current, **updates}
         if final and not supplement:
             self._finish(snapshot)
