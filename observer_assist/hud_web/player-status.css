@@ -132,3 +132,5 @@ html[data-low-hp] #hp, html[data-low-hp] #health-value { color: #ff939b; }
 @media (prefers-reduced-motion: reduce) {
     .hud-midboss-floating .hud-midboss-card:not([hidden]) { animation: none; }
 }
+
+.hud-midboss-card[data-objective="kill"] strong { text-transform:uppercase; }

@@ -1825,9 +1825,11 @@ def test_mid_boss_hp_and_witnessed_spawn_banners(hud):
                       'midBossEngagement':marker,'midBossSpawnedAt':int(time()*1000)}
     wait_for(lambda:js(page,"!document.querySelector('.hud-spawn-notice')?.hidden"))
     assert js(page,"document.querySelector('.hud-spawn-notice').textContent.includes('Мид-босс')")
+    assert js(page,"getComputedStyle(document.querySelector('.hud-spawn-notice')).textTransform==='uppercase'")
     assert js(page,"!!document.querySelector('.hud-objective-meter[data-kind=midboss]')")
     server.telemetry={**sample,'rift':{'id':'game:spawn:1','phase':'warning','secondsUntil':10}}
     wait_for(lambda:js(page,"!document.querySelector('#rift-warning').hidden"))
+    assert js(page,"getComputedStyle(document.querySelector('#rift-warning')).textTransform==='uppercase'")
     server.telemetry={**sample,'rift':{'id':'game:spawn:1','phase':'spawned','spawnedAt':int(time()*1000)}}
     wait_for(lambda:js(page,"!document.querySelector('.hud-spawn-notice').hidden && document.querySelector('.hud-spawn-notice').textContent.includes('Рифт')"))
     assert js(page,"document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden")

@@ -531,3 +531,10 @@ html[data-objective-segments-off] .hud-objective-meter::after {display:none;}
     html[data-custom-entry] #player.player-hud #item-slots { gap:var(--item-gap); }
     html[data-custom-entry]:not([data-hide-items]) #player.player-hud .player { --inventory-row: calc(2 * var(--inventory-slot) + var(--item-gap) + 2 * var(--inventory-padding)); }
 }
+
+/* Objective announcement typography: emphatic all-caps, independent of
+   locale, without changing countdown values or other HUD labels. */
+#hud :is(.hud-spawn-notice,.hud-boss-clock,#boss-timer > span,#rift-warning,#rift-label,
+         .hud-objective-meter[data-kind="midboss"] .hud-objective-value) {
+    text-transform:uppercase;
+}

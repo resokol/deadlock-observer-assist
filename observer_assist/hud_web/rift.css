@@ -75,3 +75,5 @@
 @media (prefers-reduced-motion: reduce) {
     .hud-rift-floating:not([hidden]) { animation: none; }
 }
+
+.hud-rift-copy strong { text-transform:uppercase; }
