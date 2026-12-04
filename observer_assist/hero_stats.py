@@ -12,7 +12,6 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from .tournaments import history_key
-from .match_analytics import clock_seconds, number
 
 
 HERO_STATS_ROUTE = '/api/v1/hero-stats'
@@ -344,10 +343,11 @@ class HeroStatistics:
         else:
             rows, status = self._roster_history(stats)
             history = rows.get(history_key(player))
-        elapsed = clock_seconds(stats.get('gameClock'))
-        damage = number((demo_player if preview else player).get('heroDamage'))
+        clock = re.fullmatch(r'(\d{1,4}):([0-5]\d)', stats.get('gameClock') or '')
+        elapsed = int(clock[1])*60 + int(clock[2]) if clock else None
+        damage = _number((demo_player if preview else player).get('heroDamage'))
         rates = ({'matchDamagePerMinute': round(damage * 60 / elapsed),
-                  'matchDps': round(damage / elapsed)} if elapsed and damage is not None else {})
+                  'matchDps': round(damage / elapsed)} if elapsed and damage is not None and damage >= 0 else {})
         return {
             'preview': preview, 'historyStatus': status,
             **({'tournamentName': self._tournament_history.name} if not preview and self._tournament_history is not None else {}),

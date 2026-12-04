@@ -20,6 +20,8 @@ function render(snapshot) {
     const battle=/^battle-report(?:-emd|-stock(?:-[0-9]{1,8})?)?$/.test(hudPackage ?? '');
     document.documentElement.classList.toggle('battle-report-dock', battle);
     document.documentElement.classList.toggle('center-vitals', battle && hudVariant === 'center-vitals');
+    document.documentElement.classList.toggle('has-health-effects', snapshot.healthEffectsVisible === true);
+    document.documentElement.classList.toggle('no-health', snapshot.healthVisible === false);
     if (!player) {
         card.hidden = true;
         return;

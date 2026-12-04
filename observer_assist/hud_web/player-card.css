@@ -89,8 +89,12 @@ html.observer-overlay.center-vitals { --dock-vitals: 0px; }
         --card-bottom: calc(var(--dock-margin) + .9 * var(--dock-height) + var(--dock-gap));
     }
     html.observer-overlay.battle-report-dock:not(.center-vitals) {
-        --dock-vitals: calc(clamp(29px, 2.34vw, 45px) + clamp(7px, .68vw, 13px) + clamp(30px,2.1vw,42px));
+        --dock-vitals: clamp(31px,2.53vw,48px);
     }
+    html.observer-overlay.battle-report-dock.has-health-effects:not(.center-vitals) {
+        --dock-vitals: calc(clamp(31px,2.53vw,48px) + clamp(30px,2.1vw,42px));
+    }
+    html.observer-overlay.battle-report-dock.no-health { --dock-vitals:0px; }
     html.observer-overlay.battle-report-dock #card {
         width: calc(.9 * var(--dock-width));
     }

@@ -551,7 +551,26 @@ class PanoramaTelemetryServer:
             stats = (match_stats(with_display_names(source, self._player_aliases)) if preview else
                      self._named_stats(with_display_names(source, self._player_aliases)))
             fields = self._player_card_fields
-        return {**self._hero_statistics.player_card(stats, preview), 'fields': fields, **self._overlay_context(preview)}
+        context = self._overlay_context(preview)
+        settings = self._display_settings(context.get('hudPackage')) or {}
+        selected = stats.get('selected') or {}
+        members = [p for t in stats.get('teams', []) for p in t.get('players', [])
+                   if selected.get('player') and selected['player'] == p.get('name')]
+        member = members[0] if len(members)==1 else {}
+        active = bool(selected.get('player') and not (source or {}).get('matchEnded') and
+                      not (source or {}).get('cameraSwitching') and not (source or {}).get('frameHeld'))
+        shields = settings.get('showProtection') is not False and any(
+            isinstance(item,dict) and (value := item.get('text')) is not None and
+            bool(str(value).strip()) and not re.fullmatch(r'0(?:\.0+)?', str(value).strip())
+            for key in ('bulletShield','techShield') for item in selected.get(key) or [])
+        buffs = any(isinstance(b,dict) and b.get('kind') in ('gun','casting','movement','survival') and
+                    type(b.get('secondsRemaining')) in (int,float) and b['secondsRemaining'] > 0
+                    for b in member.get('bridgeBuffs') or [])
+        health_visible = settings.get('showHealth') is not False
+        return {**self._hero_statistics.player_card(stats, preview), 'fields': fields, **context,
+                'healthVisible': health_visible,
+                'healthEffectsVisible': bool(active and health_visible and
+                    (shields or buffs or member.get('carryingUrn') is True))}
 
     def fight_recap(self, preview=False):
         with self._updates:
