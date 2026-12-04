@@ -638,4 +638,9 @@ html[data-health-gradient][data-low-hp] #hud .health-bar > #health-fill {
 html:not([data-custom-entry]) #hud #health-effects:has(#damage-effects:not([hidden])),
 #hud .vitals-dock #health-effects:has(#damage-effects:not([hidden])) { padding-inline-start:0; }
 #hud #health-effects #damage-effects { display:flex; gap:clamp(4px,.4vw,8px); align-items:flex-start; flex:none; margin-inline-end:clamp(4px,.4vw,8px); }
-#hud #health-effects .damage-label { font:850 clamp(8px,.69vw,13px)/1 var(--face,sans-serif); }
+#hud #health-effects .damage-label {
+    font:850 calc(var(--effect-size) * .30)/1 var(--face,sans-serif);
+    text-align:center; white-space:nowrap;
+}
+#hud #health-effects .effect-ring { overflow:hidden; }
+#hud #health-effects .effect-ring svg { display:block; flex:none; }

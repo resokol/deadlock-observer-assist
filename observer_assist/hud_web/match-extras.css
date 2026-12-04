@@ -506,3 +506,25 @@ html[data-objective-gradient] .hud-objective-fill {background:linear-gradient(90
 html[data-objective-segments-off] .hud-objective-meter::after {display:none;}
 .hud-objective-value {position:absolute; inset:0; z-index:2; display:grid; place-items:center;
     text-shadow:0 1px 2px #102020; white-space:nowrap;}
+
+/* Bottom broadcast dock: use the same safe screen edge as the top plates.
+   Keep a separate reserved minimap area at right and purchase column at
+   left. Scale the skill and inventory art with the output, not just text. */
+@media (min-width: 980px) and (min-aspect-ratio: 4/3) {
+    html[data-custom-entry] #player.player-hud {
+        --overlay-margin: clamp(5px,.47vw,15px);
+        --dock-gap: clamp(5px,.8vw,19px);
+        --action-half: min(15vw,25vh);
+        --purchase-width: clamp(100px,10vw,20vh);
+        --left-width: min(25vw,43vh,
+            calc(50vw - var(--action-half) - var(--overlay-margin) - 2 * var(--dock-gap) - var(--purchase-width)));
+        --inventory-slot: min(3vw,5vh,
+            calc((var(--left-width) - 2 * var(--inventory-padding) - 5 * var(--spacing)) / 6));
+        --skill-slot: min(5.5vw,10vh);
+        --action-height: calc(var(--skill-slot) + 2 * clamp(5px,.63vw,10px) + 4px);
+        --active-width: min(17vw,32vh,
+            calc(50vw - var(--action-half) - var(--dock-gap) - var(--overlay-margin) - 28vh));
+        --active-slot: min(3.5vw,6vh,
+            calc((var(--active-width) - 2 * clamp(5px,.63vw,10px) - 3 * var(--spacing)) / 4));
+    }
+}

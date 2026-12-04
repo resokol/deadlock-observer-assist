@@ -1966,7 +1966,7 @@ def test_pvp_damage_rings_left_aligned_and_not_stale(hud,tmp_path,profile):
     server.telemetry=sample
     for variant in ('','center-vitals'):
         view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?variant={variant}&damage-rings=1'))
-        wait_for(lambda:js(page,"document.querySelectorAll('#damage-effects .damage-badge').length===2"))
+        wait_for(lambda:js(page,f"location.pathname.includes('{profile}') && new URLSearchParams(location.search).get('variant')==='{variant}' && document.querySelectorAll('#damage-effects .damage-badge').length===2"))
         for width,height in ((1280,720),(1920,1080)):
             wait_for_viewport(view,page,width,height)
             data=settled_layout_measure(page,"""JSON.stringify((()=>{
@@ -1974,9 +1974,44 @@ def test_pvp_damage_rings_left_aligned_and_not_stale(hud,tmp_path,profile):
                 const d=document.querySelector('#damage-effects').getBoundingClientRect();
                 const r=[...document.querySelectorAll('#damage-effects .effect-ring')].map(e=>e.textContent);
                 const b=[...document.querySelectorAll('#damage-effects .effect-value')].map(e=>e.textContent);
-                return {h:h.left,d:d.left,labels:r,values:b,above:d.bottom<=h.top+1}
+                const fit=[...document.querySelectorAll('#health-effects .effect-ring')].every(e=>{
+                    const box=e.getBoundingClientRect(); const svg=e.querySelector('svg');
+                    let content;
+                    if(svg) content=svg.getBoundingClientRect();
+                    else {const range=document.createRange();range.selectNodeContents(e);content=range.getBoundingClientRect();}
+                    return content.left>=box.left+1 && content.right<=box.right-1 &&
+                        content.top>=box.top+1 && content.bottom<=box.bottom-1 &&
+                        Math.abs((content.left+content.right-box.left-box.right)/2)<=1.5 &&
+                        Math.abs((content.top+content.bottom-box.top-box.bottom)/2)<=2;
+                });
+                return {h:h.left,d:d.left,labels:r,values:b,above:d.bottom<=h.top+1,fit}
             })())""")
             assert data['labels']==['DMG','DPS'] and data['values']==['2,380','165']
-            assert abs(data['h']-data['d'])<=2 and data['above'],data
+            assert abs(data['h']-data['d'])<=2 and data['above'] and data['fit'],data
     server.telemetry={**sample,'gameClock':'12:04'}
     wait_for(lambda:js(page,"document.querySelector('#damage-effects').hidden"))
+
+
+@pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
+def test_bottom_docks_expand_to_safe_edges_and_leave_minimap_clear(hud,tmp_path,profile):
+    view,page,packages,server,sample=hud
+    if profile=='battle-report-emd':
+        archive=tmp_path/'wide-bottom-emd.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile,archive)
+        packages.install(archive);packages.activate(profile)
+    view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?variant=center-vitals&wide-bottom=1'))
+    wait_for(lambda:js(page,f"location.pathname.includes('{profile}') && document.documentElement.classList.contains('center-vitals') && !document.querySelector('#health').hidden"))
+    for width,height in ((1280,720),(1920,1080),(3440,1440)):
+        wait_for_viewport(view,page,width,height)
+        bounds=settled_layout_measure(page,"""JSON.stringify((()=>{
+            const box=s=>document.querySelector(s).getBoundingClientRect();
+            const left=box('#player-details'),top=box('.team.left'),hp=box('#health-bar'),
+                ability=box('.ability-dock'),items=box('.active-item-dock');
+            return {left:left.left,top:top.left,bottom:innerHeight-left.bottom,
+                hpWidth:hp.width,hpMid:(hp.left+hp.right)/2,ability:ability.width,
+                leftEnd:left.right,activeEnd:items.right,activeStart:items.left,abilityEnd:ability.right};
+        })())""")
+        assert abs(bounds['left']-bounds['top'])<=2 and 5<=bounds['bottom']<=16,bounds
+        assert bounds['hpWidth']>=width*.2 and abs(bounds['hpMid']-width/2)<=1,bounds
+        assert bounds['leftEnd']<width/2-bounds['ability']/2 and bounds['activeStart']>=bounds['abilityEnd'],bounds
+        assert bounds['activeEnd']<=width-height*.28+1,bounds
