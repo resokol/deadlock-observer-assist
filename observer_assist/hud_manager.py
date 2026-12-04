@@ -9,7 +9,7 @@ from tempfile import mkdtemp
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
+    QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
     QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -89,9 +89,11 @@ class HudManager(QWidget):
         layout.addLayout(self._workspace, 1)
         self._rail = QWidget()
         self._rail.setObjectName('rail')
-        self._navigation = QBoxLayout(QBoxLayout.Direction.TopToBottom, self._rail)
+        self._navigation = QGridLayout(self._rail)
+        self._nav_buttons = []
         self._navigation.setContentsMargins(6, 6, 6, 6)
         self._navigation.setSpacing(4)
+        self._navigation.setAlignment(Qt.AlignmentFlag.AlignTop)
         self._workspace.addWidget(self._rail)
         self.sections = QStackedWidget()
         self._workspace.addWidget(self.sections, 1)
@@ -113,7 +115,16 @@ class HudManager(QWidget):
         match_layout = QVBoxLayout(match_group)
         self.current_match_id = QLabel('ID матча —')
         self.current_match_id.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        match_layout.addWidget(self.current_match_id)
+        self.current_match_id.setObjectName('operatorMatchId')
+        self._observed_match_id=None
+        id_row=QHBoxLayout()
+        id_row.addWidget(self.current_match_id,1)
+        self.copy_match_id=QPushButton('Копировать ID')
+        self.copy_match_id.setEnabled(False)
+        self.copy_match_id.clicked.connect(self._copy_active_match_id)
+        id_row.addWidget(self.copy_match_id)
+        match_layout.addLayout(id_row)
+
         history_button = QPushButton('Резервная история матчей…')
         history_button.clicked.connect(self._open_match_history)
         match_layout.addWidget(history_button)
@@ -217,6 +228,38 @@ class HudManager(QWidget):
                                      result_service=self.tournaments.result_service)
         self.hud_sync.role_changed.connect(self._sync_role_changed)
         statistics = self._statistics_panel()
+        launch_group.setTitle('Эфир · быстрые действия')
+        self.operator_hud=QLabel()
+        self.operator_tournament=QLabel()
+        self.operator_teams=QLabel()
+        self.operator_data=QLabel()
+        self.operator_lan=QLabel()
+        for label in (self.operator_hud,self.operator_tournament,self.operator_teams,self.operator_data,self.operator_lan):
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setProperty('i18nUserData',True)
+            launch_layout.addWidget(label)
+        self.operator_teams.setObjectName('operatorMatchId')
+        self.operator_data.setObjectName('subtle')
+        self.operator_lan.setObjectName('subtle')
+        quick=QGridLayout()
+        self.operator_teams_button=QPushButton('Выбрать команды')
+        self.operator_teams_button.setObjectName('primary')
+        self.operator_teams_button.clicked.connect(lambda: self._open_section(self._tournaments_section))
+        quick.addWidget(self.operator_teams_button,0,0,1,2)
+        summary_button=QPushButton('Загрузить сводку DSM…')
+        summary_button.clicked.connect(lambda: self.tournaments.dsm_history_load.click())
+        quick.addWidget(summary_button,1,0,1,2)
+        graphics_button=QPushButton('Оверлеи и JSON')
+        graphics_button.clicked.connect(lambda: self._open_section(self._statistics_section))
+        quick.addWidget(graphics_button,2,0)
+        hud_button=QPushButton('Настроить HUD')
+        hud_button.clicked.connect(lambda: self._open_section(self._hud_section))
+        quick.addWidget(hud_button,2,1)
+        lan_button=QPushButton('Синхронизация LAN')
+        lan_button.clicked.connect(lambda: self._open_section(self._sync_section))
+        quick.addWidget(lan_button,3,0,1,2)
+        launch_layout.addLayout(quick)
 
         modules = QGroupBox('Модули')
         modules_layout = QVBoxLayout(modules)
@@ -225,6 +268,15 @@ class HudManager(QWidget):
         self.director=DirectorPanel(self.settings,self.hud_sync)
         self.director.enabled.toggled.connect(self._enable_director_panorama)
         modules_layout.addWidget(self.director)
+        advanced_toggle=QPushButton('Дополнительные настройки наблюдателя…')
+        advanced_toggle.setCheckable(True)
+        modules_layout.addWidget(advanced_toggle)
+        observer_advanced=QWidget()
+        observer_advanced_layout=QVBoxLayout(observer_advanced)
+        observer_advanced_layout.setContentsMargins(0,0,0,0)
+        advanced_toggle.toggled.connect(observer_advanced.setVisible)
+        observer_advanced.hide()
+        modules_layout.addWidget(observer_advanced)
         self.observer_enabled = QCheckBox('Распознавание миникарты по изображению (старый эксперимент)')
         self.observer_enabled.toggled.connect(self._toggle_observer)
         legacy_hint=QLabel('Не требуется для авторежиссёра. Только дополнительная диагностика изображения.')
@@ -237,18 +289,18 @@ class HudManager(QWidget):
         self.minimap_numbers.currentIndexChanged.connect(self._save_minimap_numbers)
         numbers_label = QLabel('Клавиши игроков на миникарте')
         numbers_label.setBuddy(self.minimap_numbers)
-        modules_layout.addWidget(numbers_label)
-        modules_layout.addWidget(self.minimap_numbers)
+        observer_advanced_layout.addWidget(numbers_label)
+        observer_advanced_layout.addWidget(self.minimap_numbers)
         self.minimap_for_observer = QCheckBox('Показывать локальные метки наблюдателю')
         self.minimap_for_observer.setChecked(self.settings.value('minimapForObserver', True, type=bool))
         self.minimap_for_observer.setEnabled(self.minimap_numbers.currentData() != 'off')
         self.minimap_for_observer.toggled.connect(self._save_minimap_observer)
-        modules_layout.addWidget(self.minimap_for_observer)
+        observer_advanced_layout.addWidget(self.minimap_for_observer)
         self.minimap_in_broadcast = QCheckBox('Показывать метки в трансляции')
         self.minimap_in_broadcast.setChecked(self.settings.value('minimapInBroadcast', True, type=bool))
         self.minimap_in_broadcast.setEnabled(self.minimap_numbers.currentData() != 'off')
         self.minimap_in_broadcast.toggled.connect(self._save_minimap_broadcast)
-        modules_layout.addWidget(self.minimap_in_broadcast)
+        observer_advanced_layout.addWidget(self.minimap_in_broadcast)
         self.minimap_numbers_hint = QLabel(
             'Локальные метки можно включать и выключать во время матча. '
             'Чтобы изменить видимость меток в трансляции, перезапустите Deadlock через менеджер. '
@@ -258,23 +310,23 @@ class HudManager(QWidget):
         self.minimap_numbers_hint.setObjectName('subtle')
         self.minimap_numbers_hint.setWordWrap(True)
         self.minimap_numbers_hint.setVisible(self.minimap_numbers.currentData() != 'off')
-        modules_layout.addWidget(self.minimap_numbers_hint)
+        observer_advanced_layout.addWidget(self.minimap_numbers_hint)
         self.minimap_status = QLabel()
         self.minimap_status.setTextFormat(Qt.TextFormat.PlainText)
         self.minimap_status.setWordWrap(True)
         self.minimap_status.hide()
-        modules_layout.addWidget(self.minimap_status)
-        modules_layout.addWidget(self._native_hud_controls())
+        observer_advanced_layout.addWidget(self.minimap_status)
+        observer_advanced_layout.addWidget(self._native_hud_controls())
         self.spectator_camera = SpectatorCameraPanel(self.settings)
-        modules_layout.addWidget(self.spectator_camera)
-        modules_layout.addWidget(self.observer_enabled)
-        modules_layout.addWidget(legacy_hint)
+        observer_advanced_layout.addWidget(self.spectator_camera)
+        observer_advanced_layout.addWidget(self.observer_enabled)
+        observer_advanced_layout.addWidget(legacy_hint)
         self._match_section = self._add_section('Матч', overview)
-        self._add_section('HUD', self.hud_library)
-        self._statistics_section = self._add_section('Статистика', statistics)
-        self._add_section('Турниры', self.tournaments)
-        modules_layout.addWidget(self.hud_sync)
-        self._add_section('Модули', modules)
+        self._tournaments_section = self._add_section('Турниры', self.tournaments)
+        self._hud_section = self._add_section('HUD', self.hud_library)
+        self._statistics_section = self._add_section('Оверлеи и JSON', statistics)
+        self._sync_section = self._add_section('Синхронизация LAN', self.hud_sync)
+        self._observer_section = self._add_section('Наблюдатель', modules)
 
         self.status = QLabel()
         self.status.setObjectName('subtle')
@@ -282,8 +334,8 @@ class HudManager(QWidget):
         layout.addWidget(self.status)
         self.status.hide()
         available = self.screen().availableGeometry()
-        self.resize(min(1070, max(600, available.width() - 48)),
-                    min(620, max(370, available.height() - 64)))
+        self.resize(min(1180, max(600, available.width() - 48)),
+                    min(760, max(370, available.height() - 64)))
         self._arrange_workspace(self.width())
         self.panorama_enabled.setChecked(self.settings.value('panoramaEnabled', False, type=bool))
         if not self.panorama_enabled.isChecked():
@@ -293,12 +345,15 @@ class HudManager(QWidget):
         self._header_actions.insertWidget(1, self.language.selector)
         self.language.languageChanged.connect(self._set_language)
         self._set_language(self.language.language)
+        self._refresh_operator_summary()
+        self.hud_library.selector.currentIndexChanged.connect(lambda _:self._refresh_operator_summary())
 
     def _set_language(self, language):
         if self._telemetry:
             self._telemetry.set_language(language)
         if self._help_dialog is not None:
             self._help_dialog.set_language(language)
+        self._refresh_operator_summary()
 
     def _build_header(self, current, release):
         header = QWidget()
@@ -468,6 +523,33 @@ class HudManager(QWidget):
     def _refresh_backup_status(self):
         if self._match_backup is not None and self._match_backup.error:
             self._backup_failed(self._match_backup.error)
+        self._refresh_operator_summary()
+
+    def _open_section(self, index):
+        self._sections.button(index).setChecked(True)
+        self.sections.setCurrentIndex(index)
+
+    def _copy_active_match_id(self):
+        if self._observed_match_id:
+            QApplication.clipboard().setText(self._observed_match_id)
+
+    def _refresh_operator_summary(self):
+        if not hasattr(self,'operator_hud') or not hasattr(self,'director'):
+            return
+        history=self.tournaments.history
+        team1,team2=history.team_name(2),history.team_name(3)
+        def update(widget,text):
+            if widget.text()!=text:
+                widget.setText(text)
+        update(self.operator_hud,ui_text(self,'Активный HUD: {name}',name=self.hud_library.selector.currentText() or '—'))
+        update(self.operator_tournament,ui_text(self,'Турнир: {name}',name=history.name or '—'))
+        update(self.operator_teams,f"{team1 or '—'}  ·  {team2 or '—'}")
+        update(self.operator_data,self.panorama_status.text() if self.panorama_enabled.isChecked() and self.panorama_status.text()
+               else ui_text(self,'Panorama: ожидание данных' if self.panorama_enabled.isChecked() else 'Panorama: отключена'))
+        role={'standalone':'Автономно','main':'Main','slave':'Slave'}.get(self._sync_role,self._sync_role)
+        update(self.operator_lan,ui_text(self,'Наблюдатель: {role} · JSON: {status}',role=ui_text(self,role),
+               status=ui_text(self,'доступен' if self.live_stats._export is not None else 'локально')))
+        self.operator_teams_button.setEnabled(True)
 
     def _open_match_history(self):
         self._show_match_archive(final_only=False)
@@ -558,6 +640,7 @@ class HudManager(QWidget):
     def _tournament_changed(self):
         if self._telemetry:
             self._telemetry.set_tournament_history(self.tournaments.history)
+        self._refresh_operator_summary()
 
     def _shared_hud_state(self):
         return {**self.tournaments.shared_state(), 'series': list(self._series)}
@@ -660,7 +743,8 @@ class HudManager(QWidget):
         button.setObjectName('section')
         button.setCheckable(True)
         self._sections.addButton(button, index)
-        self._navigation.addWidget(button)
+        self._nav_buttons.append(button)
+        self._navigation.addWidget(button,index,0)
         return index
 
     def _arrange_workspace(self, width):
@@ -668,12 +752,20 @@ class HudManager(QWidget):
         self._header_layout.setDirection(QBoxLayout.Direction.LeftToRight if wide
                                          else QBoxLayout.Direction.TopToBottom)
         self._workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
-        self._navigation.setDirection(QBoxLayout.Direction.TopToBottom if wide else QBoxLayout.Direction.LeftToRight)
-        self._overview.setDirection(QBoxLayout.Direction.LeftToRight if width >= 950 else QBoxLayout.Direction.TopToBottom)
+        columns=1 if wide else 3
+        if getattr(self,'_nav_columns',None)!=columns:
+            self._nav_columns=columns
+            for button in self._nav_buttons:
+                self._navigation.removeWidget(button)
+            for col in range(3):
+                self._navigation.setColumnStretch(col,int(col<columns))
+            for i,button in enumerate(self._nav_buttons):
+                self._navigation.addWidget(button,i//columns,i%columns)
+        self._overview.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1000 else QBoxLayout.Direction.TopToBottom)
         self._statistics.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1070
                                       else QBoxLayout.Direction.TopToBottom)
-        self._rail.setMaximumWidth(174 if wide else 16777215)
-        self._rail.setMinimumWidth(164 if wide else 0)
+        self._rail.setMaximumWidth(194 if wide else 16777215)
+        self._rail.setMinimumWidth(184 if wide else 0)
         self._navigation.setAlignment(Qt.AlignmentFlag.AlignTop if wide else Qt.AlignmentFlag.AlignLeft)
 
     def resizeEvent(self, event):
@@ -979,6 +1071,8 @@ class HudManager(QWidget):
                 self._telemetry.set_minimap_state(self._health_log.minimap_state())
                 self._telemetry.publish(telemetry, broadcast, match_id=match_id)
         self._refresh_local_minimap()
+        self._observed_match_id=str(match_id) if match_id else None
+        self.copy_match_id.setEnabled(bool(self._observed_match_id))
         match_text = ui_text(self, 'ID матча {match_id}', match_id=match_id or '—')
         if self.current_match_id.text() != match_text:
             self.current_match_id.setText(match_text)

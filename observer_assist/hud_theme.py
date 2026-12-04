@@ -81,6 +81,7 @@ QWidget#header { background: %(panel)s; border: 1px solid %(line)s; border-radiu
 QWidget#rail { background: %(panel)s; border: 1px solid %(line)s; border-radius: 9px; }
 QWidget#modeSwitch, QWidget#themeSwitch { background: %(field)s; border: 1px solid %(line)s; border-radius: 7px; }
 QLabel#workspaceHeading { font-size: 19pt; font-weight: 650; }
+QLabel#operatorMatchId { font-size: 15pt; font-weight: 650; color: %(accent)s; }
 QLabel#appName { font-size: 13pt; font-weight: 700; }
 QLabel#appVersion, QLabel#subtle { color: %(muted)s; }
 QPushButton, QToolButton {

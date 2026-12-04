@@ -535,7 +535,7 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
 def test_theme_and_statistics_navigation(app, settings, tmp_path):
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
-        assert [button.text() for button in window._sections.buttons()] == ['Матч', 'HUD', 'Статистика', 'Турниры', 'Модули']
+        assert [button.text() for button in window._sections.buttons()] == ['Матч', 'Турниры', 'HUD', 'Оверлеи и JSON', 'Синхронизация LAN', 'Наблюдатель']
         assert not window.sections.currentWidget().isAncestorOf(window.source_tv.connection)
         assert window.dark_theme.isChecked()
         assert all(not button.text() and not button.icon().isNull() and button.accessibleName()
@@ -849,3 +849,43 @@ def test_swap_minimap_palette_changes_colors_only(app, settings, tmp_path):
         assert manager.hud_packages.active()['id']==ident
     finally:
         manager.close()
+
+
+def test_operator_workspace_has_quick_links_and_collapsible_settings(app, settings, tmp_path):
+    from PySide6.QtWidgets import QApplication
+    window=HudManager(settings,hud_directory=tmp_path/'HUDs')
+    try:
+        tid=window.tournament_store.create('Cup')
+        left=window.tournament_store.add_team(tid,'Team Alpha')
+        right=window.tournament_store.add_team(tid,'Team Beta')
+        window.tournaments._refresh_local()
+        window.tournaments.tournament.setCurrentIndex(window.tournaments.tournament.findData(tid))
+        window.tournaments.amber.setCurrentIndex(window.tournaments.amber.findData(left))
+        window.tournaments.sapphire.setCurrentIndex(window.tournaments.sapphire.findData(right))
+        window._refresh_operator_summary()
+        assert 'Cup' in window.operator_tournament.text()
+        assert 'Team Alpha' in window.operator_teams.text() and 'Team Beta' in window.operator_teams.text()
+        window._observed_match_id='148639075'
+        window.copy_match_id.setEnabled(True)
+        window.copy_match_id.click()
+        assert QApplication.clipboard().text()=='148639075'
+        window.show()
+        window.operator_teams_button.click()
+        assert window.sections.currentIndex()==window._tournaments_section
+        assert not window.tournaments.clear_results.isVisible()
+        window.tournaments.history_toggle.click()
+        assert window.tournaments.clear_results.isVisible()
+        window._open_section(window._hud_section)
+        assert not window.hud_library.create_hud.isVisible()
+        window.hud_library.advanced_toggle.click()
+        assert window.hud_library.create_hud.isVisible()
+        window._open_section(window._statistics_section)
+        assert not window.live_stats.hotkey_change_buttons[0].isVisible()
+        window.live_stats.graphics_advanced_toggle.click()
+        assert window.live_stats.hotkey_change_buttons[0].isVisible()
+        window._open_section(window._sync_section)
+        assert window.sections.currentWidget().isAncestorOf(window.hud_sync)
+        window.resize(710,590);app.processEvents()
+        assert all(window._rail.rect().contains(b.geometry()) for b in window._nav_buttons)
+    finally:
+        window.close()

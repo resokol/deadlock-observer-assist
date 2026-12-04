@@ -1322,6 +1322,27 @@ URL экспорта скопирован.	Export URL copied.
 Сочетание занято. Выберите другое.	Shortcut in use. Choose another.
 Статистика героев	Hero statistics
 Статистика турнира	Tournament statistics
+Копировать ID	Copy ID
+Эфир · быстрые действия	Broadcast · quick actions
+Выбрать команды	Choose teams
+Загрузить сводку DSM…	Load DSM summary…
+Оверлеи и JSON	Overlays and JSON
+Настроить HUD	Configure HUD
+Синхронизация LAN	LAN sync
+Наблюдатель	Observer
+Дополнительные настройки наблюдателя…	Advanced observer settings…
+Активный HUD: {name}	Active HUD: {name}
+Турнир: {name}	Tournament: {name}
+Panorama: ожидание данных	Panorama: waiting for data
+Panorama: отключена	Panorama: disabled
+Автономно	Standalone
+Наблюдатель: {role} · JSON: {status}	Observer: {role} · JSON: {status}
+доступен	available
+локально	local only
+История и обслуживание турнира…	Tournament history and maintenance…
+Создание турнира…	Create tournament…
+Шаблоны, редактор и обслуживание…	Templates, editor and maintenance…
+Настройки графики и горячих клавиш…	Graphics and hotkey settings…
 Импортированный состав	Imported roster
 Ручная регистрация / игровой состав	Manual registration / game roster
 Очистить историю матчей…	Clear match history…
