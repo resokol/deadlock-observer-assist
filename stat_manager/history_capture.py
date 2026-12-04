@@ -44,7 +44,7 @@ def roster_frames(frame):
 
 
 class HistoryCapture:
-    def __init__(self, store, *, season, tournament_provider=lambda: 0, minimum_interval=0):
+    def __init__(self, store, *, season, tournament_provider=lambda: 0, minimum_interval=0, track_broadcast=True):
         self.store = store
         self.season = season
         self.tournament_provider = tournament_provider
@@ -53,6 +53,7 @@ class HistoryCapture:
         self.sources = {}
         self.fingerprint = None
         self.minimum_interval = max(0, float(minimum_interval))
+        self.track_broadcast = track_broadcast
         self.last_write = float("-inf")
         self.pending = None
 
@@ -69,7 +70,7 @@ class HistoryCapture:
             live = (bool(roster_slots(frame)) and self.state.observation_seconds(frame) is not None
                     and (frame.get('nativeMatchLive') is True and frame.get('matchEnded') is False
                          or frame.get('nativeMatchLive') is None and frame.get('status')=='live'))
-            if match_id==self.state.match_id and match_id and (terminal or live):
+            if self.track_broadcast and match_id==self.state.match_id and match_id and (terminal or live):
                 self.store.observe_broadcast_match(match_id, frame.get('sampledAt'))
         elif kind in ('pov', 'panorama', 'source_tv', 'hud'):
             self.sources[kind] = frame

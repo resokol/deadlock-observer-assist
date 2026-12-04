@@ -96,6 +96,9 @@ class HistoryStore(DatabaseEditor):
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     match_id TEXT NOT NULL, sampled_at INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS broadcast_source_cursor (
+                    slot INTEGER PRIMARY KEY CHECK(slot>0), match_id TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS history_verified_finals (match_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS history_bound_finals (match_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS history_bound_retractions (match_id TEXT PRIMARY KEY);
@@ -312,7 +315,7 @@ class HistoryStore(DatabaseEditor):
         return [{'matchId':row['match_id'],'observedAt':row['observed_at'],
                  'snapshot':json.loads(row['payload'])} for row in rows]
 
-    def observe_broadcast_match(self, match_id, sampled_at=None):
+    def observe_broadcast_match(self, match_id, sampled_at=None, *, force=False):
         """Latch the accepted live-stream identity, independently of archive imports."""
         if not isinstance(match_id, str) or not match_id.isascii() or not match_id.isdecimal() or len(match_id)>20:
             return
@@ -321,11 +324,32 @@ class HistoryStore(DatabaseEditor):
             previous = self._db.execute(
                 'SELECT match_id, sampled_at FROM broadcast_match_cursor WHERE singleton=1').fetchone()
             if previous and (previous['match_id']==match_id or
-                    sampled_at is not None and previous['sampled_at'] is not None and sampled_at<previous['sampled_at']):
+                    not force and sampled_at is not None and previous['sampled_at'] is not None and sampled_at<previous['sampled_at']):
                 return
             with self._db:
                 self._db.execute('INSERT OR REPLACE INTO broadcast_match_cursor VALUES(1,?,?)',
                                  (match_id, sampled_at))
+
+    def known_account_names(self, accounts):
+        ids=tuple(dict.fromkeys(str(a) for a in accounts))
+        if not ids:
+            return {}
+        with self._lock:
+            rows=self._db.execute('SELECT account_id,name FROM players WHERE account_id IN ('+
+                                  ','.join('?' for _ in ids)+')',ids).fetchall()
+            return {r['account_id']:r['name'] for r in rows if r['name']!=f"Steam #{r['account_id']}"}
+
+    def observe_broadcast_source(self, slot, match_id):
+        if type(slot) is not int or slot<1 or not isinstance(match_id,str) or not match_id.isascii() or not match_id.isdecimal() or len(match_id)>20:
+            return
+        with self._lock, self._db:
+            self._db.execute("""INSERT INTO broadcast_source_cursor VALUES(?,?) ON CONFLICT(slot)
+                DO UPDATE SET match_id=excluded.match_id WHERE match_id<>excluded.match_id""",(slot,match_id))
+
+    def broadcast_source_match_id(self,slot):
+        with self._lock:
+            row=self._db.execute('SELECT match_id FROM broadcast_source_cursor WHERE slot=?',(slot,)).fetchone()
+            return row['match_id'] if row else None
 
     def broadcast_match_id(self):
         """The current match owns the permanent final feed, even before its final exists."""

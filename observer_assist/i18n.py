@@ -1419,6 +1419,30 @@ DMG и DPS по героям	Hero damage and DPS
 Отладочный · все кадры	Debug · every frame
 Финальная сводка матча	Match final summary
 Текущий матч · постоянная ссылка	Current match · permanent link
+Только финалы по Match ID	Final results by Match ID only
+Ожидание финалов по Match ID…	Waiting for Match ID finals…
+Финалы сохранены.	Final results saved.
+Дополнительные HUD Manager	Additional HUD Managers
+По одному LAN URL на строку	One LAN URL per line
+Только завершённые матчи из официальных данных по Match ID. HUD не требуется.	Completed games from official data by Match ID only. No HUD required.
+Финалы по Match ID	Final results by Match ID
+Match ID через пробел или с новой строки	Match IDs separated by spaces or newlines
+Декодеры SourceTV (0 — только API)	SourceTV decoders (0 — API only)
+Список ID не ограничен. Количество одновременных декодеров выбирает оператор; API проверяет финалы с паузами.	No limit on the ID list. The operator sets concurrent decoders; final API checks are rate-limited.
+Живые игроки · постоянная ссылка HUD	Live players · permanent HUD link
+HUD {slot} · постоянная ссылка	HUD {slot} · permanent link
+Match ID {match} · финал	Match ID {match} · final
+HUD: {sources} · Матчи: {matches}	HUD: {sources} · Matches: {matches}
+Резервный	Standby
+Различие данных	Data discrepancy
+Финалы по Match ID · декодеры {count}/{maximum}	Match ID finals · decoders {count}/{maximum}
+Ожидание финала	Waiting for final
+Собирается через HUD	Collected via HUD
+Сохранено	Saved
+Локальная запись защищена	Local record protected
+Для нескольких HUD вставьте локальные URL JSON целиком, по одному на строку.	For multiple HUDs paste full local JSON URLs, one per line.
+Для параллельного сбора нужна локальная база DSM.	Parallel collection requires the local DSM database.
+Укажите хотя бы один Match ID.	Enter at least one Match ID.
 Финальная сводка матча · игроки	Match final summary · players
 Финальная сводка матча · команды	Match final summary · teams
 Итог сезона · топ-12 и рекорды	Season totals · top 12 and records

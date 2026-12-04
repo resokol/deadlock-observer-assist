@@ -442,10 +442,9 @@ class DatabasePanel(QWidget):
             records = list(self.store.database_records(kind))
             if kind in ('matches','players'):
                 current = self.current_live_match() if callable(self.current_live_match) else None
-                if isinstance(current, dict) and current.get('matchId') is not None:
-                    live_id = str(current['matchId'])
-                    records = [{**row, 'currentLive': True} if str(row.get('match_id')) == live_id else row
-                               for row in records]
+                currents=current if isinstance(current,(list,tuple)) else [current]
+                ids={str(v['matchId']) for v in currents if isinstance(v,dict) and v.get('matchId') is not None}
+                records=[{**row,'currentLive':True} if str(row.get('match_id')) in ids else row for row in records]
             if kind in ('matches','tournaments'):
                 mode = self.status_filter.currentData()
                 records = [row for row in records if (bool(row.get('hidden')) == (mode == 'deleted'))
@@ -553,7 +552,8 @@ class DatabasePanel(QWidget):
         if not row.get('match_id') or not callable(self.current_live_match):
             return False
         current = self.current_live_match()
-        return isinstance(current, dict) and str(current.get('matchId')) == str(row['match_id'])
+        currents=current if isinstance(current,(list,tuple)) else [current]
+        return any(isinstance(v,dict) and str(v.get('matchId'))==str(row['match_id']) for v in currents)
 
     def _confirm_delete(self, kind, row):
         box = QMessageBox(self)

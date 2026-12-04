@@ -762,3 +762,35 @@ def test_permanent_final_json_csv_links_keep_identity_between_matches(window, mo
     window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('match-teams'))
     assert 'match-current-final-teams.json?' in window.broadcast_links['json'].text()
     window.toggle_export()
+
+
+def test_parallel_hud_and_final_queue_configuration_and_links(window):
+    from test_parallel_stat_manager import frame, urls
+    from stat_manager.multi_hud import MultiState
+    window.inputs['source'].setText(urls(2)[0])
+    window.additional_sources.setPlainText(urls(2)[1])
+    window.final_ids_edit.setPlainText('101\n102')
+    window.decoder_limit.setValue(7)
+    window.start()
+    assert window.parallel_active and len(window.multi_sources)==2
+    assert window.settings.value('parallel_decoders')==7
+    state=MultiState(urls(2),window.history_store)
+    state.observe(1,frame(1),0);state.observe(2,frame(2),0);state.reconcile(0)
+    state.select(1)
+    feed(window,'multi_state',state.publication(0))
+    assert window.match_id=='1'
+    window.multi_selector.setCurrentIndex(window.multi_selector.findData(2))
+    state.select(window.multi_selected_slot)
+    feed(window,'multi_state',state.publication(0))
+    assert window.match_id=='2'
+    assert 'hud-1-live-players' in window.published.profiles
+    window.refresh_broadcast_choices()
+    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('match'))
+    window.broadcast_match.setCurrentIndex(window.broadcast_match.findData('hud-1'))
+    assert window.tournament_broadcast_identifier()=='hud-1-final-players'
+    window.broadcast_match.setCurrentIndex(window.broadcast_match.findData('id-101'))
+    assert window.tournament_broadcast_identifier()=='id-101-final-players'
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    assert window.source_stack.currentIndex()==2
+    window.start()
+    assert window.parallel_active and not window.multi_sources

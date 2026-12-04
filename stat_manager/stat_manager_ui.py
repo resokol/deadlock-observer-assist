@@ -20,7 +20,7 @@ from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
-    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QPlainTextEdit, QSpinBox,
     QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -46,6 +46,8 @@ from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
 from .qt_tournaments import TournamentSetupDialog, choice, identity_choices
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
 from .source_tv import validate_match_id
+from .multi_hud import hud_urls, run_parallel
+from .final_queue import match_ids, FinalMatchQueue
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
 from .tournament_exports import tournament_table, export_id, season_export_id
@@ -130,6 +132,11 @@ class StatManagerWindow(QWidget):
         self._history_urgent = False
         self._hud_context_name = None
         self.snapshots = {'prediction': win_probability(None)}
+        self.multi_selected_slot = max(1,self.settings.value('multi_selected_slot',1,type=int))
+        self.multi_sources = []
+        self.multi_tables = {}
+        self.multi_live_frames = ()
+        self.parallel_active = False
         self._native_match_received = float('-inf')
         self.prediction_stopped = False
         self.slots = []
@@ -473,10 +480,10 @@ class StatManagerWindow(QWidget):
         self.database_tab_indexes = {}
         self.database_panel = DatabasePanel(self.history_store, self.t, self, open_error=history_error)
         self.database_panel.changed.connect(self.database_data_changed)
-        self.database_panel.current_live_match=self._current_native_match
+        self.database_panel.current_live_match=self._all_current_native_matches
         self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
                                           copy_tournament_url=self.copy_tournament_url,
-                                          show_result_config=False,current_match=self._current_native_match)
+                                          show_result_config=False,current_match=self._all_current_native_matches)
         self.history_panel.result_sync.set_settings(self.settings)
         self.gold_import_panel = GoldImportPanel(self.history_store, self.t, self)
         self.gold_import_panel.imported.connect(self.gold_data_changed)
@@ -623,8 +630,33 @@ class StatManagerWindow(QWidget):
             self.edit_row(form, caption, key,
                           default='http://127.0.0.1:53557/api/v1/stats' if source == 'panorama' else '')
             form.addRow(self.texts.bind(label('', subtle=True), hint))
+            if source=='panorama':
+                self.additional_sources=QPlainTextEdit(self.settings.value('additional_huds','',type=str))
+                self.additional_sources.setObjectName('additionalHuds')
+                self.additional_sources.setMaximumHeight(100)
+                self.texts.bind(self.additional_sources,'По одному LAN URL на строку','setPlaceholderText')
+                self.form_row(form,'Дополнительные HUD Manager',self.additional_sources)
             self.source_stack.addWidget(panel)
+        final_panel=QWidget()
+        final_layout=QVBoxLayout(final_panel)
+        final_layout.addWidget(self.texts.bind(label('',subtle=True),'Только завершённые матчи из официальных данных по Match ID. HUD не требуется.'))
+        self.source_stack.addWidget(final_panel)
         source_form.addRow(self.source_stack)
+        self.batch_panel=QWidget()
+        batch_form=QFormLayout(self.batch_panel)
+        batch_form.setContentsMargins(0,0,0,0)
+        self.final_ids_edit=QPlainTextEdit(self.settings.value('final_match_ids','',type=str))
+        self.final_ids_edit.setObjectName('finalMatchIds')
+        self.final_ids_edit.setMaximumHeight(100)
+        self.texts.bind(self.final_ids_edit,'Match ID через пробел или с новой строки','setPlaceholderText')
+        self.form_row(batch_form,'Финалы по Match ID',self.final_ids_edit)
+        self.decoder_limit=QSpinBox()
+        self.decoder_limit.setObjectName('parallelDecoders')
+        self.decoder_limit.setRange(0,2147483647)
+        self.decoder_limit.setValue(max(0,min(2147483647,self.settings.value('parallel_decoders',0,type=int))))
+        self.form_row(batch_form,'Декодеры SourceTV (0 — только API)',self.decoder_limit)
+        batch_form.addRow(self.texts.bind(label('',subtle=True),'Список ID не ограничен. Количество одновременных декодеров выбирает оператор; API проверяет финалы с паузами.'))
+        source_form.addRow(self.batch_panel)
         layout.addWidget(source_group)
 
         self.build_sync_group(layout)
@@ -679,7 +711,9 @@ class StatManagerWindow(QWidget):
         self.destination_mode.currentIndexChanged.connect(self.show_connection_options)
 
     def show_connection_options(self, *_):
-        self.source_stack.setCurrentIndex(1 if self.source_kind.currentData() == 'source_tv' else 0)
+        source=self.source_kind.currentData()
+        self.source_stack.setCurrentIndex({'source_tv':1,'final_ids':2}.get(source,0))
+        self.batch_panel.setVisible(source!='source_tv')
         mode = self.destination_mode.currentData()
         self.csv_destination.setVisible(mode == 'csv')
         self.sheet_destination.setVisible(mode == 'sheets')
@@ -688,6 +722,19 @@ class StatManagerWindow(QWidget):
 
     def build_players(self):
         layout = self.add_page('players')
+        self.multi_selector=QComboBox()
+        self.multi_selector.setObjectName('broadcastHud')
+        self.multi_selector.setVisible(False)
+        self.multi_selector.currentIndexChanged.connect(self.choose_parallel_source)
+        layout.addWidget(self.multi_selector)
+        self.multi_status=self.dynamic_label()
+        self.multi_status.setWordWrap(True)
+        self.multi_status.hide()
+        layout.addWidget(self.multi_status)
+        self.final_queue_status=self.dynamic_label()
+        self.final_queue_status.setWordWrap(True)
+        self.final_queue_status.hide()
+        layout.addWidget(self.final_queue_status)
         actions = QHBoxLayout()
         self.mvp_label = self.dynamic_label()
         actions.addWidget(self.mvp_label, 1)
@@ -800,7 +847,7 @@ class StatManagerWindow(QWidget):
 
         tournament, form = self.group('Итоговая статистика · JSON / CSV')
         self.broadcast_mode = QComboBox()
-        self.broadcast_modes = [('tournament','Вся статистика турнира'),('match','Финальная сводка матча · игроки'),('match-teams','Финальная сводка матча · команды'),('season','Итог сезона · топ-12 и рекорды')]
+        self.broadcast_modes = [('tournament','Вся статистика турнира'),('match','Финальная сводка матча · игроки'),('match-teams','Финальная сводка матча · команды'),('hud-live','Живые игроки · постоянная ссылка HUD'),('season','Итог сезона · топ-12 и рекорды')]
         options(self.broadcast_mode,[(v,self.t(label)) for v,label in self.broadcast_modes],'tournament')
         self.form_row(form,'Тип выгрузки',self.broadcast_mode)
         self.broadcast_tournament = QComboBox()
@@ -944,8 +991,21 @@ class StatManagerWindow(QWidget):
         if not hasattr(self,'broadcast_match') or self.history_store is None:
             return
         matches=self.history_store.matches()
-        choices=[('current',self.t('Текущий матч · постоянная ссылка'))]+[(m['match_id'],m['match_id']+' · '+(m['amber_team'] or 'Amber')+' — '+(m['sapphire_team'] or 'Sapphire'))
-                 for m in reversed(matches)]
+        slots=[r['slot'] for r in self.multi_sources]
+        if not slots and self.source_kind.currentData()=='panorama' and self.additional_sources.toPlainText().strip():
+            try:
+                slots=list(range(1,len(hud_urls(self.inputs['source'].text(),self.additional_sources.toPlainText()))+1))
+            except ValueError:
+                pass
+        try:
+            queued=match_ids(self.final_ids_edit.toPlainText())
+        except ValueError:
+            queued=()
+        choices=[('current',self.t('Текущий матч · постоянная ссылка'))]+[
+            (f'hud-{slot}',self.t('HUD {slot} · постоянная ссылка',slot=slot)) for slot in slots]+[
+            (f'id-{mid}',self.t('Match ID {match} · финал',match=mid)) for mid in queued]+[
+            (m['match_id'],m['match_id']+' · '+(m['amber_team'] or 'Amber')+' — '+(m['sapphire_team'] or 'Sapphire'))
+            for m in reversed(matches) if m['match_id'] not in queued]
         old=self.broadcast_match.currentData()
         options(self.broadcast_match,choices,old if any(v==old for v,_ in choices) else (choices[0][0] if choices else None))
         seasons=sorted({m['season'] for m in matches})
@@ -960,7 +1020,12 @@ class StatManagerWindow(QWidget):
         if mode in ('match','match-teams'):
             match_id=self.broadcast_match.currentData()
             suffix='players' if mode=='match' else 'teams'
+            if match_id and match_id.startswith(('hud-','id-')):
+                return match_id+'-final-'+suffix
             return 'match-'+match_id+'-final-'+suffix if match_id else None
+        if mode=='hud-live':
+            slot=self.broadcast_match.currentData()
+            return slot+'-live-players' if slot and slot.startswith('hud-') else None
         if mode=='season':
             return self.broadcast_season.currentData()
         tournament_id = self.broadcast_tournament.currentData()
@@ -968,7 +1033,7 @@ class StatManagerWindow(QWidget):
 
     def save_tournament_broadcast(self, file_format):
         identifier = self.tournament_broadcast_identifier()
-        table = tournament_table(self.history_store, identifier) if identifier else None
+        table = self.multi_tables.get(identifier) or (tournament_table(self.history_store, identifier) if identifier else None)
         if table is None:
             self.set_status('Выберите источник итоговой статистики.')
             return
@@ -981,7 +1046,7 @@ class StatManagerWindow(QWidget):
     def update_broadcast_links(self, *_):
         mode=self.broadcast_mode.currentData()
         for key,combo in (('tournament',self.broadcast_tournament),('match',self.broadcast_match),('season',self.broadcast_season)):
-            visible=key==mode or key=='match' and mode=='match-teams'
+            visible=key==mode or key=='match' and mode in ('match-teams','hud-live')
             combo.setVisible(visible)
             title=self.broadcast_form.labelForField(combo)
             if title: title.setVisible(visible)
@@ -1041,6 +1106,10 @@ class StatManagerWindow(QWidget):
         self.settings.setValue('archive_mode', self.archive_mode.currentData() or 'broadcast')
         for key, field in self.inputs.items():
             self.settings.setValue(key, field.text())
+        self.settings.setValue('additional_huds',self.additional_sources.toPlainText())
+        self.settings.setValue('final_match_ids',self.final_ids_edit.toPlainText())
+        self.settings.setValue('parallel_decoders',self.decoder_limit.value())
+        self.settings.setValue('multi_selected_slot',self.multi_selected_slot)
         self.settings.setValue('profiles', [profile.to_dict() for profile in self.profiles.values()])
         self.settings.setValue('active_profile', self.active_id)
         try:
@@ -1053,7 +1122,7 @@ class StatManagerWindow(QWidget):
     def start(self):
         if self.worker is not None or self.closing:
             return
-        mode = self.destination_mode.currentData()
+        mode = 'none' if self.source_kind.currentData()=='final_ids' else self.destination_mode.currentData()
         inputs = {key: field.text().strip() for key, field in self.inputs.items()}
         required = ('csv',) if mode == 'csv' else ('sheet', 'tab', 'credentials') if mode == 'sheets' else ()
         if any(not inputs[key] for key in required):
@@ -1062,11 +1131,28 @@ class StatManagerWindow(QWidget):
             self.source_error('Заполните настройки выбранной выгрузки.')
             return
         match_id = None
+        sources=()
+        ids=()
+        parallel=False
         try:
-            if self.source_kind.currentData() == 'source_tv':
-                match_id = validate_match_id(inputs['match_id'])
+            source_kind=self.source_kind.currentData()
+            if source_kind=='source_tv':
+                match_id=validate_match_id(inputs['match_id'])
             else:
-                panorama_endpoints(inputs['source'])
+                ids=match_ids(self.final_ids_edit.toPlainText())
+                if source_kind=='final_ids':
+                    if not ids:
+                        raise ValueError('Укажите хотя бы один Match ID.')
+                    parallel=True
+                elif self.additional_sources.toPlainText().strip() or ids:
+                    sources=hud_urls(inputs['source'],self.additional_sources.toPlainText())
+                    if not sources:
+                        raise ValueError('Вставьте URL JSON из HUD Manager.')
+                    parallel=True
+                else:
+                    panorama_endpoints(inputs['source'])
+                if parallel and self.history_store is None:
+                    raise ValueError('Для параллельного сбора нужна локальная база DSM.')
         except ValueError as error:
             self.open_section('connection')
             self.source_error(str(error))
@@ -1082,7 +1168,19 @@ class StatManagerWindow(QWidget):
                          sheet=inputs['sheet'] if mode == 'sheets' else None,
                          tab=inputs['tab'], credentials=inputs['credentials'],
                          profile_provider=lambda: self._active_profile,
-                         tournament_sync=self.sync_enabled.isChecked())
+                         tournament_sync=self.sync_enabled.isChecked(),
+                         hud_sources=sources,final_ids=ids,parallel=parallel,decoder_limit=self.decoder_limit.value(),
+                         season=inputs['season'])
+        self.parallel_active=parallel
+        self.multi_sources=[{'slot':slot,'matchId':None,'role':'waiting'} for slot in range(1,len(sources)+1)] if parallel else []
+        self.multi_tables={}
+        self.multi_live_frames=()
+        self.multi_selected_slot=min(self.multi_selected_slot,max(1,len(sources)))
+        self.multi_selector.setVisible(bool(self.multi_sources))
+        self.multi_status.setVisible(bool(self.multi_sources))
+        self.final_queue_status.setText(self.t('Ожидание финалов по Match ID…') if ids else '')
+        self.final_queue_status.setVisible(bool(ids))
+        self.refresh_parallel_sources()
         self.generation += 1
         self.stop_event = Event()
         self.snapshots = {'prediction': win_probability(None)}
@@ -1094,13 +1192,14 @@ class StatManagerWindow(QWidget):
         self.template_active = template is not None
         self.display_match = ('Ожидание данных', {})
         self.source_error('')
-        self.set_status('Поиск трансляции SourceTV…' if match_id else 'Подключение к HUD Manager…')
+        self.set_status('Поиск трансляции SourceTV…' if match_id else
+                        'Ожидание финалов по Match ID…' if not sources and ids else 'Подключение к HUD Manager…')
         self.update_views()
         if self.start_workers:
             automatic = self._auto_hud_tournament()
             capture = (HistoryCapture(self.history_store, season=inputs['season'], minimum_interval=1.0,
                                       tournament_provider=lambda: 0 if automatic else self.tournament_context)
-                       if self.history_store else None)
+                       if self.history_store and not parallel else None)
             self.worker = Thread(target=self.collect, args=(args, self.generation, self.stop_event, capture),
                                  daemon=True)
             self.set_collecting(True)
@@ -1146,7 +1245,15 @@ class StatManagerWindow(QWidget):
                         self.events.put((generation, 'history_error', str(error)))
                         raise OSError('Intermediate match archive write failed') from error
                 args.intermediate_match_sink = save_intermediate
-            run(args, stop=stop, observe=observe)
+            if getattr(args,'parallel',False):
+                automatic=bool(args.hud_sources and args.tournament_sync)
+                provider=lambda: 0 if automatic else self.tournament_context
+                queue=FinalMatchQueue(args.final_ids,self.history_store,observe,season=args.season,
+                                      tournament_provider=provider,decoders=args.decoder_limit) if args.final_ids else None
+                run_parallel(args,self.history_store,stop,observe,selection=lambda:self.multi_selected_slot,
+                             tournament_provider=provider,season=args.season,final_queue=queue)
+            else:
+                run(args, stop=stop, observe=observe)
         except Exception as error:
             message = str(error) if isinstance(error, (ValueError, ImportError)) else ''
             self.events.put((generation, 'source_error', message or
@@ -1248,7 +1355,72 @@ class StatManagerWindow(QWidget):
             return value
         return None
 
+    def choose_parallel_source(self,*_):
+        slot=self.multi_selector.currentData()
+        if type(slot) is int:
+            self.multi_selected_slot=slot
+
+    def refresh_parallel_sources(self):
+        roles={'waiting':'Ожидание','offline':'Нет сигнала','primary':'Основной','standby':'Резервный'}
+        choices=[]
+        for row in self.multi_sources:
+            label=f"HUD {row['slot']} · {row.get('matchId') or '—'} · {self.t(roles.get(row.get('role'),'Ожидание'))}"
+            if row.get('conflict'):
+                label+=' · '+self.t('Различие данных')
+            if row.get('final'):
+                label+=' · '+self.t('Финал')
+            choices.append((row['slot'],label))
+        options(self.multi_selector,choices,self.multi_selected_slot)
+        active={r.get('matchId') for r in self.multi_sources if r.get('role')=='primary' and not r.get('final')}
+        self.multi_status.setText(self.t('HUD: {sources} · Матчи: {matches}',sources=len(self.multi_sources),matches=len(active)))
+        self.multi_status.setVisible(bool(self.multi_sources))
+        self.multi_selector.setVisible(bool(self.multi_sources))
+
+    def _all_current_native_matches(self):
+        if self.parallel_active and self.worker is not None and self.worker.is_alive() and monotonic()-self._native_match_received<=5:
+            return self.multi_live_frames
+        return self._current_native_match()
+
     def receive(self, kind, value):
+        if kind=='multi_state':
+            previous=[(r['slot'],r.get('matchId')) for r in self.multi_sources]
+            self.multi_sources=value['sources']
+            self.multi_tables=value['tables']
+            self.multi_live_frames=tuple(value.get('live_frames',()))
+            self._native_match_received=monotonic()
+            self.refresh_parallel_sources()
+            if previous!=[(r['slot'],r.get('matchId')) for r in self.multi_sources] and self.sections.currentIndex()==self.page_indexes['exports']:
+                self.refresh_broadcast_choices()
+            self.snapshots=value['snapshots']
+            self.match_id,self.slots,self.mvp=value['match_id'],value['slots'],value['mvp']
+            state=MatchState()
+            for side,slot,p in self.slots:
+                state.players.setdefault(side,{})[slot]=p
+            self.base_rows=state.player_rows()
+            self.template_table=tuple(tuple(r) for r in value.get('template_table',()))
+            self.display_match=('Матч {match}',{'match':self.match_id}) if self.match_id else ('Ожидание данных',{})
+            if value['sources']:
+                status='Данные получены.' if self.match_id else 'Ожидание данных'
+                if not value.get('active') and self.match_id:
+                    status='Ожидание сигнала · последние полученные данные'
+                if self.status_message[0]!=status:
+                    self.set_status(status)
+            return True
+        if kind=='final_queue':
+            status={'queued':'В очереди','checking':'Проверка','waiting':'Ожидание финала','hud':'Собирается через HUD','saved':'Сохранено','protected':'Локальная запись защищена'}
+            rows=value['matches']
+            saved=sum(st=='saved' for _,st in rows)
+            pending=[(mid,st) for mid,st in rows if st!='saved']
+            details=pending[:12] if pending else rows[:12]
+            self.final_queue_status.setText(self.t('Финалы по Match ID · декодеры {count}/{maximum}',count=value['decoders'],maximum=value['maximum'])+
+                f' · {saved}/{len(rows)} '+self.t('Сохранено')+'\n'+' · '.join(f'{mid}: {self.t(status.get(st,st))}' for mid,st in details)+
+                (f' · +{max(0,len(pending or rows)-len(details))}' if len(pending or rows)>len(details) else ''))
+            self.final_queue_status.setVisible(True)
+            if not self.multi_sources:
+                status='Финалы сохранены.' if rows and saved==len(rows) else 'Ожидание финалов по Match ID…'
+                if self.status_message[0]!=status:
+                    self.set_status(status)
+            return False
         if kind == 'stopped':
             return self.end_prediction()
         if kind == 'prediction' and self.prediction_stopped and not confirmed_result(value):
@@ -1288,7 +1460,8 @@ class StatManagerWindow(QWidget):
         elif kind in ('history', 'history_error'):
             if kind == 'history_error':
                 self.set_status('Не удалось обновить историю: {error}', error=value)
-            elif (self.sections.currentIndex() == self.page_indexes['database'] and
+            elif (self.sections.currentIndex()==self.page_indexes['exports'] or
+                  self.sections.currentIndex() == self.page_indexes['database'] and
                   self.database_tabs.currentIndex() in (self.database_tab_indexes['history'],self.database_tab_indexes['records'])):
                 self.history_dirty = True
                 self._history_urgent |= value == 'final'
@@ -1338,7 +1511,7 @@ class StatManagerWindow(QWidget):
                         ) if self.template_active else tables[self.active_id]
         payload = snapshot_payload(self.snapshots, [self.preview[0], *self.preview[1]] if self.preview[0] else [])
         raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
-        self.published = ExportSnapshot(raw, MappingProxyType(tables), self.render_profile(DEFAULT_PROFILE))
+        self.published = ExportSnapshot(raw, MappingProxyType({**tables,**self.multi_tables}), self.render_profile(DEFAULT_PROFILE))
         from .qt_manual_json import overlay_data
         available = frozenset(overlay_data(payload))
         if available != getattr(self, '_overlay_source_keys', None):

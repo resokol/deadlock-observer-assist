@@ -26,6 +26,17 @@ def export_id(tournament_id, view, team_id=None, opponent_id=None):
 def tournament_table(store, identifier):
     if store is None:
         return None
+    pending = re.fullmatch(r'id-([1-9][0-9]{0,19})-final-(players|teams)',identifier)
+    if pending:
+        return compact_final_match_table(store,pending[1],pending[2],stable=True) or (final_columns(pending[2]),[])
+    if re.fullmatch(r'hud-[1-9][0-9]{0,8}-live-players',identifier):
+        from .export_profiles import DEFAULT_PROFILE
+        return DEFAULT_PROFILE._headers(), []
+    slot = re.fullmatch(r'hud-([1-9][0-9]{0,8})-final-(players|teams)',identifier)
+    if slot:
+        ident=store.broadcast_source_match_id(int(slot[1]))
+        table=compact_final_match_table(store,ident,slot[2],stable=True) if ident else None
+        return table if table is not None and store.broadcast_source_match_id(int(slot[1]))==ident else (final_columns(slot[2]),[])
     permanent = re.fullmatch(r'match-current-final-(players|teams)', identifier)
     if permanent:
         view = permanent[1]

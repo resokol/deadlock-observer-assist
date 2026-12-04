@@ -7,8 +7,10 @@ OFFICIAL_END = 'official-match-metadata'
 
 
 def bound_final(snapshot):
-    return (snapshot.get('finalEvidence') == VERIFIED_END and
-            snapshot.get('matchBinding') in (BOUND_END,OFFICIAL_END))
+    return ((snapshot.get('finalEvidence') == VERIFIED_END and
+             snapshot.get('matchBinding') in (BOUND_END,OFFICIAL_END)) or
+            (snapshot.get('finalEvidence') == 'official-completed-match' and
+             snapshot.get('matchBinding') == OFFICIAL_END))
 
 
 def clock_seconds(value):

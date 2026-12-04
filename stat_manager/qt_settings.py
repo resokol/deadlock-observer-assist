@@ -7,7 +7,7 @@ from .export_profiles import DEFAULT_PROFILE, ExportProfile
 from .table_layout import valid_column_keys
 
 
-SOURCE_IDS = {'Panorama по LAN': 'panorama', 'SourceTV по Match ID': 'source_tv'}
+SOURCE_IDS = {'Panorama по LAN': 'panorama', 'SourceTV по Match ID': 'source_tv', 'Только финалы по Match ID': 'final_ids'}
 MODE_IDS = {'Без записи': 'none', 'CSV': 'csv', 'Google Sheets': 'sheets'}
 
 

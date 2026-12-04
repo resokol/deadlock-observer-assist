@@ -765,7 +765,7 @@ class HistoryPanel(QWidget):
                 names = {2: match.get('amber_team'), 3: match.get('sapphire_team')}
             options(outcome, [('', self.t('Выберите результат')), *((key, names.get(side) or self.t(caption))
                               for key, (caption, side, _) in OUTCOMES.items())], selected)
-            live=self.current_match()
+            live=self._current_for(match_id.text().strip())
             if live and str(live.get('matchId'))==match_id.text().strip():
                 outcome.addItem(self.t('Возобновить автоматическое сохранение'),'resume')
                 if selected=='resume':
@@ -798,13 +798,18 @@ class HistoryPanel(QWidget):
         dialog.exec()
         dialog.deleteLater()
 
+    def _current_for(self,match_id):
+        current=self.current_match()
+        rows=current if isinstance(current,(list,tuple)) else [current]
+        return next((r for r in rows if isinstance(r,dict) and str(r.get('matchId'))==str(match_id)),None)
+
     def apply_result(self, match_id, outcome):
         try:
             match_id = validate_match_id(match_id.strip())
         except ValueError:
             self.result_error = 'Укажите числовой Match ID.'
             return False
-        current=self.current_match()
+        current=self._current_for(match_id)
         current_live=(current and str(current.get('matchId'))==match_id and
                       current.get('nativeMatchLive') is True and current.get('matchEnded') is False)
         if outcome=='resume':
