@@ -228,6 +228,16 @@ const nativeHudOptions = null;
         nextHudRefresh = now + 200;
         const hud = activeHud(minimap);
         const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions) : {show: [], hide: []};
+        // Mid Boss and Patron HP belong to the game's own objective widgets.
+        // Preserve their complete branch even in minimap-only spectator mode.
+        // Do not force visibility or alter layout/opacity: the stock game
+        // determines when health is visible and where it is positioned.
+        const nativeHealth = isSpectating(minimap)
+            ? ['objectives_health_friendly', 'objectives_health_enemy']
+                .map(id => hud.FindChildTraverse(id))
+                .filter(panel => validPanel(panel) && panel.paneltype === 'TeamObjectiveHealthPanel')
+            : [];
+        show.push(...nativeHealth);
         // A live renderer may attach under another layout while the previous
         // minimap_persp is still valid. Hiding that renderer's parent makes the
         // entire map disappear, even though its own opacity is untouched.
@@ -266,10 +276,10 @@ const nativeHudOptions = null;
                 parents.add(child.GetParent());
             }
         }
-        if (nativeObjectives) {
-            // The explicit native objectives request preserves its parent path
-            // even when the rest of the stock top bar is explicitly hidden.
-            for (let panel = nativeObjectives; panel && panel !== hud; panel = panel.GetParent()) desired.delete(panel);
+        // Keep the exact native objective branches, including any shared
+        // parent hidden by another managed HUD section.
+        for (const target of [nativeObjectives, ...nativeHealth]) {
+            for (let panel = target; panel && panel !== hud; panel = panel.GetParent()) desired.delete(panel);
         }
         for (const parent of parents) {
             if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || show.includes(parent)) continue;

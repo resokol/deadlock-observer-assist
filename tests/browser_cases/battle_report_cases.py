@@ -1718,14 +1718,14 @@ def test_bridge_powerup_badges_above_selected_hp_without_roster_changes(hud, wid
                 overflow:e.scrollWidth>e.clientWidth+1};}),
             shield:document.querySelector('#shield-status').getBoundingClientRect().bottom<=hp.top,
             hpInside:hp.bottom<=hr.bottom+1, duplicates:!!document.querySelector('.roster .hud-bridge-buff,.roster .roster-shield'),
-            flame:flame.backgroundImage.includes('data:image/svg+xml'), mask:flame.maskImage,
+            flame:flame.backgroundImage.includes('/hud-streak-ring.svg'), mask:flame.maskImage,
             animation:flame.animationName};
     })())"""))
     assert [x['name'] for x in geometry['buffs']]==['Weapon','Spirit','Speed','Health']
     assert [x['time'] for x in geometry['buffs']]==['98s','13s','22s','30s']
     assert all(x['above'] and x['inside'] and not x['overflow'] for x in geometry['buffs']),geometry
     assert geometry['shield'] and geometry['hpInside'] and not geometry['duplicates'],geometry
-    assert geometry['flame'] and geometry['mask']=='none' and geometry['animation']=='hud-streak-breathe',geometry
+    assert geometry['flame'] and geometry['mask']=='none' and geometry['animation']=='hud-streak-flow',geometry
     QTest.qWait(350)
     assert view.grab().save(str(tmp_path/f'player-buff-effects-{width}-{variant or "normal"}.png'))
     selected['player']=other['name'];selected['killStreak']=0
@@ -1805,262 +1805,120 @@ def test_killfeed_angled_connected_badges_outward_art_and_confirmed_extras(hud, 
 
 def test_mid_boss_hp_and_witnessed_spawn_banners(hud):
     _, page, _, server, sample = hud
-    side = next(team['side'] for team in sample['teams'] if any(p['name']==sample['selected']['player'] for p in team['players']))
-    engagement = lambda: {'player':sample['selected']['player'],'side':side,'expiresAt':int(time()*1000)+3000}
-    def send(**extra):
-        server.telemetry = {**sample, **extra}
-    stamp = int(time() * 1000)
-    send(midBossAvailable=True, midBossPercent=44, midBossSpawnedAt=stamp - 12000)
-    wait_for(lambda: js(page, "document.querySelector('.hud-boss-hp')?.hidden"))
-    assert js(page, "document.querySelector('.hud-spawn-notice').hidden")
-    send(midBossAvailable=True, midBossHealth={'current': 6200, 'maximum': 13000},
-         midBossSpawnedAt=int(time() * 1000))
-    wait_for(lambda: js(page, "!document.querySelector('.hud-spawn-notice').hidden"))
-    assert js(page, "document.querySelector('.hud-spawn-notice').textContent.includes('Мид-босс')")
-    assert js(page, "document.querySelector('.hud-boss-hp').hidden")
-    send(midBossAvailable=True, midBossHealth={'current':6200,'maximum':13000}, midBossEngagement=engagement(),
-         midBossSpawnedAt=int(time()*1000))
-    wait_for(lambda:js(page, "!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow')==='6200'"))
-    send(rift={'id':'game:spawn:1','phase':'warning','secondsUntil':10})
-    wait_for(lambda: js(page, "!document.querySelector('#rift-warning').hidden"))
-    send(rift={'id':'game:spawn:1','phase':'spawned','spawnedAt':int(time()*1000)})
-    wait_for(lambda: js(page, "!document.querySelector('.hud-spawn-notice').hidden && document.querySelector('.hud-spawn-notice').textContent.includes('Рифт')"))
-    assert js(page, "document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden")
-    assert js(page, "document.querySelector('.hud-boss-hp').hidden")
-    send(matchEnded=True)
-    wait_for(lambda: js(page, "document.querySelector('.hud-spawn-notice').hidden"))
+    side = next(t['side'] for t in sample['teams'] if any(p['name']==sample['selected']['player'] for p in t['players']))
+    marker={'player':sample['selected']['player'],'side':side,'expiresAt':int(time()*1000)+3000}
+    server.telemetry={**sample,'midBossAvailable':True,'midBossHealth':{'current':6200,'maximum':13000},
+                      'midBossEngagement':marker,'midBossSpawnedAt':int(time()*1000)}
+    wait_for(lambda:js(page,"!document.querySelector('.hud-spawn-notice')?.hidden"))
+    assert js(page,"document.querySelector('.hud-spawn-notice').textContent.includes('Мид-босс')")
+    assert js(page,"!document.querySelector('.hud-boss-hp,.hud-boss-meter')")
+    server.telemetry={**sample,'rift':{'id':'game:spawn:1','phase':'warning','secondsUntil':10}}
+    wait_for(lambda:js(page,"!document.querySelector('#rift-warning').hidden"))
+    server.telemetry={**sample,'rift':{'id':'game:spawn:1','phase':'spawned','spawnedAt':int(time()*1000)}}
+    wait_for(lambda:js(page,"!document.querySelector('.hud-spawn-notice').hidden && document.querySelector('.hud-spawn-notice').textContent.includes('Рифт')"))
+    assert js(page,"document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden")
+    server.telemetry={**sample,'matchEnded':True}
+    wait_for(lambda:js(page,"document.querySelector('.hud-spawn-notice').hidden"))
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
-def test_mid_boss_hp_is_large_red_centered_and_bound_to_current_verified_camera_engagement(hud,tmp_path,profile):
+def test_native_objective_hp_only_no_custom_center_card(hud,tmp_path,profile):
     from copy import deepcopy
     view,page,packages,server,sample=hud
     if profile=='battle-report-emd':
-        archive=tmp_path/'midboss-emd.zip'
+        archive=tmp_path/'native-objective-emd.zip'
         run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile,archive)
-        packages.install(archive)
-        packages.activate(profile)
+        packages.install(archive);packages.activate(profile)
     sample=deepcopy(sample)
     for team in sample['teams']:
         team['structures']={'base':True,'titan':True,'guardians':[False,True,True],'walkers':[False,True,True]}
-    sample.update(gameClock='24:35',matchId='midboss-engagement',midBossAvailable=True,
-                  midBossHealth={'current':6200,'maximum':13000},
-                  patronHealth={'2':{'phase':1,'current':6100,'maximum':10000},'3':{'phase':0,'percent':42}})
-    side=next(team['side'] for team in sample['teams'] if any(p['name']==sample['selected']['player'] for p in team['players']))
+    sample.update(gameClock='24:35',matchId='native-objectives',midBossAvailable=True)
+    side=next(t['side'] for t in sample['teams'] if any(p['name']==sample['selected']['player'] for p in t['players']))
     sample['selection']=31
-    sample['selected']['heroId']=123
-    for team in sample['teams']:
-        for player in team['players']:
-            if player['name']==sample['selected']['player']:
-                player['heroId']=123
-    marker={'player':sample['selected']['player'],'side':side,'selection':31,'heroId':123}
-    def send(**extra):
-        server.telemetry={**sample,**extra}
-    def verified(**extra):
-        return {**marker,'expiresAt':int(time()*1000)+3000,**extra}
-    send()
-    url=server.url+f'/hud/packages/{profile}/?engaged-boss=1'
-    view.setUrl(QUrl(url))
-    wait_for(lambda:js(page,f"location.href === {json.dumps(url)} && Boolean(document.querySelector('.hud-structures:not([hidden])')) && Boolean(document.querySelector('.hud-boss-hp'))"))
-    hidden=lambda:js(page,"document.querySelector('.hud-boss-hp').hidden")
-    assert hidden()
-    old_layout="""JSON.stringify([...document.querySelectorAll('.match-seal,.hud-outlook,.hud-structures')].map(el=>{
-        const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
+    marker={'player':sample['selected']['player'],'side':side,'selection':31}
+    target=5-side
+    server.telemetry=sample
+    view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?native-objectives=1'))
+    wait_for(lambda:js(page,"location.search.includes('native-objectives=1') && Boolean(document.querySelector('.hud-structures:not([hidden])'))"))
+    layout="""JSON.stringify([...document.querySelectorAll('.match-seal,.hud-outlook,.hud-structures')].map(el=>{
+      const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]
     }))"""
-    for width,height in ((1280,720),(1920,1080),(3440,1440)):
+    for i,(width,height) in enumerate(((1280,720),(1920,1080),(3440,1440))):
         wait_for_viewport(view,page,width,height)
-        send()
-        wait_for(hidden)
-        before=settled_layout_measure(page,old_layout)
-        send(midBossEngagement=verified(),midBossSpawnedAt=int(time()*1000))
-        wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden"))
-        assert settled_layout_measure(page,old_layout)==before
-        metric=settled_layout_measure(page,"""JSON.stringify((() => {
-            const box=document.querySelector('.hud-boss-hp'),meter=box.querySelector('[role=meter]'),
-                r=box.getBoundingClientRect(),m=meter.getBoundingClientRect(),seal=document.querySelector('.match-seal').getBoundingClientRect(),
-                notice=document.querySelector('.hud-spawn-notice');
-            const fill=getComputedStyle(meter.firstElementChild).backgroundColor.match(/\\d+/g).map(Number);
-            return {width:r.width/innerWidth,center:(r.left+r.right)/(2*innerWidth),top:r.top/innerHeight,
-                bottom:r.bottom/innerHeight,thickness:m.height,clearSeal:r.top>seal.bottom,
-                clearNotice:notice.hidden||r.top>notice.getBoundingClientRect().bottom,
-                red:fill[0] >= 180 && fill[0]>fill[1]*1.5 && fill[0]>fill[2]*1.5,
-                value:meter.getAttribute('aria-valuenow'),max:meter.getAttribute('aria-valuemax'),
-                noBlur:getComputedStyle(box).backdropFilter==='none'};
-        })())""")
-        assert .42<=metric['width']<=.53 and abs(metric['center']-.5)<.002,metric
-        assert metric['top']>=.3 and metric['bottom']<.48 and metric['thickness']>=16,metric
-        assert metric['clearSeal'] and metric['clearNotice'] and metric['red'] and metric['noBlur'],metric
-        assert (metric['value'],metric['max'])==('6200','13000'),metric
-        if width in (1280,1920):
-            assert view.grab().save(str(tmp_path/f'engaged-midboss-{profile}-{width}.png'))
-        send(midBossEngagement=verified(player='another player'))
-        wait_for(hidden)
-        send(midBossEngagement=verified(side=5-side),gameClock='24:36')
-        wait_for(lambda:js(page,"document.querySelector('#clock').textContent==='24:36'"))
-        assert hidden()
-        send(midBossEngagement=verified(),midBossHealth=None,midBossPercent=27)
-        wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow')==='27'"))
-        send(midBossEngagement=verified(),selected=None)
-        wait_for(hidden)
-    for mismatch in ({'selection':32},{'heroId':456}):
-        send(midBossEngagement=verified())
-        wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden"))
-        send(midBossEngagement=verified(**mismatch))
-        wait_for(hidden)
-    send(midBossEngagement=verified(expiresAt=int(time()*1000)+700))
-    wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden"))
-    wait_for(hidden)  # No new telemetry needed for expiration.
-    for index,extra in enumerate((
-        {'midBossAvailable':False},{'midBossHealth':None,'midBossPercent':None},
-        {'paused':True},{'frameHeld':True},{'cameraSwitching':True},{'matchEnded':True},
-    )):
-        send(midBossEngagement=verified(),gameClock='25:0'+str(index),**extra)
-        wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='25:0{index}'"))
-        assert hidden()
+        before=settled_layout_measure(page,layout)
+        now=int(time()*1000)
+        server.telemetry={**sample,'gameClock':f'24:{36+i}', 'midBossHealth':{'current':6200,'maximum':13000},
+                          'midBossEngagement':{**marker,'expiresAt':now+3000},
+                          'patronHealth':{str(target):{'phase':1,'current':6100,'maximum':10000}},
+                          'patronEngagement':{**marker,'targetSide':target,'phase':1,'expiresAt':now+3000}}
+        wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='24:{36+i}'"))
+        assert js(page,"!document.querySelector('.hud-boss-hp,.hud-boss-meter,.hud-patron-pair')")
+        assert settled_layout_measure(page,layout)==before
+    # No browser-only HP recreation even when a native overlay is unavailable.
+    assert 'midBossEngagement' in server.telemetry and 'patronEngagement' in server.telemetry
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
-def test_patron_hp_only_for_current_verified_target_and_shared_red_center_bar(hud,tmp_path,profile):
-    from copy import deepcopy
+def test_streak_ring_continuously_changes_outer_contour(hud,tmp_path,profile):
     view,page,packages,server,sample=hud
     if profile=='battle-report-emd':
-        archive=tmp_path/'patron-emd.zip'
+        archive=tmp_path/'flame-emd.zip'
         run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile,archive)
-        packages.install(archive)
-        packages.activate(profile)
-    settings=packages.settings(profile)
-    packages.set_settings(profile,{**settings,'leftName':'LEFT TARGET','rightName':'RIGHT TARGET'})
-    sample=deepcopy(sample)
-    sample.update(matchId='patron-test',gameClock='24:30',midBossAvailable=False,patronHealth={
-        '2':{'phase':1,'current':6100,'maximum':10000},
-        '3':{'phase':0,'percent':42}})
-    for team in sample['teams']:
-        team['structures']={'base':True,'titan':True,'guardians':[False,False,False],'walkers':[False,False,False]}
-        team['players'][0]['heroId']=100+team['side']
-    def camera(target):
-        side=5-target
-        hero=next(t['players'][0] for t in sample['teams'] if t['side']==side)
-        selected={**sample['selected'],'player':hero['name'],'side':side,'heroId':hero['heroId']}
-        marker={'player':hero['name'],'side':side,'heroId':hero['heroId'],'selection':target+30}
-        return {'selected':selected,'selection':target+30},marker
-    def send(target=2,*,engaged=False,marker_extra=None,**extra):
-        state,marker=camera(target)
-        phase=1 if target==2 else 0
-        engagement={**marker,'targetSide':target,'phase':phase,'expiresAt':int(time()*1000)+3000,**(marker_extra or {})}
-        server.telemetry={**sample,**state,**({'patronEngagement':engagement} if engaged else {}),**extra}
-        return marker
-    send()
-    url=server.url+f'/hud/packages/{profile}/?patron-engaged-test=1'
-    view.setUrl(QUrl(url))
-    wait_for(lambda:js(page,f"location.href === {json.dumps(url)} && document.querySelectorAll('.hud-tower').length===16"))
-    hidden=lambda:js(page,"document.querySelector('.hud-boss-hp')?.hidden")
-    assert hidden()
-    assert not js(page,"Boolean(document.querySelector('.hud-patron-pair'))")
-    layout="""JSON.stringify([...document.querySelectorAll('.match-seal,.hud-outlook,.hud-structures')].map(el=>{
-        const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
-    }))"""
-    def measure():
-        return settled_layout_measure(page,"""JSON.stringify((() => {
-            const box=document.querySelector('.hud-boss-hp'),meter=box.querySelector('[role=meter]'),
-                r=box.getBoundingClientRect(),m=meter.getBoundingClientRect(),seal=document.querySelector('.match-seal').getBoundingClientRect();
-            const fill=getComputedStyle(meter.firstElementChild).backgroundColor.match(/\\d+/g).map(Number);
-            return {width:r.width/innerWidth,center:(r.left+r.right)/(2*innerWidth),top:r.top/innerHeight,
-                bottom:r.bottom/innerHeight,thickness:m.height,clearSeal:r.top>seal.bottom,
-                red:fill[0]>=180&&fill[0]>fill[1]*1.5&&fill[0]>fill[2]*1.5,
-                kind:box.dataset.objective,side:box.dataset.targetSide,title:box.querySelector('b').textContent,
-                single:document.querySelectorAll('.hud-boss-hp:not([hidden]) [role=meter]').length===1,
-                value:meter.getAttribute('aria-valuenow'),max:meter.getAttribute('aria-valuemax'),
-                fill:meter.firstElementChild.style.width, noBlur:getComputedStyle(box).backdropFilter==='none'};
-        })())""")
-    def visible_target(target):
-        return js(page,f"!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-hp').dataset.objective==='patron' && document.querySelector('.hud-boss-hp').dataset.targetSide==='{target}'")
-    for width,height in ((1280,720),(1920,1080),(3440,1440)):
-        wait_for_viewport(view,page,width,height)
-        send()
-        wait_for(hidden)
-        original=settled_layout_measure(page,layout)
-        send(2,engaged=True)
-        wait_for(lambda:visible_target(2))
-        left=measure()
-        assert settled_layout_measure(page,layout)==original
-        assert .42<=left['width']<=.53 and abs(left['center']-.5)<.002 and left['top']>=.3 and left['bottom']<.48, left
-        assert left['thickness']>=16 and left['red'] and left['clearSeal'] and left['single'] and left['noBlur'],left
-        assert (left['value'],left['max'],left['fill'])==('6100','10000','61%') and 'LEFT TARGET' in left['title'],left
-        if width in (1280,1920):
-            assert view.grab().save(str(tmp_path/f'engaged-patron-{profile}-{width}.png'))
-        send(3,engaged=True)
-        wait_for(lambda:visible_target(3))
-        right=measure()
-        assert (right['value'],right['max'],right['fill'])==('42','100','42%') and 'RIGHT TARGET' in right['title'],right
-        assert right['single'] and right['red'] and right['thickness']==left['thickness']
-        send()
-        wait_for(hidden)
-    for index,(marker_extra,extra) in enumerate((
-        ({'phase':0},{}),({'targetSide':4},{}),({'player':'another hero'},{}),
-        ({'heroId':999},{}),({'selection':999},{}),
-        ({},{'paused':True}),({},{'frameHeld':True}),({},{'cameraSwitching':True}),
-        ({},{'patronHealth':{'2':{'phase':2,'unavailable':True}}}),
-        ({},{'patronHealth':{'2':{'phase':1,'current':20000,'maximum':10000}}}),
-        ({},{'matchEnded':True}),
-    )):
-        send(2,engaged=True)
-        wait_for(lambda:visible_target(2))
-        send(2,engaged=True,marker_extra=marker_extra,gameClock=f'25:{index:02}',**extra)
-        wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='25:{index:02}'"))
-        assert hidden(),(marker_extra,extra)
-    send(2,engaged=True,marker_extra={'expiresAt':int(time()*1000)+700})
-    wait_for(lambda:visible_target(2))
-    wait_for(hidden)
-    # When both direct engagements exist, the latest one wins this single
-    # shared card. No overlapping duplicate bar or incorrect HP.
-    state,marker=camera(2)
-    now=int(time()*1000)
-    send(2,engaged=True,marker_extra={'expiresAt':now+2500},midBossAvailable=True,
-         midBossHealth={'current':8000,'maximum':13000},
-         midBossEngagement={**marker,'expiresAt':now+1000})
-    wait_for(lambda:visible_target(2))
-    now=int(time()*1000)
-    send(2,engaged=True,marker_extra={'expiresAt':now+1000},midBossAvailable=True,
-         midBossHealth={'current':8000,'maximum':13000},
-         midBossEngagement={**marker,'expiresAt':now+2500})
-    wait_for(lambda:js(page,"!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-hp').dataset.objective==='midboss'"))
-    assert js(page,"document.querySelectorAll('.hud-boss-hp:not([hidden]) [role=meter]').length===1")
-    assert js(page,"document.querySelector('.hud-boss-meter').getAttribute('aria-valuenow')")=='8000'
-    sample['teams'][0]['structures']['base']=False
-    send(2,engaged=True,gameClock='26:00')
-    wait_for(lambda:js(page,"document.querySelector('#clock').textContent==='26:00'"))
-    assert hidden()
+        packages.install(archive);packages.activate(profile)
+    sample['selected']['killStreak']=4
+    server.telemetry=sample
+    view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?animated-ring=1'))
+    wait_for(lambda:js(page,"location.search.includes('animated-ring=1') && !!document.querySelector('.roster-portrait[data-streak=\"4\"]')"))
+    wait_for_viewport(view,page,1920,1080)
+    js(page,"window.ringLoaded=false; const icon=new Image(); icon.onload=()=>window.ringLoaded=icon.naturalWidth===3200; icon.src='/hud-streak-ring.svg';")
+    wait_for(lambda:js(page,"window.ringLoaded===true"))
+    position="getComputedStyle(document.querySelector('.roster-portrait[data-streak]'),'::before').backgroundPositionX"
+    first=js(page,position)
+    wait_for(lambda:js(page,position)!=first)
+    selector=".roster-portrait[data-streak]"
+    # Freeze two exact sprite frames and compare real pixels, not just
+    # animation declarations. The portrait geometry and counter stay fixed.
+    js(page,"window.ringStyle=document.createElement('style'); document.head.append(window.ringStyle)")
+    def frame(percent):
+        js(page,f"window.ringStyle.textContent='#hud :is(.roster-portrait,.player-portrait)[data-streak]::before {{ animation:none !important; background-position-x:{percent}% !important; }}'")
+        QTest.qWait(200)
+        rect=json.loads(js(page,f"""JSON.stringify((()=>{{const r=document.querySelector('{selector}').getBoundingClientRect();
+                    return [Math.max(0,Math.floor(r.x-6)),Math.max(0,Math.floor(r.y-6)),Math.ceil(r.width+12),Math.ceil(r.height+12)]}})())"""))
+        return view.grab().toImage().copy(*rect)
+    a=frame(0);b=frame(100*9/31)
+    assert a!=b and a.size()==b.size()
+    a.save(str(tmp_path/f'streak-{profile}-frame0.png'));b.save(str(tmp_path/f'streak-{profile}-frame9.png'))
+    js(page,"window.ringStyle.remove()")
+    sample['selected']['killStreak']=0
+    server.telemetry=sample
+    wait_for(lambda:js(page,"!document.querySelector('.roster-portrait[data-streak=\"4\"]')"))
 
 
 @pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
-def test_recorded_combat_reaches_active_broadcast_theme_when_native_roster_is_partial(hud, tmp_path, profile):
+def test_recorded_combat_reaches_telemetry_without_reintroducing_custom_hp(hud, tmp_path, profile):
     from observer_assist.hud_kda import fill_kda
-    view, page, packages, server, sample = hud
-    if profile == 'battle-report-emd':
-        archive = tmp_path / 'recorded-emd.zip'
-        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile, archive)
-        packages.install(archive)
-        packages.activate(profile)
-    server.telemetry = sample
-    url = server.url + f'/hud/packages/{profile}/'
-    view.setUrl(QUrl(url))
-    wait_for(lambda: js(page, "Boolean(document.querySelector('.hud-boss-hp'))"))
-    name = 'IlluminatiHottie☁'
-    # Actual selected-pawn damage samples from match 108575009. The native
-    # minimap and remaining roster cards have not yet appeared in this scenario.
-    for kind, tick, hit, clock, hp in (
+    view,page,packages,server,sample=hud
+    if profile=='battle-report-emd':
+        archive=tmp_path/'recorded-emd.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile,archive)
+        packages.install(archive);packages.activate(profile)
+    server.telemetry=sample
+    view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?recorded-native=1'))
+    wait_for(lambda:js(page,"location.search.includes('recorded-native=1') && !!document.querySelector('.hud-live-extras')"))
+    name='IlluminatiHottie☁'
+    for kind,tick,hit,clock,hp in (
         ('midboss',121126,1817.515625,'30:18',13000), ('patron',178396,2712.359375,'45:13',18500)):
-        native = {'matchId':'108575009','teams':[{'side':2,'players':[{'name':name}]},
+        native={'matchId':'108575009','teams':[{'side':2,'players':[{'name':name}]},
                   {'side':3,'players':[{'name':'Taffyko'}]}], 'selection':7,'selected':{'player':name},
                   'sampledAt':int(time()*1000),'gameClock':clock}
-        row = {'name':name, 'team':2,'heroId':52}
-        relay = {'gameSeconds':hit,'matchId':'108575009','tick':tick,'players':[row]}
-        if kind == 'midboss':
-            row['midBossHitAt'] = hit
-            relay['midBossHealth'] = {'current':hp,'maximum':hp}
+        row={'name':name,'team':2,'heroId':52}
+        relay={'gameSeconds':hit,'matchId':'108575009','tick':tick,'players':[row]}
+        if kind=='midboss':
+            row['midBossHitAt']=hit;relay['midBossHealth']={'current':hp,'maximum':hp}
         else:
-            row['patronHit'] = {'seconds':hit,'targetSide':3,'phase':0}
-            relay['patronHealth'] = {'3':{'phase':0,'current':hp,'maximum':hp}}
-        server.telemetry = fill_kda(native,[relay])
-        selector = f'.hud-boss-hp[data-objective="{kind}"]:not([hidden]) [role="meter"][aria-valuenow="{hp}"]'
-        wait_for(lambda: js(page, f"Boolean(document.querySelector({json.dumps(selector)}))"))
+            row['patronHit']={'seconds':hit,'targetSide':3,'phase':0}
+            relay['patronHealth']={'3':{'phase':0,'current':hp,'maximum':hp}}
+        combat=fill_kda(native,[relay]);server.telemetry=combat
+        assert ('midBossEngagement' if kind=='midboss' else 'patronEngagement') in combat
+        wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='{clock}'"))
+        assert js(page,"!document.querySelector('.hud-boss-hp,.hud-boss-meter')")

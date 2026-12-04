@@ -548,13 +548,14 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
    continuous graduated edge and broad tongues, never disconnected sparks. */
 #hud :is(.roster-portrait, .player-portrait)[data-streak]::before {
     inset: -10% -10% -10%;
-    background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22flame%22%20x1%3D%220%22%20y1%3D%221%22%20x2%3D%220%22%20y2%3D%220%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20stop-color%3D%22%23027969%22%2F%3E%3Cstop%20offset%3D%22.45%22%20stop-color%3D%22%2317bfa7%22%2F%3E%3Cstop%20offset%3D%22.8%22%20stop-color%3D%22%2378ffce%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23e5ffe2%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22core%22%20x1%3D%220%22%20y1%3D%221%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20stop-color%3D%22%2366ffd3%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23d8fff0%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Cpath%20fill%3D%22url%28%23flame%29%22%20fill-rule%3D%22evenodd%22%20d%3D%22M7%2098%20Q3%2093%204%2083%20Q1%2076%202%2069%20Q6%2074%206%2060%20Q1%2049%203%2041%20Q7%2048%207%2034%20Q3%2022%208%2012%20Q10%2023%2014%2014%20Q19%205%2018%201%20Q26%2013%2029%2010%20Q36%206%2035%201%20Q43%2012%2048%208%20Q52%201%2057%200%20Q54%209%2062%2010%20Q70%206%2068%201%20Q77%2013%2082%209%20Q88%206%2090%201%20Q86%2015%2095%2017%20Q99%2025%2096%2035%20Q94%2047%2099%2041%20Q99%2053%2095%2061%20Q93%2072%2099%2068%20Q100%2079%2096%2085%20Q100%2091%2094%2098%20Q85%20100%2075%2097%20Q62%2099%2051%2097%20Q41%20100%2030%2097%20Q15%20100%207%2098%20Z%20M11%2015%20H89%20V89%20H11%20Z%22%2F%3E%3Cpath%20fill%3D%22none%22%20stroke%3D%22url%28%23core%29%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%20d%3D%22M10%2014Q20%2011%2029%2014%20Q39%2010%2049%2014%20Q60%2011%2069%2014%20Q81%2010%2090%2014V90Q79%2094%2069%2090%20Q59%2094%2049%2090%20Q39%2094%2029%2090%20Q20%2094%2010%2090Z%22%2F%3E%3Cpath%20fill%3D%22%23e2ffe6%22%20opacity%3D%22.72%22%20d%3D%22M11%2017Q10%2012%2018%206Q15%2013%2020%2014L24%2016ZM45%2015Q52%2010%2056%205Q52%2012%2062%2015ZM79%2015Q85%2011%2090%207Q87%2015%2094%2018Z%22%2F%3E%3C%2Fsvg%3E") no-repeat center / 100% 100%;
+    background: url('/hud-streak-ring.svg') no-repeat 0 0 / 3200% 100%;
     mask-image: none;
-    animation: hud-streak-breathe 1.4s ease-in-out infinite alternate;
+    animation: hud-streak-flow 1s steps(32, jump-none) infinite;
+    animation-delay: calc(var(--streak-phase, 0ms) + var(--streak-offset, 0ms));
 }
-@keyframes hud-streak-breathe {
-    from { opacity: .89; }
-    to { opacity: 1; }
+@keyframes hud-streak-flow {
+    from { background-position-x: 0%; }
+    to { background-position-x: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
     #hud :is(.roster-portrait, .player-portrait)[data-streak]::before { animation: none; }

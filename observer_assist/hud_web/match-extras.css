@@ -469,39 +469,7 @@ html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-lega
     margin-right: calc(-1 * var(--team-edge-extension));
 }
 
-.hud-boss-hp[hidden], .hud-spawn-notice[hidden] { display: none; }
-.hud-boss-hp {
-    position: absolute;
-    top: 33vh;
-    left: 50%;
-    transform: translateX(-50%);
-    box-sizing: border-box;
-    width: min(48vw, 1500px);
-    display: grid;
-    grid-template-columns: minmax(0,1fr) auto;
-    align-items: baseline;
-    gap: .3em .8em;
-    padding: .35em .55em .42em;
-    border: 1px solid #783a3b;
-    border-block-start: 3px solid #ea4442;
-    background: #182225f5;
-    color: #fff2e8;
-    font: 800 clamp(16px, 1.45vw, 28px)/1.05 Bahnschrift, 'Segoe UI', sans-serif;
-    font-variant-numeric: tabular-nums;
-    pointer-events: none;
-    z-index: 4;
-}
-.hud-boss-hp > b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hud-boss-hp > span:not(.hud-boss-meter) { text-align: right; white-space: nowrap; }
-.hud-boss-meter {
-    display: block;
-    grid-column: 1 / -1;
-    height: clamp(16px, 1.65vw, 30px);
-    overflow: hidden;
-    background: #49171a;
-    border: 1px solid #823d3d;
-}
-.hud-boss-meter i { display: block; height: 100%; background: #f54a49; }
+.hud-spawn-notice[hidden] { display: none; }
 .hud-spawn-notice {
     position: fixed;
     top: 24vh;

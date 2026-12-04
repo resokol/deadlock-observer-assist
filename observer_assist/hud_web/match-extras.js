@@ -35,7 +35,7 @@ let latestCatalog, latestAssets;
 let styleReady = false;
 let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
-let bossHp, spawnNotice, lastWorldMatch, worldInitialized = false;
+let spawnNotice, lastWorldMatch, worldInitialized = false;
 let lastSpawn = {}, displayed = new Map();
 // Keep the confirmed lane layout for the current match, but never turn
 // missing tower state into a live/dead assertion.
@@ -59,12 +59,11 @@ function attach() {
     ownTimer = element('div', 'hud-boss-clock');
     ownTimer.hidden = true;
     root.append(outlook, structures, ownTimer);
-    bossHp = element('div', 'hud-boss-hp');
     spawnNotice = element('aside', 'hud-spawn-notice');
     spawnNotice.setAttribute('role', 'status');
-    bossHp.hidden = spawnNotice.hidden = true;
+    spawnNotice.hidden = true;
     const notices = node('scoreboard')?.querySelector('.match-notices') || node('scoreboard');
-    notices?.append(bossHp, spawnNotice);
+    notices?.append(spawnNotice);
     const score = seal.querySelector('.match-score');
     if (score) score.after(root);
     else seal.append(root);
@@ -277,96 +276,9 @@ function paintInvestment(telemetry, settings, catalog, assets) {
     investment.setAttribute('aria-label', investment.title);
     investment.replaceChildren(row);
 }
-function objectiveReading(health, percent) {
-    if (Number.isSafeInteger(health?.current) && Number.isSafeInteger(health?.maximum) &&
-        health.current > 0 && health.current <= health.maximum)
-        return {value:health.current,max:health.maximum,exact:true};
-    if (Number.isInteger(percent) && percent > 0 && percent <= 100)
-        return {value:percent,max:100,exact:false};
-    return null;
-}
-function paintObjectiveHp(state, now = Date.now()) {
-    const t = state?.telemetry, settings = state?.settings;
-    const selected = t?.selected;
-    if (!t || t.matchEnded || t.paused === true || t.frameHeld === true || t.cameraSwitching === true ||
-        settings?.showObjectives === false || !selected?.player || (!t.midBossEngagement && !t.patronEngagement)) {
-        bossHp.hidden = true;
-        return;
-    }
-    const member = selectedRosterMember(selected,t.teams ?? []);
-    const side = member?.side ?? selected.side ?? selected.team;
-    const heroId = Number.isSafeInteger(selected.heroId) && selected.heroId > 0 ? selected.heroId : member?.player?.heroId;
-    const knownHero = Number.isSafeInteger(heroId) && heroId > 0 ? heroId : undefined;
-    const selection = Number.isSafeInteger(t.selection) ? t.selection : undefined;
-    // Mere existence of an objective or generic HP loss proves nothing.
-    // Both direct damage marker types must match the current spectator camera.
-    const matches = engaged => engaged?.player === selected.player &&
-        [2,3].includes(side) && engaged.side === side &&
-        engaged.heroId === knownHero && engaged.selection === selection &&
-        Number.isSafeInteger(engaged.expiresAt) && engaged.expiresAt > now;
-    const labels = wordsFor();
-    let boss, patron;
-    if (t.midBossAvailable === true && matches(t.midBossEngagement)) {
-        const reading = objectiveReading(t.midBossHealth,t.midBossPercent);
-        if (reading) boss = {...reading,kind:'midboss',label:labels.boss,expiresAt:t.midBossEngagement.expiresAt};
-    }
-    const engagement = t.patronEngagement;
-    if (matches(engagement) && [2,3].includes(engagement.targetSide) && engagement.targetSide !== side &&
-        [0,1].includes(engagement.phase)) {
-        const target = engagement.targetSide;
-        const health = t.patronHealth?.[target];
-        const structure = t.teams?.find(team => team.side === target)?.structures;
-        if (health?.phase === engagement.phase && health.unavailable !== true &&
-            structure?.[engagement.phase === 1 ? 'base' : 'titan'] !== false) {
-            const reading = objectiveReading(health,health.percent);
-            if (reading) patron = {...reading,kind:'patron',targetSide:target,
-                label:labels.patron + ' · ' + teamName(target,settings,labels),expiresAt:engagement.expiresAt};
-        }
-    }
-    // Usually only one target is engaged. If both are reported, display
-    // the most recent direct hit (deterministic Mid Boss tie) in this one
-    // safe central slot; never stack two large bars over gameplay.
-    const reading = patron && (!boss || patron.expiresAt > boss.expiresAt) ? patron : boss;
-    bossHp.hidden = !reading;
-    if (!reading) return;
-    const {value,max,exact,label,kind,targetSide} = reading;
-    const caption = exact ? numbers[language()].format(value) + ' / ' + numbers[language()].format(max) : value + '%';
-    const signature = JSON.stringify([kind,targetSide,label,value,max,exact,language()]);
-    if (bossHp.dataset.reading === signature) return;
-    bossHp.dataset.reading = signature;
-    bossHp.dataset.objective = kind;
-    if (targetSide) bossHp.dataset.targetSide = targetSide;
-    else delete bossHp.dataset.targetSide;
-    const meter = element('span', 'hud-boss-meter');
-    meter.setAttribute('role','meter');
-    meter.setAttribute('aria-label', label + ' HP');
-    meter.setAttribute('aria-valuemin','0');
-    meter.setAttribute('aria-valuenow',value);
-    meter.setAttribute('aria-valuemax',max);
-    const fill = element('i');
-    fill.style.width = (100 * value / max) + '%';
-    meter.append(fill);
-    const heading = element('b','',label);
-    heading.title = label;
-    bossHp.replaceChildren(heading, element('span','',caption), meter);
-}
-function placeBossHp() {
-    if (bossHp.hidden) return;
-    const seal = document.querySelector('.match-seal');
-    const score = node('scoreboard');
-    if (!seal || !score || score.hidden) return;
-    const reserve = Math.max(seal.getBoundingClientRect().bottom,
-        spawnNotice.hidden ? 0 : spawnNotice.getBoundingClientRect().bottom);
-    // Centre the boss bar below the actual compact score/objective stack
-    // and any brief spawn banner, leaving the gameplay aim centre clear.
-    const top = Math.max(innerHeight * .33, reserve + Math.max(8, innerHeight * .009));
-    const offset = Math.round(top - score.getBoundingClientRect().top) + 'px';
-    if (bossHp.style.top !== offset) bossHp.style.top = offset;
-}
 function paintWorld(state) {
     const t = state?.telemetry, settings = state?.settings;
     const enabled = !!t && !t.matchEnded && settings?.showObjectives !== false;
-    paintObjectiveHp(state);
     const match = t?.matchId;
     const baseline = !worldInitialized || match !== lastWorldMatch || !enabled;
     if (baseline) displayed.clear();
@@ -399,8 +311,6 @@ function updateTimer() {
     if (!root || !latest || !styleReady) return;
     const now = Date.now();
     paintSpawn(now);
-    paintObjectiveHp(latest, now);
-    placeBossHp();
     const enabled = latest.settings?.showObjectives !== false && latest.settings?.showMidBossTimer !== false;
     const text = enabled ? visibleBossCountdown(clock.text()) : null;
     const existing = node('boss-time');

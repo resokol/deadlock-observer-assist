@@ -45,7 +45,12 @@ test('reads the live native three-lane objective map and actual pause state; tin
     const hpPanel=panel('objectives_health_friendly','TeamObjectiveHealthPanel',[],[
         panel('team_enemy_container','Panel',[],[panel('base_boss_container','Panel',[],[throne])]),
     ]);
-    const root = panel('Hud','Panel',[],[top,minimap,pause,hpPanel]);
+    const unrelated=panel('UnrelatedHud','Panel');
+    const hpEnemy=panel('objectives_health_enemy','TeamObjectiveHealthPanel');
+    const objectiveBranch=panel('ObjectiveHealthWrapper','Panel',[],[hpPanel,hpEnemy,unrelated]);
+    hpPanel.style.opacity='0.82';
+    hpEnemy.visible=false; // native combat visibility remains game-controlled
+    const root = panel('Hud','Panel',[],[top,minimap,pause,objectiveBranch]);
     let tick, now=2000;
     const chunks = new Map(), packets = [];
     const configured = source.replace('const nativeHudOptions = null;', 'const nativeHudOptions = {minimapTeamColors:{left:"#aa2211",right:"#3344ff"}};')
@@ -71,6 +76,11 @@ test('reads the live native three-lane objective map and actual pause state; tin
     assert.equal(packet.teams[1].structures.titan,undefined);
     assert.equal(packet.paused,false);
     assert.deepEqual(packet.patronHealth,{3:{phase:1,percent:73}});
+    assert.equal(hpPanel.style.opacity,'0.82','native health keeps original opacity');
+    assert.notEqual(objectiveBranch.style.opacity,'0.0','native parent path stays visible');
+    assert.notEqual(hpEnemy.style.opacity,'0.0');
+    assert.equal(unrelated.style.opacity,'0.0','unrelated siblings still hidden');
+    assert.equal(hpEnemy.visible,false,'native visibility is never forced');
     assert.equal(icon.style.washColor,'#aa2211');
     assert.equal(neutral.style.washColor,undefined);
     assert.equal(canvas.style.washColor,undefined);
