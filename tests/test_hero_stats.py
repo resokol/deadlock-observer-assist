@@ -172,3 +172,21 @@ def test_tournament_shot_rates_exact_account_and_side_when_native_hero_id_missin
     assert history.history(frame, shot_rates=exact)[(5003, 'haze')]['accuracy'] is None  # ambiguous official account
     exact['108575009'].pop((5003, 7, 3))
     assert history.history(frame, shot_rates=exact)[(5003, 'haze')]['accuracy'] == .25
+
+
+def test_player_card_current_match_damage_rates_and_missing_data_are_distinct():
+    stats = HeroStatistics(lambda *a, **kw: [])
+    snapshot = roster()
+    snapshot['selected'] = {'player':'3'}
+    snapshot['gameClock'] = '10:00'
+    snapshot['teams'][0]['players'][0]['heroDamage'] = 12000
+    player = stats.player_card(snapshot)['player']
+    assert player['matchDamagePerMinute'] == 1200
+    assert player['matchDps'] == 20
+    snapshot['teams'][0]['players'][0]['heroDamage'] = 0
+    assert stats.player_card(snapshot)['player']['matchDps'] == 0
+    snapshot['teams'][0]['players'][0].pop('heroDamage')
+    assert 'matchDps' not in stats.player_card(snapshot)['player']
+    snapshot['teams'][0]['players'][0]['heroDamage'] = 12000
+    snapshot['gameClock'] = '00:00'
+    assert 'matchDps' not in stats.player_card(snapshot)['player']

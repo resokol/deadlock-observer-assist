@@ -77,16 +77,21 @@ function doaMidBossPercent(hud) {
     return doaObjectivePercent(active[0]);
 }
 
-function doaObjectivePercent(objective) {
+function doaObjectiveBasisPoints(objective) {
     const bar = objective.FindChildTraverse('healthbar_progress');
     if (!bar?.IsValid() || bar.paneltype !== 'ProgressBarWithMiddle' || bar.visible === false) return null;
     const min=bar.min, max=bar.max, value=bar.value;
     if ([min,max,value].every(Number.isFinite) && max>min && value>min && value<=max)
-        return Math.max(1,Math.round(100*(value-min)/(max-min)));
+        return Math.max(1,Math.round(10000*(value-min)/(max-min)));
     const filled = bar.FindChildrenWithClassTraverse('ProgressBarLeft');
     const width = bar.actuallayoutwidth, current = filled.length === 1 ? filled[0].actuallayoutwidth : null;
     if (!Number.isFinite(width) || !Number.isFinite(current) || width <= 0 || current <= 0 || current > width) return null;
-    return Math.max(1, Math.round(100 * current / width));
+    return Math.max(1, Math.round(10000 * current / width));
+}
+
+function doaObjectivePercent(objective) {
+    const bp = doaObjectiveBasisPoints(objective);
+    return bp === null ? null : Math.max(1,Math.round(bp/100));
 }
 
 function doaPatronHealth(hud) {
@@ -143,13 +148,14 @@ function doaVisibleObjectiveBars(hud) {
                 if (parent.BHasClass('team2') || parent.id === 'team_enemy_container') { side=3; break; }
             }
             if (kind !== 'midboss' && side === null) continue;
-            const percent = doaObjectivePercent(row);
-            if (percent === null) continue;
+            const basisPoints = doaObjectiveBasisPoints(row);
+            if (basisPoints === null) continue;
+            const percent = Math.max(1,Math.round(basisPoints/100));
             const phase = kind === 'patron' ? (row.BHasClass('is_weakened') ? 1 : 0) : undefined;
-            const key = [kind,side,phase,percent].join(':');
+            const key = [kind,side,phase,basisPoints].join(':');
             if (seen.has(key)) continue;
             seen.add(key);
-            result.push({kind, ...(side !== null && kind !== 'midboss' ? {side} : {}), percent,
+            result.push({kind, ...(side !== null && kind !== 'midboss' ? {side} : {}), percent, basisPoints,
                 damaged: row.BHasClass('on_damaged'),
                 ...(phase !== undefined ? {phase} : {})});
         }

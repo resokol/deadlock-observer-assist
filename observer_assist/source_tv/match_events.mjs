@@ -21,9 +21,16 @@ function participantAt(demo, index) {
 export class SnapshotGate {
     #next = 0;
     #urgent = false;
+    #last = -Infinity;
     wants(tick) { return tick > 0 && (this.#urgent || tick >= this.#next); }
     urgent() { this.#urgent = true; }
+    // Every verified hit schedules a trailing snapshot, even if it happens
+    // during the rate limit. Retain the 4 Hz combat budget for full rosters.
+    combat(tick,tps) {
+        this.#next = Math.min(this.#next, Math.max(tick,this.#last+Math.ceil(tps/4)));
+    }
     sent(tick, tps) {
+        this.#last = tick;
         this.#next = tick + tps;
         this.#urgent = false;
     }

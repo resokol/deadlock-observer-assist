@@ -234,7 +234,9 @@ def _patron_fields(roster, game_clock=None, *, match_ended=False):
             {'kind':row['kind'],'percent':row['percent'],
              **({'side':row['side']} if row['kind']!='midboss' else {}),
              **({'phase':row['phase']} if row['kind']=='patron' else {}),
-             'damaged':row.get('damaged') is True}
+             'damaged':row.get('damaged') is True,
+             **({'basisPoints':row['basisPoints']} if type(row.get('basisPoints')) is int
+                and 1 <= row['basisPoints'] <= 10000 and abs(row['basisPoints']/100-row['percent']) <= 1 else {})}
             for row in roster['objectiveBars'][:6]
             if isinstance(row, dict) and row.get('kind') in ('midboss','patron','walker','shield')
             and type(row.get('percent')) is int and 1 <= row['percent'] <= 100
@@ -986,6 +988,8 @@ class PanoramaHealthLog:
             **({'paused': paused} if type(paused) is bool else {}),
             **_boss_countdown(self._roster, clock, match_ended=self._frame.get('matchEnded') is True),
             **_patron_fields(self._roster, clock, match_ended=self._frame.get('matchEnded') is True),
+            **({**_patron_fields(self._frame, clock, match_ended=self._frame.get('matchEnded') is True),
+                'objectiveFrame':True} if isinstance(self._frame.get('objectiveBars'), list) else {}),
             **({'nativeObjectivesVisible': True} if self._roster.get('nativeObjectivesVisible') is True else {}),
             'teams': self._respawns.project(self._roster['teams'], clock),
             'sampledAt': self._frame.get('sampledAt'),

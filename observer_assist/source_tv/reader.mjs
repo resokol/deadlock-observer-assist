@@ -257,7 +257,8 @@ async function follow(input, historySeconds) {
             const clock = () => gameClock(demo, packet.tick, sync.tps);
             const bossHit=combat.hit(demo,message.data,clock),patronHit=patronCombat.hit(demo,message.data,clock);
             const heroHit=heroHits.hit(demo,message.data,clock);
-            if (bossHit||patronHit||heroHit) gate.urgent();
+            if (bossHit||patronHit) gate.urgent();
+            if (heroHit) gate.combat(packet.tick,sync.tps);
         } else if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_KILL_STREAK)) {
             const { playerPawn, numKills, streakEnded } = message.data;
             if (!Number.isInteger(playerPawn) || playerPawn < 0 || playerPawn === 0xffffff) return;

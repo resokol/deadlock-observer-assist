@@ -248,16 +248,31 @@ const nativeHudOptions = null;
                 }
             }
         }
+        // Native in-world unit_status_overlay_v2 may attach dynamic windows
+        // inside Hud. Preserve their actual UnitStatus health branch, but no
+        // unrelated HUD panel and no top objective widget. External native
+        // world windows are already outside our selective opacity filter.
+        const worldHealth = [];
+        if (wantsMinimapOnly) {
+            for (const bar of hud.FindChildrenWithClassTraverse?.('UnitHealthbarContainer') || []) {
+                if (bar.id !== 'UnitHealthbar' || bar.paneltype !== 'Panel') continue;
+                const container = bar.GetParent?.();
+                const info = container?.GetParent?.();
+                const status = info?.GetParent?.();
+                if (container?.id === 'UnitHealthbarsContainer' && info?.id === 'InfoHealthContainer' &&
+                    status?.id === 'UnitStatus' && status.paneltype === 'Panel' && validPanel(status))
+                    worldHealth.push(status);
+            }
+        }
         const damageImpact = hud.FindChildTraverse('damage_impact');
-        // The native impact branch also draws the large KILL/ASSIST reward
-        // popups. The custom spectator HUD supplies its own measured hit
-        // display; leave the stock branch untouched outside selective mode.
+        // Stock damage_impact is the center portrait/reward badge (not the
+        // engine's floating hit numbers or UnitStatus health indicators).
         if (wantsMinimapOnly && validPanel(damageImpact) && damageImpact.paneltype === 'CitadelDamageImpact') hide.push(damageImpact);
         const nativeObjectives = updateNativeObjectives(minimap, hud);
         const desired = new Set(hide);
         const keep = new Set();
         const parents = new Set();
-        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...show] : []) {
+        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...worldHealth, ...show] : []) {
             if (!target) continue;
             const path = [];
             let node = target;
@@ -283,7 +298,7 @@ const nativeHudOptions = null;
             for (let panel = target; panel && panel !== hud; panel = panel.GetParent()) desired.delete(panel);
         }
         for (const parent of parents) {
-            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || show.includes(parent)) continue;
+            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || worldHealth.includes(parent) || show.includes(parent)) continue;
             for (let index = 0; index < parent.GetChildCount(); index += 1) {
                 const panel = parent.GetChild(index);
                 if (!panel || !panel.IsValid() || keep.has(panel)) continue;
@@ -1253,14 +1268,17 @@ const nativeHudOptions = null;
         return true;
     }
 
-    function publishFrame(top, selected, now, switching = false) {
+    function publishFrame(top, selected, now, switching = false, hud = null) {
         const gameClock = labelText(top?.FindChildTraverse('GameTime'));
         const paused = nativePaused();
         const cameraReady = directorReady(top, selected, switching);
-        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded, cameraReady]);
+        const objectiveBars = selected && hud && !switching && !matchEnded && typeof doaVisibleObjectiveBars === 'function'
+            ? doaVisibleObjectiveBars(hud) : [];
+        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded, cameraReady, objectiveBars]);
         if (frameKey === lastFrameKey && now - lastFrame < 250) return;
         logTelemetry({ version: 1, kind: 'frame', stream: session, selection,
                        sampledAt: now, gameClock, paused, matchEnded, directorReady: cameraReady,
+                       objectiveBars, objectiveSelection: selection,
                        ...(matchEnded ? {finalEvidence:"native-visible-match-end", ...(matchWinner !== null ? {winningSide:matchWinner} : {})} : {}), selected, ...(switching ? {switching} : {}) });
         lastFrameKey = frameKey;
         lastFrame = now;
@@ -1538,7 +1556,7 @@ const nativeHudOptions = null;
                     publishRoster(top, minimap);
                     lastRoster = now;
                 }
-                publishFrame(top, selected, now);
+                publishFrame(top, selected, now, false, hud);
                 if (refreshRoster && lastRoster !== now) {
                     publishRoster(top, minimap);
                     lastRoster = now;

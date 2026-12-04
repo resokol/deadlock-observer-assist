@@ -562,3 +562,18 @@ def test_same_match_rejoin_cannot_resurrect_destroyed_lane_towers():
     assert result['titan'] is True
     assert memory.project(frame('123','10:00',True))['teams'][0]['structures']['guardians'][0] is True
     assert memory.project(frame('124','04:00',True))['teams'][0]['structures']['guardians'][0] is True
+
+
+def test_buffered_hit_can_align_with_native_subsecond_clock_without_anticipation():
+    from observer_assist.hud_kda import fill_kda
+    hit = {'id':3,'gameSeconds':600.25,'amount':85}
+    source = {'matchId':'123','gameSeconds':600.3,'players':[
+        {'name':'A','team':2,'heroId':12,'accountId':42,'heroDamage':1200,'heroDamageHits':[hit]}]}
+    frame = {'matchId':'123','gameClock':'10:00','sampledAt':100350,
+             'selected':{'player':'A','side':2},
+             'teams':[{'side':2,'players':[{'name':'A','heroId':12,'_accountId':42}]},{'side':3,'players':[]}]}
+    assert 'damageReading' not in fill_kda(frame,[source],clock_anchor_ms=100200)['selected']
+    latest=fill_kda(frame,[source],clock_anchor_ms=100000)['selected']['damageReading']
+    assert latest['hits']==[hit]
+    assert latest['observedGameMillis']==600350
+    assert 'damageReading' not in fill_kda({**frame,'paused':True},[source],clock_anchor_ms=100000)['selected']

@@ -145,7 +145,6 @@ export class HeroDamageHits {
     #rows=new Map();
     #last=null;
     #sequence=0;
-    #sent=-Infinity;
     hit(demo,data,clock) {
         if (!Number.isSafeInteger(data.damage)||data.damage<=0||
             ![data.entindexAttacker,data.entindexVictim].every(i=>Number.isSafeInteger(i)&&i>0)) return false;
@@ -157,13 +156,12 @@ export class HeroDamageHits {
         if(attacker.length!==1||victim.length!==1||attacker[0].getField('m_iTeamNum')===victim[0].getField('m_iTeamNum'))return false;
         const sec=typeof clock==='function'?clock():clock;
         if(!Number.isFinite(sec)||sec<0)return false;
-        if(this.#last!==null&&sec<this.#last){this.#rows.clear();this.#sent=-Infinity;}
+        if(this.#last!==null&&sec<this.#last){this.#rows.clear();}
         this.#last=sec;
         const key=combatant(attacker[0]),rows=this.#rows.get(key)||[];
         rows.push({id:++this.#sequence,gameSeconds:sec,amount:data.damage});
         this.#rows.set(key,rows.filter(r=>sec-r.gameSeconds<=3).slice(-12));
-        if(sec-this.#sent<.25)return false;
-        this.#sent=sec;return true;
+        return true;
     }
     recent(controller,seconds) {
         return (this.#rows.get(combatant(controller))||[]).filter(r=>0<=seconds-r.gameSeconds&&seconds-r.gameSeconds<=2).slice(-4);

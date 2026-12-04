@@ -491,6 +491,8 @@ HTML_COPY = {
     'Способности': 'Abilities',
     'Способности и активные предметы': 'Abilities and active items',
     'Справа': 'Right',
+    'DMG/min · матч': 'DMG/min · match',
+    'DPS · матч': 'DPS · match',
     'Средний урон в турнире': 'Average tournament damage',
     'Статистика героев': 'Hero statistics',
     'Статистика турнира': 'Tournament statistics',

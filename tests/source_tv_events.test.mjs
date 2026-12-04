@@ -66,3 +66,15 @@ test('confirmed kill triggers a full snapshot at the next completed demo packet,
     assert.equal(gate.wants(105), false);
     assert.equal(gate.wants(168), true);
 });
+
+test('the trailing combat hit schedules a bounded snapshot instead of waiting a second', async () => {
+    const { SnapshotGate } = await import('../observer_assist/source_tv/match_events.mjs');
+    const gate = new SnapshotGate();
+    gate.sent(100,64);
+    gate.combat(101,64);
+    assert.equal(gate.wants(115),false);
+    assert.equal(gate.wants(116),true);
+    gate.sent(116,64);
+    gate.combat(141,64);
+    assert.equal(gate.wants(141),true);
+});

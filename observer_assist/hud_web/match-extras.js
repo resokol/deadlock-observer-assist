@@ -334,7 +334,7 @@ function paintObjectiveMeters(state, now) {
         Number.isFinite(marker.expiresAt) && marker.expiresAt > now;
     // Native visibility is authoritative. For older samplers only, a verified
     // POV combat event may supply a bar while its short TTL is still current.
-    if (valid && records.length===0) {
+    if (valid && t.objectiveFrame!==true && records.length===0) {
         if (t.midBossAvailable && match(t.midBossEngagement) && (exact(t.midBossHealth) || Number.isFinite(t.midBossPercent)))
             records.push({kind:'midboss',percent:t.midBossPercent ?? 100*t.midBossHealth.current/t.midBossHealth.maximum});
         const hit=t.patronEngagement, hp=t.patronHealth?.[hit?.targetSide];
@@ -358,7 +358,7 @@ function paintObjectiveMeters(state, now) {
         .map(r=>{
             const reading=r.kind==='midboss'? t.midBossHealth : r.kind==='patron'?t.patronHealth?.[r.side]:null;
             const measured=exact(reading) && Math.abs(100*reading.current/reading.maximum-r.percent)<=2;
-            return {kind:r.kind, side:r.side, phase:r.phase, label:labels[r.kind], percent:r.percent,
+            return {kind:r.kind, side:r.side, phase:r.phase, label:labels[r.kind], percent:Number.isInteger(r.basisPoints) && r.basisPoints>0 && r.basisPoints<=10000 ? r.basisPoints/100 : r.percent,
                 text:measured ? numbers[language()].format(reading.current)+' / '+numbers[language()].format(reading.maximum)+' HP' : Math.round(r.percent)+'%'};
         });
     // Brief gaps in the same camera's held native frame must not remove
@@ -386,7 +386,14 @@ function paintObjectiveMeters(state, now) {
             objectiveMeter.append(bar);
         }
         const key=[r.kind,r.side,r.phase].join(':');
-        if (bar.dataset.key!==key) { bar.dataset.key=key;bar.style.setProperty('--objective-hp',r.percent+'%'); }
+        if (bar.dataset.key!==key || bar.dataset.context!==context) {
+            bar.dataset.key=key;bar.dataset.context=context;
+            bar.firstElementChild.style.transition='none';
+            bar.style.setProperty('--objective-hp',r.percent+'%');
+            // Commit first width before enabling animation for this identity.
+            void bar.firstElementChild.offsetWidth;
+            bar.firstElementChild.style.removeProperty('transition');
+        }
         bar.style.setProperty('--objective-hp',r.percent+'%');
         bar.style.setProperty('--objective-color',r.kind==='midboss'?'#e46769':teamColor(r.side,settings));
         bar.dataset.kind=r.kind;
@@ -403,7 +410,9 @@ function paintSpawn(now) {
     spawnNotice.hidden = !displayed.size;
     if (!displayed.size) return;
     const meterBottom=objectiveMeter && !objectiveMeter.hidden?objectiveMeter.getBoundingClientRect().bottom:0;
-    spawnNotice.style.top=Math.max(innerHeight*.24,meterBottom+8)+'px';
+    const extrasBottom=root && !root.hidden ? root.getBoundingClientRect().bottom : 0;
+    const scoreBottom=node('scoreboard')?.getBoundingClientRect().bottom || 0;
+    spawnNotice.style.top=Math.max(innerHeight*.24,meterBottom+8,extrasBottom+8,scoreBottom+8)+'px';
     const text = [...displayed.keys()].map(kind => kind === 'boss'
         ? (english() ? 'Mid Boss spawned' : 'Появился Мид-босс')
         : (english() ? 'Rift opened' : 'Рифт открыт')).join(' · ');

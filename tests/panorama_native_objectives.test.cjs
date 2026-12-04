@@ -124,3 +124,13 @@ test('reads HP only from the active neutral roar-threshold health bar and not it
     fill.actuallayoutwidth=250; assert.equal(read(hud),null);
     fill.actuallayoutwidth=96; tags.pop(); assert.equal(read(hud),null);
 });
+
+test('native objective progress retains subpercent movement before the next roster refresh', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../observer_assist/panorama/native_objectives.js'), 'utf8');
+    const read = vm.runInNewContext(source+'\n;doaObjectiveBasisPoints');
+    const bar = panel('ProgressBarWithMiddle',[],[],{id:'healthbar_progress', min:0,max:13000,value:12818});
+    const objective = panel('Panel', ['objective','is_active','show_roar_threshold'], [bar]);
+    assert.equal(read(objective),9860);
+    bar.value=12807;
+    assert.equal(read(objective),9852);
+});

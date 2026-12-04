@@ -41,6 +41,10 @@ function render(snapshot) {
     const history = player.history;
     const shown = [
         metric('kda-row', 'kda', kda),
+        metric('match-damage-row', 'match-damage', visible('kda') && Number.isFinite(player.matchDamagePerMinute)
+            ? number.format(player.matchDamagePerMinute) : null),
+        metric('match-dps-row', 'match-dps', visible('kda') && Number.isFinite(player.matchDps)
+            ? number.format(player.matchDps) : null),
         metric('win-row', 'wins', visible('winRate') && Number.isFinite(history?.winRate)
             ? percent.format(history.winRate) : null),
         metric('sample-row', 'matches', visible('matches') && Number.isFinite(history?.matches)

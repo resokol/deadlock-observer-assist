@@ -1974,45 +1974,30 @@ def test_recorded_combat_reaches_custom_objective_hp(hud, tmp_path, profile):
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
-def test_pvp_damage_rings_left_aligned_and_not_stale(hud,tmp_path,profile):
+def test_pvp_hits_remain_without_damage_rings(hud,tmp_path,profile):
     view,page,packages,server,sample=hud
     if profile=='battle-report-emd':
-        archive=tmp_path/'damage-rings-emd.zip'
+        archive=tmp_path/'damage-hits-emd.zip'
         run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile,archive)
         packages.install(archive);packages.activate(profile)
     from copy import deepcopy
     sample=deepcopy(sample)
-    sample['selected'].update(damageReading={'source':'panorama','gameSeconds':720,'damage15':2380,'dps':165},
-                              bulletShield=[{'text':'190'}],techShield=[{'text':'125'}])
+    sample['selected'].update(damageReading={'source':'panorama','gameSeconds':720,
+                            'hits':[{'id':1,'gameSeconds':720,'amount':165}]},
+                            bulletShield=[{'text':'190'}],techShield=[{'text':'125'}])
     server.telemetry=sample
     for variant in ('','center-vitals'):
-        view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?variant={variant}&damage-rings=1'))
-        wait_for(lambda:js(page,f"location.pathname.includes('{profile}') && new URLSearchParams(location.search).get('variant')==='{variant}' && document.querySelectorAll('#damage-effects .damage-badge').length===2"))
+        view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?variant={variant}&damage-hits=1'))
+        wait_for(lambda:js(page,f"location.pathname.includes('{profile}') && new URLSearchParams(location.search).get('variant')==='{variant}' && document.querySelectorAll('#shield-status .effect-ring').length===2"))
+        assert js(page,"!document.querySelector('#damage-effects')")
         for width,height in ((1280,720),(1920,1080)):
             wait_for_viewport(view,page,width,height)
-            data=settled_layout_measure(page,"""JSON.stringify((()=>{
-                const h=document.querySelector('.health-bar').getBoundingClientRect();
-                const d=document.querySelector('#damage-effects').getBoundingClientRect();
-                const r=[...document.querySelectorAll('#damage-effects .effect-ring')].map(e=>e.textContent);
-                const b=[...document.querySelectorAll('#damage-effects .effect-value')].map(e=>e.textContent);
-                const fit=[...document.querySelectorAll('#health-effects .effect-ring')].every(e=>{
-                    const box=e.getBoundingClientRect(); const svg=e.querySelector('svg');
-                    let content;
-                    if(svg) content=svg.getBoundingClientRect();
-                    else {const range=document.createRange();range.selectNodeContents(e);content=range.getBoundingClientRect();}
-                    return content.left>=box.left+1 && content.right<=box.right-1 &&
-                        content.top>=box.top+1 && content.bottom<=box.bottom-1 &&
-                        Math.abs((content.left+content.right-box.left-box.right)/2)<=1.5 &&
-                        Math.abs((content.top+content.bottom-box.top-box.bottom)/2)<=2;
-                });
-                const c=document.querySelector('#center-effects').getBoundingClientRect();
-                return {h:h.left,d:d.left,labels:r,values:b,above:d.bottom<=h.top+1,fit,center:Math.abs((c.left+c.right-h.left-h.right)/2)<=1}
-            })())""")
-            assert data['labels']==['DMG','DPS'] and data['values']==['2,380','165']
-            assert abs(data['h']-data['d'])<=2 and data['above'] and data['fit'] and data['center'],data
+            assert js(page,"Math.abs((document.querySelector('#center-effects').getBoundingClientRect().left+document.querySelector('#center-effects').getBoundingClientRect().right-document.querySelector('#health-bar').getBoundingClientRect().left-document.querySelector('#health-bar').getBoundingClientRect().right)/2)<2")
+    sample['selected']['damageReading']['hits']=[{'id':2,'gameSeconds':720,'amount':246}]
+    server.telemetry=deepcopy(sample)
+    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup:not([hidden])')?.textContent.includes('246')"))
     server.telemetry={**sample,'gameClock':'12:04'}
-    wait_for(lambda:js(page,"[...document.querySelectorAll('#damage-effects .effect-value')].every(el=>el.textContent==='—')"))
-    assert js(page,"Math.abs((document.querySelector('#center-effects').getBoundingClientRect().left+document.querySelector('#center-effects').getBoundingClientRect().right-document.querySelector('#health-bar').getBoundingClientRect().left-document.querySelector('#health-bar').getBoundingClientRect().right)/2)<1")
+    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup').hidden"))
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])

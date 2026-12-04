@@ -1406,6 +1406,7 @@ K / D / A игроков	Player K / D / A
 Секции полос HP объектов	Objective HP segments
 Градиент полос HP объектов	Objective HP gradient
 DMG и DPS по героям	Hero damage and DPS
+Цифры попаданий по героям	Hero hit numbers
 Вся статистика турнира · единый источник	Tournament statistics · unified source
 Итоговая статистика · JSON / CSV	Final statistics · JSON / CSV
 Вся статистика турнира	All tournament statistics

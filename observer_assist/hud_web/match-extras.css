@@ -499,7 +499,7 @@ html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-lega
     height:clamp(17px,1.25vw,24px); border:1px solid #819795; background:#142324;
     font:800 clamp(10px,.86vw,16px)/1 Bahnschrift,'Segoe UI',sans-serif; color:#fff; }
 .hud-objective-fill { position:absolute; inset:0 auto 0 0; width:var(--objective-hp);
-    background:var(--objective-color); transition:width 180ms linear; }
+    background:var(--objective-color); transition:width 110ms linear; }
 html[data-objective-gradient] .hud-objective-fill {background:linear-gradient(90deg,color-mix(in srgb,var(--objective-color),#142324 30%),var(--objective-color));}
 .hud-objective-meter::after {content:''; position:absolute; inset:0; z-index:1;
     background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#172d2988 calc(10% - 1px) 10%);}

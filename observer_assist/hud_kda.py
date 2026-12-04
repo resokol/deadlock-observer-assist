@@ -464,6 +464,10 @@ def damage_reading(snapshot, source, replay, native, history, current):
         value=matches[0].get('heroDamage')
         return value if type(value) is int and 0 <= value <= total else None
     reading={'gameSeconds':sec,'source':'sourcetv'}
+    # Native clock boundaries allow the relay to be aligned within the
+    # displayed second; report that observation for the hit renderer.
+    if current != int(current):
+        reading['observedGameMillis']=round(current*1000)
     if current-sec>2: reading['lagSeconds']=round(current-sec,1)
     # Choose the closest observed baseline; at typical one-second sampling
     # the tolerance is at most one second, never extrapolate a missing sample.
@@ -527,6 +531,8 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=(
         extras['netWorth'] = replay['netWorth']
         if number(native.get('souls')) is None:
             extras['souls'] = replay['netWorth']
+    if number(native.get('heroDamage')) is None and type(replay.get('heroDamage')) is int and replay['heroDamage'] >= 0:
+        extras['heroDamage']=replay['heroDamage']
     damage=damage_reading(snapshot,source,replay,native,history,current)
     if damage:
         extras['damageReading']=damage
@@ -540,10 +546,17 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=(
     return {**snapshot, **(combat or {}), 'teams':teams, 'selected':selected}
 
 
-def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None, clock_anchor_ms=None):
+def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None, clock_anchor_ms=None, interpolate_clock=True):
     current = _clock(snapshot.get('gameClock'))
     if current is None:
         return _native_feed(snapshot, feed_memory)
+    # Only use a boundary witnessed by the native sampler, not wall-clock
+    # time since the relay was received. Otherwise retain integer alignment.
+    stamp = snapshot.get('sampledAt')
+    if (interpolate_clock and not snapshot.get('paused') and not snapshot.get('frameHeld') and
+            type(stamp) is int and type(clock_anchor_ms) is int and
+            0 <= stamp-clock_anchor_ms < 1000):
+        current += (stamp-clock_anchor_ms)/1000
     source = next((row for row in reversed(history) if 0 <= current - row['gameSeconds'] <= 7
                    and (not snapshot.get('matchId') or not row.get('matchId') or str(snapshot['matchId'])==str(row['matchId']))), None)
     if source is None:
@@ -581,6 +594,8 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             # SourceTV net worth is the same player total shown by the native
             # souls label. Supplement a missing/incomplete label only from the
             # roster- and clock-validated replay sample above.
+            if number(player.get('heroDamage')) is not None:
+                profile.pop('heroDamage', None)
             if number(player.get('souls')) is None and 'netWorth' in profile:
                 profile['souls'] = profile['netWorth']
             if world_fresh and isinstance(replay.get('bridgeBuffs'), list):
@@ -788,7 +803,7 @@ class BroadcastKda(QObject):
         self._worker_source = None
         self.objective_status = {'reason': 'no-source'}
         self._retry_at = 0
-        self.history = deque(maxlen=180)
+        self.history = deque(maxlen=600)
         self._signature_heroes, self._hero_names = {}, {}
         self._item_names = {}
         self._item_economy = {}
@@ -798,6 +813,7 @@ class BroadcastKda(QObject):
         self._feed_memory = {}
         self._feed_clock = None
         self._clock_anchor_ms = None
+        self._clock_boundary_confirmed = False
         self._structure_memory = StructureMemory()
 
     def _refresh_item_catalog(self, force=False):
@@ -822,6 +838,7 @@ class BroadcastKda(QObject):
             self._feed_memory.clear()
             self._feed_clock = None
             self._clock_anchor_ms = None
+            self._clock_boundary_confirmed = False
             if source:
                 self._refresh_item_catalog(force=True)
             else:
@@ -853,10 +870,12 @@ class BroadcastKda(QObject):
                         player.pop('patronHit', None)
             if clock != self._feed_clock or self._clock_anchor_ms is None:
                 stamp = snapshot.get('sampledAt')
+                self._clock_boundary_confirmed = self._feed_clock is not None and clock == self._feed_clock+1
                 self._clock_anchor_ms = stamp if type(stamp) is int and stamp > 0 else None
             self._feed_clock = clock
         result = fill_kda(snapshot, self.history, self._item_names, self._item_economy,
-                        feed_memory=self._feed_memory, clock_anchor_ms=self._clock_anchor_ms)
+                        feed_memory=self._feed_memory, clock_anchor_ms=self._clock_anchor_ms,
+                        interpolate_clock=self._clock_boundary_confirmed)
         self.objective_status = objective_status(result, self.history, bool(source))
         return result
 

@@ -719,3 +719,20 @@ def test_native_dead_camera_without_health_remains_director_ready(tmp_path):
     assert reader.director_ready()
     assert reader.telemetry()['selected']['dead'] is True
     assert 'hp' not in reader.telemetry()['selected']
+
+
+def test_objective_bars_use_fast_frame_over_roster_and_explicit_empty(tmp_path):
+    reader=PanoramaHealthLog(tmp_path/'console.log')
+    def accept(kind, **extra):
+        reader._accept(dict(version=1,kind=kind,stream='test',gameClock='10:00',**extra), time.monotonic())
+        return reader.telemetry()
+    old={'kind':'midboss','percent':80,'basisPoints':8000,'damaged':True}
+    new={'kind':'midboss','percent':79,'basisPoints':7949,'damaged':True}
+    accept('roster',teams=[],objectiveBars=[old],objectiveSelection=1)
+    selected={'player':'A','hp':80,'maxHp':100}
+    state=accept('frame',selected=selected,selection=1,objectiveBars=[new],objectiveSelection=1)
+    assert state['objectiveBars']==[new] and state['objectiveFrame'] is True
+    state=accept('roster',teams=[],objectiveBars=[old],objectiveSelection=1)
+    assert state['objectiveBars']==[new]
+    state=accept('frame',selected=selected,selection=1,objectiveBars=[],objectiveSelection=1)
+    assert state['objectiveBars']==[]
