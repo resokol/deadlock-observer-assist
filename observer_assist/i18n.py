@@ -2091,6 +2091,7 @@ CATALOG.update({
     'Финалы: {saved} из {total} · осталось {remaining}': 'Finals: {saved} of {total} · remaining {remaining}',
     'Сбор финалов по Match ID': 'Collect finals by Match ID',
     'Проверить: {count}': 'Review: {count}',
+    'Декодеры: {count}': 'Decoders: {count}',
     'Состояние': 'Status',
     'Игроков': 'Players',
     'Победитель': 'Winner',

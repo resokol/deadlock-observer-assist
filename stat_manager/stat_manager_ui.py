@@ -72,6 +72,8 @@ HERO_HISTORY_HINTS = {
 }
 EMPTY = ('', ())
 TABLE_STYLE = '''
+QProgressBar { background: %(row)s; border: 0; border-radius: 4px; }
+QProgressBar::chunk { background: %(accent)s; border-radius: 4px; }
 QFrame#operatorCard { background: %(panel)s; border: 1px solid %(line)s; border-radius: 8px; }
 QLabel#operatorValue { color: %(accent)s; font-size: 20pt; font-weight: 650; }
 QLabel#operatorStatus { color: %(accent)s; font-size: 14pt; font-weight: 650; }
@@ -392,6 +394,10 @@ class StatManagerWindow(QWidget):
 
     def arrange(self, width, *, force=False):
         wide = width >= 870
+        if hasattr(self,'connection_columns'):
+            split = width >= 1240
+            self.connection_columns.setDirection(QBoxLayout.Direction.LeftToRight if split else QBoxLayout.Direction.TopToBottom)
+            self.connection_controls.setMaximumWidth(540 if split else 16777215)
         self.workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
         if not force and getattr(self, '_wide_navigation', None) == wide:
             return
@@ -650,8 +656,21 @@ class StatManagerWindow(QWidget):
     def build_connection(self):
         layout = self.add_page('connection', scrolling=True)
         self.inputs = {}
-        # Daily workflow first: context, source and the full queue.
+        # Daily workflow first: context and source on the left; a scrollable
+        # full queue on the right. Stack them on smaller windows.
         self.build_session_overview(layout)
+        self.connection_columns=QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.connection_columns.setSpacing(12)
+        layout.addLayout(self.connection_columns,1)
+        self.connection_controls=QWidget()
+        controls=QVBoxLayout(self.connection_controls)
+        controls.setContentsMargins(0,0,0,0)
+        controls.setSpacing(8)
+        queue_host=QWidget()
+        queue_layout=QVBoxLayout(queue_host)
+        queue_layout.setContentsMargins(0,0,0,0)
+        self.connection_columns.addWidget(self.connection_controls,2)
+        self.connection_columns.addWidget(queue_host,3)
         source_group, source_form = self.group('Источник данных')
         self.source_group = source_group
         self.source_kind = QComboBox()
@@ -660,6 +679,7 @@ class StatManagerWindow(QWidget):
         self.archive_mode = QComboBox()
         self.archive_mode.setObjectName('archiveMode')
         self.source_form=source_form
+        source_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.form_row(source_form, 'Архив сырых снимков', self.archive_mode)
 
         self.source_stack = QStackedWidget()
@@ -706,6 +726,7 @@ class StatManagerWindow(QWidget):
         batch_form.addRow(self.decoder_hint)
         source_form.addRow(self.batch_panel)
         history_group, history_form = self.group('Турнир и этап')
+        history_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.season_input = self.edit_row(history_form, 'Сезон', 'season')
         self.texts.bind(self.season_input, 'Например: Квалификация', 'setPlaceholderText')
         self.capture_tournament = choice()
@@ -721,15 +742,16 @@ class StatManagerWindow(QWidget):
         context_actions.addWidget(self.button('Аналитика турнира',self.open_tournament_analytics),0,1)
         context_actions.addWidget(self.button('Сохранить сводку для HUD Alt+2/3/7…',self.export_tournament_overlays,primary=True),1,0,1,2)
         history_form.addRow(context_actions)
-        layout.addWidget(history_group)
-        layout.addWidget(source_group)
-        self.build_queue_workspace(layout)
+        controls.addWidget(history_group)
+        controls.addWidget(source_group)
+        self.build_queue_workspace(queue_layout)
+        queue_layout.addStretch(1)
         self.advanced_connection=self.texts.bind(QCheckBox(),'Расширенные настройки подключения')
         self.advanced_connection.setChecked(self.settings.value('advanced_connection',False,type=bool))
         self.advanced_connection.toggled.connect(self.show_connection_options)
-        layout.addWidget(self.advanced_connection)
-        self.build_sync_group(layout)
-        layout.addStretch(1)
+        controls.addWidget(self.advanced_connection)
+        self.build_sync_group(controls)
+        controls.addStretch(1)
         self.source_kind.currentIndexChanged.connect(self.show_connection_options)
         self.source_kind.currentIndexChanged.connect(lambda *_: self.render_dashboard())
 
@@ -855,6 +877,7 @@ class StatManagerWindow(QWidget):
         if review:
             summary+=' · '+self.t('Проверить: {count}',count=review)
         self.queue_summary.setText(summary)
+        self.queue_hint.setText(self.t(hint)+' · '+self.t('Декодеры: {count}',count=self.decoder_limit.value()))
         self.queue_progress.setRange(0,max(1,len(ids)))
         self.queue_progress.setValue(saved)
         self.queue_table.setHorizontalHeaderLabels([self.t(x) for x in ('Match ID','Состояние','Команды','Игроков','Победитель')])
@@ -867,7 +890,9 @@ class StatManagerWindow(QWidget):
                     self.queue_table.setItem(r,c,cell)
                 if cell.text()!=str(value):
                     cell.setText(str(value))
-        self.queue_table.setMaximumHeight(min(385, max(175, 44+25*len(rows))))
+        table_height=min(385, max(175, 44+25*len(rows)))
+        self.queue_table.setMinimumHeight(table_height)
+        self.queue_table.setMaximumHeight(table_height)
         if hasattr(self,'append_ids_button'):
             self.append_ids_button.setEnabled(self.worker is None or self.parallel_active)
 
