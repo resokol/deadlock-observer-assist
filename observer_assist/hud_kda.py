@@ -389,6 +389,22 @@ def _selected_boss_combat(snapshot, source, replay, native_player, current, cloc
             if measured:
                 result['midBossHealth'] = {'current': hp['current'], 'maximum': hp['maximum']}
 
+    # Exact selected-player structure contact can supplement a missing
+    # native health row. Distinct target handles prevent cross-lane reuse.
+    hit_structure = replay.get('structureHit')
+    if isinstance(hit_structure, dict):
+        kind, side, target = (hit_structure.get(k) for k in ('kind','targetSide','target'))
+        hp, maximum = (hit_structure.get(k) for k in ('current','maximum'))
+        if (kind in ('guardian','walker') and type(side) is int and side in (2,3) and side != replay['team']
+                and type(target) is int and target > 0 and type(hp) is int and type(maximum) is int and 0 < hp <= maximum):
+            marker = _engagement(snapshot,source,replay,current,clock_anchor_ms,hit_structure.get('seconds'))
+            team = next((t for t in snapshot['teams'] if t['side']==side),None)
+            # Lane-map icons do not identify the base's additional towers.
+            # The exact living entity and its serial-bearing handle are evidence.
+            if marker and team:
+                result['structureEngagement']={**marker,'kind':kind,'targetSide':side,'target':target}
+                result['structureHealth']={'kind':kind,'side':side,'target':target,'current':hp,'maximum':maximum}
+
     hit = replay.get('patronHit')
     if not isinstance(hit, dict):
         return result
@@ -743,7 +759,7 @@ def objective_status(snapshot, history, connected):
     for key, value in zip(('selectedMidBossHitSeconds', 'selectedPatronHitSeconds'), hits):
         if type(value) in (float, int):
             status[key] = value
-    if snapshot.get('midBossEngagement') or snapshot.get('patronEngagement'):
+    if snapshot.get('midBossEngagement') or snapshot.get('patronEngagement') or snapshot.get('structureEngagement'):
         reason = 'engaged'
     elif any(type(hit) in (float, int) and 0 <= clock - hit < 3 for hit in hits):
         reason = 'hit-not-presented'

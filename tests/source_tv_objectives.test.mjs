@@ -68,3 +68,31 @@ test('hero damage readings contain only measured opposing hero hits for current 
     assert.deepEqual(hits.recent(aa,13),[]);
     assert.deepEqual(hits.recent(owner(1,999,2),10.5),[]);
 });
+
+
+test('tower/walker hits distinguish opposing targets on the same side and expire on destroyed or recycled entities', async()=>{
+    const {StructureCombat}=await import('../observer_assist/source_tv/objectives.mjs');
+    const pawn={handle:200,class:{name:'CCitadelPlayerPawn'}};
+    const owner={handle:1,getField:k=>({m_hHeroPawn:200,m_iTeamNum:2})[k]};
+    const structure=(handle,kind,side,current=6000)=>({handle,class:{name:kind},current,
+        getField(k){return {m_iTeamNum:side,m_iHealth:this.current,m_iMaxHealth:10000,m_lifeState:this.current>0?0:2}[k]}});
+    const a=structure(301,'CNPC_Boss_Tier1',3),b=structure(302,'CNPC_Boss_Tier1',3),
+          walker=structure(303,'CNPC_Boss_Tier2',3),ally=structure(304,'CNPC_Boss_Tier1',2);
+    const entities={1:pawn,2:a,3:b,4:walker,5:ally};
+    const demo={getEntity:i=>entities[i],getEntityByHandle:h=>Object.values(entities).find(e=>e.handle===h),
+        getEntitiesByClassName:()=>[owner]};
+    const combat=new StructureCombat();
+    const hit=(target,t)=>combat.hit(demo,{entindexAttacker:1,entindexVictim:target,damage:100},t);
+    assert.equal(hit(5,10),false);
+    assert.equal(hit(2,10),true);
+    a.current=5000;
+    assert.deepEqual(combat.recent(demo,10.5).get(200),{kind:'guardian',targetSide:3,target:301,current:5000,maximum:10000,seconds:10});
+    assert.equal(hit(3,11),true);
+    assert.equal(combat.recent(demo,11.5).get(200).target,302);
+    assert.equal(hit(4,12),true);
+    assert.equal(combat.recent(demo,12).get(200).kind,'walker');
+    walker.current=0;
+    assert.equal(combat.recent(demo,12.5).size,0);
+    assert.equal(hit(2,13),true);
+    assert.equal(combat.recent(demo,16).size,0);
+});

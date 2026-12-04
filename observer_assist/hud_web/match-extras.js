@@ -318,8 +318,7 @@ function paintObjectiveMeters(state, now) {
     if (!objectiveMeter) return;
     const context = JSON.stringify([t?.matchId,t?.selection,selected?.player]);
     const eligible = t && !t.matchEnded && !t.cameraSwitching &&
-        selected?.player && !selected.dead && selected.hp !== 0 && settings.showObjectives !== false && settings.showObjectiveHealth !== false &&
-        (t.objectiveSelection == null || t.objectiveSelection===t.selection);
+        selected?.player && !selected.dead && selected.hp !== 0 && settings.showObjectives !== false && settings.showObjectiveHealth !== false;
     if (!eligible || context!==objectiveContext) {
         lastObjectiveRows=[];objectiveMissingSince=undefined;
     }
@@ -328,28 +327,49 @@ function paintObjectiveMeters(state, now) {
     const selectionSide=selected?.side ?? selected?.team ?? selectedRosterMember(selected,t?.teams)?.side;
     const records = valid && Array.isArray(t.objectiveBars) &&
         (t.objectiveSelection == null || t.objectiveSelection===t.selection)
-        ? t.objectiveBars.filter(r=>r.kind==='midboss'||r.side===5-selectionSide).slice(0,6) : [];
+        ? t.objectiveBars.filter(r=>r.kind==='midboss'||r.side===5-selectionSide).slice(0,6).map(r=>({...r})) : [];
     const exact = value => Number.isFinite(value?.current) && Number.isFinite(value?.maximum) &&
         value.current > 0 && value.current <= value.maximum;
     const match = marker => marker?.player === selected?.player &&
         marker.side === (selected.side ?? selected.team ?? selectedRosterMember(selected,t.teams)?.side) &&
         (marker.selection == null || marker.selection === t.selection) &&
         Number.isFinite(marker.expiresAt) && marker.expiresAt > now;
-    // Native visibility is authoritative. For older samplers only, a verified
-    // POV combat event may supply a bar while its short TTL is still current.
-    if (valid && t.objectiveFrame!==true && records.length===0) {
-        if (t.midBossAvailable && match(t.midBossEngagement) && (exact(t.midBossHealth) || Number.isFinite(t.midBossPercent)))
-            records.push({kind:'midboss',percent:t.midBossPercent ?? 100*t.midBossHealth.current/t.midBossHealth.maximum});
+    // A hidden stock panel can report an empty objective frame while a
+    // verified, clock-aligned selected-player damage event has exact HP.
+    // Supplement only the missing kind/side, never draw the stock strip.
+    const supplement = (kind, side, phase, reading, percent, target) => {
+        if (records.some(r=>r.kind===kind && r.side===side && r.phase===phase)) {
+            const candidates=records.filter(r=>r.kind===kind&&r.side===side&&r.phase===phase);
+            const matching=candidates.filter(r=>exact(reading)&&Math.abs(100*reading.current/reading.maximum-r.percent)<=2);
+            if (matching.length===1) {
+                Object.assign(matching[0],{current:reading.current,maximum:reading.maximum,target});
+                return;
+            }
+            // A team may have several same-type towers; only a confirmed
+            // entity handle can identify a different selected target.
+            if (target==null) return;
+
+        }
+        if (Number.isFinite(percent)&&percent>0&&percent<=100)
+            records.push({kind,side,phase,percent,target,damaged:true,...(exact(reading)?{current:reading.current,maximum:reading.maximum}:{})});
+    };
+    if (valid) {
+        if (t.midBossAvailable!==false && match(t.midBossEngagement) && (exact(t.midBossHealth) || Number.isFinite(t.midBossPercent)))
+            supplement('midboss',undefined,undefined,t.midBossHealth,t.midBossPercent ?? 100*t.midBossHealth.current/t.midBossHealth.maximum);
         const hit=t.patronEngagement, hp=t.patronHealth?.[hit?.targetSide];
-        if (match(hit) && hp?.phase===hit.phase && !hp.unavailable && (exact(hp) || Number.isFinite(hp.percent)))
-            records.push({kind:'patron',side:hit.targetSide,phase:hit.phase,
-                percent:hp.percent ?? 100*hp.current/hp.maximum});
+        if (match(hit) && hit.targetSide===5-selectionSide && hp?.phase===hit.phase && !hp.unavailable && (exact(hp) || Number.isFinite(hp.percent)))
+            supplement('patron',hit.targetSide,hit.phase,hp,hp.percent ?? 100*hp.current/hp.maximum);
+        const structure=t.structureEngagement, health=t.structureHealth;
+        if (match(structure) && structure.targetSide===5-selectionSide && health?.side===structure.targetSide &&
+                structure.kind===health.kind && structure.target===health.target && exact(health))
+            supplement(health.kind,health.side,undefined,health,100*health.current/health.maximum,health.target);
     }
     const labels = english() ? {midboss:'Mid Boss',patron:'Patron',walker:'Walker',shield:'Shrine',guardian:'Guardian'} :
         {midboss:'Мид-босс',patron:'Трон',walker:'Ходок',shield:'Святилище',guardian:'Башня'};
     const confirmed = r => r.kind==='midboss' ? match(t?.midBossEngagement) :
-        r.kind==='patron' && match(t?.patronEngagement) && t.patronEngagement.targetSide===r.side &&
-        t.patronEngagement.phase===r.phase;
+        r.kind==='patron' ? match(t?.patronEngagement) && t.patronEngagement.targetSide===r.side &&
+        t.patronEngagement.phase===r.phase : match(t?.structureEngagement)&&r.kind===t.structureEngagement.kind&&
+        r.side===t.structureEngagement.targetSide&&r.target===t.structureEngagement.target;
     // Never stack several different objective bars. Prefer a verified hit by
     // this camera, then a visible damaged native objective, then the sole
     // active candidate. Stable priorities avoid jumping between equal rows.
@@ -359,9 +379,9 @@ function paintObjectiveMeters(state, now) {
         .sort((a,b)=>priority(b)-priority(a));
     let rows = candidates.slice(0,1)
         .map(r=>{
-            const reading=r.kind==='midboss'? t.midBossHealth : r.kind==='patron'?t.patronHealth?.[r.side]:null;
+            const reading=exact(r)?r:r.kind==='midboss'? t.midBossHealth : r.kind==='patron'?t.patronHealth?.[r.side]:null;
             const measured=exact(reading) && Math.abs(100*reading.current/reading.maximum-r.percent)<=2;
-            return {kind:r.kind, side:r.side, phase:r.phase, label:labels[r.kind], percent:Number.isInteger(r.basisPoints) && r.basisPoints>0 && r.basisPoints<=10000 ? r.basisPoints/100 : r.percent,
+            return {kind:r.kind, side:r.side, phase:r.phase, target:r.target, label:labels[r.kind], percent:Number.isInteger(r.basisPoints) && r.basisPoints>0 && r.basisPoints<=10000 ? r.basisPoints/100 : r.percent,
                 text:measured ? numbers[language()].format(reading.current)+' / '+numbers[language()].format(reading.maximum)+' HP' : Math.round(r.percent)+'%'};
         });
     // Brief gaps in the same camera's held native frame must not remove
@@ -369,7 +389,7 @@ function paintObjectiveMeters(state, now) {
     // change or a confirmed dead target. Never extend the grace on a timer.
     if (rows.length) {
         lastObjectiveRows=rows;objectiveMissingSince=undefined;
-    } else if (eligible && lastObjectiveRows.length &&
+    } else if (eligible && (t.objectiveSelection==null||t.objectiveSelection===t.selection) && lastObjectiveRows.length &&
             !lastObjectiveRows.some(row=>row.kind==='midboss' && t.midBossAvailable===false ||
                 row.kind==='patron' && (t.patronHealth?.[row.side]?.unavailable===true ||
                 Number.isInteger(t.patronHealth?.[row.side]?.phase) && t.patronHealth[row.side].phase!==row.phase))) {
@@ -388,7 +408,7 @@ function paintObjectiveMeters(state, now) {
             bar.append(element('i','hud-objective-fill'),element('strong','hud-objective-value'));
             objectiveMeter.append(bar);
         }
-        const key=[r.kind,r.side,r.phase].join(':');
+        const key=[r.kind,r.side,r.phase,r.target].join(':');
         if (bar.dataset.key!==key || bar.dataset.context!==context) {
             bar.dataset.key=key;bar.dataset.context=context;
             bar.firstElementChild.style.transition='none';

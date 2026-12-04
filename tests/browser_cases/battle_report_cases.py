@@ -1876,7 +1876,7 @@ def test_custom_objective_hp_only_during_verified_combat(hud,tmp_path,profile):
         wait_for_viewport(view,page,width,height)
         before=settled_layout_measure(page,layout)
         now=int(time()*1000)
-        server.telemetry={**sample,'gameClock':f'24:{36+i}', 'objectiveBars':[], 'midBossHealth':{'current':6200,'maximum':13000},
+        server.telemetry={**sample,'gameClock':f'24:{36+i}', 'objectiveBars':[], 'objectiveFrame':True, 'midBossHealth':{'current':6200,'maximum':13000},
                           'midBossEngagement':{**marker,'expiresAt':now+3000},
                           'patronHealth':{str(target):{'phase':1,'current':6100,'maximum':10000}},
                           'patronEngagement':{**marker,'targetSide':target,'phase':1,'expiresAt':now+3000}}
@@ -1886,6 +1886,16 @@ def test_custom_objective_hp_only_during_verified_combat(hud,tmp_path,profile):
         assert settled_layout_measure(page,layout)==before
     # No browser-only HP recreation even when a native overlay is unavailable.
     assert 'midBossEngagement' in server.telemetry and 'patronEngagement' in server.telemetry
+    # Production regression: a fresh native objective frame with an empty
+    # array must still allow a confirmed relay contact and exact HP.
+    for kind in ('guardian','walker','midboss'):
+        now=int(time()*1000)
+        extra={'midBossHealth':{'current':480,'maximum':600},'midBossEngagement':{**marker,'expiresAt':now+3000}} if kind=='midboss' else {
+            'structureEngagement':{**marker,'kind':kind,'targetSide':target,'target':123,'expiresAt':now+3000},
+            'structureHealth':{'kind':kind,'side':target,'target':123,'current':480,'maximum':600}}
+        server.telemetry={**sample,'objectiveFrame':True,'objectiveBars':[],'objectiveSelection':31,**extra}
+        wait_for(lambda:js(page,f"document.querySelector('.hud-objective-meter[data-kind={kind}]')?.getAttribute('aria-valuenow')==='80'"))
+        assert js(page,"document.querySelector('.hud-objective-value').textContent.includes('480 / 600 HP')")
     # Four simultaneously active game widgets cannot stack or overlap the HUD.
     server.telemetry={**sample, 'objectiveSelection':31,'objectiveBars':[
         {'kind':'walker','side':target,'percent':84},

@@ -4,6 +4,7 @@ import json
 import sys
 from argparse import Namespace
 from dataclasses import dataclass, replace
+from datetime import datetime, date
 from errno import EADDRINUSE
 from functools import cached_property
 from pathlib import Path
@@ -16,7 +17,7 @@ from time import monotonic
 from types import MappingProxyType
 from uuid import uuid4
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
@@ -740,7 +741,8 @@ class StatManagerWindow(QWidget):
         context_actions=QGridLayout()
         context_actions.addWidget(self.button('Команды и составы…',self.configure_tournaments),0,0)
         context_actions.addWidget(self.button('Аналитика турнира',self.open_tournament_analytics),0,1)
-        context_actions.addWidget(self.button('Сохранить сводку для HUD Alt+2/3/7…',self.export_tournament_overlays,primary=True),1,0,1,2)
+        context_actions.addWidget(self.button('Сохранить сводку для HUD Alt+2/3/7…',self.export_tournament_overlays),1,0,1,2)
+        context_actions.addWidget(self.button('Сводка дня…', self.export_daily_summary,primary=True),2,0,1,2)
         history_form.addRow(context_actions)
         controls.addWidget(history_group)
         controls.addWidget(source_group)
@@ -799,6 +801,36 @@ class StatManagerWindow(QWidget):
             self.source_error('Сначала выберите турнир для новых матчей.')
             return
         self.analytics_panel.choose_overlay_history()
+
+    def export_daily_summary(self):
+        if not self.history_store or not self.tournament_context:
+            self.source_error('Сначала выберите турнир для новых матчей.')
+            return
+        today=datetime.now(self.history_store.timezone).date().isoformat()
+        value,ok=QInputDialog.getText(self,self.t('Сводка дня…'),
+                                      self.t('Дата начала матчей (ГГГГ-ММ-ДД, местное время)'),text=today)
+        if not ok:
+            return
+        try:
+            day=date.fromisoformat(value.strip())
+            from .daily_summary import encode_daily_summary
+            body=encode_daily_summary(self.history_store,self.tournament_context,day)
+            report=json.loads(body)
+        except (OSError,ValueError,TypeError,SqliteError) as error:
+            self.source_error(str(error))
+            return
+        path,_=QFileDialog.getSaveFileName(self,self.t('Сводка дня…'),f'dsm-day-{day.isoformat()}.json','JSON (*.json)')
+        if not path:
+            return
+        target=QSaveFile(path)
+        if not target.open(QIODevice.OpenModeFlag.WriteOnly) or target.write(body)!=len(body) or not target.commit():
+            target.cancelWriting()
+            self.source_error(target.errorString())
+            return
+        self.source_error('')
+        self.set_status('Сводка дня сохранена · финалов: {count} · для HUD: {included} · проверить: {review}',
+                        count=report['receivedMatchCount'],included=report['includedMatchCount'],
+                        review=len(report['unassignedMatches']))
 
     def append_match_ids(self):
         text,ok=QInputDialog.getMultiLineText(self,self.t('Добавить Match ID…'),

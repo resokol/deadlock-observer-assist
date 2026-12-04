@@ -577,3 +577,19 @@ def test_buffered_hit_can_align_with_native_subsecond_clock_without_anticipation
     assert latest['hits']==[hit]
     assert latest['observedGameMillis']==600350
     assert 'damageReading' not in fill_kda({**frame,'paused':True},[source],clock_anchor_ms=100000)['selected']
+
+
+def test_selected_structure_uses_exact_handle_and_rejects_other_camera_or_stale_relay():
+    teams=[{'side':side,'players':[{'name':f'{side}-{i}'} for i in range(6)]} for side in (2,3)]
+    rows=[dict(team=t['side'],name=p['name'],kills=0,deaths=0,assists=0) for t in teams for p in t['players']]
+    rows[0].update(heroId=17,structureHit={'kind':'guardian','targetSide':3,'target':123,
+                                          'seconds':229.5,'current':480,'maximum':600})
+    source={'gameSeconds':230,'players':rows,'matchId':'1'}
+    state={'teams':teams,'gameClock':'3:51','sampledAt':100000,'selection':5,'matchId':'1',
+           'selected':{'player':'2-0','heroId':17},'objectiveFrame':True,'objectiveBars':[]}
+    actual=fill_kda(state,[source])
+    assert actual['structureEngagement']['target']==123
+    assert actual['structureHealth']=={'kind':'guardian','side':3,'target':123,'current':480,'maximum':600}
+    for change in ({'selected':{'player':'2-1'}},{'cameraSwitching':True},{'paused':True},
+                   {'gameClock':'3:54'},{'matchId':'2'},{'matchEnded':True}):
+        assert 'structureEngagement' not in fill_kda({**state,**change},[source])

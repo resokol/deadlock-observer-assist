@@ -116,6 +116,7 @@ export class ObjectiveCombat {
     }
 
     hit(demo, data, clock) {
+        this.lastConfirmedHit = false;
         if (!Number.isSafeInteger(data.damage) || data.damage <= 0 ||
             ![data.entindexAttacker, data.entindexVictim].every(i => Number.isSafeInteger(i) && i > 0)) return false;
         const attacker = demo.getEntity(data.entindexAttacker), victim = demo.getEntity(data.entindexVictim);
@@ -134,8 +135,61 @@ export class ObjectiveCombat {
         if (!Number.isFinite(seconds) || seconds < 0 || !target || target.handle !== boss.handle ||
             side === owners[0].getField('m_iTeamNum')) return false;
         const firstHit = !hits.has(pawn.handle);
+        this.lastConfirmedHit = true;
         this.#hits.set(pawn.handle, {seconds, owner: combatant(owners[0]), target:boss.handle, phase:target.phase, side});
         return firstHit;
+    }
+}
+
+// Structure combat is keyed by the full entity handle, not just its team:
+// several guardians/walkers may be alive simultaneously on one side.
+const structureKinds = new Map([
+    ['CNPC_Boss_Tier1','guardian'],
+    ['CNPC_Boss_Tier2','walker'],
+]);
+function structureReading(entity) {
+    const kind=structureKinds.get(entity?.class?.name);
+    if (!kind || entity.active===false || !Number.isSafeInteger(entity.handle)) return null;
+    const side=entity.getField('m_iTeamNum'),current=entity.getField('m_iHealth'),
+        maximum=entity.getField('m_iMaxHealth'),life=entity.getField('m_lifeState');
+    if (![2,3].includes(side)||life!==0||!Number.isSafeInteger(current)||!Number.isSafeInteger(maximum)
+            ||current<=0||current>maximum) return null;
+    return {kind,targetSide:side,target:entity.handle,current,maximum};
+}
+export class StructureCombat {
+    #hits=new Map();
+    #clock=null;
+    recent(demo,seconds) {
+        if (!Number.isFinite(seconds)||this.#clock!==null&&seconds<this.#clock) this.#hits.clear();
+        this.#clock=seconds;
+        const active=new Map();
+        if (!this.#hits.size) return active;
+        const owners=new Set(demo.getEntitiesByClassName('CCitadelPlayerController').map(combatant));
+        for (const [pawn,hit] of this.#hits) {
+            const reading=structureReading(demo.getEntityByHandle(hit.target));
+            if (!reading||reading.kind!==hit.kind||reading.targetSide!==hit.targetSide||
+                    !owners.has(hit.owner)||seconds-hit.seconds>=3||seconds<hit.seconds) this.#hits.delete(pawn);
+            else active.set(pawn,{...reading,seconds:hit.seconds});
+        }
+        return active;
+    }
+    hit(demo,data,clock) {
+        if (!Number.isSafeInteger(data.damage)||data.damage<=0||
+            ![data.entindexAttacker,data.entindexVictim].every(i=>Number.isSafeInteger(i)&&i>0))return false;
+        const a=demo.getEntity(data.entindexAttacker),v=demo.getEntity(data.entindexVictim);
+        if(!a||!v||a===v)return false;
+        const target=structureReading(a)||structureReading(v);
+        if(!target)return false;
+        const pawn=a.handle===target.target?v:a;
+        if(pawn.class?.name!=='CCitadelPlayerPawn'||pawn.active===false)return false;
+        const owners=demo.getEntitiesByClassName('CCitadelPlayerController').filter(p=>
+            [2,3].includes(p.getField('m_iTeamNum'))&&p.getField('m_hHeroPawn')===pawn.handle);
+        const seconds=typeof clock==='function'?clock():clock;
+        if(owners.length!==1||owners[0].getField('m_iTeamNum')===target.targetSide||
+            !Number.isFinite(seconds)||seconds<0)return false;
+        this.recent(demo,seconds);
+        this.#hits.set(pawn.handle,{...target,owner:combatant(owners[0]),seconds});
+        return true;
     }
 }
 

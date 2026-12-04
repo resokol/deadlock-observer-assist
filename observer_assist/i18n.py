@@ -2071,6 +2071,9 @@ TEMPLATES.update({
 })
 CATALOG.update({
     'Турнир · матчи': 'Tournament · matches',
+    'Сводка дня…': 'Daily summary…',
+    'Дата начала матчей (ГГГГ-ММ-ДД, местное время)': 'Match start date (YYYY-MM-DD, local time)',
+    'Сводка дня сохранена · финалов: {count} · для HUD: {included} · проверить: {review}': 'Daily summary saved · finals: {count} · for HUD: {included} · review: {review}',
     'Дополнительно…': 'More…',
     'Турнир и этап': 'Tournament and stage',
     'Например: Квалификация': 'e.g. Qualification',

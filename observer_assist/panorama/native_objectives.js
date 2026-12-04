@@ -133,7 +133,7 @@ function doaVisibleObjectiveBars(hud) {
         const root = hud?.FindChildTraverse(id);
         if (!root?.IsValid() || root.paneltype !== 'TeamObjectiveHealthPanel') continue;
         for (const row of root.FindChildrenWithClassTraverse('objective')) {
-            if (!row.IsValid() || row.visible === false || !row.BHasClass('is_active') ||
+            if (!row.IsValid() || row.visible === false || (!row.BHasClass('is_active') && !row.BHasClass('on_damaged')) ||
                 row.BHasClass('is_dead') || row.BHasClass('is_transforming') ||
                 row.BHasClass('ObjectiveInvulnerable') || row.BHasClass('cant_damage') ||
                 (row.BHasClass('is_titan') && row.BHasClass('out_of_combat') && !row.BHasClass('on_damaged'))) continue;
