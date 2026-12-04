@@ -461,7 +461,7 @@ test('reads native investment immediately, independent of SourceTV items',()=>{
     const row=panel('Player','CitadelHudTopBarPlayer',[],[graph]);
     const root=panel('Hud','Panel');
     const sandbox={Date:{now:()=>2000},$:{GetContextPanel:()=>root,Schedule(){},Msg(){}}};
-    const exposed=source.replace('    $.Schedule(sampleInterval, sample);\n})();','    globalThis.readInvestment=nativeInvestment;\n    $.Schedule(sampleInterval, sample);\n})();');
+    const exposed=source.replace(/    \$\.Schedule\(sampleInterval, sample\);\r?\n\}\)\(\);/,'    globalThis.readInvestment=nativeInvestment;\n    $.Schedule(sampleInterval, sample);\n})();');
     vm.runInNewContext(exposed,sandbox);
     assert.deepEqual(JSON.parse(JSON.stringify(sandbox.readInvestment(row))),{weapon:3700,vitality:0,spirit:9100});
 });
