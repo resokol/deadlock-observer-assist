@@ -542,3 +542,24 @@ registered account is rejected. In HUD, a corroborated new lineup suggests
 the sides without overriding a manual selection for the current match; click
 the existing current-match roster import to confirm registration. Names with
 no verified account can still be imported. The spreadsheet itself is read-only.
+
+### Qualification averages and native HUD feedback (0.4.55 / DSM 1.0.32)
+
+Alt+3 shows current K/D/A, plus confirmed tournament KDA, win rate, mean
+DPS, mean hero damage, healing and objective damage when measured. DPS
+per game is hero damage divided by that game's duration in seconds, then
+the arithmetic mean over measured, completed games. KDA is
+(sum kills + assists) / max(1,sum deaths) over complete K/D/A observations.
+Absent metrics are blank; checkpoints never enter the Alt+3 averages.
+The DSM season feed and Alt+7 expose the same DPS average and best match.
+Deadlock has no enforced fixed healer/tank roles in this data: show measured
+healing and objective damage rather than inventing classifications.
+
+Native item progression is read from the currently observed player's game
+bar graph before relay ownership is available. Objective HP keeps a stock
+fallback where the custom measurement cannot be drawn. Native critical
+labels are kept separately from the suppressed kill/assist rewards. Replay
+hits are shown only less than 750 ms behind the verified game clock; measured
+critical damage is marked CRIT, stale hits are discarded. SourceTV transport
+delay is external and cannot be removed by the overlay. Restart the game
+between matches to load the refreshed managed Panorama VPK.

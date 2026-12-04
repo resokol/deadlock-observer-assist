@@ -159,7 +159,8 @@ export class HeroDamageHits {
         if(this.#last!==null&&sec<this.#last){this.#rows.clear();}
         this.#last=sec;
         const key=combatant(attacker[0]),rows=this.#rows.get(key)||[];
-        rows.push({id:++this.#sequence,gameSeconds:sec,amount:data.damage});
+        const crit=Number.isFinite(data.critDamage)&&data.critDamage>0;
+        rows.push({id:++this.#sequence,gameSeconds:sec,amount:data.damage,...(crit?{critical:true}: {})});
         this.#rows.set(key,rows.filter(r=>sec-r.gameSeconds<=3).slice(-12));
         return true;
     }

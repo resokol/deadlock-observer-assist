@@ -11,7 +11,7 @@ from .tournaments import validate_team_logo
 
 
 _METRICS = ('soulsPerMinute', 'heroDamage', 'heroHealing', 'killParticipation',
-            'objectiveDamage', 'kda', 'winRate', 'kills')
+            'objectiveDamage', 'heroDps', 'kda', 'winRate', 'kills')
 _LEADERS = _METRICS[:-1]
 _LIMIT = 12
 
@@ -51,7 +51,7 @@ def tournament_analytics(data):
         'matches': 0, 'playerSamples': 0, 'teams': [], 'players': [],
         'heroes': [], 'playerHeroes': [], 'builds': [], 'buildSamples': 0,
         'leaders': {metric: [] for metric in _LEADERS}, 'objectives': [],
-        'records': {key: None for key in ('shortestMatch', 'longestMatch', 'heroDamage', 'heroHealing',
+        'records': {key: None for key in ('shortestMatch', 'longestMatch', 'heroDamage', 'heroHealing', 'heroDps',
                                           'kills', 'kda', 'objectiveDamage', 'souls')}, 'lanes': [],
     }
     if not data:
@@ -135,7 +135,8 @@ def tournament_analytics(data):
             total_kills = team_kills[p['side']]
             kp = ((kills + assists) / total_kills
                   if kills is not None and assists is not None and total_kills and kills + assists <= total_kills else None)
-            measurements = {'soulsPerMinute': (_metric(p.get('soulsPerMinute')) if match.get('localCorrection') else
+            dealt=_metric(p.get('heroDamage'))
+            measurements = {'heroDps':dealt/duration if dealt is not None and duration and not provisional else None,'soulsPerMinute': (_metric(p.get('soulsPerMinute')) if match.get('localCorrection') else
                                                 souls * 60 / duration if souls is not None and duration else None),
                             'heroDamage': _metric(p.get('heroDamage')), 'heroHealing': _metric(p.get('heroHealing')),
                             'objectiveDamage': _metric(p.get('objectiveDamage')),
@@ -153,7 +154,7 @@ def tournament_analytics(data):
             record_row = {**person, **match_context, 'teamId': historical_team['id'],
                           'teamName': historical_team['name'], 'hero': hero if _identity(hero) else None,
                           **({'provisional':True} if provisional else {})}
-            for field in ('heroDamage', 'heroHealing', 'objectiveDamage', 'kills', 'kda'):
+            for field in ('heroDamage', 'heroHealing', 'objectiveDamage', 'heroDps', 'kills', 'kda'):
                 _record(records, field, measurements[field], record_row)
             _record(records, 'souls', souls, record_row)
 

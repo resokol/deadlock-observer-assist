@@ -31,6 +31,7 @@ const metricNames = {
     kda: tr("Лучший K/D/A", "Best K/D/A"),
     winRate: tr("Винрейт игрока", "Player win rate"),
     heroDamage: tr("Урон по героям", "Hero damage"),
+    heroDps: tr("Средний DPS", "Hero DPS"),
     heroHealing: tr("Лечение героев", "Hero healing"),
     killParticipation: tr("Участие в убийствах", "Kill participation"),
     objectiveDamage: tr("Урон по объектам", "Objective damage"),
@@ -203,8 +204,8 @@ function cards(data) {
         tr("Победы–поражения", "Wins–losses") + ' · ' + integer(row.wins) + '–' + integer(row.losses),
         rate(row), played(row), teamLogo(row)));
 
-    const leaderKeys = carousel ? ['kda', 'heroDamage', 'soulsPerMinute', 'heroHealing', 'killParticipation'] :
-        ['kda', 'heroDamage', 'soulsPerMinute', 'heroHealing'];
+    const leaderKeys = carousel ? ['kda', 'heroDamage', 'heroDps','soulsPerMinute', 'heroHealing', 'killParticipation'] :
+        ['kda', 'heroDamage', 'heroDps','soulsPerMinute', 'heroHealing'];
     const leaders = leaderKeys.map(metric => {
         const top = data.leaders?.[metric]?.[0];
         return entry(metricNames[metric], top ? [top.name, top.teamName].filter(Boolean).join(' · ') :
@@ -225,7 +226,7 @@ function cards(data) {
     const objectives = data.objectives.map(row => entry(row.name, row.teamName,
         displayMetric('objectiveDamage', row.value), null, playerArt(data, row)));
 
-    const recordKeys = carousel ? ['shortestMatch','longestMatch','heroDamage','kda','kills','heroHealing','objectiveDamage','souls'] :
+    const recordKeys = carousel ? ['shortestMatch','longestMatch','heroDamage','heroDps','kda','kills','heroHealing','objectiveDamage','souls'] :
         ['shortestMatch','longestMatch','heroDamage','kda'];
     const records = recordKeys.map(key => {
         const row = data.records?.[key];

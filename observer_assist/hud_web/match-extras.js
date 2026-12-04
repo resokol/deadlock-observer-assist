@@ -227,6 +227,9 @@ function paintInvestment(telemetry, settings, catalog, assets) {
     investment.hidden = !selected?.player || settings?.showInvestment === false;
     if (investment.hidden) return;
     const categories = ['weapon','vitality','spirit'];
+    const nativeRaw=selected?.nativeInvestment ?? player?.nativeInvestment;
+    const native=categories.map(type=>Number.isInteger(nativeRaw?.[type])&&nativeRaw[type]>=0&&nativeRaw[type]<=10000?nativeRaw[type]:null);
+    const hasNative=native.some(v=>v!==null);
     const nativeLower = visibleInvestment([...(selected.itemSlots ?? []), ...(selected.passiveItemSlots ?? [])], catalog, assets?.itemAliases);
     // Missing replay updates must not claim a stale exact estimate when the
     // current native inventory already proves a higher lower bound.
@@ -237,7 +240,7 @@ function paintInvestment(telemetry, settings, catalog, assets) {
             .map(type => [type, Math.max(nativeLower[type] ?? 0, lower?.[type] ?? 0)]));
     }
     const values = categories.map(k => Number.isFinite(metrics?.[k]) && metrics[k] >= 0 ? metrics[k] : null);
-    const key = JSON.stringify([values, lower, language()]);
+    const key = JSON.stringify([values, lower, native, language()]);
     if (lastInvestment === key) return;
     lastInvestment = key;
     const labels = wordsFor();
@@ -252,13 +255,13 @@ function paintInvestment(telemetry, settings, catalog, assets) {
         const track = element('div', 'hud-investment-track');
         const fill = element('i');
         const value = values[index];
-        const percent = complete ? (total ? Math.round(100 * value / total) : 0) : null;
+        const percent = hasNative ? (native[index]===null?null:native[index]/100) : complete ? (total ? Math.round(100 * value / total) : 0) : null;
         const minimum = lower?.[type];
-        const partial = percent === null && Number.isFinite(minimum) && lowerTotal > 0;
+        const partial = !hasNative && percent === null && Number.isFinite(minimum) && lowerTotal > 0;
         fill.style.height = (percent ?? (partial ? Math.round(100 * minimum / lowerTotal) : 0)) + '%';
         track.append(fill);
         cell.append(track);
-        const label = labels[type] + ': ' + (value === null
+        const label = labels[type] + ': ' + (hasNative ? (percent===null?labels.unknown:Math.round(percent)+'%') : value === null
             ? (Number.isFinite(minimum) && minimum >= 0 ? labels.atLeast + ' ' + num.format(minimum) + ' ' + labels.souls : labels.unknown)
             : num.format(value) + ' ' + labels.souls);
         cell.title = label;
@@ -271,12 +274,12 @@ function paintInvestment(telemetry, settings, catalog, assets) {
             cell.setAttribute('aria-valuemin', '0');
             cell.setAttribute('aria-valuemax', '100');
             cell.setAttribute('aria-valuenow', String(percent));
-            cell.setAttribute('aria-valuetext', num.format(value) + ' ' + labels.souls + ' · ' + percent + '%');
+            cell.setAttribute('aria-valuetext', hasNative?Math.round(percent)+'%':num.format(value) + ' ' + labels.souls + ' · ' + percent + '%');
         }
         entries.push(label);
         row.append(cell);
     }
-    investment.title = labels.investment + ' · ' + entries.join(' · ');
+    investment.title = (hasNative?(english()?'Native item progression':'Прогресс вложений · игра'):labels.investment) + ' · ' + entries.join(' · ');
     investment.setAttribute('aria-label', investment.title);
     investment.replaceChildren(row);
 }
@@ -315,7 +318,7 @@ function paintObjectiveMeters(state, now) {
     if (!objectiveMeter) return;
     const context = JSON.stringify([t?.matchId,t?.selection,selected?.player]);
     const eligible = t && !t.matchEnded && !t.cameraSwitching &&
-        selected?.player && !selected.dead && selected.hp !== 0 && settings.showObjectives !== false && settings.showObjectiveHealth !== false &&
+        selected?.player && !selected.dead && selected.hp !== 0 && t.nativeObjectiveHealthFallback!==true && settings.showObjectives !== false && settings.showObjectiveHealth !== false &&
         (t.objectiveSelection == null || t.objectiveSelection===t.selection);
     if (!eligible || context!==objectiveContext) {
         lastObjectiveRows=[];objectiveMissingSince=undefined;
@@ -342,8 +345,8 @@ function paintObjectiveMeters(state, now) {
             records.push({kind:'patron',side:hit.targetSide,phase:hit.phase,
                 percent:hp.percent ?? 100*hp.current/hp.maximum});
     }
-    const labels = english() ? {midboss:'Mid Boss',patron:'Patron',walker:'Walker',shield:'Shrine'} :
-        {midboss:'Мид-босс',patron:'Трон',walker:'Ходок',shield:'Святилище'};
+    const labels = english() ? {midboss:'Mid Boss',patron:'Patron',walker:'Walker',shield:'Shrine',guardian:'Guardian'} :
+        {midboss:'Мид-босс',patron:'Трон',walker:'Ходок',shield:'Святилище',guardian:'Башня'};
     const confirmed = r => r.kind==='midboss' ? match(t?.midBossEngagement) :
         r.kind==='patron' && match(t?.patronEngagement) && t.patronEngagement.targetSide===r.side &&
         t.patronEngagement.phase===r.phase;
@@ -351,7 +354,7 @@ function paintObjectiveMeters(state, now) {
     // this camera, then a visible damaged native objective, then the sole
     // active candidate. Stable priorities avoid jumping between equal rows.
     const priority = r => (confirmed(r)?100:0)+(r.damaged?20:0)+
-        ({patron:r.phase===1?8:5,midboss:6,walker:3,shield:2}[r.kind]||0);
+        ({patron:r.phase===1?8:5,midboss:6,walker:3,shield:2,guardian:1}[r.kind]||0);
     const candidates=records.filter(r=>labels[r?.kind] && Number.isFinite(r.percent) && r.percent>0 && r.percent<=100)
         .sort((a,b)=>priority(b)-priority(a));
     let rows = candidates.slice(0,1)

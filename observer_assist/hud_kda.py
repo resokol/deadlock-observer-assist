@@ -488,9 +488,10 @@ def damage_reading(snapshot, source, replay, native, history, current):
         if field=='damage15':
             reading['windowSeconds']=round(duration,2)
     if current-sec<=2:
-        hits=[{'id':r['id'],'gameSeconds':r['gameSeconds'],'amount':r['amount']} for r in replay.get('heroDamageHits',[])
+        hits=[{'id':r['id'],'gameSeconds':r['gameSeconds'],'amount':r['amount'],
+               **({'critical':True} if r.get('critical') is True else {})} for r in replay.get('heroDamageHits',[])
               if isinstance(r,dict) and type(r.get('id')) is int and type(r.get('amount')) is int and r['amount']>0
-              and type(r.get('gameSeconds')) in (int,float) and 0<=current-r['gameSeconds']<=1.5]
+              and type(r.get('gameSeconds')) in (int,float) and 0<=current-r['gameSeconds']<=0.75]
         if hits: reading['hits']=hits[-4:]
     return reading if any(k in reading for k in ('damage15','dps','hits')) else None
 

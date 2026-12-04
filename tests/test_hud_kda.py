@@ -520,7 +520,7 @@ def test_selected_rolling_damage_15_seconds_and_dps_are_measured_not_match_total
 def test_recent_hero_hits_are_identity_bound_and_never_shown_from_delayed_source():
     from observer_assist.hud_kda import fill_kda
     p={'name':'A','team':2,'accountId':42,'heroId':12,'heroDamage':800,
-        'heroDamageHits':[{'id':1,'gameSeconds':599.5,'amount':42},{'id':2,'gameSeconds':590,'amount':80}]}
+        'heroDamageHits':[{'id':1,'gameSeconds':599.5,'amount':42,'critical':True},{'id':2,'gameSeconds':590,'amount':80}]}
     s={'matchId':'123','gameSeconds':600,'players':[p]}
     f={'matchId':'123','gameClock':'10:00','sampledAt':100000,'selected':{'player':'A','side':2},
        'teams':[{'side':2,'players':[{'name':'A','heroId':12,'_accountId':42}]},{'side':3,'players':[]}]}
@@ -543,7 +543,7 @@ def test_damage_meter_uses_relay_game_clock_even_when_relay_is_ahead_in_wall_tim
     selected=fill_kda(frame,history)['selected']
     assert selected['damageReading']['damage15']==2000
     assert selected['damageReading']['dps']==200
-    assert selected['damageReading']['hits'][0]['amount']==123
+    assert 'hits' not in selected['damageReading']  # late hits no longer flash after the actual shot
     assert fill_kda({**frame,'matchId':'124'},history)['selected'].get('damageReading') is None
 
 

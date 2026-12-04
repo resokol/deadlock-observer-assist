@@ -20,6 +20,8 @@ PLAYER_CARD_FIELDS = {
     'name': 'Ник игрока', 'hero': 'Герой', 'rank': 'Ранг',
     'kda': 'K / D / A в матче', 'winRate': 'Победы в турнире',
     'matches': 'Матчей в турнире', 'avgHeroDamage': 'Средний урон в турнире',
+    'avgDps':'Средний DPS в турнире','avgHeroHealing':'Среднее лечение в турнире',
+    'avgObjectiveDamage':'Средний урон по объектам','historyKda':'KDA за турнир',
 }
 API = 'https://api.deadlock-api.com/v1'
 LANES = {1: 'Жёлтая', 4: 'Синяя', 6: 'Зелёная'}
@@ -347,7 +349,7 @@ class HeroStatistics:
         elapsed = int(clock[1])*60 + int(clock[2]) if clock else None
         damage = _number((demo_player if preview else player).get('heroDamage'))
         rates = ({'matchDamagePerMinute': round(damage * 60 / elapsed),
-                  'matchDps': round(damage / elapsed)} if elapsed and damage is not None and damage >= 0 else {})
+                  'matchDps': round(damage / elapsed),'matchHeroDamage':round(damage)} if elapsed and damage is not None and damage >= 0 else {})
         return {
             'preview': preview, 'historyStatus': status,
             **({'tournamentName': self._tournament_history.name} if not preview and self._tournament_history is not None else {}),

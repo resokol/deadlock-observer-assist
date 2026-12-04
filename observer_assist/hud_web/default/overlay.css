@@ -547,7 +547,7 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
 /* A connected, flowing original flame ring: transparent portrait opening,
    continuous graduated edge and broad tongues, never disconnected sparks. */
 #hud :is(.roster-portrait, .player-portrait)[data-streak]::before {
-    inset: -10% -10% -10%;
+    inset: -20% -14% -10%;
     background: url('/hud-streak-ring.svg') no-repeat 0 0 / 6400% 100%;
     mask-image: none;
     animation: hud-streak-flow 1s steps(64, jump-none) infinite;
@@ -555,12 +555,25 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
 }
 /* Do not leave the observed/team outline showing through the animated flame. */
 #hud :is(.roster-portrait, .player-portrait)[data-streak] {
-    box-shadow: none;
-    border-color: transparent;
+    box-shadow: none !important;
+    border-color: transparent !important;
+    outline: none !important;
+    background: transparent;
+}
+#hud :is(.roster-portrait, .player-portrait)[data-streak] > .art,
+#hud :is(.roster-portrait, .player-portrait)[data-streak] > .art::after {
+    box-shadow: none !important;
+    border-color: transparent !important;
+    outline: none !important;
 }
 #hud :is(.roster-portrait, .player-portrait)[data-streak] > .art::after {
-    box-shadow: none;
+    content:none !important;
 }
+/* Draw the continuous flame over the portrait's actual edge. */
+#hud :is(.roster-portrait, .player-portrait)[data-streak]::before {
+    z-index:3;
+}
+#hud :is(.roster-portrait, .player-portrait)[data-streak]::after {z-index:4;}
 @keyframes hud-streak-flow {
     from { background-position-x: 0%; }
     to { background-position-x: 100%; }
@@ -653,13 +666,14 @@ html[data-health-gradient][data-low-hp] #hud .health-bar > #health-fill {
 }
 
 #hud #damage-hit-popup {
-    position:fixed; left:55%; top:48%; transform:translateY(-50%); display:grid;
+    position:fixed; left:57%; top:43%; transform:translateY(-50%); display:grid;
     gap:3px; color:#ffd68a; text-shadow:1px 1px 2px #151919,-1px -1px 2px #151919;
     font:850 clamp(17px,1.6vw,30px)/1 var(--face,sans-serif); font-variant-numeric:tabular-nums;
     pointer-events:none; z-index:2;
 }
 #hud #damage-hit-popup[hidden] {display:none;}
-#hud #damage-hit-popup > span {animation:damage-hit-fade .7s ease-out both;}
+#hud #damage-hit-popup > span {animation:damage-hit-fade .52s ease-out both;}
+#hud #damage-hit-popup > span[data-critical] {color:#ffad45;font-size:1.18em;text-shadow:0 1px 3px #151919,0 0 4px #ff9f1c80;}
 @keyframes damage-hit-fade {0%{opacity:1;transform:translateY(5px);}65%{opacity:1;}100%{opacity:0;transform:translateY(-9px);}}
 /* The compact left-card variant has an inset health track and less width.
    Keep its centered effect group on its own row rather than crowd it. */

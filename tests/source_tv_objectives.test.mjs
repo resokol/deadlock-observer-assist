@@ -62,6 +62,8 @@ test('hero damage readings contain only measured opposing hero hits for current 
     assert.equal(hits.hit(demo,{entindexAttacker:1,entindexVictim:3,damage:44},10),false);
     assert.equal(hits.hit(demo,{entindexAttacker:1,entindexVictim:2,damage:42},10),true);
     assert.deepEqual(hits.recent(aa,10.5),[{id:1,gameSeconds:10,amount:42}]);
+    assert.equal(hits.hit(demo,{entindexAttacker:1,entindexVictim:2,damage:65,critDamage:12.5},10.6),true);
+    assert.equal(hits.recent(aa,10.7).at(-1).critical,true);
     assert.deepEqual(hits.recent(bb,10.5),[]);
     assert.deepEqual(hits.recent(aa,13),[]);
     assert.deepEqual(hits.recent(owner(1,999,2),10.5),[]);

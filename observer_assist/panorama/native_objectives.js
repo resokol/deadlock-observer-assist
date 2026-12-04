@@ -136,16 +136,17 @@ function doaVisibleObjectiveBars(hud) {
             if (!row.IsValid() || row.visible === false || !row.BHasClass('is_active') ||
                 row.BHasClass('is_dead') || row.BHasClass('is_transforming') ||
                 row.BHasClass('ObjectiveInvulnerable') || row.BHasClass('cant_damage') ||
-                (row.BHasClass('out_of_combat') && !row.BHasClass('on_damaged'))) continue;
+                (row.BHasClass('is_titan') && row.BHasClass('out_of_combat') && !row.BHasClass('on_damaged'))) continue;
             const kind = row.BHasClass('show_roar_threshold') ? 'midboss' :
                 row.BHasClass('is_titan') ? 'patron' :
                 row.BHasClass('is_tier2') ? 'walker' :
+                row.BHasClass('is_tier1') ? 'guardian' :
                 row.BHasClass('is_shield_generator') ? 'shield' : null;
             if (!kind) continue;
             let side = null;
             for (let parent = row; parent && parent !== root; parent = parent.GetParent?.()) {
-                if (parent.BHasClass('team1') || parent.id === 'team_friendly_container') { side=2; break; }
-                if (parent.BHasClass('team2') || parent.id === 'team_enemy_container') { side=3; break; }
+                if (parent.BHasClass('team1') || parent.BHasClass('Team1') || parent.id === 'team_friendly_container') { side=2; break; }
+                if (parent.BHasClass('team2') || parent.BHasClass('Team2') || parent.id === 'team_enemy_container') { side=3; break; }
             }
             if (kind !== 'midboss' && side === null) continue;
             const basisPoints = doaObjectiveBasisPoints(row);

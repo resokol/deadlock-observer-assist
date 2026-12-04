@@ -7,7 +7,7 @@ from .table_layout import global_cell
 
 
 PLAYER_COLUMNS = ('identity', 'account_id', 'name', 'team_names', 'matches', 'wins', 'result_samples', 'win_rate',
-                  'nicknames', 'kda_samples', 'kda', 'kda_text',
+                  'nicknames', 'kda_samples', 'kda', 'kda_text', 'dps_samples','avg_dps','max_dps','max_dps_match_id',
                   *(key for metric in METRICS for key in (f'{metric}_samples', f'avg_{metric}',
                                                           f'max_{metric}', f'max_{metric}_match_id')))
 TEAM_COLUMNS = ('team_id', 'name', 'tournament', 'matches', 'wins', 'losses', 'result_samples', 'win_rate',
@@ -88,7 +88,7 @@ BROADCAST_COLUMNS = tuple(dict.fromkeys((
     'match_id', 'played_at', 'duration_seconds', 'identity', 'name', 'account_id', 'team_id',
     'team_name', 'hero_id', 'side', 'winner_team', 'winning_side', 'wins', 'losses', 'matches',
     'win_rate', 'result_samples', 'kda_ratio', 'kda_text', 'kda', 'kda_samples', 'best_kill_streak_observed',
-    'hero_name', 'accuracy', 'headshot_rate', 'kill_participation', 'self_healing',
+    'hero_name', 'accuracy', 'headshot_rate', 'kill_participation', 'self_healing','dps',
     *METRICS, *PLAYER_COLUMNS, *TEAM_COLUMNS, *MATCH_COLUMNS,
     *(f'total_{metric}' for metric in METRICS), 'detail_json',
 )))
@@ -142,6 +142,8 @@ def broadcast_table(store, tournament_id):
             result['wins'] = int(p['side']==match['winning_side']) if known else None
             if all(p.get(k) is not None for k in ('kills','deaths','assists')):
                 result['kda'] = (p['kills']+p['assists'])/max(1,p['deaths'])
+            if p.get('hero_damage') is not None and match.get('duration_seconds') and match['duration_seconds']>0:
+                result['dps']=p['hero_damage']/match['duration_seconds']
             performances.append(result)
             by_player[p['identity']].append(result)
             if p['hero_id'] is not None:
@@ -176,7 +178,7 @@ def broadcast_table(store, tournament_id):
             values[f'avg_{metric}']=sum(observed)/len(observed) if observed else None
             values[f'{metric}_samples']=len(observed)
         add('hero','aggregate',values)
-    for metric in (*METRICS,'kda'):
+    for metric in (*METRICS,'dps','kda'):
         records=sorted((p for p in performances if p.get(metric) is not None),key=lambda p:(-p[metric],p['match_id'],p['identity']))
         for rank, p in enumerate(records,1):
             add('match_record','best_performance',{**p,'metric':metric,'rank':rank,'value':p[metric],'samples':len(records)})
@@ -256,6 +258,8 @@ def _player_rows(match):
             result['wins']=int(p['side']==match['winning_side'])
         if all(p.get(k) is not None for k in ('kills','deaths','assists')):
             result['kda']=(p['kills']+p['assists'])/max(1,p['deaths'])
+        if p.get('hero_damage') is not None and match.get('duration_seconds') and match['duration_seconds']>0:
+            result['dps']=p['hero_damage']/match['duration_seconds']
         yield result
 
 
@@ -447,7 +451,7 @@ def season_table(store, season):
     # retrieve every qualifying player (not just those on the leaderboard).
     for rank,p in enumerate(ordered,1):
         rows.append({'record_type':'player','section':'aggregate',**ctx,**p,'rank':rank})
-    for field in (*METRICS,'kda'):
+    for field in (*METRICS,'dps','kda'):
         for mode,key in [('average','kda' if field=='kda' else 'avg_'+field),
                          ('total','total_'+field)]:
             ranked=sorted((p for p in enriched if p.get(key) is not None),key=lambda p:(-p[key],p['identity']))
@@ -455,7 +459,7 @@ def season_table(store, season):
                 rows.append({'record_type':'leader','section':mode,**ctx,**p,'rank':rank,'metric':field,'value':p[key]})
     for p in sorted(teams,key=lambda r:(-r['wins'],-(r['win_rate'] or 0),r['name'])):
         rows.append({'record_type':'team','section':'standings',**ctx,**p})
-    for metric in (*METRICS,'kda','best_kill_streak_observed','accuracy','headshot_rate','kill_participation','self_healing'):
+    for metric in (*METRICS,'dps','kda','best_kill_streak_observed','accuracy','headshot_rate','kill_participation','self_healing'):
         ranked=sorted((p for p in performances if p.get(metric) is not None),key=lambda p:(-p[metric],p['match_id'],p['identity']))
         if ranked:
             rows.append({'record_type':'match_record','section':'records',**ctx,**ranked[0],'rank':1,'metric':metric,

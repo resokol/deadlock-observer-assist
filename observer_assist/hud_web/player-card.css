@@ -70,7 +70,8 @@ html.observer-overlay.center-vitals { --dock-vitals: 0px; }
     }
 }
 .observer-overlay header { padding: .66rem .9rem; }
-.observer-overlay dl > div { padding: .4rem .9rem; }
+.observer-overlay dl > div { padding: .27rem .65rem; gap:.35rem; font-size:.91rem; }
+.observer-overlay dd { white-space:nowrap; }
 .observer-overlay footer { padding: .4rem .9rem; }
 
 /* The official Battle Report dock is scaled by 0.9 in match-extras.css.

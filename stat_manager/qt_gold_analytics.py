@@ -17,12 +17,13 @@ from .qt_widgets import label, options, table_view
 
 WIN_RATE = ('Доля побед', 'Win rate')
 PLAYER_METRICS = ('soulsPerMinute', 'heroDamage', 'heroHealing', 'killParticipation',
-                  'objectiveDamage', 'kills', 'kda', 'winRate')
+                  'objectiveDamage', 'heroDps','kills', 'kda', 'winRate')
 METRICS = {
     'kda': ('KDA', 'KDA'),
     'winRate': WIN_RATE,
     'soulsPerMinute': ('Души/мин', 'Souls/min'),
     'heroDamage': ('Урон героям', 'Hero damage'),
+    'heroDps': ('DPS героям', 'Hero DPS'),
     'heroHealing': ('Лечение героев', 'Hero healing'),
     'killParticipation': ('Участие в убийствах', 'Kill participation'),
     'objectiveDamage': ('Урон объектам', 'Objective damage'),

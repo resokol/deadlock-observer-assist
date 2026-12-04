@@ -229,6 +229,8 @@ def _patron_fields(roster, game_clock=None, *, match_ended=False):
             if type(percent) is int and 1 <= percent <= 100:
                 result[side]['percent'] = percent
     fields = {'patronHealth':result} if result else {}
+    if type(roster.get('nativeObjectiveHealthFallback')) is bool:
+        fields['nativeObjectiveHealthFallback']=roster['nativeObjectiveHealthFallback']
     if isinstance(roster.get('objectiveBars'), list):
         fields['objectiveBars'] = [
             {'kind':row['kind'],'percent':row['percent'],
@@ -238,7 +240,7 @@ def _patron_fields(roster, game_clock=None, *, match_ended=False):
              **({'basisPoints':row['basisPoints']} if type(row.get('basisPoints')) is int
                 and 1 <= row['basisPoints'] <= 10000 and abs(row['basisPoints']/100-row['percent']) <= 1 else {})}
             for row in roster['objectiveBars'][:6]
-            if isinstance(row, dict) and row.get('kind') in ('midboss','patron','walker','shield')
+            if isinstance(row, dict) and row.get('kind') in ('midboss','patron','walker','shield','guardian')
             and type(row.get('percent')) is int and 1 <= row['percent'] <= 100
             and (row['kind'] == 'midboss' or row.get('side') in (2,3))
             and (row['kind'] != 'patron' or row.get('phase') in (0,1))

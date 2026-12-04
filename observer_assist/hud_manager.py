@@ -787,6 +787,8 @@ class HudManager(QWidget):
             package_id = active['id']
             package = self.hud_packages.get(package_id)
             colors = self.hud_packages.settings(package_id) or {}
+            if colors.get('showObjectives') is False or colors.get('showObjectiveHealth') is False:
+                native['objectiveHealthEnabled']=False
             # A custom HUD or explicitly customized built-in palette governs
             # the native minimap on every managed game launch. Untouched
             # built-in defaults preserve the game's original HUD behavior.

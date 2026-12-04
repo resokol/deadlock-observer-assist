@@ -41,18 +41,25 @@ function render(snapshot) {
     const kda = visible('kda') && player.kda.some(Number.isFinite)
         ? player.kda.map(value => Number.isFinite(value) ? number.format(value) : '—').join(' / ') : null;
     const history = player.history;
+    const confirmed=history?.confirmedStats;
+    const historic=Number.isFinite(history?.matches)&&history.matches>0;
+    const integer=value=>Number.isFinite(value)?number.format(Math.round(value)):null;
+    const ratio=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+    const dps=historic?confirmed?.avgDps:player.matchDps;
+    const damage=historic?(confirmed?confirmed.avgHeroDamage:history?.avgHeroDamage):player.matchHeroDamage;
+    node('dps-label').textContent=historic?'Средний DPS · турнир':'DPS · текущий матч';
+    node('damage-label').textContent=historic?'Средний урон · турнир':'Урон · текущий матч';
     const shown = [
         metric('kda-row', 'kda', kda),
-        metric('match-damage-row', 'match-damage', visible('kda') && Number.isFinite(player.matchDamagePerMinute)
-            ? number.format(player.matchDamagePerMinute) : null),
-        metric('match-dps-row', 'match-dps', visible('kda') && Number.isFinite(player.matchDps)
-            ? number.format(player.matchDps) : null),
+        metric('history-kda-row','history-kda',visible('historyKda')&&Number.isFinite(confirmed?.kda)?ratio.format(confirmed.kda):null),
+        metric('match-dps-row','match-dps',visible('avgDps')?integer(dps):null),
         metric('win-row', 'wins', visible('winRate') && Number.isFinite(history?.winRate)
             ? percent.format(history.winRate) : null),
         metric('sample-row', 'matches', visible('matches') && Number.isFinite(history?.matches)
             ? number.format(history.matches) : null),
-        metric('damage-row', 'damage', visible('avgHeroDamage') && Number.isFinite(history?.avgHeroDamage)
-            ? number.format(history.avgHeroDamage) : null),
+        metric('damage-row','damage',visible('avgHeroDamage')?integer(damage):null),
+        metric('healing-row','healing',visible('avgHeroHealing')?integer(confirmed?.avgHeroHealing):null),
+        metric('objective-row','objective',visible('avgObjectiveDamage')?integer(confirmed?.avgObjectiveDamage):null),
     ];
     card.hidden = !name && !identity && !shown.some(Boolean);
 }

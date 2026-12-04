@@ -1242,6 +1242,11 @@ class HistoryStore(DatabaseEditor):
                     maximum = max(samples, key=lambda row: row[metric]) if samples else None
                     item[f'max_{metric}'] = maximum[metric] if maximum else None
                     item[f'max_{metric}_match_id'] = maximum['match_id'] if maximum else None
+                dps=[(row['hero_damage']/row['duration_seconds'],row['match_id']) for row in rows
+                     if row['hero_damage'] is not None and row['duration_seconds'] and row['duration_seconds']>0]
+                item['dps_samples']=len(dps)
+                item['avg_dps']=sum(v for v,_ in dps)/len(dps) if dps else None
+                item['max_dps'],item['max_dps_match_id']=max(dps,key=lambda x:x[0]) if dps else (None,None)
                 complete_kda = [row for row in rows if all(row[key] is not None
                                                           for key in ('kills', 'deaths', 'assists'))]
                 item['kda_samples'] = len(complete_kda)

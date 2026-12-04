@@ -9,18 +9,25 @@ function renderDamageHits(telemetry,selected,reading,enabled,sec) {
     let layer=node('damage-hit-popup');
     if(!layer){layer=document.createElement('div');layer.id='damage-hit-popup';layer.hidden=true;node('hud')?.append(layer);}
     const key=JSON.stringify([telemetry?.matchId,telemetry?.selection,selected?.player]);
-    if(key!==hitContext||!enabled) {hitContext=key;hitIds.clear();layer.hidden=true;layer.replaceChildren();clearTimeout(hitTimer);}
+    if(key!==hitContext||!enabled) {
+        hitContext=key;hitIds.clear();layer.hidden=true;layer.replaceChildren();clearTimeout(hitTimer);
+        // A camera cut must not replay the previous observer's queued hits.
+        if(enabled&&Array.isArray(reading?.hits))for(const h of reading.hits)hitIds.add(h.id+':'+h.gameSeconds);
+    }
     if(!enabled||!reading||!Array.isArray(reading.hits)||sec===null)return;
     const hitKey=h=>h.id+':'+h.gameSeconds;
     const fresh=reading.hits.filter(h=>Number.isInteger(h?.id)&&Number.isInteger(h.amount)&&h.amount>0&&
-        Number.isFinite(h.gameSeconds)&&sec>=h.gameSeconds&&sec-h.gameSeconds<=1.5&&!hitIds.has(hitKey(h)));
+        Number.isFinite(h.gameSeconds)&&sec>=h.gameSeconds&&sec-h.gameSeconds<=0.75&&!hitIds.has(hitKey(h)));
     if(!fresh.length)return;
     for(const h of fresh)hitIds.add(hitKey(h));
     if(hitIds.size>256)hitIds=new Set([...hitIds].slice(-128));
     layer.replaceChildren(...fresh.slice(-3).map(h=>{
-        const text=document.createElement('span');text.textContent='−'+new Intl.NumberFormat('en-US').format(h.amount);return text;
+        const text=document.createElement('span');
+        text.textContent=new Intl.NumberFormat('en-US').format(h.amount)+(h.critical===true?' CRIT':'');
+        if(h.critical===true)text.dataset.critical='true';
+        return text;
     }));
-    layer.hidden=false;clearTimeout(hitTimer);hitTimer=setTimeout(()=>{layer.hidden=true;layer.replaceChildren();},700);
+    layer.hidden=false;clearTimeout(hitTimer);hitTimer=setTimeout(()=>{layer.hidden=true;layer.replaceChildren();},520);
 }
 const defs = {
     bulletShield: ['Bullet shield', '#efc65f','M-12 -13H12V1Q10 10 0 15Q-10 10 -12 1Z','M-7 -5H7M-7 0H7M-5 5H5'],
@@ -100,8 +107,8 @@ export function renderPlayerEffects(state) {
         Math.floor(reading.observedGameMillis/1000)===whole ? reading.observedGameMillis/1000 : whole;
     const usable=active && !selected.dead && settings.showDamageMeters!==false && reading &&
         ['panorama','sourcetv'].includes(reading.source) && Number.isFinite(reading.gameSeconds) &&
-        sec!==null && sec>=reading.gameSeconds && sec-reading.gameSeconds<=(reading.source==='sourcetv'?7:2);
-    const delayed=usable && sec-reading.gameSeconds>2;
+        sec!==null && sec>=reading.gameSeconds && sec-reading.gameSeconds<=0.75;
+    const delayed=usable && sec-reading.gameSeconds>0.75;
     renderDamageHits(telemetry,selected,reading,Boolean(usable&&!delayed),sec);
     drawGroup(node('shield-status'),shields,true);
     drawGroup(node('player-buffs'),buffs);

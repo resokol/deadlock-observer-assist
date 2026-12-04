@@ -1775,7 +1775,23 @@ class TournamentHistory:
             accuracy, headshots = (rate_values(key) for key in ('accuracy', 'headshotRate'))
             souls = [p['souls'] * 60 / m['durationSeconds'] for m, p in rows
                      if p.get('souls') is not None and m.get('durationSeconds')]
+            # Alt+3 and DSM qualification snapshots must average only
+            # confirmed final matches. Alt+2 may still display explicitly
+            # marked intermediate samples for its existing checkpoint view.
+            finals=[(m,p) for m,p in rows if not m.get('provisional')]
+            def final_avg(field):
+                values=[p[field] for _,p in finals if type(p.get(field)) in (int,float) and p[field]>=0]
+                return mean(values) if values else None
+            dps=[p['heroDamage']/m['durationSeconds'] for m,p in finals
+                 if type(p.get('heroDamage')) in (int,float) and p['heroDamage']>=0 and
+                    type(m.get('durationSeconds')) in (int,float) and m['durationSeconds']>0]
+            complete=[p for _,p in finals if all(type(p.get(k)) in (int,float) and p[k]>=0 for k in ('kills','deaths','assists'))]
+            confirmed_stats={'avgHeroDamage':final_avg('heroDamage'),'avgDps':mean(dps) if dps else None,
+                'avgHeroHealing':final_avg('heroHealing'),'avgObjectiveDamage':final_avg('objectiveDamage'),
+                'kda':(sum(p['kills']+p['assists'] for p in complete)/max(1,sum(p['deaths'] for p in complete))) if complete else None,
+                'dpsSamples':len(dps),'kdaSamples':len(complete)}
             result[history_key(observed)] = {
+                'confirmedStats':confirmed_stats,
                 'matches': sum(not m.get('provisional') for m,p in rows),
                 **({'samples':len(rows),'intermediateSamples':interim} if (interim:=sum(bool(m.get('provisional')) for m,p in rows)) else {}),
                 'winRate': (sum(m['winner']==p['side'] for m,p in rows if not m.get('provisional')) / confirmed if (confirmed:=sum(not m.get('provisional') for m,p in rows)) else None),

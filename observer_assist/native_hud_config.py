@@ -18,7 +18,7 @@ NATIVE_HUD_MARKER = b'const nativeHudOptions = null;'
 def normalize_native_hud_options(options):
     if options is None:
         return None
-    if not isinstance(options, dict) or options.keys() - {'minimapBackground', 'elements', 'minimapTeamColors', 'nativeObjectives', 'suppressRiftAnnouncement', 'nativeMinimapColors'}:
+    if not isinstance(options, dict) or options.keys() - {'minimapBackground', 'elements', 'minimapTeamColors', 'nativeObjectives', 'suppressRiftAnnouncement', 'nativeMinimapColors','objectiveHealthEnabled'}:
         raise ValueError('Некорректные настройки игрового HUD.')
     background = options.get('minimapBackground', True)
     elements = options.get('elements', {})
@@ -26,7 +26,8 @@ def normalize_native_hud_options(options):
     objectives = options.get('nativeObjectives', False)
     suppress_rift = options.get('suppressRiftAnnouncement', False)
     native_minimap_colors = options.get('nativeMinimapColors', False)
-    if (type(background) is not bool or type(objectives) is not bool or type(suppress_rift) is not bool or type(native_minimap_colors) is not bool or
+    objective_health=options.get('objectiveHealthEnabled',True)
+    if (type(background) is not bool or type(objectives) is not bool or type(suppress_rift) is not bool or type(native_minimap_colors) is not bool or type(objective_health) is not bool or
             not isinstance(elements, dict) or
             elements.keys() - set(NATIVE_HUD_ELEMENTS) or any(type(value) is not bool for value in elements.values())):
         raise ValueError('Некорректные настройки элементов игрового HUD.')
@@ -34,10 +35,11 @@ def normalize_native_hud_options(options):
                                any(not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value)
                                    for value in colors.values())):
         raise ValueError('Некорректные цвета команд на миникарте.')
-    if background and not elements and colors is None and not objectives and not suppress_rift and not native_minimap_colors:
+    if background and not elements and colors is None and not objectives and not suppress_rift and not native_minimap_colors and objective_health:
         return None
     normalized = {key: elements[key] for key in NATIVE_HUD_ELEMENTS if key in elements}
     result = {'minimapBackground': background, 'elements': normalized}
+    if not objective_health: result['objectiveHealthEnabled']=False
     if native_minimap_colors:
         result['nativeMinimapColors'] = True
     if suppress_rift:

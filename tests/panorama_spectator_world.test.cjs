@@ -76,12 +76,13 @@ test('reads the live native three-lane objective map and actual pause state; tin
     assert.equal(packet.teams[1].structures.titan,undefined);
     assert.equal(packet.paused,false);
     assert.deepEqual(packet.patronHealth,{3:{phase:1,percent:73}});
-    assert.equal(hpPanel.style.opacity,'0.0','native bar is hidden under the custom HUD');
+    assert.equal(hpPanel.style.opacity,'0.82','without a selected target, retain the real native HP');
+    assert.equal(packet.nativeObjectiveHealthFallback,true);
     assert.equal(packet.objectiveBars[0].kind,'patron');
     assert.equal(packet.objectiveBars[0].percent,73);
-    assert.equal(objectiveBranch.style.opacity,'0.0','native branch is hidden');
-    assert.equal(hpEnemy.style.opacity,'0.0');
-    assert.equal(objectiveBranch.style.opacity,'0.0','unrelated siblings still hidden with their branch');
+    assert.equal(objectiveBranch.style.opacity,undefined,'native branch is retained');
+    assert.equal(hpEnemy.style.opacity,undefined);
+    assert.equal(unrelated.style.opacity,'0.0','unrelated siblings remain hidden');
     assert.equal(hpEnemy.visible,false,'native visibility is never forced');
     assert.equal(icon.style.washColor,'#aa2211');
     assert.equal(neutral.style.washColor,undefined);
@@ -422,4 +423,38 @@ test('selective HUD preserves verified in-world HP but not unrelated panels or k
     assert.equal(bar.style.opacity,undefined);
     assert.equal(unrelated.style.opacity,'0.0');
     assert.equal(impact.style.opacity,'0.0');
+});
+
+
+test('preserves the actual native critical indicator without KILL/ASSIST portrait or reward',()=>{
+    const minimap=panel('minimap_persp','Panel',['TeamSpectator']);
+    const crit=panel('','Label',['criticalLabel']);
+    const reward=panel('KillAssistContainer','Panel');
+    const art=panel('heroBadge','CitadelHeroBadge');
+    const row=panel('','Panel',['damageImpactInstance','Critical'],[art,crit,reward]);
+    const dead=panel('','Panel',['damageImpactInstance','killed'],[panel('KillAssistContainer','Panel')]);
+    const impact=panel('damage_impact','CitadelDamageImpact',[],[panel('damageImpactInfo','Panel',[],[row,dead])]);
+    const root=panel('Hud','Panel',[],[minimap,impact]);
+    let tick,now=2000;
+    const configured=source.replace('const wantsMinimapOnly = false;', 'const wantsMinimapOnly = true;')
+        .replace('const nativeHudOptions = null;', 'const nativeHudOptions = {};');
+    vm.runInNewContext(configured,{Date:{now:()=>now},$:{GetContextPanel:()=>root,Schedule:(_,fn)=>{tick=fn;},Msg(){}}});
+    now+=1000;tick();
+    assert.equal(impact.style.opacity,undefined);
+    assert.equal(crit.style.opacity,undefined);
+    assert.equal(reward.style.opacity,'0.0');
+    assert.equal(art.style.opacity,'0.0');
+    assert.equal(dead.style.opacity,'0.0');
+});
+
+test('reads native investment immediately, independent of SourceTV items',()=>{
+    const make=(id,min,max,value)=>{const b=panel('ProgressBar','ProgressBar');Object.assign(b,{min,max,value});return panel(id,'CitadelHudSingleItemBarGraph',[],[b]);};
+    const graph=panel('ItemBarGraph','CitadelHudItemBarGraph',[],[make('WeaponBarContainer',0,100,37),
+        make('ArmorBarContainer',0,100,0),make('TechBarContainer',0,100,91)]);
+    const row=panel('Player','CitadelHudTopBarPlayer',[],[graph]);
+    const root=panel('Hud','Panel');
+    const sandbox={Date:{now:()=>2000},$:{GetContextPanel:()=>root,Schedule(){},Msg(){}}};
+    const exposed=source.replace('    $.Schedule(sampleInterval, sample);\n})();','    globalThis.readInvestment=nativeInvestment;\n    $.Schedule(sampleInterval, sample);\n})();');
+    vm.runInNewContext(exposed,sandbox);
+    assert.deepEqual(JSON.parse(JSON.stringify(sandbox.readInvestment(row))),{weapon:3700,vitality:0,spirit:9100});
 });

@@ -415,6 +415,14 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
     assert js(page, "document.querySelector('.hud-investment').title.includes('оценка')")
     assert js(page, "document.querySelector('.hud-investment .weapon').getAttribute('aria-valuenow')") == '60'
     assert js(page, "document.querySelector('.hud-investment .vitality').getAttribute('aria-valuenow')") == '30'
+    native=deepcopy(sample)
+    native['selected']['nativeInvestment']={'weapon':3700,'vitality':0,'spirit':9100}
+    server.telemetry=native
+    wait_for(lambda:js(page,"document.querySelector('.hud-investment .weapon').getAttribute('aria-valuenow')==='37'"))
+    assert js(page,"document.querySelector('.hud-investment .vitality').getAttribute('aria-valuenow')==='0'")
+    assert js(page,"document.querySelector('.hud-investment .spirit').getAttribute('aria-valuenow')==='91'")
+    server.telemetry=sample
+
     assert js(page, "document.querySelectorAll('.hud-claim.hud-side-2').length") == 2
     assert js(page, "document.querySelectorAll('#event-feed > .hud-claims').length") == 1
     assert js(page, "document.querySelector('.hud-live-extras .hud-claims') === null")
@@ -1891,6 +1899,12 @@ def test_custom_objective_hp_only_during_verified_combat(hud,tmp_path,profile):
     assert js(page,"getComputedStyle(document.querySelector('.health-bar'),'::after').display==='none' && getComputedStyle(document.querySelector('.hud-objective-meter'),'::after').display==='none'")
     server.telemetry={**sample,'objectiveBars':[{'kind':'patron','side':target,'phase':1,'percent':26}]}
     wait_for(lambda:js(page,"document.querySelector('.hud-objective-meter')?.dataset.kind==='patron'"))
+    server.telemetry={**sample,'objectiveBars':[{'kind':'guardian','side':target,'percent':57}], 'objectiveFrame':True}
+    wait_for(lambda:js(page,"document.querySelector('.hud-objective-meter')?.dataset.kind==='guardian'"))
+    server.telemetry={**sample,'nativeObjectiveHealthFallback':True,'objectiveBars':[{'kind':'guardian','side':target,'percent':57}]}
+    wait_for(lambda:js(page,"document.querySelector('.hud-objective-meters').hidden"))
+    server.telemetry={**sample,'objectiveBars':[{'kind':'patron','side':target,'phase':1,'percent':26}]}
+    wait_for(lambda:js(page,"document.querySelector('.hud-objective-meter')?.dataset.kind==='patron'"))
     # A held sample must not destroy the existing animated HP track.
     server.telemetry={**sample,'frameHeld':True,'objectiveBars':[]}
     QTest.qWait(180)
@@ -1993,9 +2007,9 @@ def test_pvp_hits_remain_without_damage_rings(hud,tmp_path,profile):
         for width,height in ((1280,720),(1920,1080)):
             wait_for_viewport(view,page,width,height)
             assert js(page,"Math.abs((document.querySelector('#center-effects').getBoundingClientRect().left+document.querySelector('#center-effects').getBoundingClientRect().right-document.querySelector('#health-bar').getBoundingClientRect().left-document.querySelector('#health-bar').getBoundingClientRect().right)/2)<2")
-    sample['selected']['damageReading']['hits']=[{'id':2,'gameSeconds':720,'amount':246}]
+    sample['selected']['damageReading']['hits']=[{'id':2,'gameSeconds':720,'amount':246,'critical':True}]
     server.telemetry=deepcopy(sample)
-    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup:not([hidden])')?.textContent.includes('246')"))
+    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup:not([hidden]) > span[data-critical]')?.textContent.includes('246 CRIT')"))
     server.telemetry={**sample,'gameClock':'12:04'}
     wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup').hidden"))
 

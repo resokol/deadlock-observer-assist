@@ -23,6 +23,11 @@ from .hero_stats import PLAYER_CARD_FIELDS
 
 def saved_player_card_fields(settings):
     stored = settings.value('playerCardFields', ','.join(PLAYER_CARD_FIELDS), type=str).split(',')
+    if not settings.value('playerCardFieldsV2',False,type=bool):
+        # Enable new tournament measures once while retaining old selections.
+        stored += ['avgDps','avgHeroHealing','avgObjectiveDamage','historyKda']
+        settings.setValue('playerCardFields',','.join(dict.fromkeys(stored)))
+        settings.setValue('playerCardFieldsV2',True)
     return tuple(key for key in PLAYER_CARD_FIELDS if key in stored)
 
 

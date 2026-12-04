@@ -132,6 +132,7 @@ const nativeHudOptions = null;
 
     const nativeObjectiveStyles = new Map();
     let nativeObjectivesVisible = false;
+    let nativeObjectiveHealthFallback = false;
 
     function restoreObjectiveStyles(active = new Map()) {
         for (const [panel, saved] of nativeObjectiveStyles) {
@@ -192,6 +193,7 @@ const nativeHudOptions = null;
     function restoreHud() {
         restoreObjectiveStyles();
         nativeObjectivesVisible = false;
+        nativeObjectiveHealthFallback = false;
         const wasHidden = hidden.size > 0;
         for (const [panel, opacity] of hidden) {
             restorePanelOpacity(panel, opacity);
@@ -228,12 +230,16 @@ const nativeHudOptions = null;
         nextHudRefresh = now + 200;
         const hud = activeHud(minimap);
         const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions) : {show: [], hide: []};
-        // Custom objective HP is rendered from Panorama readings. Never
-        // leave the game-native yellow bars underneath the broadcast HUD.
+        // Do not suppress the stock HP widget until the current native
+        // sampler actually provides an eligible custom measurement.
         const nativeHealth = ['objectives_health_friendly', 'objectives_health_enemy']
             .map(id => hud.FindChildTraverse(id))
             .filter(panel => validPanel(panel) && panel.paneltype === 'TeamObjectiveHealthPanel');
-        hide.push(...nativeHealth);
+        const objectiveRows = typeof doaVisibleObjectiveBars==='function' ? doaVisibleObjectiveBars(hud) : [];
+        const hasCustomObjective = !matchEnded && !!selectedPlayer && selectedSide!==null &&
+            objectiveRows.some(r=>r.kind==='midboss'||r.side===5-selectedSide);
+        nativeObjectiveHealthFallback = wantsMinimapOnly && nativeHealth.length>0 && !hasCustomObjective && !matchEnded && nativeHudOptions?.objectiveHealthEnabled!==false;
+        if (!nativeObjectiveHealthFallback && wantsMinimapOnly) hide.push(...nativeHealth);
         // A live renderer may attach under another layout while the previous
         // minimap_persp is still valid. Hiding that renderer's parent makes the
         // entire map disappear, even though its own opacity is untouched.
@@ -255,24 +261,35 @@ const nativeHudOptions = null;
         const worldHealth = [];
         if (wantsMinimapOnly) {
             for (const bar of hud.FindChildrenWithClassTraverse?.('UnitHealthbarContainer') || []) {
-                if (bar.id !== 'UnitHealthbar' || bar.paneltype !== 'Panel') continue;
-                const container = bar.GetParent?.();
-                const info = container?.GetParent?.();
-                const status = info?.GetParent?.();
-                if (container?.id === 'UnitHealthbarsContainer' && info?.id === 'InfoHealthContainer' &&
-                    status?.id === 'UnitStatus' && status.paneltype === 'Panel' && validPanel(status))
-                    worldHealth.push(status);
+                if (!['UnitHealthbar','UnitShieldbar'].includes(bar.id) || !validPanel(bar)) continue;
+                let seenContainer=false, seenInfo=false;
+                for (let node=bar.GetParent?.(),i=0;validPanel(node)&&node!==hud&&i<8;node=node.GetParent?.(),i++) {
+                    if(node.id==='UnitHealthbarsContainer') seenContainer=true;
+                    if(node.id==='InfoHealthContainer'&&seenContainer) seenInfo=true;
+                    if(node.id==='UnitStatus'&&seenInfo){if(!worldHealth.includes(node))worldHealth.push(node);break;}
+                }
             }
         }
         const damageImpact = hud.FindChildTraverse('damage_impact');
-        // Stock damage_impact is the center portrait/reward badge (not the
-        // engine's floating hit numbers or UnitStatus health indicators).
-        if (wantsMinimapOnly && validPanel(damageImpact) && damageImpact.paneltype === 'CitadelDamageImpact') hide.push(damageImpact);
+        const criticalPanels=[];
+        // Stock damage impact has a real native Critical label. Retain
+        // only that label; KILL/ASSIST, portrait, bounty and HP badge remain hidden.
+        if (wantsMinimapOnly && validPanel(damageImpact) && damageImpact.paneltype === 'CitadelDamageImpact') {
+            for (const row of damageImpact.FindChildrenWithClassTraverse?.('damageImpactInstance') || []) {
+                if(!validPanel(row))continue;
+                if(row.BHasClass('Critical')&&!row.BHasClass('killed')&&!row.BHasClass('assist')) {
+                    for(const label of row.FindChildrenWithClassTraverse('criticalLabel')) {
+                        if(validPanel(label)&&label.paneltype==='Label') criticalPanels.push(label);
+                    }
+                } else hide.push(row);
+            }
+            if (!criticalPanels.length) hide.push(damageImpact);
+        }
         const nativeObjectives = updateNativeObjectives(minimap, hud);
         const desired = new Set(hide);
         const keep = new Set();
         const parents = new Set();
-        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...worldHealth, ...show] : []) {
+        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...worldHealth, ...criticalPanels, ...(nativeObjectiveHealthFallback?nativeHealth:[]), ...show] : []) {
             if (!target) continue;
             const path = [];
             let node = target;
@@ -294,11 +311,11 @@ const nativeHudOptions = null;
         }
         // Keep the exact native objective branches, including any shared
         // parent hidden by another managed HUD section.
-        for (const target of [nativeObjectives]) {
-            for (let panel = target; panel && panel !== hud; panel = panel.GetParent()) desired.delete(panel);
-        }
+        // Explicit hidden sections can contain a permitted native child.
+        // Restore the entire kept path, then suppress only its siblings.
+        for(const panel of keep) desired.delete(panel);
         for (const parent of parents) {
-            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || worldHealth.includes(parent) || show.includes(parent)) continue;
+            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || worldHealth.includes(parent) || (nativeObjectiveHealthFallback&&nativeHealth.includes(parent)) || criticalPanels.includes(parent) || show.includes(parent)) continue;
             for (let index = 0; index < parent.GetChildCount(); index += 1) {
                 const panel = parent.GetChild(index);
                 if (!panel || !panel.IsValid() || keep.has(panel)) continue;
@@ -923,6 +940,35 @@ const nativeHudOptions = null;
         }
     }
 
+    function nativeInvestment(row,hud=null) {
+        const graph=row?.FindChildTraverse?.('ItemBarGraph');
+        const topGraph=validPanel(graph)&&graph.paneltype==='CitadelHudItemBarGraph';
+        const active=hud?.FindChildTraverse?.('hudActivePlayerStats');
+        if(!topGraph&&!validPanel(active))return undefined;
+        function basis(container,horizontal) {
+            const bar=container?.FindChildTraverse('ProgressBar');
+            if(!validPanel(container)||!validPanel(bar))return null;
+            const min=bar.min,max=bar.max,value=bar.value;
+            if([min,max,value].every(Number.isFinite)&&max>min&&value>=min&&value<=max)
+                return Math.round(10000*(value-min)/(max-min));
+            const fill=(bar.FindChildrenWithClassTraverse?.('ProgressBarLeft')||[]);
+            if(fill.length!==1||!validPanel(fill[0]))return null;
+            const dimension=horizontal?'actuallayoutwidth':'actuallayoutheight';
+            const total=bar[dimension],amount=fill[0][dimension];
+            if(Number.isFinite(total)&&total>0&&Number.isFinite(amount)&&amount>=0&&amount<=total)
+                return Math.round(10000*amount/total);
+            const percent=/^(\d{1,3}(?:\.\d+)?)%$/.exec(fill[0].style?.[horizontal?'width':'height']?.trim()||'');
+            return percent&&Number(percent[1])<=100?Math.round(100*Number(percent[1])):null;
+        }
+        const result={};
+        for(const [key,id,activeId] of [['weapon','WeaponBarContainer','WeaponBarGraph'],['vitality','ArmorBarContainer','VitalityBarGraph'],['spirit','TechBarContainer','SpiritBarGraph']]) {
+            const bp=(topGraph?basis(graph.FindChildTraverse(id),false):null)??
+                (validPanel(active)?basis(active.FindChildTraverse(activeId),true):null);
+            if(Number.isInteger(bp)&&bp>=0&&bp<=10000)result[key]=bp;
+        }
+        return Object.keys(result).length?result:undefined;
+    }
+
     function playerRows(team, side, now, spectating, offset = null) {
         const result = [];
         for (const [index,row] of doaSpectatorCards(team).entries()) {
@@ -951,6 +997,7 @@ const nativeHudOptions = null;
                 assists: matchEnded ? undefined : readNumber(firstLabel(row, 'assists')),
                 respawn: labelText(firstLabel(row, 'RespawnTimer')),
                 hpPercent,
+                nativeInvestment: spectating?nativeInvestment(row):undefined,
                 ultimate,
                 ...(rejuvenator ? {rejuvenator} : {}),
             });
@@ -1240,7 +1287,7 @@ const nativeHudOptions = null;
             ...(bossAvailable ? {midBossAvailable: true} : {}),
             ...(midBossPercent !== null ? {midBossPercent} : {}),
             ...(Object.keys(patronHealth).length ? {patronHealth} : {}),
-            objectiveBars, objectiveSelection: selection,
+            objectiveBars, objectiveSelection: selection, nativeObjectiveHealthFallback,
             ...(bossAvailable && bossSpawnedAt !== null ? {midBossSpawnedAt: bossSpawnedAt} : {}),
             matchEnded,
             sampledAt: now,
@@ -1274,11 +1321,11 @@ const nativeHudOptions = null;
         const cameraReady = directorReady(top, selected, switching);
         const objectiveBars = selected && hud && !switching && !matchEnded && typeof doaVisibleObjectiveBars === 'function'
             ? doaVisibleObjectiveBars(hud) : [];
-        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded, cameraReady, objectiveBars]);
+        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded, cameraReady, objectiveBars, nativeObjectiveHealthFallback]);
         if (frameKey === lastFrameKey && now - lastFrame < 250) return;
         logTelemetry({ version: 1, kind: 'frame', stream: session, selection,
                        sampledAt: now, gameClock, paused, matchEnded, directorReady: cameraReady,
-                       objectiveBars, objectiveSelection: selection,
+                       objectiveBars, objectiveSelection: selection, nativeObjectiveHealthFallback,
                        ...(matchEnded ? {finalEvidence:"native-visible-match-end", ...(matchWinner !== null ? {winningSide:matchWinner} : {})} : {}), selected, ...(switching ? {switching} : {}) });
         lastFrameKey = frameKey;
         lastFrame = now;
@@ -1538,7 +1585,7 @@ const nativeHudOptions = null;
                 const selected = confirmedDead && !(hp !== null && maxHp > 0) ? {
                     player, side, dead:true,
                 } : {
-                    player, hp, maxHp, ...(confirmedDead ? {dead:true} : {}), ...(side !== null ? {side} : {}),
+                    player, hp, maxHp, nativeInvestment:confirmedCard?nativeInvestment(focused[0].card,hud):undefined, ...(confirmedDead ? {dead:true} : {}), ...(side !== null ? {side} : {}),
                     regen: labelText(firstLabel(health, 'healthRegenLabel')),
                     bulletShield: visibleLabels(health.FindChildTraverse('BulletShieldNumbers'), 2),
                     techShield: visibleLabels(health.FindChildTraverse('TechShieldNumbers'), 2),
