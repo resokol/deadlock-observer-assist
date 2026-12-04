@@ -724,3 +724,41 @@ def test_hidden_incoming_browser_does_not_expand_full_json_until_opened(window, 
     assert not calls
     window.open_section('incoming')
     assert calls and window.field_player.findData('Full nick')>=0
+
+
+def test_permanent_final_json_csv_links_keep_identity_between_matches(window, monkeypatch):
+    import json
+    from urllib.request import urlopen
+    from PySide6.QtTest import QTest
+    from test_stat_tournaments import frame
+    from stat_manager.history_capture import HistoryCapture
+    real_start=ui.start_export
+    monkeypatch.setattr(ui,'start_export',lambda *args,**kwargs:real_start(*args,port=0,**kwargs))
+    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('match'))
+    assert window.broadcast_match.currentData()=='current'
+    window.toggle_export()
+    for _ in range(80):
+        if window.export is not None: break
+        QTest.qWait(15)
+    assert window.export is not None
+    link=window.broadcast_links['json'].text()
+    csv_link=window.broadcast_links['csv'].text()
+    assert 'match-current-final-players.json?' in link
+    def data():
+        with urlopen(link,timeout=2) as response:
+            assert response.status==200
+            return json.load(response)
+    assert data()==[]
+    capture=HistoryCapture(window.history_store,season='')
+    capture.observe('match',{**frame('1',100,200),'sampledAt':1000})
+    assert {r['match_id'] for r in data()}=={'1'}
+    capture.observe('match',{**frame('2',300,400),'final':False,'gameClock':'00:05',
+                             'nativeMatchLive':True,'matchEnded':False,'sampledAt':2000})
+    window.refresh_broadcast_choices()
+    assert window.broadcast_links['json'].text()==link and window.broadcast_links['csv'].text()==csv_link
+    assert data()==[]
+    capture.observe('match',{**frame('2',300,400),'sampledAt':3000})
+    assert {r['match_id'] for r in data()}=={'2'}
+    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('match-teams'))
+    assert 'match-current-final-teams.json?' in window.broadcast_links['json'].text()
+    window.toggle_export()

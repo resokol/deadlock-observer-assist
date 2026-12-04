@@ -26,6 +26,15 @@ def export_id(tournament_id, view, team_id=None, opponent_id=None):
 def tournament_table(store, identifier):
     if store is None:
         return None
+    permanent = re.fullmatch(r'match-current-final-(players|teams)', identifier)
+    if permanent:
+        view = permanent[1]
+        match_id = store.broadcast_match_id()
+        table = compact_final_match_table(store, match_id, view, stable=True) if match_id else None
+        # A newly confirmed live match may arrive during an export request.
+        if table is not None and store.broadcast_match_id() == match_id:
+            return table
+        return final_columns(view), []
     compact = re.fullmatch(r'match-([0-9]{1,20})-final-(players|teams)', identifier)
     if compact:
         return compact_final_match_table(store, *compact.groups())
@@ -249,7 +258,8 @@ def _rich_rows(store, match_ids):
     from .history import _account
     allowed=('heroName','accuracy','headshotRate','killParticipation','selfHealing',
              'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout')
-    for archive in store.final_matches():
+    archives = store.final_matches(next(iter(match_ids))) if len(match_ids)==1 else store.final_matches()
+    for archive in archives:
         mid=archive['matchId']
         if mid not in match_ids:
             continue
@@ -272,7 +282,7 @@ def _rich_rows(store, match_ids):
 
 
 def final_match_table(store, match_id):
-    match=next((m for m in store.matches() if m['match_id']==match_id),None)
+    match=next(iter(store.matches(match_id=match_id)),None)
     if match is None:
         return None
     context=_match_context(match)
@@ -300,14 +310,22 @@ def final_match_table(store, match_id):
 
 
 
-def compact_final_match_table(store, match_id, view):
+def final_columns(view):
+    shared = ('match_id','tournament','duration_seconds','winner_team','team_name','side','won')
+    if view == 'teams':
+        return (*shared,'players',*METRICS)
+    return (*shared,'name','account_id','hero_id','hero_name',*METRICS,
+            'accuracy_pct','headshot_rate_pct','kill_participation_pct','self_healing','best_kill_streak_observed')
+
+
+def compact_final_match_table(store, match_id, view, *, stable=False):
     """Broadcast-ready rectangular views, without the legacy mixed-row union.
 
     Only confirmed finals are eligible. Unknown values stay empty, and fields
     absent for every row are omitted. IDs remain strings for exact precision.
     """
     from math import isfinite
-    match = next((m for m in store.matches() if m['match_id'] == match_id), None)
+    match = next(iter(store.matches(match_id=match_id)), None)
     if match is None:
         return None
     ctx = {'match_id': match_id, 'tournament': match.get('tournament'),
@@ -344,7 +362,7 @@ def compact_final_match_table(store, match_id, view):
                              'kill_participation_pct':percent(extra.get('killParticipation')),
                              'self_healing':extra.get('selfHealing'),
                              'best_kill_streak_observed':extra.get('bestKillStreakObserved')})
-    columns = tuple(k for k in dict.fromkeys(k for row in rows for k in row)
+    columns = final_columns(view) if stable else tuple(k for k in dict.fromkeys(k for row in rows for k in row)
                     if any(row.get(k) is not None and row.get(k) != '' for row in rows))
     return columns, [[present(row.get(k)) for k in columns] for row in rows]
 

@@ -62,6 +62,15 @@ class HistoryCapture:
         if kind == 'match':
             if not self.receive_match(frame):
                 return False
+            # Only an accepted identified current match with a live roster
+            # or its terminal owns the graphics feed; archive imports don't.
+            match_id = str(frame['matchId']) if frame.get('matchId') else None
+            terminal = frame.get('final') is True or frame.get('matchEnded') is True
+            live = (bool(roster_slots(frame)) and self.state.observation_seconds(frame) is not None
+                    and (frame.get('nativeMatchLive') is True and frame.get('matchEnded') is False
+                         or frame.get('nativeMatchLive') is None and frame.get('status')=='live'))
+            if match_id==self.state.match_id and match_id and (terminal or live):
+                self.store.observe_broadcast_match(match_id, frame.get('sampledAt'))
         elif kind in ('pov', 'panorama', 'source_tv', 'hud'):
             self.sources[kind] = frame
         else:

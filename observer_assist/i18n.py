@@ -1418,6 +1418,7 @@ DMG и DPS по героям	Hero damage and DPS
 Расширенный · каждые 2 сек	Extended · every 2 sec
 Отладочный · все кадры	Debug · every frame
 Финальная сводка матча	Match final summary
+Текущий матч · постоянная ссылка	Current match · permanent link
 Финальная сводка матча · игроки	Match final summary · players
 Финальная сводка матча · команды	Match final summary · teams
 Итог сезона · топ-12 и рекорды	Season totals · top 12 and records

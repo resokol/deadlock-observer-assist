@@ -92,6 +92,10 @@ class HistoryStore(DatabaseEditor):
                 CREATE TABLE IF NOT EXISTS hud_final_matches (
                     match_id TEXT PRIMARY KEY, observed_at REAL NOT NULL, payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS broadcast_match_cursor (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    match_id TEXT NOT NULL, sampled_at INTEGER
+                );
                 CREATE TABLE IF NOT EXISTS history_verified_finals (match_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS history_bound_finals (match_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS history_bound_retractions (match_id TEXT PRIMARY KEY);
@@ -308,10 +312,41 @@ class HistoryStore(DatabaseEditor):
         return [{'matchId':row['match_id'],'observedAt':row['observed_at'],
                  'snapshot':json.loads(row['payload'])} for row in rows]
 
-    def final_matches(self):
+    def observe_broadcast_match(self, match_id, sampled_at=None):
+        """Latch the accepted live-stream identity, independently of archive imports."""
+        if not isinstance(match_id, str) or not match_id.isascii() or not match_id.isdecimal() or len(match_id)>20:
+            return
+        sampled_at = sampled_at if type(sampled_at) is int and sampled_at>0 else None
         with self._lock:
-            rows = self._db.execute('SELECT match_id, observed_at, payload FROM hud_final_matches '
-                                    'ORDER BY observed_at DESC, match_id DESC').fetchall()
+            previous = self._db.execute(
+                'SELECT match_id, sampled_at FROM broadcast_match_cursor WHERE singleton=1').fetchone()
+            if previous and (previous['match_id']==match_id or
+                    sampled_at is not None and previous['sampled_at'] is not None and sampled_at<previous['sampled_at']):
+                return
+            with self._db:
+                self._db.execute('INSERT OR REPLACE INTO broadcast_match_cursor VALUES(1,?,?)',
+                                 (match_id, sampled_at))
+
+    def broadcast_match_id(self):
+        """The current match owns the permanent final feed, even before its final exists."""
+        with self._lock:
+            current = self._db.execute('SELECT match_id FROM broadcast_match_cursor WHERE singleton=1').fetchone()
+            if current:
+                return current['match_id']
+            where, values = self._filter(include_incomplete=True)
+            row = self._db.execute(f"""SELECT m.match_id FROM matches m
+                LEFT JOIN tournament_matches tm USING(match_id)
+                WHERE {where} AND EXISTS (SELECT 1 FROM player_results r WHERE r.match_id=m.match_id)
+                ORDER BY COALESCE(m.started_at,m.first_observed) DESC, m.first_observed DESC, m.match_id DESC
+                LIMIT 1""", values).fetchone()
+            return row['match_id'] if row else None
+
+    def final_matches(self, match_id=None):
+        with self._lock:
+            rows = self._db.execute('SELECT match_id, observed_at, payload FROM hud_final_matches '+
+                                    ('WHERE match_id=? ' if match_id is not None else '')+
+                                    'ORDER BY observed_at DESC, match_id DESC',
+                                    (str(match_id),) if match_id is not None else ()).fetchall()
             return [{'matchId': row['match_id'], 'observedAt': row['observed_at'],
                      'snapshot': json.loads(row['payload'])} for row in rows]
 
@@ -856,8 +891,11 @@ class HistoryStore(DatabaseEditor):
 
     def _filter(self, *, start=None, end=None, season=None, account_id=None, hero_id=None,
                 include_incomplete=False, tournament_id=None, team_id=None, opponent_id=None, own_team_only=False,
-                include_hidden=False):
+                include_hidden=False, match_id=None):
         clauses, values = [], []
+        if match_id is not None:
+            clauses.append('m.match_id=?')
+            values.append(str(match_id))
         if not include_hidden:
             clauses.append("NOT EXISTS (SELECT 1 FROM history_local_changes hc WHERE hc.match_id=m.match_id AND hc.action='hidden')")
             clauses.append("NOT EXISTS (SELECT 1 FROM history_cleared_matches hc WHERE hc.match_id=m.match_id)")

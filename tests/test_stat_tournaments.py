@@ -227,3 +227,57 @@ def test_final_match_compact_player_and_team_feeds_are_separate_and_integer(tmp_
     assert 'name' not in teams[0] and 'team_name' in teams[0]
     assert tournament_table(db,'match-123-final') is not None
     db.close()
+
+
+def test_permanent_final_feeds_follow_confirmed_match_and_survive_restart(tmp_path):
+    from stat_manager.tournament_exports import tournament_table
+    from stat_manager.export_profiles import profile_rows, csv_text
+    path=tmp_path/'history.db'
+    db=HistoryStore(path)
+    player='match-current-final-players'
+    team='match-current-final-teams'
+    capture=HistoryCapture(db,season='')
+    def rows(key):
+        return profile_rows(*tournament_table(db,key))
+    assert rows(player)==rows(team)==[]
+    header=csv_text(*tournament_table(db,player)).splitlines()[0]
+    first={**frame('10',100,200),'gameClock':'30:00','sampledAt':1000}
+    capture.observe('match',first)
+    assert {r['match_id'] for r in rows(player)}=={'10'}
+    assert {r['match_id'] for r in rows(team)}=={'10'}
+    capture.observe('match',{'status':'waiting','teams':[]})
+    assert {r['match_id'] for r in rows(player)}=={'10'}
+    capture.observe('match',{'matchId':'20','status':'waiting','teams':[]})
+    assert {r['match_id'] for r in rows(player)}=={'10'}
+    capture.observe('match',{**frame('20',300,400),'final':False,'winningSide':None,
+                             'nativeMatchLive':True,'matchEnded':False,'gameClock':'00:05','sampledAt':2000})
+    assert rows(player)==rows(team)==[]
+    assert csv_text(*tournament_table(db,player)).splitlines()==[header]
+    # Late historic data, even a newly imported final, does not change the current selection.
+    db.record_match(frame('9',500,600))
+    capture.observe('match',first)
+    assert rows(player)==[]
+    assert rows('match-10-final-players')
+    db.close()
+    db=HistoryStore(path)
+    assert rows(player)==[]
+    capture=HistoryCapture(db,season='')
+    capture.observe('match',{**frame('20',300,400),'gameClock':'25:00','sampledAt':3000})
+    assert {r['match_id'] for r in rows(player)}=={'20'}
+    assert {r['match_id'] for r in rows(team)}=={'20'}
+    assert csv_text(*tournament_table(db,player)).splitlines()[0]==header
+    db.close()
+    db=HistoryStore(path)
+    assert {r['match_id'] for r in rows(player)}=={'20'}
+    db.close()
+
+
+def test_universal_final_recovers_existing_history_on_first_launch(tmp_path):
+    from stat_manager.tournament_exports import tournament_table
+    from stat_manager.export_profiles import profile_rows
+    db=HistoryStore(tmp_path/'history.db')
+    db.record_match(frame('1',100,200),observed_at=1000)
+    assert {r['match_id'] for r in profile_rows(*tournament_table(db,'match-current-final-players'))}=={'1'}
+    db.record_match({**frame('2',100,200),'final':False},observed_at=2000)
+    assert profile_rows(*tournament_table(db,'match-current-final-players'))==[]
+    db.close()

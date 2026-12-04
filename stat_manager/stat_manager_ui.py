@@ -810,7 +810,7 @@ class StatManagerWindow(QWidget):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(12)
         self.form_row(form, 'Турнир', self.broadcast_tournament)
-        self.form_row(form, 'Завершённый матч', self.broadcast_match)
+        self.form_row(form, 'Матч', self.broadcast_match)
         self.form_row(form, 'Сезон', self.broadcast_season)
         self.broadcast_form=form
         self.broadcast_links, self.broadcast_copy, self.broadcast_save = {}, {}, {}
@@ -944,7 +944,7 @@ class StatManagerWindow(QWidget):
         if not hasattr(self,'broadcast_match') or self.history_store is None:
             return
         matches=self.history_store.matches()
-        choices=[(m['match_id'],m['match_id']+' · '+(m['amber_team'] or 'Amber')+' — '+(m['sapphire_team'] or 'Sapphire'))
+        choices=[('current',self.t('Текущий матч · постоянная ссылка'))]+[(m['match_id'],m['match_id']+' · '+(m['amber_team'] or 'Amber')+' — '+(m['sapphire_team'] or 'Sapphire'))
                  for m in reversed(matches)]
         old=self.broadcast_match.currentData()
         options(self.broadcast_match,choices,old if any(v==old for v,_ in choices) else (choices[0][0] if choices else None))
