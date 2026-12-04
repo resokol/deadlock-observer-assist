@@ -556,8 +556,8 @@ Deadlock has no enforced fixed healer/tank roles in this data: show measured
 healing and objective damage rather than inventing classifications.
 
 Native item progression is read from the currently observed player's game
-bar graph before relay ownership is available. Objective HP keeps a stock
-fallback where the custom measurement cannot be drawn. Native critical
+bar graph before relay ownership is available. Objective HP uses only the labeled custom bars; stock top objective health
+strips are hidden even when measurements are unavailable (0.4.56). Native critical
 labels are kept separately from the suppressed kill/assist rewards. Replay
 hits are shown only less than 750 ms behind the verified game clock; measured
 critical damage is marked CRIT, stale hits are discarded. SourceTV transport

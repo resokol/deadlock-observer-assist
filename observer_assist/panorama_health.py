@@ -229,8 +229,6 @@ def _patron_fields(roster, game_clock=None, *, match_ended=False):
             if type(percent) is int and 1 <= percent <= 100:
                 result[side]['percent'] = percent
     fields = {'patronHealth':result} if result else {}
-    if type(roster.get('nativeObjectiveHealthFallback')) is bool:
-        fields['nativeObjectiveHealthFallback']=roster['nativeObjectiveHealthFallback']
     if isinstance(roster.get('objectiveBars'), list):
         fields['objectiveBars'] = [
             {'kind':row['kind'],'percent':row['percent'],

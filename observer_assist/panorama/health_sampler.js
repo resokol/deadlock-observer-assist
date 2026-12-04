@@ -132,7 +132,6 @@ const nativeHudOptions = null;
 
     const nativeObjectiveStyles = new Map();
     let nativeObjectivesVisible = false;
-    let nativeObjectiveHealthFallback = false;
 
     function restoreObjectiveStyles(active = new Map()) {
         for (const [panel, saved] of nativeObjectiveStyles) {
@@ -193,7 +192,6 @@ const nativeHudOptions = null;
     function restoreHud() {
         restoreObjectiveStyles();
         nativeObjectivesVisible = false;
-        nativeObjectiveHealthFallback = false;
         const wasHidden = hidden.size > 0;
         for (const [panel, opacity] of hidden) {
             restorePanelOpacity(panel, opacity);
@@ -230,16 +228,12 @@ const nativeHudOptions = null;
         nextHudRefresh = now + 200;
         const hud = activeHud(minimap);
         const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions) : {show: [], hide: []};
-        // Do not suppress the stock HP widget until the current native
-        // sampler actually provides an eligible custom measurement.
+        // Broadcast HUD must never paint the stock top objective HP strip.
+        // Opacity suppression preserves the original game progress readings
+        // for our labeled custom meters, even when no measurement is ready.
         const nativeHealth = ['objectives_health_friendly', 'objectives_health_enemy']
             .map(id => hud.FindChildTraverse(id))
             .filter(panel => validPanel(panel) && panel.paneltype === 'TeamObjectiveHealthPanel');
-        const objectiveRows = typeof doaVisibleObjectiveBars==='function' ? doaVisibleObjectiveBars(hud) : [];
-        const hasCustomObjective = !matchEnded && !!selectedPlayer && selectedSide!==null &&
-            objectiveRows.some(r=>r.kind==='midboss'||r.side===5-selectedSide);
-        nativeObjectiveHealthFallback = wantsMinimapOnly && nativeHealth.length>0 && !hasCustomObjective && !matchEnded && nativeHudOptions?.objectiveHealthEnabled!==false;
-        if (!nativeObjectiveHealthFallback && wantsMinimapOnly) hide.push(...nativeHealth);
         // A live renderer may attach under another layout while the previous
         // minimap_persp is still valid. Hiding that renderer's parent makes the
         // entire map disappear, even though its own opacity is untouched.
@@ -289,7 +283,7 @@ const nativeHudOptions = null;
         const desired = new Set(hide);
         const keep = new Set();
         const parents = new Set();
-        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...worldHealth, ...criticalPanels, ...(nativeObjectiveHealthFallback?nativeHealth:[]), ...show] : []) {
+        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...worldHealth, ...criticalPanels, ...show] : []) {
             if (!target) continue;
             const path = [];
             let node = target;
@@ -315,7 +309,7 @@ const nativeHudOptions = null;
         // Restore the entire kept path, then suppress only its siblings.
         for(const panel of keep) desired.delete(panel);
         for (const parent of parents) {
-            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || worldHealth.includes(parent) || (nativeObjectiveHealthFallback&&nativeHealth.includes(parent)) || criticalPanels.includes(parent) || show.includes(parent)) continue;
+            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || worldHealth.includes(parent) || criticalPanels.includes(parent) || show.includes(parent)) continue;
             for (let index = 0; index < parent.GetChildCount(); index += 1) {
                 const panel = parent.GetChild(index);
                 if (!panel || !panel.IsValid() || keep.has(panel)) continue;
@@ -323,6 +317,9 @@ const nativeHudOptions = null;
                 desired.add(panel);
             }
         }
+        // Never reveal the top objective strip via a permitted child's
+        // ancestor path or an operator option. Native world HP is separate.
+        if (wantsMinimapOnly) for (const panel of nativeHealth) desired.add(panel);
         for (const [panel, opacity] of hidden) {
             if (!desired.has(panel) || !panel.IsValid()) {
                 hidden.delete(panel);
@@ -1287,7 +1284,7 @@ const nativeHudOptions = null;
             ...(bossAvailable ? {midBossAvailable: true} : {}),
             ...(midBossPercent !== null ? {midBossPercent} : {}),
             ...(Object.keys(patronHealth).length ? {patronHealth} : {}),
-            objectiveBars, objectiveSelection: selection, nativeObjectiveHealthFallback,
+            objectiveBars, objectiveSelection: selection,
             ...(bossAvailable && bossSpawnedAt !== null ? {midBossSpawnedAt: bossSpawnedAt} : {}),
             matchEnded,
             sampledAt: now,
@@ -1321,11 +1318,11 @@ const nativeHudOptions = null;
         const cameraReady = directorReady(top, selected, switching);
         const objectiveBars = selected && hud && !switching && !matchEnded && typeof doaVisibleObjectiveBars === 'function'
             ? doaVisibleObjectiveBars(hud) : [];
-        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded, cameraReady, objectiveBars, nativeObjectiveHealthFallback]);
+        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded, cameraReady, objectiveBars]);
         if (frameKey === lastFrameKey && now - lastFrame < 250) return;
         logTelemetry({ version: 1, kind: 'frame', stream: session, selection,
                        sampledAt: now, gameClock, paused, matchEnded, directorReady: cameraReady,
-                       objectiveBars, objectiveSelection: selection, nativeObjectiveHealthFallback,
+                       objectiveBars, objectiveSelection: selection,
                        ...(matchEnded ? {finalEvidence:"native-visible-match-end", ...(matchWinner !== null ? {winningSide:matchWinner} : {})} : {}), selected, ...(switching ? {switching} : {}) });
         lastFrameKey = frameKey;
         lastFrame = now;

@@ -1901,8 +1901,9 @@ def test_custom_objective_hp_only_during_verified_combat(hud,tmp_path,profile):
     wait_for(lambda:js(page,"document.querySelector('.hud-objective-meter')?.dataset.kind==='patron'"))
     server.telemetry={**sample,'objectiveBars':[{'kind':'guardian','side':target,'percent':57}], 'objectiveFrame':True}
     wait_for(lambda:js(page,"document.querySelector('.hud-objective-meter')?.dataset.kind==='guardian'"))
-    server.telemetry={**sample,'nativeObjectiveHealthFallback':True,'objectiveBars':[{'kind':'guardian','side':target,'percent':57}]}
-    wait_for(lambda:js(page,"document.querySelector('.hud-objective-meters').hidden"))
+    # A legacy sampler flag cannot suppress a valid custom HP measurement.
+    server.telemetry={**sample,'nativeObjectiveHealthFallback':True,'objectiveBars':[{'kind':'guardian','side':target,'percent':48}]}
+    wait_for(lambda:js(page,"document.querySelector('.hud-objective-meter[data-kind=guardian]')?.getAttribute('aria-valuenow')==='48'"))
     server.telemetry={**sample,'objectiveBars':[{'kind':'patron','side':target,'phase':1,'percent':26}]}
     wait_for(lambda:js(page,"document.querySelector('.hud-objective-meter')?.dataset.kind==='patron'"))
     # A held sample must not destroy the existing animated HP track.

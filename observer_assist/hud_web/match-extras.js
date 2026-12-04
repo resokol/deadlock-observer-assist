@@ -318,7 +318,7 @@ function paintObjectiveMeters(state, now) {
     if (!objectiveMeter) return;
     const context = JSON.stringify([t?.matchId,t?.selection,selected?.player]);
     const eligible = t && !t.matchEnded && !t.cameraSwitching &&
-        selected?.player && !selected.dead && selected.hp !== 0 && t.nativeObjectiveHealthFallback!==true && settings.showObjectives !== false && settings.showObjectiveHealth !== false &&
+        selected?.player && !selected.dead && selected.hp !== 0 && settings.showObjectives !== false && settings.showObjectiveHealth !== false &&
         (t.objectiveSelection == null || t.objectiveSelection===t.selection);
     if (!eligible || context!==objectiveContext) {
         lastObjectiveRows=[];objectiveMissingSince=undefined;

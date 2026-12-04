@@ -76,13 +76,20 @@ test('reads the live native three-lane objective map and actual pause state; tin
     assert.equal(packet.teams[1].structures.titan,undefined);
     assert.equal(packet.paused,false);
     assert.deepEqual(packet.patronHealth,{3:{phase:1,percent:73}});
-    assert.equal(hpPanel.style.opacity,'0.82','without a selected target, retain the real native HP');
-    assert.equal(packet.nativeObjectiveHealthFallback,true);
+    assert.equal(hpPanel.style.opacity,'0.0','never render a stock objective strip, even without selection');
+    assert.equal(packet.nativeObjectiveHealthFallback,undefined);
     assert.equal(packet.objectiveBars[0].kind,'patron');
     assert.equal(packet.objectiveBars[0].percent,73);
-    assert.equal(objectiveBranch.style.opacity,undefined,'native branch is retained');
-    assert.equal(hpEnemy.style.opacity,undefined);
-    assert.equal(unrelated.style.opacity,'0.0','unrelated siblings remain hidden');
+    // Missing/returning readings never cause the stock strip to flash.
+    fill.actuallayoutwidth=0;
+    assert.equal(snapshot().objectiveBars.length,0);
+    assert.equal(hpPanel.style.opacity,'0.0');
+    fill.actuallayoutwidth=145;
+    assert.equal(snapshot().objectiveBars[0].percent,73);
+    assert.equal(hpPanel.style.opacity,'0.0');
+    assert.equal(objectiveBranch.style.opacity,'0.0','native objective wrapper need not be rendered');
+    assert.equal(hpEnemy.style.opacity,'0.0');
+    assert.equal(unrelated.style.opacity,undefined,'unrelated siblings remain hidden by their wrapper');
     assert.equal(hpEnemy.visible,false,'native visibility is never forced');
     assert.equal(icon.style.washColor,'#aa2211');
     assert.equal(neutral.style.washColor,undefined);
