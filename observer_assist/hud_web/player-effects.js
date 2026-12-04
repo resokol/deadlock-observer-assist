@@ -38,23 +38,51 @@ const defs = {
     survival:['Health','#9bdd89','M-5 -14H5V-5H14V5H5V14H-5V5H-14V-5H-5Z',null,true],
     urn:['Urn','#f0df96','M-12 -14H12M-8 -14V-9Q-17 -3 -13 7Q-10 13 0 14Q10 13 13 7Q17 -3 8-9V-14M-9 14H9'],
 };
+// The circle and logo share ONE SVG coordinate system. The previous CSS
+// circle and separately positioned SVG could rasterize on different pixels,
+// particularly under the 0.9-scaled broadcast dock. Center actual path
+// bounds on the circle's (0,0), rather than centering the SVG element alone.
+const glyphCenters = new Map();
+const glyphFallback = {gun:[0,3],bulletShield:[0,1],techShield:[0,1],urn:[0,0]};
+function centerGlyph(svg, kind) {
+    const glyph=svg.querySelector('.effect-glyph');
+    let center=glyphCenters.get(kind);
+    if (!center) {
+        const bounds=glyph.getBBox();
+        if (bounds.width>0 && bounds.height>0) {
+            center=[bounds.x+bounds.width/2,bounds.y+bounds.height/2];
+            glyphCenters.set(kind,center);
+        } else center=glyphFallback[kind]??[0,0];
+    }
+    glyph.setAttribute('transform', 'scale(0.65) translate('+(-center[0])+' '+(-center[1])+')');
+}
 function ring(kind) {
     const [label,color,first,second,filled] = defs[kind];
     const caption=document.createElement(kind.endsWith('Shield')?'dt':'span');
     caption.className='effect-ring';caption.style.color=color;
     caption.setAttribute('aria-label',label);
+    // Inline layout also fixes installed custom HUDs that still use the
+    // previous separate-CSS-border styling; size and timer stay untouched.
+    Object.assign(caption.style,{border:'0',background:'transparent',padding:'0',position:'relative'});
     const svg=document.createElementNS(NS,'svg');
-    // Center the actual path bounds, not an asymmetric nominal icon box.
-    const offsetY=kind==='gun'?3:kind.endsWith('Shield')?1:kind==='urn'?-1:0;
-    svg.setAttribute('viewBox',`-18 ${-18+offsetY} 36 36`);svg.setAttribute('aria-hidden','true');
+    svg.setAttribute('viewBox','-18 -18 36 36');
+    svg.setAttribute('aria-hidden','true');
+    Object.assign(svg.style,{position:'absolute',inset:'0',width:'100%',height:'100%',transform:'none',margin:'0',display:'block'});
+    const circle=document.createElementNS(NS,'circle');
+    circle.setAttribute('class','effect-outline');
+    circle.setAttribute('cx','0');circle.setAttribute('cy','0');circle.setAttribute('r','17');
+    circle.setAttribute('fill','#132323');circle.setAttribute('stroke','currentColor');
+    circle.setAttribute('stroke-width','1.5');circle.setAttribute('vector-effect','non-scaling-stroke');
+    const glyph=document.createElementNS(NS,'g');
+    glyph.setAttribute('class','effect-glyph');glyph.dataset.kind=kind;
     for(const [d,fill] of [[first,filled && !second],[second,filled]]) {
         if (!d) continue;
         const path=document.createElementNS(NS,'path');path.setAttribute('d',d);
         path.setAttribute('fill',fill?'currentColor':'none');path.setAttribute('stroke','currentColor');
         path.setAttribute('stroke-width',kind==='movement'?'3.7':'2.4');path.setAttribute('stroke-linejoin','round');
-        path.setAttribute('stroke-linecap','round');svg.append(path);
+        path.setAttribute('stroke-linecap','round');glyph.append(path);
     }
-    caption.append(svg);return caption;
+    svg.append(circle,glyph);caption.append(svg);return caption;
 }
 function drawGroup(root,entries,shield=false) {
     if (!root) return;
@@ -72,6 +100,7 @@ function drawGroup(root,entries,shield=false) {
         amount.textContent=value;
         badge.append(figure,amount);return badge;
     }));
+    for(const svg of root.querySelectorAll('.effect-ring svg')) centerGlyph(svg,svg.querySelector('.effect-glyph').dataset.kind);
 }
 export function renderPlayerEffects(state) {
     const root=node('health-effects');if(!root) return;

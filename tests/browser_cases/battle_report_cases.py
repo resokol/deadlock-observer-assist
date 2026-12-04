@@ -1751,6 +1751,16 @@ def test_bridge_powerup_badges_above_selected_hp_without_roster_changes(hud, wid
     assert [x['time'] for x in geometry['buffs']]==['98s','13s','22s','30s']
     assert all(x['above'] and x['inside'] and x['centered'] and not x['overflow'] for x in geometry['buffs']),geometry
     assert geometry['shield'] and geometry['hpInside'] and geometry['hpCentered'] and not geometry['duplicates'],geometry
+    # Measure the actual path geometry (not just SVG container dimensions)
+    # against the outer circle center, including CSS scale.
+    centers=json.loads(js(page,"""JSON.stringify([...document.querySelectorAll('#health-effects .effect-ring svg')].map(svg=>{
+        const circle=svg.querySelector('.effect-outline'), glyph=svg.querySelector('.effect-glyph');
+        const point=(node,x,y)=>new DOMPoint(x,y).matrixTransform(node.getScreenCTM());
+        const box=glyph.getBBox(), center=point(glyph,box.x+box.width/2,box.y+box.height/2);
+        const origin=point(circle,circle.cx.baseVal.value,circle.cy.baseVal.value);
+        return {kind:glyph.dataset.kind,dx:center.x-origin.x,dy:center.y-origin.y};
+    }))"""))
+    assert len(centers)==7 and all(abs(c['dx'])<0.15 and abs(c['dy'])<0.15 for c in centers), centers
     assert js(page,"document.querySelector('#urn-status .effect-value')?.textContent==='0:43'")
     assert geometry['flame'] and geometry['mask']=='none' and geometry['animation']=='hud-streak-flow',geometry
     QTest.qWait(350)
