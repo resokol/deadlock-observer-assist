@@ -1922,7 +1922,7 @@ def test_streak_ring_continuously_changes_outer_contour(hud,tmp_path,profile):
 
 
 @pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
-def test_recorded_combat_reaches_telemetry_without_reintroducing_custom_hp(hud, tmp_path, profile):
+def test_recorded_combat_reaches_custom_objective_hp(hud, tmp_path, profile):
     from observer_assist.hud_kda import fill_kda
     view,page,packages,server,sample=hud
     if profile=='battle-report-emd':
@@ -1948,4 +1948,5 @@ def test_recorded_combat_reaches_telemetry_without_reintroducing_custom_hp(hud, 
         combat=fill_kda(native,[relay]);server.telemetry=combat
         assert ('midBossEngagement' if kind=='midboss' else 'patronEngagement') in combat
         wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='{clock}'"))
-        assert js(page,"!!document.querySelector('.hud-objective-meter[data-kind=midboss]')")
+        wait_for(lambda:js(page,f"!!document.querySelector('.hud-objective-meter[data-kind={kind}]')"))
+        assert js(page,"document.querySelectorAll('.hud-objective-meter').length===1")
