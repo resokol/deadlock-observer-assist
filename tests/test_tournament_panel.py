@@ -495,3 +495,21 @@ def test_retry_old_pending_uses_historical_mapping_without_touching_active_new_r
         panel.stop();panel.close();panel.deleteLater()
         app.sendPostedEvents(None,QEvent.Type.DeferredDelete)
         store.close()
+
+
+def test_sheet_roster_label_does_not_repeat_name(tmp_path):
+    from observer_assist.roster_sheet import RosterEntry
+    app=QApplication.instance() or QApplication([])
+    with TournamentStore(tmp_path/'db') as store:
+        tid=store.create('Cup')
+        store.import_rosters(tid,[RosterEntry('Team','IRBI',None)])
+        settings=QSettings(str(tmp_path/'ui.ini'),QSettings.Format.IniFormat)
+        settings.setValue('tournament/active',tid)
+        panel=TournamentPanel(store,settings,lambda:None)
+        try:
+            panel.team.setCurrentIndex(panel.team.findData(store.get(tid)['teams'][0]['id']))
+            assert panel.players.count()==1
+            assert panel.players.item(0).text()=='IRBI'
+        finally:
+            panel.stop();panel.close();panel.deleteLater()
+            app.sendPostedEvents(None,QEvent.Type.DeferredDelete)

@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 import sqlite3
 
-from PySide6.QtCore import QIODevice, QSaveFile, Qt, QUrl
+from PySide6.QtCore import QIODevice, QSaveFile, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QLabel, QPushButton,
+    QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
@@ -17,9 +17,12 @@ from stat_manager.final_match_file import encode_final_match_file
 
 
 class MatchHistoryDialog(QDialog):
-    def __init__(self, backup, parent=None, *, final_only=False):
+    cleared = Signal()
+
+    def __init__(self, backup, parent=None, *, final_only=False, current_match=None):
         super().__init__(parent)
         self.backup, self.final_only = backup, final_only
+        self.current_match = current_match
         self._game_final_ids = set()
         self.setWindowTitle(ui_text(self, 'Экспорт финала матча для Stat Manager…' if final_only
                                     else 'Резервная история матчей'))
@@ -73,6 +76,10 @@ class MatchHistoryDialog(QDialog):
         close.clicked.connect(self.accept)
         controls.addWidget(close)
         layout.addLayout(controls)
+        self.clear = QPushButton(ui_text(self, 'Очистить историю матчей…'))
+        self.clear.clicked.connect(self.clear_history)
+        self.clear.setVisible(not final_only)
+        layout.addWidget(self.clear)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -132,6 +139,25 @@ class MatchHistoryDialog(QDialog):
         self.export.setEnabled(enabled)
         self.export_csv.setEnabled(enabled)
         self.export_final.setEnabled(ident in self._game_final_ids)
+        self.clear.setEnabled(bool(self.table.rowCount()))
+
+    def clear_history(self):
+        if self.final_only or not self.table.rowCount():
+            return
+        if QMessageBox.question(self, ui_text(self, 'Очистить историю матчей…'),
+                                ui_text(self, 'Убрать старые матчи из истории и экспорта? Текущий матч, команды и составы сохранятся. Будет создана резервная копия.'),
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            keep = self.current_match() if self.current_match else None
+            result = self.backup.clear_history(confirmed=True, keep_match=keep)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            self._status(str(error))
+            return
+        self.refresh()
+        self.cleared.emit()
+        self._status(ui_text(self, 'Результаты очищены. Резервная копия: {path}', path=result['backupPath']))
 
     def save_final_match(self):
         ident = self.selected_match_id()

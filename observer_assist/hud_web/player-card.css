@@ -20,13 +20,13 @@ p, dl, dd { margin: 0; }
 p { margin-top: 4px; color: var(--accent); overflow-wrap: anywhere; }
 dl > div {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) minmax(0, .85fr);
+    gap: 5px;
     padding: 7px 14px;
     border-top: 1px solid #f4ead133;
 }
 dt, footer { color: #d5c9b0; }
-dd { font-weight: 700; font-variant-numeric: tabular-nums; }
+dd { text-align:right; font-weight: 700; font-variant-numeric: tabular-nums; }
 footer { padding: 7px 14px; font-size: .8rem; }
 
 html.observer-overlay {
@@ -70,7 +70,9 @@ html.observer-overlay.center-vitals { --dock-vitals: 0px; }
     }
 }
 .observer-overlay header { padding: .66rem .9rem; }
-.observer-overlay dl > div { padding: .27rem .65rem; gap:.35rem; font-size:.91rem; }
+.observer-overlay dl > div { padding: .16rem .48rem; gap:.25rem; font-size:.79rem; }
+.metric-head { color: #d5c9b0; font-size:.85em; }
+.metric-head dd { font-weight:600; }
 .observer-overlay dd { white-space:nowrap; }
 .observer-overlay footer { padding: .4rem .9rem; }
 

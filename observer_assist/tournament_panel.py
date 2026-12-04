@@ -223,6 +223,9 @@ class TournamentPanel(QWidget):
         self.delete_result.clicked.connect(self._delete)
         self.matches.currentItemChanged.connect(self._refresh_result_controls)
         form.addRow(self.delete_result)
+        self.clear_results = QPushButton('Очистить результаты турнира…')
+        self.clear_results.clicked.connect(self._clear_results)
+        form.addRow(self.clear_results)
         layout.addWidget(match)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -233,7 +236,7 @@ class TournamentPanel(QWidget):
                          self.winner, self.record, self.import_players, self.import_rosters, self.rename_team,
                          self.upload_logo, self.clear_logo, self.edit_nickname, self.edit_nickname_scale,
                          self.remove_team, self.remove_player, self.recover_result,
-                         self.live_result, self.pending_attempts, self.retry_result, self.delete_result)
+                         self.live_result, self.pending_attempts, self.retry_result, self.delete_result, self.clear_results)
         self.tournament.currentIndexChanged.connect(self._select)
         self.team.currentIndexChanged.connect(self._show_players)
         self.players.currentItemChanged.connect(self._refresh_controls)
@@ -370,9 +373,12 @@ class TournamentPanel(QWidget):
                 if p.get('archived'):
                     continue
                 display = p.get('displayName')
-                label = f"{display} ({p['name']})" if display else p['name']
+                label = f"{display} ({p['name']})" if display and display != p['name'] else p['name']
                 item = QListWidgetItem(label + (f" · {p['accountId']}" if p['accountId'] and label != f"Steam #{p['accountId']}" else ''))
                 item.setData(Qt.ItemDataRole.UserRole, p['id'])
+                source = 'Импортированный состав' if p.get('rosterImported') else 'Ручная регистрация / игровой состав'
+                account = str(p['accountId']) if p['accountId'] else '—'
+                item.setToolTip(ui_text(self, source) + ' · Steam ID: ' + account)
                 self.players.addItem(item)
                 if p['id'] == ident:
                     self.players.setCurrentItem(item)
@@ -792,6 +798,7 @@ class TournamentPanel(QWidget):
         active = not self._slave and self.history.data is not None
         self.retry_result.setEnabled(bool(active and self.pending_attempts.currentData()))
         self.delete_result.setEnabled(bool(active and self.matches.currentItem()))
+        self.clear_results.setEnabled(bool(active and self.history.data["matches"]))
         self.recover_result.setEnabled(bool(active and self.recover_match is not None))
         self.live_result.setEnabled(bool(active and self._recovered is not None))
 
@@ -966,6 +973,22 @@ class TournamentPanel(QWidget):
             self._result_error(exc, attempt)
             return
         self._record_success(ident)
+
+    def _clear_results(self):
+        if self._slave or not self.history.data or not self.history.data['matches']:
+            return
+        if QMessageBox.question(self, ui_text(self, 'Очистить результаты турнира…'),
+                                ui_text(self, 'Убрать все сыгранные матчи этого турнира? Команды, составы и логотипы сохранятся. Будет создана резервная копия.'),
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes or self._slave:
+            return
+        try:
+            path = self.store.clear_results(self.tournament.currentData(), confirmed=True)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            self._result_error(error)
+            return
+        self._refresh_local()
+        self.result_status.setText(ui_text(self, 'Результаты очищены. Резервная копия: {path}', path=str(path)))
 
     def _delete(self):
         if self._slave:

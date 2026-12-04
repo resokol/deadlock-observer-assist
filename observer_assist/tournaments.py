@@ -1399,6 +1399,24 @@ class TournamentStore:
             self.commit_attempt(attempt)
             return self.confirmed_receipt(request), True
 
+    def clear_results(self, tournament_id, *, confirmed=False):
+        if confirmed is not True:
+            raise ValueError('Подтвердите изменение базы данных.')
+        with self._lock:
+            data = self._require(tournament_id)
+            if not data['matches']:
+                raise ValueError('Нет результатов для очистки.')
+            timestamp = time.time_ns()
+            path = self.recovery_directory / f'clear-{uuid4().hex}.json'
+            self._archive(path, {'version': 1, 'tournamentId': tournament_id,
+                                 'deletedAt': timestamp, 'tournament': data})
+            with self._db:
+                self._db.executemany('INSERT INTO deleted_matches VALUES (?,?,?) ON CONFLICT(tournamentId,matchId) DO UPDATE SET deletedAt=excluded.deletedAt',
+                                     [(tournament_id, m['id'], timestamp) for m in data['matches']])
+                data['matches'] = []
+                self._write(data)
+            return path
+
     def delete_match(self, tournament_id, match_id):
         """Archive, then remove one result from totals without erasing backups/receipts."""
         with self._lock:

@@ -347,9 +347,14 @@ class HeroStatistics:
             history = rows.get(history_key(player))
         clock = re.fullmatch(r'(\d{1,4}):([0-5]\d)', stats.get('gameClock') or '')
         elapsed = int(clock[1])*60 + int(clock[2]) if clock else None
-        damage = _number((demo_player if preview else player).get('heroDamage'))
+        measured = demo_player if preview else player
+        damage = _number(measured.get('heroDamage'))
         rates = ({'matchDamagePerMinute': round(damage * 60 / elapsed),
                   'matchDps': round(damage / elapsed),'matchHeroDamage':round(damage)} if elapsed and damage is not None and damage >= 0 else {})
+        for metric, key in (('heroHealing','matchHeroHealing'), ('objectiveDamage','matchObjectiveDamage')):
+            value = _number(measured.get(metric))
+            if value is not None and value >= 0:
+                rates[key] = round(value)
         return {
             'preview': preview, 'historyStatus': status,
             **({'tournamentName': self._tournament_history.name} if not preview and self._tournament_history is not None else {}),
@@ -398,7 +403,8 @@ def _graphic(stats, history, status, matchups, lanes):
                 {'name': player['name'], **({'displayName': player['displayName']} if player.get('displayName') else {}),
                  'hero': player.get('hero'), 'heroId': player.get('heroId'),
                  'lane': player.get('lane'), 'rank': _rank(player.get('rank')),
-                 'heroDamage': player.get('heroDamage'), 'history': history.get(history_key(player))}
+                 'heroDamage': player.get('heroDamage'), 'heroHealing': player.get('heroHealing'),
+                 'objectiveDamage': player.get('objectiveDamage'), 'history': history.get(history_key(player))}
                 for player in team.get('players', ())
             ]}
             for team in stats['teams']
@@ -419,6 +425,8 @@ def _preview(stats):
             history[hero, hero] = {
                 'matches': 16 + 3 * index, 'winRate': (42 + 4 * index) / 100,
                 'avgHeroDamage': 19286 + 874 * index, 'soulsPerMinute': 1082 + 19 * index,
+                'confirmedStats': {'avgHeroDamage': 19286 + 874 * index, 'avgDps': 14 + index, 'kda': 3.5,
+                                   'avgHeroHealing': 1120 + 30 * index, 'avgObjectiveDamage': 3150 + 100 * index},
                 'headshotRate': (12 + index) / 100, 'accuracy': (54 - index) / 100,
             }
     return _graphic(stats, history, 'ready', _matchups(stats['teams']), {

@@ -480,3 +480,24 @@ def test_overlay_checkpoint_query_keeps_latest_per_match_even_after_many_checkpo
         assert result=={'111':0,'222':204}
         with connect(path) as db:
             assert any('hud_checkpoint_tournament' in row[1] for row in db.execute("PRAGMA index_list('hud_checkpoints')"))
+
+
+def test_clear_archive_keeps_live_and_new_matches_and_source_backup(tmp_path):
+    with MatchBackup(tmp_path/'history.sqlite3') as backup:
+        backup.observe(frame(matchEnded=True, winningSide=2), '123')
+        backup.observe(frame(), '124')
+        backup.flush()
+        assert len(backup.matches()) == 2 and backup.game_final_record('123')
+        result = backup.clear_history(confirmed=True, keep_match='124')
+        assert Path(result['backupPath']).is_file()
+        assert result['affected'] == 1
+        assert [r['match_id'] for r in backup.matches()] == ['124']
+        assert backup.match('123') is None and not backup.game_final_page()['records']
+        assert backup.game_final_record('123') is None
+        backup.observe(frame(matchEnded=True, winningSide=2), '123')
+        backup.observe(frame(matchEnded=True, winningSide=3), '125')
+        backup.flush()
+        assert {r['match_id'] for r in backup.matches()} == {'124','125'}
+        assert [r['matchId'] for r in (v['snapshot'] for v in backup.game_final_page()['records'])] == ['125']
+        with connect(result['backupPath']) as db:
+            assert db.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 2

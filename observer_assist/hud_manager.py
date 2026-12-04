@@ -495,7 +495,11 @@ class HudManager(QWidget):
         except (OSError, SqliteError, ValueError) as error:
             self._backup_failed(error)
             return
-        dialog = MatchHistoryDialog(backup, self, final_only=final_only)
+        def current_match_id():
+            current = self._telemetry.tournament_match() if self._telemetry else None
+            return current.get('matchId') if current and not current.get('matchEnded') and not current.get('final') else None
+        dialog = MatchHistoryDialog(backup, self, final_only=final_only, current_match=current_match_id)
+        dialog.cleared.connect(self._tournament_changed)
         dialog.exec()
         dialog.deleteLater()
 

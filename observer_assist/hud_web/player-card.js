@@ -45,22 +45,23 @@ function render(snapshot) {
     const historic=Number.isFinite(history?.matches)&&history.matches>0;
     const integer=value=>Number.isFinite(value)?number.format(Math.round(value)):null;
     const ratio=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
-    const dps=historic?confirmed?.avgDps:player.matchDps;
-    const damage=historic?(confirmed?confirmed.avgHeroDamage:history?.avgHeroDamage):player.matchHeroDamage;
-    node('dps-label').textContent=historic?'Средний DPS · турнир':'DPS · текущий матч';
-    node('damage-label').textContent=historic?'Средний урон · турнир':'Урон · текущий матч';
+    const set=(id,value)=>{node(id).textContent=value??'—';};
+    function row(id, enabled, cells) {
+        node(id).hidden=!enabled;
+        for (const [target,value] of cells) set(target,value);
+        return enabled;
+    }
     const shown = [
-        metric('kda-row', 'kda', kda),
-        metric('history-kda-row','history-kda',visible('historyKda')&&Number.isFinite(confirmed?.kda)?ratio.format(confirmed.kda):null),
-        metric('match-dps-row','match-dps',visible('avgDps')?integer(dps):null),
-        metric('win-row', 'wins', visible('winRate') && Number.isFinite(history?.winRate)
-            ? percent.format(history.winRate) : null),
-        metric('sample-row', 'matches', visible('matches') && Number.isFinite(history?.matches)
-            ? number.format(history.matches) : null),
-        metric('damage-row','damage',visible('avgHeroDamage')?integer(damage):null),
-        metric('healing-row','healing',visible('avgHeroHealing')?integer(confirmed?.avgHeroHealing):null),
-        metric('objective-row','objective',visible('avgObjectiveDamage')?integer(confirmed?.avgObjectiveDamage):null),
+        row('kda-row',visible('kda')||visible('historyKda'),[
+            ['kda',visible('kda')?kda:null],['history-kda',visible('historyKda')&&Number.isFinite(confirmed?.kda)?ratio.format(confirmed.kda):null]]),
+        row('match-dps-row',visible('avgDps'),[['current-dps',integer(player.matchDps)],['match-dps',integer(confirmed?.avgDps)]]),
+        row('damage-row',visible('avgHeroDamage'),[['current-damage',integer(player.matchHeroDamage)],['damage',integer(confirmed?.avgHeroDamage)]]),
+        row('healing-row',visible('avgHeroHealing'),[['current-healing',integer(player.matchHeroHealing)],['healing',integer(confirmed?.avgHeroHealing)]]),
+        row('objective-row',visible('avgObjectiveDamage'),[['current-objective',integer(player.matchObjectiveDamage)],['objective',integer(confirmed?.avgObjectiveDamage)]]),
+        row('win-row',visible('winRate'),[['wins',historic&&Number.isFinite(history?.winRate)?percent.format(history.winRate):null]]),
+        row('sample-row',visible('matches'),[['matches',history?.matches!=null?integer(history.matches):null]]),
     ];
+    node('card').querySelector('dl').hidden=!shown.some(Boolean);
     card.hidden = !name && !identity && !shown.some(Boolean);
 }
 

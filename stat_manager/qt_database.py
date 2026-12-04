@@ -383,8 +383,8 @@ class DatabasePanel(QWidget):
             (row.get('deletable', row.get('editable')) if kind in ('matches','tournaments') else row.get('editable') and not live))
         restorable = bool(self.store and row and kind in ('matches', 'tournaments') and row.get('restorable'))
         self.delete_button.setEnabled(restorable or deletable and kind in DELETE_EFFECTS)
-        self.clear_button.setVisible(kind == 'tournaments')
-        self.clear_button.setEnabled(bool(self.store and row and kind == 'tournaments' and row.get('clearable')))
+        self.clear_button.setVisible(kind in ('matches', 'tournaments'))
+        self.clear_button.setEnabled(bool(self.store and (kind == 'matches' and any(not r.get('hidden') for r in self.records) or kind == 'tournaments' and row and row.get('clearable'))))
         scoped = kind == 'players' and self._match_scope is not None
         self.players_button.setVisible(kind == 'matches' or scoped)
         self.players_button.setEnabled(bool(scoped or self.store and row and kind == 'matches' and not row.get('hidden')))
@@ -650,6 +650,23 @@ class DatabasePanel(QWidget):
 
     def clear_selected_tournament(self):
         row = self.selected_record()
+        if self.store and self.kind.currentData() == 'matches':
+            if QMessageBox.question(self, self.t('Очистить все результаты?'),
+                                    self.t('Убрать все сохранённые матчи из локальной статистики? Команды и составы сохранятся. Текущий матч не затрагивается. Перед изменением автоматически создаётся резервная копия.'),
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                current = self.current_live_match() if callable(self.current_live_match) else None
+                currents = current if isinstance(current, (list,tuple)) else [current]
+                keep = [str(v['matchId']) for v in currents if isinstance(v,dict) and v.get('matchId') is not None]
+                result = self.store.clear_all_results(confirmed=True, keep_matches=keep)
+            except (ValueError,OSError,SqliteError) as error:
+                self._show_notice(self.t(str(error)))
+                return
+            self._complete(result)
+            self._show_notice(self.notice.text() + '\n' + self.t('Матчи удалены из статистики. Восстановление: Матчи → Удалённые.'))
+            return
         if not self.store or self.kind.currentData() != 'tournaments' or not row or not row.get('clearable'):
             return
         if not self._confirm_clear(row):

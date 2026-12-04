@@ -468,6 +468,18 @@ class DatabaseEditor:
                              (tournament_id, datetime.now(timezone.utc).timestamp()))
         return {'backupPath': backup, 'affected': status['visibleMatches'] + 1}
 
+    def clear_all_results(self, *, confirmed=False, keep_matches=()):
+        """Reversible local reset, preserving all source evidence and rosters."""
+        with self._edit_transaction(confirmed):
+            backup = self._edit_backup()
+            keep = tuple(str(v) for v in keep_matches)
+            exclusion = ' AND match_id NOT IN (' + ','.join('?' for _ in keep) + ')' if keep else ''
+            count = self._db.execute("""INSERT OR IGNORE INTO history_cleared_matches
+                SELECT match_id,? FROM matches WHERE
+                NOT EXISTS(SELECT 1 FROM history_local_changes c WHERE c.match_id=matches.match_id AND c.action='hidden')""" + exclusion,
+                (datetime.now(timezone.utc).timestamp(), *keep)).rowcount
+        return {'backupPath': backup, 'affected': count}
+
     def clear_tournament_results(self, tournament_id, *, confirmed=False):
         """Hide existing match records; future matches and roster remain active."""
         with self._edit_transaction(confirmed):

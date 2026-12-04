@@ -103,3 +103,18 @@ class TournamentTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_clear_tournament_results_keeps_rosters(tmp_path):
+    with TournamentStore(tmp_path/'db') as store:
+        tid=store.create('Cup')
+        left=store.add_team(tid,'Alpha');right=store.add_team(tid,'Beta')
+        store.add_player(tid,left,'Ada',1);store.add_player(tid,right,'Ben')
+        store.record(tid,left,right,2,frame())
+        before=store.get(tid)
+        path=store.clear_results(tid,confirmed=True)
+        assert path.is_file()
+        after=store.get(tid)
+        assert after['teams']==before['teams'] and not after['matches']
+        store.record(tid,left,right,2,frame('102'))
+        assert len(store.get(tid)['matches'])==1

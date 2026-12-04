@@ -163,3 +163,19 @@ def test_broadcast_export_observed_streak_and_local_gold_corrections(tmp_path):
         assert next(r for r in rows if r['record_type']=='match_record' and r['metric']=='kills')['value']==19
         store.clear_tournament_results(tid,confirmed=True)
         assert {r['record_type'] for r in profile_rows(*tournament_table(store,ident))}=={'tournament'}
+
+
+def test_clear_all_dsm_results_preserves_parallel_live_and_rosters(tmp_path):
+    with closing(HistoryStore(tmp_path/'history.sqlite3')) as store:
+        original=tournament()
+        assert apply_hud_import(store,full_export(None,tournaments=[original]))['applied']
+        tid=store.tournaments()[0]['id']
+        new=deepcopy(original)
+        for ident in ('124','125'):
+            row=deepcopy(original['matches'][0]);row['id']=ident;new['matches'].append(row)
+        assert apply_hud_import(store,full_export(None,tournaments=[new]))['applied']
+        result=store.clear_all_results(confirmed=True,keep_matches=['124','125'])
+        assert result['affected']==1 and Path(result['backupPath']).is_file()
+        assert {m['match_id'] for m in store.matches()}=={'124','125'}
+        assert len(store.tournament_teams(tid))==2
+        assert store.match_edit_status('123')['restorable']

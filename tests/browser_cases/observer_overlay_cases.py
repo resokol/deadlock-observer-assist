@@ -751,3 +751,21 @@ def test_alt2_measured_headshots_and_precision_update_ready_table(hud, tmp_path)
     assert [value.replace(' ', '').replace('\u00a0', '') for value, _ in measured] == ['29,6%', '63,6%']
     assert all('1/1' in title for _, title in measured)
     assert js(page, "document.querySelectorAll('#teams tbody tr')[1].cells[8].textContent") == '—'
+
+
+def test_player_card_explicit_live_and_empty_tournament_fields(hud):
+    view,page,packages,server,sample=hud
+    from observer_assist.tournaments import TournamentHistory
+    sample=deepcopy(sample)
+    for team in sample['teams']:
+        for player in team['players']:
+            if player['name']==sample['selected']['player']:
+                player.update(heroDamage=9000,heroHealing=321,objectiveDamage=1234)
+    server.set_tournament_history(TournamentHistory({'id':'a'*32,'name':'Cup','teams':[],'matches':[]}))
+    server.set_hero_history_enabled(True)
+    server.telemetry=sample
+    view.setUrl(QUrl(server.url+'/player-card/?observer=1'))
+    wait_for(lambda: js(page,"location.pathname === '/player-card/' && document.querySelector('#current-healing')?.textContent==='321'"))
+    assert js(page,"!document.querySelector('#win-row').hidden && !document.querySelector('#healing-row').hidden")
+    assert js(page,"document.querySelector('#wins').textContent==='—' && document.querySelector('#healing').textContent==='—'")
+    assert js(page,"document.querySelector('#current-objective').textContent.replace(/\\s/g,'')==='1234'")

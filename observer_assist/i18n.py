@@ -1322,6 +1322,13 @@ URL экспорта скопирован.	Export URL copied.
 Сочетание занято. Выберите другое.	Shortcut in use. Choose another.
 Статистика героев	Hero statistics
 Статистика турнира	Tournament statistics
+Импортированный состав	Imported roster
+Ручная регистрация / игровой состав	Manual registration / game roster
+Очистить историю матчей…	Clear match history…
+Очистить результаты турнира…	Clear tournament results…
+Убрать старые матчи из истории и экспорта? Текущий матч, команды и составы сохранятся. Будет создана резервная копия.	Hide old matches from history and exports? The current match, teams and rosters will be kept. A backup will be created.
+Убрать все сыгранные матчи этого турнира? Команды, составы и логотипы сохранятся. Будет создана резервная копия.	Clear completed results for this tournament? Teams, rosters and logos will be kept. A backup will be created.
+Результаты очищены. Резервная копия: {path}	Results cleared. Backup: {path}
 Победы в турнире	Tournament wins
 Матчей в турнире	Tournament matches
 Средний урон в турнире	Average tournament damage
@@ -2064,6 +2071,8 @@ TEMPLATES.update({
 })
 CATALOG.update({
     'Очистить результаты…': 'Clear results…',
+    'Очистить все результаты?': 'Clear all results?',
+    'Убрать все сохранённые матчи из локальной статистики? Команды и составы сохранятся. Текущий матч не затрагивается. Перед изменением автоматически создаётся резервная копия.': 'Hide all saved matches from local statistics? Teams, rosters and current matches will be kept. A backup will be created first.',
     'Удалить локально…': 'Delete locally…',
     'Удалить локально?': 'Delete locally?',
     'Очистить результаты турнира?': 'Clear tournament results?',

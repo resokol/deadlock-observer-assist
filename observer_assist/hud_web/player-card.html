@@ -16,14 +16,14 @@
             <p id="identity" hidden></p>
         </header>
         <dl>
-            <div id="kda-row"><dt>K / D / A в матче</dt><dd id="kda"></dd></div>
-            <div id="history-kda-row" hidden><dt>KDA · турнир</dt><dd id="history-kda"></dd></div>
-            <div id="match-dps-row" hidden><dt id="dps-label">Средний DPS · турнир</dt><dd id="match-dps"></dd></div>
-            <div id="win-row"><dt>Победы в турнире</dt><dd id="wins"></dd></div>
-            <div id="sample-row"><dt>Матчей в турнире</dt><dd id="matches"></dd></div>
-            <div id="damage-row"><dt id="damage-label">Средний урон · турнир</dt><dd id="damage"></dd></div>
-            <div id="healing-row" hidden><dt>Среднее лечение</dt><dd id="healing"></dd></div>
-            <div id="objective-row" hidden><dt>Средний урон по объектам</dt><dd id="objective"></dd></div>
+            <div class="metric-head"><dt>Показатель</dt><dd>Матч</dd><dd>Турнир</dd></div>
+            <div id="kda-row"><dt>K/D/A · KDA</dt><dd id="kda"></dd><dd id="history-kda"></dd></div>
+            <div id="match-dps-row"><dt>DPS</dt><dd id="current-dps"></dd><dd id="match-dps"></dd></div>
+            <div id="damage-row"><dt>Урон</dt><dd id="current-damage"></dd><dd id="damage"></dd></div>
+            <div id="healing-row"><dt>Лечение</dt><dd id="current-healing"></dd><dd id="healing"></dd></div>
+            <div id="objective-row"><dt>Объекты</dt><dd id="current-objective"></dd><dd id="objective"></dd></div>
+            <div id="win-row"><dt>Винрейт</dt><dd>—</dd><dd id="wins"></dd></div>
+            <div id="sample-row"><dt>Матчей</dt><dd>—</dd><dd id="matches"></dd></div>
         </dl>
         <footer id="tournament" hidden></footer>
         <footer id="preview" hidden>Тестовые данные</footer>

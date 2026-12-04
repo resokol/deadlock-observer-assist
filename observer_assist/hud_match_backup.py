@@ -266,6 +266,7 @@ class MatchBackup:
                 db.execute("""CREATE INDEX IF NOT EXISTS hud_checkpoint_tournament
                     ON hud_checkpoints(json_extract(payload,'$.overlayCheckpoint.tournamentId'), match_id, revision DESC)
                     WHERE json_valid(payload)""")
+                db.execute('CREATE TABLE IF NOT EXISTS hud_hidden_matches (match_id TEXT PRIMARY KEY, hidden_at REAL NOT NULL)')
                 db.execute('CREATE TABLE IF NOT EXISTS hud_game_final_meta (id INTEGER PRIMARY KEY CHECK(id=1), archive_id TEXT NOT NULL)')
                 db.execute('INSERT OR IGNORE INTO hud_game_final_meta(id, archive_id) VALUES(1, ?)',
                            (uuid4().hex,))
@@ -442,7 +443,7 @@ class MatchBackup:
             rows=db.execute("""SELECT c.payload,f.payload FROM hud_checkpoints c
                 LEFT JOIN hud_game_finals f USING(match_id)
                 JOIN (SELECT MAX(revision) AS revision FROM hud_checkpoints
-                      WHERE json_valid(payload) AND json_extract(payload,'$.overlayCheckpoint.tournamentId')=?
+                      WHERE json_valid(payload) AND match_id NOT IN (SELECT match_id FROM hud_hidden_matches) AND json_extract(payload,'$.overlayCheckpoint.tournamentId')=?
                       GROUP BY match_id) latest ON c.revision=latest.revision
                 ORDER BY c.revision DESC""",(tournament_id,)).fetchall()
         result={}
@@ -459,7 +460,7 @@ class MatchBackup:
             archive_id = db.execute('SELECT archive_id FROM hud_game_final_meta WHERE id=1').fetchone()[0]
             records, size, cursor = [], 0, after
             for revision, stamp, raw in db.execute('SELECT revision, observed_at, payload FROM hud_checkpoints '
-                                                    'WHERE revision>? ORDER BY revision LIMIT 16', (after,)):
+                                                    'WHERE revision>? AND match_id NOT IN (SELECT match_id FROM hud_hidden_matches) ORDER BY revision LIMIT 16', (after,)):
                 size += len(raw.encode('utf-8'))
                 if records and size > 4 * 1024 * 1024:
                     break
@@ -475,7 +476,7 @@ class MatchBackup:
             records, size, cursor = [], 0, after
             for revision, stamp, raw in db.execute(
                     'SELECT revision, observed_at, payload FROM hud_game_finals '
-                    'WHERE revision>? ORDER BY revision LIMIT 16', (after,)):
+                    'WHERE revision>? AND match_id NOT IN (SELECT match_id FROM hud_hidden_matches) ORDER BY revision LIMIT 16', (after,)):
                 size += len(raw.encode('utf-8'))
                 if records and size > 4 * 1024 * 1024:
                     break
@@ -491,7 +492,7 @@ class MatchBackup:
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
             db.execute('BEGIN')
             archive_id = db.execute('SELECT archive_id FROM hud_game_final_meta WHERE id=1').fetchone()[0]
-            row = db.execute('SELECT revision, observed_at, payload FROM hud_game_finals WHERE match_id=?',
+            row = db.execute('SELECT revision, observed_at, payload FROM hud_game_finals WHERE match_id=? AND match_id NOT IN (SELECT match_id FROM hud_hidden_matches)',
                              (ident,)).fetchone()
         if row is None:
             return None
@@ -503,7 +504,7 @@ class MatchBackup:
         """Native end archive summary for the explicit final-only export chooser."""
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
             rows = db.execute('SELECT match_id, observed_at, payload FROM hud_game_finals '
-                              'ORDER BY observed_at DESC, match_id DESC')
+                              'WHERE match_id NOT IN (SELECT match_id FROM hud_hidden_matches) ORDER BY observed_at DESC, match_id DESC')
             return [{'match_id': ident, 'last_observed': stamp, 'duration_seconds': _seconds(snapshot.get('gameClock')),
                      'players': sum(p is not None for t in snapshot.get('teams', []) for p in t.get('players', [])),
                      'final': True, 'winning_side': snapshot.get('winningSide')}
@@ -552,7 +553,7 @@ class MatchBackup:
 
     def game_final_ids(self):
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
-            return {row[0] for row in db.execute('SELECT match_id FROM hud_game_finals')}
+            return {row[0] for row in db.execute('SELECT match_id FROM hud_game_finals WHERE match_id NOT IN (SELECT match_id FROM hud_hidden_matches)')}
 
     def _confirm(self, ident, winner):
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
@@ -617,19 +618,34 @@ class MatchBackup:
                 self._condition.notify_all()
                 self._condition.wait()
 
+    def clear_history(self, *, confirmed=False, keep_match=None):
+        """Hide existing archive IDs, including queued exports, without deleting evidence."""
+        if confirmed is not True:
+            raise ValueError('Подтвердите изменение базы данных.')
+        self.flush()
+        with self._store._edit_transaction(True):
+            db = self._store._db
+            backup = self._store._edit_backup()
+            count = db.execute("""INSERT OR IGNORE INTO hud_hidden_matches
+                SELECT match_id,? FROM (SELECT match_id FROM matches UNION
+                SELECT match_id FROM hud_game_finals UNION SELECT match_id FROM hud_checkpoints)
+                WHERE match_id != ?""", (time(), str(keep_match or ''))).rowcount
+        return {'backupPath': backup, 'affected': count}
+
     def matches(self):
         """Latest observation first, without exposing this archive to LAN clients."""
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
             db.row_factory = sqlite3.Row
             rows = db.execute('''SELECT m.*, h.observed_at, COUNT(r.identity) AS players
                 FROM matches m LEFT JOIN hud_snapshots h USING(match_id)
-                LEFT JOIN player_results r USING(match_id) GROUP BY m.match_id
+                LEFT JOIN player_results r USING(match_id) WHERE m.match_id NOT IN (SELECT match_id FROM hud_hidden_matches) GROUP BY m.match_id
                 ORDER BY m.last_observed DESC, m.match_id DESC''').fetchall()
             return [dict(row) for row in rows]
 
     def records(self, match_id=None):
         """Consistent committed archive view across raw and comparison tables."""
-        where, args = (' WHERE m.match_id=?', (match_id,)) if match_id is not None else ('', ())
+        where, args = (' WHERE m.match_id=?', (match_id,)) if match_id is not None else (' WHERE 1=1', ())
+        where += ' AND m.match_id NOT IN (SELECT match_id FROM hud_hidden_matches)'
         with closing(sqlite3.connect(self.path, timeout=2)) as db:
             db.row_factory = sqlite3.Row
             db.execute('BEGIN')
@@ -642,7 +658,7 @@ class MatchBackup:
                 payload = match.pop('payload')
                 records[match['match_id']] = {'match': match, 'players': [],
                                                'snapshot': json.loads(payload) if payload else None}
-            where = ' WHERE r.match_id=?' if match_id is not None else ''
+            where = (' WHERE r.match_id=?' if match_id is not None else ' WHERE 1=1') + ' AND r.match_id NOT IN (SELECT match_id FROM hud_hidden_matches)'
             players = db.execute('''SELECT r.*, p.account_id FROM player_results r
                 JOIN players p USING(identity)''' + where + ' ORDER BY r.match_id, r.side, r.slot', args)
             for player in players:
