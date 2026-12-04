@@ -1509,7 +1509,12 @@ def test_emd_paint_layer_preserves_stock_geometry_and_font_metrics(hud, variant,
         assert themed == baseline, (variant,width,
             [(a,b) for a,b in zip(themed,baseline) if a != b][:5],len(themed),len(baseline))
         assert js(page, "getComputedStyle(document.documentElement).getPropertyValue('--surface').trim()") == '#192427'
+        # Effects now float on their own transparent strip. The actual
+        # player information panels still retain the opaque EMD surface.
         visible = '#report' if variant == 'telemetry' else '#player-details'
+        if variant == '' and js(page, "!!document.querySelector('#player-details > #health-effects:not([hidden])')"):
+            assert js(page, "getComputedStyle(document.querySelector('#health-effects')).backgroundColor === 'rgba(0, 0, 0, 0)'")
+            visible = '#player-details > .player-line'
         assert js(page, f"getComputedStyle(document.querySelector('{visible}')).backgroundColor.startsWith('rgb(')")
 
 
