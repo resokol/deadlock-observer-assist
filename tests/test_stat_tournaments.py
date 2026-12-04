@@ -171,3 +171,30 @@ def test_unified_tournament_export_final_only_and_live_updates(tmp_path):
     db.record_match(frame('2',100,200),tournament_id=event)
     assert next(r for r in profile_rows(*tournament_table(db,ident)) if r['record_type']=='tournament')['matches']==2
     db.close()
+
+
+def test_separate_final_and_season_broadcast_tables(tmp_path):
+    from stat_manager.tournament_exports import tournament_table, season_export_id
+    from stat_manager.export_profiles import profile_rows
+    db=HistoryStore(tmp_path/'export.db')
+    cup=db.save_tournament('Cup')
+    db.save_team(cup,'Alpha',['100'])
+    db.save_team(cup,'Beta',['200'])
+    for ident in ('1','2'):
+        db.record_match({**frame(ident,100,200),'gameClock':'20:00'},tournament_id=cup,season='Winter')
+    db.record_match({**frame('3',300,400),'gameClock':'22:00'},season='Summer')
+    db.record_match({**frame('4',100,200),'final':False},season='Winter')
+    assert tournament_table(db,'match-4-final') is None
+    match=profile_rows(*tournament_table(db,'match-1-final'))
+    assert {r['match_id'] for r in match}=={'1'}
+    p=next(r for r in match if r['record_type']=='match_player' and r['account_id']=='100')
+    assert (p['kills'],p['deaths'],p['assists'],p['kda_text'],p['kda_ratio'])==(6,2,1,'6/2/1',3.5)
+    assert type(p['kills']) is int
+    season=profile_rows(*tournament_table(db,season_export_id('Winter')))
+    assert next(r for r in season if r['record_type']=='season')['matches']==2
+    top=next(r for r in season if r['record_type']=='player' and r['account_id']=='100')
+    assert top['total_kills']==12 and top['kda_text']=='12/4/2'
+    assert not any(r['account_id']=='300' for r in season)
+    assert any(r['record_type']=='match_record' and r['metric']=='hero_damage' for r in season)
+    assert any(r['section']=='leaders' and r['metric']=='kda' for r in season)
+    db.close()

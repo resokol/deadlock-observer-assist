@@ -443,8 +443,8 @@ def damage_reading(snapshot, source, replay, native, history, current):
     if (not match.isascii() or not match.isdecimal() or match != str(source.get('matchId'))
             or snapshot.get('matchEnded') or snapshot.get('cameraSwitching') or snapshot.get('frameHeld')
             or snapshot.get('paused') or type(total) is not int or total < 0
-            or type(sec) not in (int,float) or not 0 <= current-sec <= 2
-            or (type(stamp) is int and type(received) is int and not -250 <= stamp-received <= 3500)):
+            or type(sec) not in (int,float) or not 0 <= current-sec <= 7
+            or (type(stamp) is int and type(received) is int and not -1500 <= stamp-received <= 8000)):
         return None
     side = replay.get('team')
     if side not in (2,3) or selected.get('side',selected.get('team')) not in (None,side):
@@ -463,6 +463,7 @@ def damage_reading(snapshot, source, replay, native, history, current):
         value=matches[0].get('heroDamage')
         return value if type(value) is int and 0 <= value <= total else None
     reading={'gameSeconds':sec,'source':'sourcetv'}
+    if current-sec>2: reading['lagSeconds']=round(current-sec,1)
     # Choose the closest observed baseline; at typical one-second sampling
     # the tolerance is at most one second, never extrapolate a missing sample.
     for period, field in ((15,'damage15'),(3,'dps')):
@@ -481,7 +482,12 @@ def damage_reading(snapshot, source, replay, native, history, current):
         reading[field]=total-value if field=='damage15' else round((total-value)/duration)
         if field=='damage15':
             reading['windowSeconds']=round(duration,2)
-    return reading if 'damage15' in reading or 'dps' in reading else None
+    if current-sec<=2:
+        hits=[{'id':r['id'],'gameSeconds':r['gameSeconds'],'amount':r['amount']} for r in replay.get('heroDamageHits',[])
+              if isinstance(r,dict) and type(r.get('id')) is int and type(r.get('amount')) is int and r['amount']>0
+              and type(r.get('gameSeconds')) in (int,float) and 0<=current-r['gameSeconds']<=1.5]
+        if hits: reading['hits']=hits[-4:]
+    return reading if any(k in reading for k in ('damage15','dps','hits')) else None
 
 def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=()):
     # Objective hits already identify the controller and pawn. A missing KDA
@@ -537,7 +543,8 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
     current = _clock(snapshot.get('gameClock'))
     if current is None:
         return _native_feed(snapshot, feed_memory)
-    source = next((row for row in reversed(history) if 0 <= current - row['gameSeconds'] <= 7), None)
+    source = next((row for row in reversed(history) if 0 <= current - row['gameSeconds'] <= 7
+                   and (not snapshot.get('matchId') or not row.get('matchId') or str(snapshot['matchId'])==str(row['matchId']))), None)
     if source is None:
         return _native_feed(snapshot, feed_memory)
     if clock_anchor_ms is None:

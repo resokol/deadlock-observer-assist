@@ -31,6 +31,7 @@ function doaReadNativeObjectiveRow(row) {
         ? Number(gold.replace(/[ ,\u00a0\u202f]/g, '')) : null;
 
     const actor = text(killer, 'killerInfo');
+    if (kind !== 'kill' && !actor && !row.BHasClass('noKiller')) return null;
     const target = text(victim, 'victimInfo');
     // The native panel can exist for a layout frame before its labels are
     // populated. A player kill is not a confirmed event without the victim,
@@ -41,7 +42,7 @@ function doaReadNativeObjectiveRow(row) {
     return {
         kind,
         actor,
-        actorSide: side(killer),
+        actorSide: side(killer) ?? (kind!=='kill' ? side(row) : null),
         target,
         targetSide: side(victim),
         souls: Number.isSafeInteger(souls) ? souls : null,
@@ -79,6 +80,9 @@ function doaMidBossPercent(hud) {
 function doaObjectivePercent(objective) {
     const bar = objective.FindChildTraverse('healthbar_progress');
     if (!bar?.IsValid() || bar.paneltype !== 'ProgressBarWithMiddle' || bar.visible === false) return null;
+    const min=bar.min, max=bar.max, value=bar.value;
+    if ([min,max,value].every(Number.isFinite) && max>min && value>min && value<=max)
+        return Math.max(1,Math.round(100*(value-min)/(max-min)));
     const filled = bar.FindChildrenWithClassTraverse('ProgressBarLeft');
     const width = bar.actuallayoutwidth, current = filled.length === 1 ? filled[0].actuallayoutwidth : null;
     if (!Number.isFinite(width) || !Number.isFinite(current) || width <= 0 || current <= 0 || current > width) return null;

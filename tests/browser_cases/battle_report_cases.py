@@ -1863,7 +1863,7 @@ def test_custom_objective_hp_only_during_verified_combat(hud,tmp_path,profile):
         wait_for_viewport(view,page,width,height)
         before=settled_layout_measure(page,layout)
         now=int(time()*1000)
-        server.telemetry={**sample,'gameClock':f'24:{36+i}', 'midBossHealth':{'current':6200,'maximum':13000},
+        server.telemetry={**sample,'gameClock':f'24:{36+i}', 'objectiveBars':[], 'midBossHealth':{'current':6200,'maximum':13000},
                           'midBossEngagement':{**marker,'expiresAt':now+3000},
                           'patronHealth':{str(target):{'phase':1,'current':6100,'maximum':10000}},
                           'patronEngagement':{**marker,'targetSide':target,'phase':1,'expiresAt':now+3000}}
@@ -1987,12 +1987,14 @@ def test_pvp_damage_rings_left_aligned_and_not_stale(hud,tmp_path,profile):
                         Math.abs((content.left+content.right-box.left-box.right)/2)<=1.5 &&
                         Math.abs((content.top+content.bottom-box.top-box.bottom)/2)<=2;
                 });
-                return {h:h.left,d:d.left,labels:r,values:b,above:d.bottom<=h.top+1,fit}
+                const c=document.querySelector('#center-effects').getBoundingClientRect();
+                return {h:h.left,d:d.left,labels:r,values:b,above:d.bottom<=h.top+1,fit,center:Math.abs((c.left+c.right-h.left-h.right)/2)<=1}
             })())""")
             assert data['labels']==['DMG','DPS'] and data['values']==['2,380','165']
-            assert abs(data['h']-data['d'])<=2 and data['above'] and data['fit'],data
+            assert abs(data['h']-data['d'])<=2 and data['above'] and data['fit'] and data['center'],data
     server.telemetry={**sample,'gameClock':'12:04'}
-    wait_for(lambda:js(page,"document.querySelector('#damage-effects').hidden"))
+    wait_for(lambda:js(page,"[...document.querySelectorAll('#damage-effects .effect-value')].every(el=>el.textContent==='—')"))
+    assert js(page,"Math.abs((document.querySelector('#center-effects').getBoundingClientRect().left+document.querySelector('#center-effects').getBoundingClientRect().right-document.querySelector('#health-bar').getBoundingClientRect().left-document.querySelector('#health-bar').getBoundingClientRect().right)/2)<1")
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
@@ -2021,7 +2023,7 @@ def test_bottom_docks_expand_to_safe_edges_and_leave_minimap_clear(hud,tmp_path,
                 leftGap:leftItems[1].left-leftItems[0].right};
         })())""")
         assert abs(bounds['left']-bounds['top'])<=2 and 5<=bounds['bottom']<=16,bounds
-        assert bounds['hpWidth']>=width*.2 and abs(bounds['hpMid']-width/2)<=1,bounds
+        assert bounds['hpWidth']>=width*.18 and abs(bounds['hpMid']-width/2)<=1,bounds
         assert bounds['leftEnd']<width/2-bounds['ability']/2 and bounds['activeStart']>=bounds['abilityEnd'],bounds
         assert bounds['activeEnd']<=width-height*.28+1,bounds
         assert all(2<=gap<=8 for gap in bounds['insets']),bounds

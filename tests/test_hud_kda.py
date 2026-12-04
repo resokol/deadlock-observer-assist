@@ -507,10 +507,23 @@ def test_selected_rolling_damage_15_seconds_and_dps_are_measured_not_match_total
     history=[source(585,12000),source(597,13400),source(600,14000)]
     reading=fill_kda(frame,history)['selected']['damageReading']
     assert reading == {'gameSeconds':600,'source':'sourcetv','damage15':2000,'windowSeconds':15,'dps':200}
-    assert 'damageReading' not in fill_kda({**frame,'gameClock':'10:04'},history)['selected']
+    assert fill_kda({**frame,'gameClock':'10:04'},history)['selected']['damageReading']['lagSeconds']==4
+    assert 'damageReading' not in fill_kda({**frame,'gameClock':'10:08'},history)['selected']
     assert 'damageReading' not in fill_kda(frame,[source(585,12000,'122'),source(597,13400,'122'),history[-1]])['selected']
     assert 'damageReading' not in fill_kda(frame,[source(585,12000,account=43),source(597,13400,account=43),history[-1]])['selected']
     partial=fill_kda(frame,history[-2:])['selected']['damageReading']
     assert partial['dps']==200 and 'damage15' not in partial
     native={**frame,'selected':{**frame['selected'],'damageReading':{'source':'panorama','damage15':17,'dps':2,'gameSeconds':600}}}
     assert fill_kda(native,history)['selected']['damageReading']==native['selected']['damageReading']
+
+
+def test_recent_hero_hits_are_identity_bound_and_never_shown_from_delayed_source():
+    from observer_assist.hud_kda import fill_kda
+    p={'name':'A','team':2,'accountId':42,'heroId':12,'heroDamage':800,
+        'heroDamageHits':[{'id':1,'gameSeconds':599.5,'amount':42},{'id':2,'gameSeconds':590,'amount':80}]}
+    s={'matchId':'123','gameSeconds':600,'players':[p]}
+    f={'matchId':'123','gameClock':'10:00','sampledAt':100000,'selected':{'player':'A','side':2},
+       'teams':[{'side':2,'players':[{'name':'A','heroId':12,'_accountId':42}]},{'side':3,'players':[]}]}
+    assert fill_kda(f,[s])['selected']['damageReading']['hits']==[p['heroDamageHits'][0]]
+    assert 'damageReading' not in fill_kda({**f,'gameClock':'10:04'},[s])['selected']
+    assert 'damageReading' not in fill_kda({**f,'matchId':'124'},[s])['selected']

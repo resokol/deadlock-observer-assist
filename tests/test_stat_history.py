@@ -363,3 +363,14 @@ def test_durable_game_final_ingest_recovers_offline_match_without_touching_curre
                                   'snapshot':{**terminal,'winningSide':2}}])
     assert db.matches()[0]['winning_side']==3 and db.final_matches()[0]['snapshot']['winningSide']==2
     db.close()
+
+
+def test_terminal_reset_does_not_erase_kda_or_add_duplicate_slot(tmp_path):
+    db=store(tmp_path/'history.db')
+    db.record_match(frame(final=False))
+    db.record_match(frame(players=[{'name':'Anonymous ending label','kills':0,'deaths':0,'assists':0}]))
+    assert len(db.matches()[0]['players'])==1
+    db.record_match(frame(players=[{'accountId':100,'name':'Player','heroId':7,'kills':0,'deaths':0,'assists':0}]))
+    p=db.matches()[0]['players'][0]
+    assert (p['kills'],p['deaths'],p['assists'])==(6,2,4)
+    db.close()

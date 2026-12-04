@@ -4,6 +4,23 @@ import { selectedRosterMember } from '/hud/packages/deadlock-default/signals.js'
 
 const node = id => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
+let hitContext=null, hitIds=new Set(), hitTimer;
+function renderDamageHits(telemetry,selected,reading,enabled,sec) {
+    let layer=node('damage-hit-popup');
+    if(!layer){layer=document.createElement('div');layer.id='damage-hit-popup';layer.hidden=true;node('hud')?.append(layer);}
+    const key=JSON.stringify([telemetry?.matchId,telemetry?.selection,selected?.player]);
+    if(key!==hitContext||!enabled) {hitContext=key;hitIds.clear();layer.hidden=true;layer.replaceChildren();clearTimeout(hitTimer);}
+    if(!enabled||!reading||!Array.isArray(reading.hits)||sec===null)return;
+    const fresh=reading.hits.filter(h=>Number.isInteger(h?.id)&&Number.isInteger(h.amount)&&h.amount>0&&
+        Number.isFinite(h.gameSeconds)&&sec>=h.gameSeconds&&sec-h.gameSeconds<=1.5&&!hitIds.has(h.id));
+    if(!fresh.length)return;
+    for(const h of fresh)hitIds.add(h.id);
+    if(hitIds.size>256)hitIds=new Set([...hitIds].slice(-128));
+    layer.replaceChildren(...fresh.slice(-3).map(h=>{
+        const text=document.createElement('span');text.textContent='−'+new Intl.NumberFormat('en-US').format(h.amount);return text;
+    }));
+    layer.hidden=false;clearTimeout(hitTimer);hitTimer=setTimeout(()=>{layer.hidden=true;layer.replaceChildren();},700);
+}
 const defs = {
     bulletShield: ['Bullet shield', '#efc65f','M-12 -13H12V1Q10 10 0 15Q-10 10 -12 1Z','M-7 -5H7M-7 0H7M-5 5H5'],
     techShield: ['Spirit shield','#e5a5eb','M-12 -13H12V1Q10 10 0 15Q-10 10 -12 1Z','M0 -9L3 -2L10 0L3 3L0 10L-3 3L-10 0L-3 -2Z',true],
@@ -69,6 +86,12 @@ export function renderPlayerEffects(state) {
         ? Math.floor(duration/60)+':'+String(duration%60).padStart(2,'0'):'URN']] : [];
     // The two combat meters share the shield/buff ring style but start at
     // the left edge of the HP track; no separate player-card modification.
+    let effects=root.querySelector('#center-effects');
+    if(!effects) {
+        effects=document.createElement('div');effects.id='center-effects';
+        for (const id of ['shield-status','player-buffs','urn-status']) {const group=node(id);if(group) effects.append(group);}
+        root.append(effects);
+    }
     let damage=root.querySelector('#damage-effects');
     if(!damage) {
         damage=document.createElement('div');damage.id='damage-effects';damage.hidden=true;
@@ -79,13 +102,15 @@ export function renderPlayerEffects(state) {
     const sec=matchClock?Number(matchClock[1])*60+Number(matchClock[2]):null;
     const usable=active && !selected.dead && settings.showDamageMeters!==false && reading &&
         ['panorama','sourcetv'].includes(reading.source) && Number.isFinite(reading.gameSeconds) &&
-        sec!==null && sec>=reading.gameSeconds && sec-reading.gameSeconds<=2;
-    const values=usable?[
-        ['DMG',reading.damage15,'#d6a9ff'],
-        ['DPS',reading.dps,'#f3cb75'],
-    ].filter(([,v])=>Number.isFinite(v)&&v>=0):[];
+        sec!==null && sec>=reading.gameSeconds && sec-reading.gameSeconds<=(reading.source==='sourcetv'?7:2);
+    const delayed=usable && sec-reading.gameSeconds>2;
+    renderDamageHits(telemetry,selected,reading,Boolean(usable&&!delayed),sec);
+    const values=active && !selected.dead && settings.showDamageMeters!==false ? [
+        ['DMG',usable?reading.damage15:null,'#d6a9ff'],
+        ['DPS',usable?reading.dps:null,'#f3cb75'],
+    ].map(([label,v,color])=>[label,Number.isFinite(v)&&v>=0?v:null,color]):[];
     damage.hidden=!values.length;
-    const signature=JSON.stringify(values);
+    const signature=JSON.stringify([values,delayed]);
     if(damage.dataset.signature!==signature) {
         damage.dataset.signature=signature;
         damage.replaceChildren(...values.map(([label,value,color])=>{
@@ -95,7 +120,9 @@ export function renderPlayerEffects(state) {
             const caption=document.createElement('span');caption.className='effect-ring damage-label';caption.textContent=label;
             const text=document.createElement('b');text.className='effect-value';
             // Large values are compact, but exact values remain available via title.
-            text.textContent=new Intl.NumberFormat('en-US',{notation:value>=10000?'compact':'standard',maximumFractionDigits:1}).format(value);
+            text.textContent=value===null?'—':(delayed?'~':'')+new Intl.NumberFormat('en-US',{notation:value>=10000?'compact':'standard',maximumFractionDigits:1}).format(value);
+            if(value===null) badge.title=label+' · No current measured data';
+            else if(delayed) badge.title+=' · delayed SourceTV sample';
             badge.append(caption,text);
             return badge;
         }));
@@ -103,5 +130,6 @@ export function renderPlayerEffects(state) {
     drawGroup(node('shield-status'),shields,true);
     drawGroup(node('player-buffs'),buffs);
     drawGroup(node('urn-status'),urn);
+    effects.hidden=!shields.length&&!buffs.length&&!urn.length;
     root.hidden=!shields.length&&!buffs.length&&!urn.length&&!values.length;
 }

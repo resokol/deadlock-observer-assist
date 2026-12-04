@@ -538,3 +538,9 @@ html[data-objective-segments-off] .hud-objective-meter::after {display:none;}
          .hud-objective-meter[data-kind="midboss"] .hud-objective-value) {
     text-transform:uppercase;
 }
+
+
+/* Uniform 10% reduction of every lower dock, retaining screen-edge anchors. */
+#hud #player.player-hud > .left-dock { scale:.9; transform-origin:bottom left; }
+#hud #player.player-hud > .action-bar { transform:translateX(-50%) scale(.9); transform-origin:bottom center; }
+#hud > #player.player:not(.player-hud) { scale:.9; transform-origin:bottom left; }

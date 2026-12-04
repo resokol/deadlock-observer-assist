@@ -56,7 +56,7 @@ html[data-low-hp] #hp, html[data-low-hp] #health-value { color: #ff939b; }
     left: 2px;
     display: grid;
     place-items: center;
-    width: clamp(10px, .94em, 21px);
+    width: clamp(8px, .75em, 16px);
     aspect-ratio: 1;
     box-sizing: border-box;
     border: 1px solid #e7d88c;

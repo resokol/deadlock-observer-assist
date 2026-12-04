@@ -509,6 +509,10 @@ class HistoryStore(DatabaseEditor):
                 if account is None and len(compatible) == 1 and compatible[0]['account_id']:
                     account = compatible[0]['account_id']
                     identity = compatible[0]['identity']
+                # A full terminal screen may substitute anonymous labels for actual
+                # players. Do not append a second occupant over a confirmed account.
+                if final and account is None and any(row['account_id'] for row in prior) and not compatible:
+                    continue
                 resolved = next((row for row in compatible if row['identity'].startswith('unknown:')), None)
                 self._db.execute('''INSERT INTO players VALUES (?, ?, ?, ?)
                     ON CONFLICT(identity) DO UPDATE SET
@@ -517,6 +521,12 @@ class HistoryStore(DatabaseEditor):
                 ''', (identity, account, name, stamp))
                 self._db.execute('INSERT OR IGNORE INTO nicknames VALUES (?, ?)', (identity, name))
                 values = {key: _numeric(player.get(PLAYER_FIELDS.get(key, key))) for key in METRICS}
+                # All-zero KDA on a terminal/reloaded scoreboard is not a valid
+                # correction of already observed cumulative counters.
+                kda=('kills','deaths','assists')
+                existing_player=next((r for r in prior if r['identity']==identity),None)
+                if existing_player and all(values[k]==0 for k in kda) and any((existing_player[k] or 0)>0 for k in kda):
+                    for k in kda: values[k]=None
                 if values['healing'] is None:
                     values['healing'] = _numeric(player.get('heroHealing'))
                 if values['souls'] is None:

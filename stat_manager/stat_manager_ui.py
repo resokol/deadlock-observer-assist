@@ -46,7 +46,7 @@ from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_
 from .source_tv import validate_match_id
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
-from .tournament_exports import tournament_table, export_id
+from .tournament_exports import tournament_table, export_id, season_export_id
 from .win_probability import win_probability
 
 
@@ -330,6 +330,7 @@ class StatManagerWindow(QWidget):
         if key == 'exports' and self.start_workers and self.interface_job is None and len(self.interface_choices) == 1:
             self.refresh_interfaces()
         if key == 'exports':
+            self.refresh_broadcast_choices()
             self.overlay_tables.refresh()
         if key == 'manual_json':
             self.manual_panel.refresh_network()
@@ -786,9 +787,18 @@ class StatManagerWindow(QWidget):
                                    'не публикуйте их вне доверенной локальной сети.'))
         page.addWidget(links)
 
-        tournament, form = self.group('Вся статистика турнира · единый источник')
+        tournament, form = self.group('Итоговая статистика · JSON / CSV')
+        self.broadcast_mode = QComboBox()
+        self.broadcast_modes = [('tournament','Вся статистика турнира'),('match','Финальная сводка матча'),('season','Суммарная статистика сезона · топ-12 и рекорды')]
+        options(self.broadcast_mode,[(v,self.t(label)) for v,label in self.broadcast_modes],'tournament')
+        self.form_row(form,'Тип выгрузки',self.broadcast_mode)
         self.broadcast_tournament = QComboBox()
+        self.broadcast_match = QComboBox()
+        self.broadcast_season = QComboBox()
         self.form_row(form, 'Турнир', self.broadcast_tournament)
+        self.form_row(form, 'Завершённый матч', self.broadcast_match)
+        self.form_row(form, 'Сезон', self.broadcast_season)
+        self.broadcast_form=form
         self.broadcast_links, self.broadcast_copy, self.broadcast_save = {}, {}, {}
         for file_format in ('json','csv'):
             row = QHBoxLayout()
@@ -810,10 +820,11 @@ class StatManagerWindow(QWidget):
             self.broadcast_links[file_format] = field
             self.broadcast_copy[file_format] = copy
             self.broadcast_save[file_format] = save
-        self.broadcast_tournament.currentIndexChanged.connect(self.update_broadcast_links)
+        for combo in (self.broadcast_tournament,self.broadcast_match,self.broadcast_season,self.broadcast_mode):
+            combo.currentIndexChanged.connect(self.update_broadcast_links)
         self.update_broadcast_links()
         form.addRow(self.texts.bind(label('', subtle=True),
-            'Одна таблица: матчи, игроки, команды, герои, лидеры и рекорды. LAN-URL обновляется из базы автоматически.'))
+            'Единый JSON или CSV для выбранного режима. Только завершённые матчи. LAN-URL обновляется из базы автоматически.'))
         page.addWidget(tournament)
 
         self.export_tabs = QTabWidget()
@@ -887,7 +898,7 @@ class StatManagerWindow(QWidget):
         if hasattr(self, 'broadcast_tournament'):
             options(self.broadcast_tournament, identity_choices(events),
                     self.broadcast_tournament.currentData() or self.tournament_context)
-            self.update_broadcast_links()
+            self.refresh_broadcast_choices()
         if refresh_history:
             self.history_panel.refresh_tournaments()
         if hasattr(self, 'analytics_panel'):
@@ -911,7 +922,28 @@ class StatManagerWindow(QWidget):
                 self.database_panel.refresh()
         dialog.deleteLater()
 
+    def refresh_broadcast_choices(self):
+        if not hasattr(self,'broadcast_match') or self.history_store is None:
+            return
+        matches=self.history_store.matches()
+        choices=[(m['match_id'],m['match_id']+' · '+(m['amber_team'] or 'Amber')+' — '+(m['sapphire_team'] or 'Sapphire'))
+                 for m in reversed(matches)]
+        old=self.broadcast_match.currentData()
+        options(self.broadcast_match,choices,old if any(v==old for v,_ in choices) else (choices[0][0] if choices else None))
+        seasons=sorted({m['season'] for m in matches})
+        choices=[('season-all',self.t('Все сезоны'))]+[(season_export_id(s),s or self.t('Без сезона')) for s in seasons]
+        old=self.broadcast_season.currentData()
+        options(self.broadcast_season,choices,old if any(v==old for v,_ in choices) else 'season-all')
+        options(self.broadcast_mode,[(v,self.t(label)) for v,label in self.broadcast_modes],self.broadcast_mode.currentData() or 'tournament')
+        self.update_broadcast_links()
+
     def tournament_broadcast_identifier(self):
+        mode=self.broadcast_mode.currentData()
+        if mode=='match':
+            match_id=self.broadcast_match.currentData()
+            return 'match-'+match_id+'-final' if match_id else None
+        if mode=='season':
+            return self.broadcast_season.currentData()
         tournament_id = self.broadcast_tournament.currentData()
         return export_id(tournament_id, 'broadcast') if tournament_id else None
 
@@ -919,7 +951,7 @@ class StatManagerWindow(QWidget):
         identifier = self.tournament_broadcast_identifier()
         table = tournament_table(self.history_store, identifier) if identifier else None
         if table is None:
-            self.set_status('Выберите турнир.')
+            self.set_status('Выберите источник итоговой статистики.')
             return
         name, _ = QFileDialog.getSaveFileName(self, self.t('Сохранить '+file_format.upper()+'…'),
                                              identifier+'.'+file_format, file_format.upper()+' (*.'+file_format+')')
@@ -928,6 +960,11 @@ class StatManagerWindow(QWidget):
             self.save_file(name, document)
 
     def update_broadcast_links(self, *_):
+        mode=self.broadcast_mode.currentData()
+        for key,combo in (('tournament',self.broadcast_tournament),('match',self.broadcast_match),('season',self.broadcast_season)):
+            combo.setVisible(key==mode)
+            title=self.broadcast_form.labelForField(combo)
+            if title: title.setVisible(key==mode)
         identifier = self.tournament_broadcast_identifier()
         for fmt, field in self.broadcast_links.items():
             value = self.export.profile_url(identifier, fmt) if self.export is not None and identifier else ''
@@ -942,7 +979,7 @@ class StatManagerWindow(QWidget):
         self.update_broadcast_links()
         field = self.broadcast_links[file_format]
         if not self.tournament_broadcast_identifier():
-            self.set_status('Выберите турнир.')
+            self.set_status('Выберите источник итоговой статистики.')
         elif not field.text():
             self.set_status('Откройте LAN-доступ для получения URL')
         else:
@@ -1161,6 +1198,9 @@ class StatManagerWindow(QWidget):
             return
         self.history_dirty = self._history_urgent = False
         self._history_refresh_at = monotonic()
+        if self.sections.currentIndex()==self.page_indexes['exports']:
+            self.refresh_broadcast_choices()
+            return
         if self.sections.currentIndex() != self.page_indexes['database']:
             return
         index = self.database_tabs.currentIndex()

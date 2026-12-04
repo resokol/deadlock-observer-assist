@@ -760,9 +760,9 @@ class PanoramaHealthLog:
         if winner is None and type(side) is int and side in (2,3):
             winner=side
         base=self._lifecycle_rosters.get(key) or prior or {}
-        teams=packet.get('teams')
-        if not isinstance(teams,list) or not any(t.get('players') for t in teams if isinstance(t,dict)):
-            teams=(previous or {}).get('teams',base.get('teams',[]))
+        teams=(previous or {}).get('teams') or base.get('teams') or packet.get('teams') or []
+        # The end screen may reuse all twelve slots with different names and zero counters.
+        # The last live roster belongs to this exact lifecycle; never substitute the end screen.
         final={'version':1,'matchId':ident,'matchEnded':True,'final':True,
                'nativeMatchLive':False,'finalEvidence':'native-visible-match-end',
                'winningSide':winner,'teams':teams,'selected':{},
@@ -944,6 +944,10 @@ class PanoramaHealthLog:
                 self._native_end_evidence = self._native_end_winner = None
             if not isinstance(packet.get('teams'), list):
                 return
+            if packet.get('matchEnded') is True and self._roster and self._roster.get('matchEnded') is not True:
+                packet={**packet,'teams':self._roster.get('teams',packet['teams'])}
+            elif packet.get('matchEnded') is True and self._roster and self._roster.get('teams'):
+                packet={**packet,'teams':self._roster['teams']}
             self._roster = self._soul_readings.hold_roster(packet, now)
             self._roster_time = now
         else:

@@ -326,9 +326,9 @@ function paintObjectiveMeters(state, now) {
         Number.isFinite(marker.expiresAt) && marker.expiresAt > now;
     // Native visibility is authoritative. For older samplers only, a verified
     // POV combat event may supply a bar while its short TTL is still current.
-    if (valid && !Array.isArray(t.objectiveBars)) {
-        if (t.midBossAvailable && match(t.midBossEngagement) && exact(t.midBossHealth))
-            records.push({kind:'midboss',percent:100*t.midBossHealth.current/t.midBossHealth.maximum});
+    if (valid && records.length===0) {
+        if (t.midBossAvailable && match(t.midBossEngagement) && (exact(t.midBossHealth) || Number.isFinite(t.midBossPercent)))
+            records.push({kind:'midboss',percent:t.midBossPercent ?? 100*t.midBossHealth.current/t.midBossHealth.maximum});
         const hit=t.patronEngagement, hp=t.patronHealth?.[hit?.targetSide];
         if (match(hit) && hp?.phase===hit.phase && !hp.unavailable && (exact(hp) || Number.isFinite(hp.percent)))
             records.push({kind:'patron',side:hit.targetSide,phase:hit.phase,

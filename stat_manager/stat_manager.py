@@ -458,13 +458,13 @@ class MatchState:
             if side not in (2, 3):
                 continue
             slots = self.players.setdefault(side, {})
-            for index, incoming, current in roster_assignments(slots, team.get('players') or [], supplement=supplement):
+            for index, incoming, current in roster_assignments(slots, team.get('players') or [], supplement=supplement or (final and len(slots) >= 6)):
                 updates = {key: value for key, value in incoming.items()
                            if value is not None and value != '' and not
                            (key in ('accountId','_accountId') and type(value) in (str,int) and str(value)=='0')}
                 if 'healing' not in updates and 'heroHealing' in updates:
                     updates['healing'] = updates['heroHealing']
-                if not final and all(number(updates.get(key)) == 0 for key in KDA):
+                if all(number(updates.get(key)) == 0 for key in KDA):
                     if any((number(current.get(key)) or 0) > 0 for key in KDA):
                         for key in KDA:
                             updates.pop(key)

@@ -50,3 +50,19 @@ test('Patron combat belongs to the opposing controlled pawn and the exact living
     patrons.push(patron(3,400));
     assert.equal(hit(3,10,15,17),false);
 });
+
+test('hero damage readings contain only measured opposing hero hits for current pawn',async()=>{
+    const {HeroDamageHits}=await import('../observer_assist/source_tv/objectives.mjs');
+    const a={handle:101,class:{name:'CCitadelPlayerPawn'}},b={handle:102,class:{name:'CCitadelPlayerPawn'}},
+          c={handle:103,class:{name:'CNPC_MidBoss'}};
+    const owner=(handle,pawn,side)=>({handle,getField:k=>({m_hHeroPawn:pawn,m_iTeamNum:side})[k]});
+    const aa=owner(1,101,2),bb=owner(2,102,3);
+    const demo={getEntity:i=>({1:a,2:b,3:c})[i],getEntitiesByClassName:()=>[aa,bb]};
+    const hits=new HeroDamageHits();
+    assert.equal(hits.hit(demo,{entindexAttacker:1,entindexVictim:3,damage:44},10),false);
+    assert.equal(hits.hit(demo,{entindexAttacker:1,entindexVictim:2,damage:42},10),true);
+    assert.deepEqual(hits.recent(aa,10.5),[{id:1,gameSeconds:10,amount:42}]);
+    assert.deepEqual(hits.recent(bb,10.5),[]);
+    assert.deepEqual(hits.recent(aa,13),[]);
+    assert.deepEqual(hits.recent(owner(1,999,2),10.5),[]);
+});

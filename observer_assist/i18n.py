@@ -1407,6 +1407,16 @@ K / D / A игроков	Player K / D / A
 Градиент полос HP объектов	Objective HP gradient
 DMG и DPS по героям	Hero damage and DPS
 Вся статистика турнира · единый источник	Tournament statistics · unified source
+Итоговая статистика · JSON / CSV	Final statistics · JSON / CSV
+Вся статистика турнира	All tournament statistics
+Финальная сводка матча	Match final summary
+Суммарная статистика сезона · топ-12 и рекорды	Season totals · top 12 and records
+Тип выгрузки	Export type
+Завершённый матч	Completed match
+Все сезоны	All seasons
+Без сезона	No season
+Выберите источник итоговой статистики.	Select a final statistics source.
+Единый JSON или CSV для выбранного режима. Только завершённые матчи. LAN-URL обновляется из базы автоматически.	One JSON or CSV for the selected mode. Completed matches only. The LAN URL refreshes from the database automatically.
 Копировать LAN URL JSON	Copy LAN JSON URL
 Копировать LAN URL CSV	Copy LAN CSV URL
 Одна таблица: матчи, игроки, команды, герои, лидеры и рекорды. LAN-URL обновляется из базы автоматически.	One table: matches, players, teams, heroes, leaders and records. The LAN URL refreshes from the database automatically.

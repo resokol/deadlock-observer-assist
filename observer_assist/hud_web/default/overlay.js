@@ -918,7 +918,7 @@ function renderEventFeed(telemetry, enabled, teams, catalog, settings = {}) {
                     const glyph = urnIcon(catalog);
                     if (glyph) tag.append(glyph);
                 }
-                tag.append(element('span', 'event-label', label));
+                tag.append(element('span', 'event-label', event.kind==='urnDelivery' && !event.actor && !event.teamName ? label+' · '+'Игрок неизвестен' : label));
                 if (awards.length) tag.append(element('span', 'event-awards', awards.join(' · ')));
                 names.append(tag);
             }

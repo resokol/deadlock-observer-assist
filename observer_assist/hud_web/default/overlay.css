@@ -596,12 +596,12 @@ html[data-critical] #hud .health-bar > #health-fill { background: var(--warning)
 #hud #health-effects {
     --effect-size: clamp(19px,1.62vw,31px);
     display: flex; align-items: flex-start; justify-content: center; flex-wrap: wrap;
-    gap: 3px clamp(3px,.37vw,7px); padding: 2px 3px 5px;
+    gap: 3px clamp(3px,.37vw,7px); padding: 2px 0 5px;
     min-width: 0; box-sizing: border-box; background: transparent; box-shadow: none;
     color: #fff;
 }
-#hud #health-effects[hidden], #hud #health-effects > [hidden] { display: none !important; }
-#hud #health-effects > :is(#shield-status,#player-buffs,#urn-status):not([hidden]) {
+#hud #health-effects[hidden], #hud #health-effects [hidden] { display: none !important; }
+#hud #health-effects #center-effects > :is(#shield-status,#player-buffs,#urn-status):not([hidden]) {
     display: contents; background: transparent; padding: 0; margin: 0; border: 0; box-shadow: none;
 }
 #hud #health-effects .effect-badge {
@@ -632,15 +632,43 @@ html[data-health-gradient][data-low-hp] #hud .health-bar > #health-fill {
     background:linear-gradient(90deg,#b53d4a,#ff8490)!important;
 }
 
-/* DMG and DPS align against the left edge of the health track. Buffs still
-   share the same independent row and wrap instead of overlapping. */
-#hud #health-effects:has(#damage-effects:not([hidden])) { justify-content:flex-start; padding-inline-start:clamp(5px,.53vw,10px); }
-html:not([data-custom-entry]) #hud #health-effects:has(#damage-effects:not([hidden])),
-#hud .vitals-dock #health-effects:has(#damage-effects:not([hidden])) { padding-inline-start:0; }
-#hud #health-effects #damage-effects { display:flex; gap:clamp(4px,.4vw,8px); align-items:flex-start; flex:none; margin-inline-end:clamp(4px,.4vw,8px); }
+/* Separate the two edge-anchored combat meters from the independently centered effects. */
+#hud #health-effects {
+    --effect-gap: clamp(3px,.37vw,7px);
+    --effect-column: calc(var(--effect-size) * 2 + var(--effect-gap) + 12px);
+    display:grid; grid-template-columns: var(--effect-column) minmax(0,1fr) var(--effect-column);
+    align-items:start; gap:0;
+}
+#hud #health-effects #center-effects {
+    grid-column:2; grid-row:1; display:flex; flex-wrap:wrap; justify-content:center;
+    align-items:flex-start; gap:3px var(--effect-gap); min-width:0;
+}
+#hud #health-effects #damage-effects {
+    grid-column:1; grid-row:1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:var(--effect-gap); align-items:start; justify-items:start; min-width:0;
+}
+#hud #health-effects .effect-badge { min-width:var(--effect-size); }
+#hud #health-effects:has(#damage-effects[hidden]) { grid-template-columns:var(--effect-column) minmax(0,1fr) var(--effect-column); }
+@media (max-width:700px) {
+    #hud #health-effects #center-effects { grid-column:1/-1; grid-row:2; }
+}
 #hud #health-effects .damage-label {
     font:850 calc(var(--effect-size) * .30)/1 var(--face,sans-serif);
     text-align:center; white-space:nowrap;
 }
 #hud #health-effects .effect-ring { overflow:hidden; }
 #hud #health-effects .effect-ring svg { display:block; flex:none; }
+
+#hud #damage-hit-popup {
+    position:fixed; left:55%; top:48%; transform:translateY(-50%); display:grid;
+    gap:3px; color:#ffd68a; text-shadow:1px 1px 2px #151919,-1px -1px 2px #151919;
+    font:850 clamp(17px,1.6vw,30px)/1 var(--face,sans-serif); font-variant-numeric:tabular-nums;
+    pointer-events:none; z-index:2;
+}
+#hud #damage-hit-popup[hidden] {display:none;}
+#hud #damage-hit-popup > span {animation:damage-hit-fade .7s ease-out both;}
+@keyframes damage-hit-fade {0%{opacity:1;transform:translateY(5px);}65%{opacity:1;}100%{opacity:0;transform:translateY(-9px);}}
+/* The compact left-card variant has an inset health track and less width.
+   Keep its centered effect group on its own row rather than crowd it. */
+#hud #player-details > #health-effects {padding-inline:clamp(5px,.53vw,10px);}
+#hud #player-details > #health-effects #center-effects {grid-column:1/-1;grid-row:2;}

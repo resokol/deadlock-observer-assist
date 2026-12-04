@@ -7,7 +7,7 @@ from .table_layout import global_cell
 
 
 PLAYER_COLUMNS = ('identity', 'account_id', 'name', 'team_names', 'matches', 'wins', 'result_samples', 'win_rate',
-                  'nicknames', 'kda_samples', 'kda',
+                  'nicknames', 'kda_samples', 'kda', 'kda_text',
                   *(key for metric in METRICS for key in (f'{metric}_samples', f'avg_{metric}',
                                                           f'max_{metric}', f'max_{metric}_match_id')))
 TEAM_COLUMNS = ('team_id', 'name', 'tournament', 'matches', 'wins', 'losses', 'result_samples', 'win_rate',
@@ -24,8 +24,18 @@ def export_id(tournament_id, view, team_id=None, opponent_id=None):
 
 
 def tournament_table(store, identifier):
+    if store is None:
+        return None
+    if re.fullmatch(r'match-[0-9]{1,20}-final',identifier):
+        return final_match_table(store,identifier.split('-')[1])
+    if identifier=='season-all':
+        return season_table(store,None)
+    if re.fullmatch(r'season-(?:[0-9a-f]{2}){1,256}|season-unnamed',identifier):
+        try: season='' if identifier=='season-unnamed' else bytes.fromhex(identifier[7:]).decode('utf-8')
+        except (UnicodeError,ValueError): return None
+        return season_table(store,season)
     match = _EXPORT.fullmatch(identifier)
-    if match is None or store is None:
+    if match is None:
         return None
     tournament_id, view, team_id, opponent_id = match.groups()
     tournament_id = int(tournament_id)
@@ -51,14 +61,32 @@ def tournament_table(store, identifier):
 # One stable, rectangular feed for a graphics workstation. Missing telemetry
 # stays empty and every record carries an explicit kind and identity.
 BROADCAST_COLUMNS = tuple(dict.fromkeys((
-    'record_type', 'section', 'tournament_id', 'tournament', 'rank', 'metric', 'value', 'samples',
+    'record_type', 'section', 'tournament_id', 'tournament', 'season', 'rank', 'metric', 'value', 'samples',
     'match_id', 'played_at', 'duration_seconds', 'identity', 'name', 'account_id', 'team_id',
     'team_name', 'hero_id', 'side', 'winner_team', 'winning_side', 'wins', 'losses', 'matches',
-    'win_rate', 'result_samples', 'kda', 'kda_samples', 'best_kill_streak_observed',
+    'win_rate', 'result_samples', 'kda_ratio', 'kda_text', 'kda', 'kda_samples', 'best_kill_streak_observed',
     'hero_name', 'accuracy', 'headshot_rate', 'kill_participation', 'self_healing',
     *METRICS, *PLAYER_COLUMNS, *TEAM_COLUMNS, *MATCH_COLUMNS,
     *(f'total_{metric}' for metric in METRICS), 'detail_json',
 )))
+
+
+def format_values(values):
+    values=dict(values)
+    # Preserve the numerical KDA ratio for existing graphics templates,
+    # and provide an unambiguous integer K/D/A display field separately.
+    if values.get('kda') is not None:
+        values['kda_ratio']=round(values['kda'],2)
+        values['kda']=values['kda_ratio']
+    counts=[values.get(k) for k in ('kills','deaths','assists')]
+    if not all(v is not None for v in counts):
+        counts=[values.get('total_'+k) for k in ('kills','deaths','assists')]
+    if all(type(v) in (int,float) and v>=0 and int(v)==v for v in counts):
+        values['kda_text']='/'.join(str(int(v)) for v in counts)
+    for key,value in list(values.items()):
+        if type(value) is float:
+            values[key]=int(value) if value.is_integer() else round(value,2)
+    return values
 
 
 def broadcast_table(store, tournament_id):
@@ -73,6 +101,7 @@ def broadcast_table(store, tournament_id):
     rows = []
 
     def add(kind, section, values):
+        values=format_values(values)
         row = {'record_type': kind, 'section': section, 'tournament_id': tournament_id,
                'tournament': event['name'], **values}
         rows.append(row)
@@ -179,3 +208,187 @@ def broadcast_table(store, tournament_id):
                     'wins':p.get('wins'),'win_rate':100*p['winRate'] if p.get('winRate') is not None else None,
                     'detail_json':p})
     return BROADCAST_COLUMNS, [[global_cell(row.get(key)) for key in BROADCAST_COLUMNS] for row in rows]
+
+
+def season_export_id(season):
+    return 'season-all' if season is None else ('season-'+season.encode('utf-8').hex() if season else 'season-unnamed')
+
+
+def _output(rows):
+    return BROADCAST_COLUMNS, [[global_cell(row.get(key)) for key in BROADCAST_COLUMNS] for row in map(format_values,rows)]
+
+
+def _match_context(match):
+    return {**{k:match.get(k) for k in MATCH_COLUMNS},
+            'season':match['season'], 'tournament_id':match['tournament_id'],
+            'winning_side':match['winning_side']}
+
+
+def _player_rows(match):
+    context=_match_context(match)
+    for p in match['players']:
+        team_id=match['amber_team_id' if p['side']==2 else 'sapphire_team_id']
+        result={**context,**p,'team_id':team_id}
+        if match['winning_side'] in (2,3):
+            result['wins']=int(p['side']==match['winning_side'])
+        if all(p.get(k) is not None for k in ('kills','deaths','assists')):
+            result['kda']=(p['kills']+p['assists'])/max(1,p['deaths'])
+        yield result
+
+
+def _totals(group):
+    return {f'total_{k}':sum(values) if (values:=[p[k] for p in group if p.get(k) is not None]) else None
+            for k in METRICS if k!='souls_per_minute'}
+
+
+def _rich_rows(store, match_ids):
+    """Only previously confirmed exact match/account/side/hero Gold extras."""
+    from .history import _account
+    allowed=('heroName','accuracy','headshotRate','killParticipation','selfHealing',
+             'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout')
+    for archive in store.final_matches():
+        mid=archive['matchId']
+        if mid not in match_ids:
+            continue
+        for team in archive['snapshot'].get('teams',[]):
+            if team.get('side') not in (2,3):
+                continue
+            for p in team.get('players',[]):
+                if not isinstance(p,dict) or not _account(p) or p.get('heroId') is None:
+                    continue
+                yield (mid,_account(p),team['side'],str(p['heroId'])), {k:p[k] for k in allowed if p.get(k) is not None}
+    for gold in store.tournament_analytics_data():
+        people={p['id']:p for team in gold['teams'] for p in team['players']}
+        for match in gold['matches']:
+            if str(match['id']) not in match_ids:
+                continue
+            for p in match['players']:
+                person=people.get(p['playerId'],{})
+                if person.get('accountId'):
+                    yield (str(match['id']),str(person['accountId']),p['side'],str(p.get('hero'))),{k:p[k] for k in allowed if p.get(k) is not None}
+
+
+def final_match_table(store, match_id):
+    match=next((m for m in store.matches() if m['match_id']==match_id),None)
+    if match is None:
+        return None
+    context=_match_context(match)
+    rows=[{'record_type':'match','section':'results',**context}]
+    rich=dict(_rich_rows(store,{match_id}))
+    for p in _player_rows(match):
+        extra=rich.get((match_id,str(p['account_id']),p['side'],str(p['hero_id'])),{})
+        fields={key:extra.get(source) for key,source in (
+            ('hero_name','heroName'),('accuracy','accuracy'),('headshot_rate','headshotRate'),
+            ('kill_participation','killParticipation'),('self_healing','selfHealing'),
+            ('best_kill_streak_observed','bestKillStreakObserved'))}
+        rows.append({'record_type':'match_player','section':'results',**p,**fields,'detail_json':extra or None})
+    for side in (2,3):
+        group=[p for p in match['players'] if p['side']==side]
+        if not group:
+            continue
+        prefix='amber' if side==2 else 'sapphire'
+        row={**context,'record_type':'match_team','section':'results','side':side,
+             'team_id':match[prefix+'_team_id'],'team_name':match[prefix+'_team'],
+             'wins':int(match['winning_side']==side) if match['winning_side'] in (2,3) else None}
+        for k in METRICS:
+            row[k]=sum(p[k] for p in group) if all(p.get(k) is not None for p in group) else None
+        rows.append(row)
+    return _output(rows)
+
+
+def season_table(store, season):
+    """One season-wide final-only feed: totals, top 12 per category and Alt+7 records."""
+    from collections import defaultdict
+    from observer_assist.tournament_analytics import tournament_analytics
+    filters={} if season is None else {'season':season}
+    leaders,matches,teams=store.history_views(**filters)
+    if season is not None and not matches:
+        return None
+    ctx={'season':season if season is not None else 'All seasons'}
+    rows=[{'record_type':'season','section':'summary',**ctx,'matches':len(matches)}]
+    groups=defaultdict(list)
+    performances=[]
+    rich=dict(_rich_rows(store,{m['match_id'] for m in matches}))
+    # Cross-tournament identity is the DSM account, not a tournament roster UUID.
+    # Preserve historical team on each performance, and individual team membership
+    # for the Alt+7 analytics engine.
+    at_teams={}
+    at_matches=[]
+    for match in matches:
+        group=list(_player_rows(match))
+        historical={}
+        for side in (2,3):
+            prefix='amber' if side==2 else 'sapphire'
+            team_id=str(match[prefix+'_team_id']) if match[prefix+'_team_id'] is not None else f"{match['match_id']}:{side}"
+            historical[side]=team_id
+            at_teams.setdefault(team_id,{'id':team_id,'name':match[prefix+'_team'] or prefix.title(),'players':{}})
+        at_players=[]
+        team_kills={side:sum(p['kills'] for p in group if p['side']==side)
+                    for side in (2,3) if len([p for p in group if p['side']==side])==6 and
+                    all(p['kills'] is not None for p in group if p['side']==side)}
+        for p in group:
+            extra=rich.get((match['match_id'],str(p['account_id']),p['side'],str(p['hero_id'])),{})
+            p.update({key:extra[source] for key,source in (
+                ('hero_name','heroName'),('accuracy','accuracy'),('headshot_rate','headshotRate'),
+                ('self_healing','selfHealing'),('best_kill_streak_observed','bestKillStreakObserved'))
+                if extra.get(source) is not None})
+            total=team_kills.get(p['side'])
+            if total and p['kills'] is not None and p['assists'] is not None and p['kills']+p['assists']<=total:
+                p['kill_participation']=100*(p['kills']+p['assists'])/total
+            groups[p['identity']].append(p);performances.append(p)
+            team=at_teams[historical[p['side']]]
+            team['players'][p['identity']]={'id':p['identity'],'name':p['name'],'accountId':p['account_id']}
+            hero=p['hero_id']
+            at_players.append({**extra,'playerId':p['identity'],'side':p['side'],'hero':int(hero) if hero and hero.isdecimal() else hero,
+                               'kills':p['kills'],'deaths':p['deaths'],'assists':p['assists'],'souls':p['souls'],
+                               'heroDamage':p['hero_damage'],'heroHealing':p['healing'],'objectiveDamage':p['objective_damage'],
+                               'soulsPerMinute':p['souls_per_minute']})
+        if match['winning_side'] in (2,3):
+            at_matches.append({'id':match['match_id'],'left':historical[2],'right':historical[3],
+                'winner':match['winning_side'],'durationSeconds':match['duration_seconds'],'recordedAt':match['played_at'],
+                'players':at_players,'localCorrection':True})
+    enriched=[{**p,**_totals(groups[p['identity']])} for p in leaders]
+    ordered=sorted(enriched,key=lambda p:(-p['wins'],-(p['win_rate'] or 0),-(p['kda'] or 0),p['identity']))
+    for rank,p in enumerate(ordered[:12],1):
+        rows.append({'record_type':'player','section':'top_12',**ctx,**p,'rank':rank})
+    for field in (*METRICS,'kda'):
+        for mode,key in [('average','kda' if field=='kda' else 'avg_'+field),
+                         ('total','total_'+field)]:
+            ranked=sorted((p for p in enriched if p.get(key) is not None),key=lambda p:(-p[key],p['identity']))
+            for rank,p in enumerate(ranked[:12],1):
+                rows.append({'record_type':'leader','section':mode,**ctx,**p,'rank':rank,'metric':field,'value':p[key]})
+    for p in sorted(teams,key=lambda r:(-r['wins'],-(r['win_rate'] or 0),r['name'])):
+        rows.append({'record_type':'team','section':'standings',**ctx,**p})
+    for metric in (*METRICS,'kda','best_kill_streak_observed','accuracy','headshot_rate','kill_participation','self_healing'):
+        ranked=sorted((p for p in performances if p.get(metric) is not None),key=lambda p:(-p[metric],p['match_id'],p['identity']))
+        if ranked:
+            rows.append({'record_type':'match_record','section':'records',**ctx,**ranked[0],'rank':1,'metric':metric,
+                         'value':ranked[0][metric],'samples':len(ranked)})
+    timed=[m for m in matches if m['duration_seconds']]
+    for metric,ordered_matches in [('shortest_match',sorted(timed,key=lambda m:m['duration_seconds'])),
+                                    ('longest_match',sorted(timed,key=lambda m:-m['duration_seconds']))]:
+        if ordered_matches:
+            m=ordered_matches[0]
+            rows.append({'record_type':'match_record','section':'records',**ctx,**_match_context(m),'rank':1,
+                         'metric':metric,'value':m['duration_seconds'],'samples':len(timed)})
+    report=tournament_analytics({'id':season_export_id(season),'name':ctx['season'],'matches':at_matches,
+                                 'teams':[{**team,'players':list(team['players'].values())} for team in at_teams.values()]})
+    for section in ('heroes','playerHeroes','builds','objectives','lanes'):
+        for rank,p in enumerate(report[section][:12],1):
+            rows.append({'record_type':'analytics','section':section,**ctx,'rank':rank,
+                         'identity':p.get('id',p.get('playerId')),'name':p.get('name'),
+                         'team_name':p.get('teamName'),'hero_id':p.get('hero'),'hero_name':p.get('heroName'),
+                         'matches':p.get('matches',p.get('picks')),'wins':p.get('wins'),
+                         'value':p.get('value'),'samples':p.get('n',p.get('samples')),
+                         'win_rate':100*p['winRate'] if p.get('winRate') is not None else None,
+                         'detail_json':p})
+    # Exact Alt+7 leader measures (includes kill participation). Values are in
+    # the same units as the overlay; percentages are explicitly ×100.
+    for metric,ranked in report['leaders'].items():
+        for rank,p in enumerate(ranked[:12],1):
+            rows.append({'record_type':'analytics','section':'leaders',**ctx,'rank':rank,
+                         'metric':metric,'identity':p['id'],'name':p['name'],'team_name':p['teamName'],
+                         'hero_id':p.get('hero'),'hero_name':p.get('heroName'),'matches':p['matches'],
+                         'value':p['value']*(100 if metric in ('winRate','killParticipation') else 1),
+                         'samples':p['n'],'detail_json':p})
+    return _output(rows)

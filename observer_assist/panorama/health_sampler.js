@@ -248,6 +248,8 @@ const nativeHudOptions = null;
                 }
             }
         }
+        const damageImpact = hud.FindChildTraverse('damage_impact');
+        if (validPanel(damageImpact) && damageImpact.paneltype === 'CitadelDamageImpact') show.push(damageImpact);
         const nativeObjectives = updateNativeObjectives(minimap, hud);
         const desired = new Set(hide);
         const keep = new Set();
@@ -819,8 +821,13 @@ const nativeHudOptions = null;
                 } else if (entry.kind === 'urnDelivery') {
                     newPickup = null;
                     delivered = true;
+                    // A team-only event can be attributed only when the last
+                    // confirmed held marker and the delivery side agree.
+                    if (!event.actor && event.actorSide && activeUrnCarrier?.side===event.actorSide &&
+                        urnCarry?.name===activeUrnCarrier.name && urnCarry.side===event.actorSide)
+                        event.actor=activeUrnCarrier.name;
                     if (urnCarry && seconds !== null && seconds >= urnCarry.seconds &&
-                            urnCarry.name === entry.actor && urnCarry.side === entry.actorSide) {
+                            urnCarry.name === event.actor && urnCarry.side === event.actorSide) {
                         event.durationSeconds = seconds - urnCarry.seconds;
                     }
                     urnCarry = null;
@@ -921,9 +928,9 @@ const nativeHudOptions = null;
                 hero: labelText(firstLabel(row, 'HeroName')),
                 souls: soulLabel(row, 'SoulsValue'),
                 level: readNumber(firstLabel(row, 'HeroLevelLabel')),
-                kills: readNumber(firstLabel(row, 'kills')),
-                deaths: readNumber(firstLabel(row, 'deaths')),
-                assists: readNumber(firstLabel(row, 'assists')),
+                kills: matchEnded ? undefined : readNumber(firstLabel(row, 'kills')),
+                deaths: matchEnded ? undefined : readNumber(firstLabel(row, 'deaths')),
+                assists: matchEnded ? undefined : readNumber(firstLabel(row, 'assists')),
                 respawn: labelText(firstLabel(row, 'RespawnTimer')),
                 hpPercent,
                 ultimate,
