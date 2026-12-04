@@ -83,6 +83,7 @@ def test_export_profile_can_be_renamed_reselected_and_removed(window):
 
 
 def test_incoming_query_filters_on_player_category_and_path(window):
+    window.open_section('incoming')
     feed(window, 'match', {'matchId': '42', 'teams': [{'side': 2, 'players': [
         {'name': 'Slate', 'heroHealing': 0}, {'name': 'Ruby', 'heroHealing': 23}]}]})
     window.field_query.setText('heroHealing')
@@ -697,3 +698,29 @@ def test_unified_tournament_links_are_selectable_and_report_copy_failure(window,
     window.toggle_export()
     assert not window.broadcast_links['json'].text()
     assert not window.broadcast_copy['json'].isEnabled()
+
+
+def test_table_model_updates_only_changed_rows_without_reset(app):
+    from stat_manager.qt_widgets import TableModel
+    model=TableModel()
+    model.replace(('A','K'), [('x',1),('y',2)])
+    resets=[];changed=[]
+    model.modelReset.connect(lambda:resets.append(True))
+    model.dataChanged.connect(lambda first,last,roles: changed.append((first.row(),last.row())))
+    model.replace(('A','K'), [('x',1),('y',3)])
+    assert not resets and changed==[(1,1)]
+    assert model.index(1,1).data()=='3'
+
+
+def test_hidden_incoming_browser_does_not_expand_full_json_until_opened(window, monkeypatch):
+    original=ui.field_records
+    calls=[]
+    def measured(payload):
+        calls.append(True)
+        return original(payload)
+    monkeypatch.setattr(ui,'field_records',measured)
+    window.open_section('players')
+    feed(window,'match',{'matchId':'42','teams':[{'side':2,'players':[{'name':'Full nick','kills':1}]}]})
+    assert not calls
+    window.open_section('incoming')
+    assert calls and window.field_player.findData('Full nick')>=0

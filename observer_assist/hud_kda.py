@@ -438,13 +438,14 @@ def damage_reading(snapshot, source, replay, native, history, current):
     if isinstance(selected.get('damageReading'),dict):
         return selected['damageReading']
     match = str(snapshot.get('matchId') or '')
-    stamp, received = snapshot.get('sampledAt'), source.get('_receivedMs')
+    # Relay segments may arrive tens of seconds before the spectator reaches
+    # their game clock. Match/identity/game-time alignment is authoritative,
+    # not the wall-clock age of an already buffered segment.
     sec, total = source.get('gameSeconds'), replay.get('heroDamage')
     if (not match.isascii() or not match.isdecimal() or match != str(source.get('matchId'))
             or snapshot.get('matchEnded') or snapshot.get('cameraSwitching') or snapshot.get('frameHeld')
             or snapshot.get('paused') or type(total) is not int or total < 0
-            or type(sec) not in (int,float) or not 0 <= current-sec <= 7
-            or (type(stamp) is int and type(received) is int and not -1500 <= stamp-received <= 8000)):
+            or type(sec) not in (int,float) or not 0 <= current-sec <= 7):
         return None
     side = replay.get('team')
     if side not in (2,3) or selected.get('side',selected.get('team')) not in (None,side):
@@ -735,6 +736,48 @@ def objective_status(snapshot, history, connected):
     return {**status, 'reason': reason}
 
 
+
+class StructureMemory:
+    """Keep witnessed irreversible lane-objective destruction on forward playback.
+
+    A reattached native TopBar may briefly report its default all-alive icons.
+    Never apply observations to another match, lane layout, or rewind.
+    """
+    def __init__(self):
+        self.match = self.clock = None
+        self.destroyed = set()
+
+    def project(self, snapshot):
+        if not snapshot:
+            return snapshot
+        match = str(snapshot.get('matchId') or '')
+        clock = _clock(snapshot.get('gameClock'))
+        if not match.isascii() or not match.isdecimal() or clock is None:
+            return snapshot
+        if match != self.match or self.clock is not None and clock < self.clock:
+            self.destroyed.clear()
+        self.match, self.clock = match, clock
+        teams = []
+        for team in snapshot.get('teams', []):
+            structures = team.get('structures')
+            if not isinstance(structures, dict):
+                teams.append(team)
+                continue
+            updated = dict(structures)
+            for group in ('guardians', 'walkers'):
+                values = structures.get(group)
+                if not isinstance(values, list) or len(values) not in (3, 4):
+                    continue
+                result = []
+                for i, value in enumerate(values):
+                    key = (team.get('side'), group, len(values), i)
+                    if value is False:
+                        self.destroyed.add(key)
+                    result.append(False if key in self.destroyed else value)
+                updated[group] = result
+            teams.append({**team, 'structures': updated})
+        return {**snapshot, 'teams': teams}
+
 class BroadcastKda(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -755,6 +798,7 @@ class BroadcastKda(QObject):
         self._feed_memory = {}
         self._feed_clock = None
         self._clock_anchor_ms = None
+        self._structure_memory = StructureMemory()
 
     def _refresh_item_catalog(self, force=False):
         now = monotonic()
@@ -798,6 +842,7 @@ class BroadcastKda(QObject):
         self._refresh_item_catalog()
         snapshot = canonical_selected(snapshot, self._signature_heroes, self._hero_names, self._selection_proof)
         snapshot = use_current_team_kills(snapshot)
+        snapshot = self._structure_memory.project(snapshot)
         clock = _clock(snapshot.get('gameClock'))
         if clock is not None:
             if self._feed_clock is not None and clock < self._feed_clock:

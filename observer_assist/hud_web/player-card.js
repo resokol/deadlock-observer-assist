@@ -17,8 +17,9 @@ function metric(row, output, value) {
 function render(snapshot) {
     window.DeadlockPalette.apply(snapshot);
     const {player, preview, fields, tournamentName, hudPackage, hudVariant} = snapshot;
-    document.documentElement.classList.toggle('center-vitals',
-        /^battle-report(?:-emd|-stock(?:-[0-9]{1,8})?)?$/.test(hudPackage ?? '') && hudVariant === 'center-vitals');
+    const battle=/^battle-report(?:-emd|-stock(?:-[0-9]{1,8})?)?$/.test(hudPackage ?? '');
+    document.documentElement.classList.toggle('battle-report-dock', battle);
+    document.documentElement.classList.toggle('center-vitals', battle && hudVariant === 'center-vitals');
     if (!player) {
         card.hidden = true;
         return;

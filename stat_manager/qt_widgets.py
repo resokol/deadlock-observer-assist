@@ -122,6 +122,15 @@ class TableModel(QAbstractTableModel):
         state = tuple(headers), tuple(tuple(row) for row in rows), tuple(export_headers)
         if state == (self.headers, self.rows, self.export_headers):
             return
+        new_headers, new_rows, new_export_headers = state
+        if (new_headers == self.headers and new_export_headers == self.export_headers
+                and len(new_rows) == len(self.rows)):
+            old_rows, self.rows = self.rows, new_rows
+            for row, (before, after) in enumerate(zip(old_rows, new_rows)):
+                if before != after and self.headers:
+                    self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.headers)-1),
+                                          [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole])
+            return
         self.beginResetModel()
         self.headers, self.rows, self.export_headers = state
         self.endResetModel()

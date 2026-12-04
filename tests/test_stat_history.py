@@ -374,3 +374,21 @@ def test_terminal_reset_does_not_erase_kda_or_add_duplicate_slot(tmp_path):
     p=db.matches()[0]['players'][0]
     assert (p['kills'],p['deaths'],p['assists'])==(6,2,4)
     db.close()
+
+
+def test_history_capture_coalesces_live_writes_but_flushes_latest_and_final(tmp_path):
+    from stat_manager.history_capture import HistoryCapture
+    db=store(tmp_path/'history.db')
+    capture=HistoryCapture(db,season='S1',minimum_interval=60)
+    first=frame(final=False)
+    capture.observe('match',first)
+    second={**frame(final=False),'sampledAt':2000,'gameClock':'20:01'}
+    second['teams'][0]['players'][0]['kills']=7
+    assert not capture.observe('match',second)
+    assert db.matches(include_incomplete=True)[0]['players'][0]['kills']==6
+    assert capture.flush()
+    assert db.matches(include_incomplete=True)[0]['players'][0]['kills']==7
+    final={**second,'final':True,'winningSide':2,'sampledAt':3000}
+    assert capture.observe('match',final)
+    assert db.matches()[0]['winning_side']==2
+    db.close()

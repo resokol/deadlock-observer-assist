@@ -9,6 +9,7 @@ import re
 from threading import Event, Thread
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from .json_transport import encode_response, pack_shared_logos, COMPACT_MEDIA
 from .broadcast_tables import BROADCAST_ROUTES
 from .fight_recap import FIGHT_RECAP_ROUTE
 from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_ROUTE
@@ -159,7 +160,7 @@ class StatsLanServer:
                  allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None,
                  analytics_snapshot=None, tournament_snapshot=None, overlay_snapshot=None, manual_response=None,
                  final_match_page=None, intermediate_match_page=None,
-                 allow_routed_lan=False):
+                 allow_routed_lan=False, encoded_all_snapshot=None):
         interface = IPv4Interface(address)
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -230,7 +231,10 @@ class StatsLanServer:
                 if events is not None:
                     stream(request, events, stopped=self._closing.is_set)
                     return
-                if read is not None:
+                if path == ALL_STATS_ROUTE and encoded_all_snapshot is not None and 'field' not in parse_qs(address.query, keep_blank_values=True):
+                    body = encoded_all_snapshot()
+                    kind = 'application/json; charset=utf-8'
+                elif read is not None:
                     try:
                         value = read()
                     except ValueError:
@@ -238,7 +242,9 @@ class StatsLanServer:
                         return
                     if path == ALL_STATS_ROUTE:
                         value = data_query(value, address.query)
-                    body = json.dumps(value, ensure_ascii=False).encode('utf-8')
+                    if path in (ALL_STATS_ROUTE, OVERLAYS_ROUTE) and COMPACT_MEDIA in request.headers.get('Accept','') and 'field' not in parse_qs(address.query, keep_blank_values=True):
+                        value = pack_shared_logos(value)
+                    body = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                     kind = 'application/json; charset=utf-8'
                 elif manual is not None:
                     body = manual_response(manual.group(1))
@@ -261,8 +267,13 @@ class StatsLanServer:
                         request.send_error(404)
                         return
                     body, kind = result
+                body, encoding = encode_response(body, kind, request.headers.get('Accept-Encoding'))
                 request.send_response(200)
                 request.send_header('Content-Type', kind)
+                if kind.startswith('application/json'):
+                    request.send_header('Vary', 'Accept, Accept-Encoding')
+                if encoding:
+                    request.send_header('Content-Encoding', encoding)
                 if read is not None or profile is not None or manual is not None:
                     request.send_header('Access-Control-Allow-Origin', '*')
                 request.send_header('Cache-Control', 'no-store')

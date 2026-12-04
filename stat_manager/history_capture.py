@@ -1,6 +1,7 @@
 """Collect stable match records and enrich confirmed roster slots with account IDs."""
 
 from collections import defaultdict
+from time import monotonic
 
 from .history import _account
 from .stat_manager import MatchState
@@ -43,7 +44,7 @@ def roster_frames(frame):
 
 
 class HistoryCapture:
-    def __init__(self, store, *, season, tournament_provider=lambda: 0):
+    def __init__(self, store, *, season, tournament_provider=lambda: 0, minimum_interval=0):
         self.store = store
         self.season = season
         self.tournament_provider = tournament_provider
@@ -51,6 +52,9 @@ class HistoryCapture:
         self.metadata = {}
         self.sources = {}
         self.fingerprint = None
+        self.minimum_interval = max(0, float(minimum_interval))
+        self.last_write = float("-inf")
+        self.pending = None
 
     def observe(self, kind, frame):
         if not isinstance(frame, dict):
@@ -88,6 +92,8 @@ class HistoryCapture:
             return False
         if not any((slots, frame.get('final'), frame.get('matchEnded'),frame.get('startedAt'), frame.get('startTime'))):
             return False
+        if old_id is not None and match_id != old_id:
+            self.flush()
         older = self.state.older_same_match(frame)
         if not self.state.update({**frame, 'matchId': match_id, 'teams': self.teams(slots)}, allow_new_final=True):
             return False
@@ -161,6 +167,20 @@ class HistoryCapture:
                     'winningSide': self.state.winner, 'teams': self.teams(slots)}
         if snapshot == self.fingerprint:
             return False
-        changed = self.store.record_match(snapshot, season=self.season, tournament_id=self.tournament_provider())
+        self.pending = (snapshot, self.tournament_provider())
+        if snapshot['final'] or self.fingerprint is None or self.fingerprint.get('matchId') != snapshot['matchId'] or monotonic()-self.last_write >= self.minimum_interval:
+            return self.flush()
+        return False
+
+    def flush(self):
+        if self.pending is None:
+            return False
+        snapshot, tournament_id = self.pending
+        if snapshot == self.fingerprint:
+            self.pending = None
+            return False
+        changed = self.store.record_match(snapshot, season=self.season, tournament_id=tournament_id)
         self.fingerprint = snapshot
+        self.pending = None
+        self.last_write = monotonic()
         return bool(changed)

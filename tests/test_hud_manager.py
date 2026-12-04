@@ -835,3 +835,17 @@ def test_primary_observer_director_enables_panorama_without_legacy_image_calibra
         assert not window.director.enabled.isChecked()
     finally:
         window.close()
+
+
+def test_swap_minimap_palette_changes_colors_only(app, settings, tmp_path):
+    manager=HudManager(settings,hud_directory=tmp_path/'huds')
+    try:
+        ident=manager.hud_packages.active()['id']
+        before=manager.hud_packages.settings(ident)
+        manager.swap_hud_team_colors()
+        after=manager.hud_packages.settings(ident)
+        assert after=={**before,'leftColor':before['rightColor'],'rightColor':before['leftColor']}
+        assert settings.value(f'customHud/{ident}/leftColor')==after['leftColor']
+        assert manager.hud_packages.active()['id']==ident
+    finally:
+        manager.close()

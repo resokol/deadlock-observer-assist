@@ -36,7 +36,9 @@ function ring(kind) {
     caption.className='effect-ring';caption.style.color=color;
     caption.setAttribute('aria-label',label);
     const svg=document.createElementNS(NS,'svg');
-    svg.setAttribute('viewBox','-18 -18 36 36');svg.setAttribute('aria-hidden','true');
+    // Center the actual path bounds, not an asymmetric nominal icon box.
+    const offsetY=kind==='gun'?3:kind.endsWith('Shield')?1:kind==='urn'?-1:0;
+    svg.setAttribute('viewBox',`-18 ${-18+offsetY} 36 36`);svg.setAttribute('aria-hidden','true');
     for(const [d,fill] of [[first,filled && !second],[second,filled]]) {
         if (!d) continue;
         const path=document.createElementNS(NS,'path');path.setAttribute('d',d);

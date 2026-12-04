@@ -53,7 +53,7 @@ html.observer-overlay.center-vitals { --dock-vitals: 0px; }
     position: fixed;
     bottom: var(--card-bottom);
     left: var(--dock-margin);
-    width: min(85vw, 21rem, var(--dock-width));
+    width: min(85vw, var(--dock-width));
     max-height: max(0px, calc(78vh - var(--card-bottom)));
     overflow: hidden;
 }
@@ -72,3 +72,26 @@ html.observer-overlay.center-vitals { --dock-vitals: 0px; }
 .observer-overlay header { padding: .66rem .9rem; }
 .observer-overlay dl > div { padding: .4rem .9rem; }
 .observer-overlay footer { padding: .4rem .9rem; }
+
+/* The official Battle Report dock is scaled by 0.9 in match-extras.css.
+   Match the same screen anchor, slot size and visual width for Alt+3. */
+@media (min-width:980px) and (min-aspect-ratio:4/3) {
+    html.observer-overlay.battle-report-dock {
+        --dock-margin: clamp(5px,.47vw,15px);
+        --dock-gap: clamp(5px,.8vw,19px);
+        --dock-action-half: min(15vw,25vh);
+        --dock-purchase-width: clamp(100px,10vw,20vh);
+        --dock-width: min(25vw,43vh,
+            calc(50vw - var(--dock-action-half) - var(--dock-margin) - 2 * var(--dock-gap) - var(--dock-purchase-width)));
+        --dock-spacing: clamp(2px,.25vw,5px);
+        --dock-padding: clamp(4px,.3vw,6px);
+        --dock-slot: calc((var(--dock-width) - 2 * var(--dock-padding) - 5 * var(--dock-spacing))/6);
+        --card-bottom: calc(var(--dock-margin) + .9 * var(--dock-height) + var(--dock-gap));
+    }
+    html.observer-overlay.battle-report-dock:not(.center-vitals) {
+        --dock-vitals: calc(clamp(29px, 2.34vw, 45px) + clamp(7px, .68vw, 13px) + clamp(30px,2.1vw,42px));
+    }
+    html.observer-overlay.battle-report-dock #card {
+        width: calc(.9 * var(--dock-width));
+    }
+}

@@ -527,3 +527,38 @@ def test_recent_hero_hits_are_identity_bound_and_never_shown_from_delayed_source
     assert fill_kda(f,[s])['selected']['damageReading']['hits']==[p['heroDamageHits'][0]]
     assert 'damageReading' not in fill_kda({**f,'gameClock':'10:04'},[s])['selected']
     assert 'damageReading' not in fill_kda({**f,'matchId':'124'},[s])['selected']
+
+
+def test_damage_meter_uses_relay_game_clock_even_when_relay_is_ahead_in_wall_time():
+    from observer_assist.hud_kda import fill_kda
+    def row(sec, damage):
+        return {'matchId':'123','gameSeconds':sec,'_receivedMs':72000,'players':[
+            {'name':'A','team':2,'accountId':42,'heroId':12,'heroDamage':damage}]}
+    frame={'matchId':'123','gameClock':'10:00','sampledAt':100000,
+           'selected':{'player':'A','side':2},
+           'teams':[{'side':2,'players':[{'name':'A','heroId':12,'_accountId':42}]},{'side':3,'players':[]}]}
+    aligned=row(599.5,14000)
+    aligned['players'][0]['heroDamageHits']=[{'id':17,'gameSeconds':599.2,'amount':123}]
+    history=[row(584.5,12000),row(596.5,13400),aligned,row(628,20000)]
+    selected=fill_kda(frame,history)['selected']
+    assert selected['damageReading']['damage15']==2000
+    assert selected['damageReading']['dps']==200
+    assert selected['damageReading']['hits'][0]['amount']==123
+    assert fill_kda({**frame,'matchId':'124'},history)['selected'].get('damageReading') is None
+
+
+def test_same_match_rejoin_cannot_resurrect_destroyed_lane_towers():
+    from observer_assist.hud_kda import StructureMemory
+    memory=StructureMemory()
+    def frame(match,clock,alive):
+        return {'matchId':match,'gameClock':clock,'teams':[
+            {'side':2,'structures':{'guardians':[alive,True,True],'walkers':[alive,True,None],'titan':alive}},
+            {'side':3,'structures':{'guardians':[True,True,True]}}]}
+    memory.project(frame('123','24:00',False))
+    assert memory.project(None) is None
+    result=memory.project(frame('123','25:00',True))['teams'][0]['structures']
+    assert result['guardians']==[False,True,True]
+    assert result['walkers']==[False,True,None]
+    assert result['titan'] is True
+    assert memory.project(frame('123','10:00',True))['teams'][0]['structures']['guardians'][0] is True
+    assert memory.project(frame('124','04:00',True))['teams'][0]['structures']['guardians'][0] is True

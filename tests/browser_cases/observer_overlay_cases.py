@@ -170,16 +170,16 @@ def test_base_hud_inventory_tiers_color_badges_and_frames(hud, tmp_path, package
 def test_desktop_player_card_docks_above_actual_battle_report_player_panel(hud, size, variant):
     from PySide6.QtTest import QTest
     view, page, packages, server, sample = hud
-    view.resize(*size)
+    wait_for_viewport(view,page,*size)
     if variant:
         packages.set_variant('battle-report', variant)
         view.setUrl(QUrl(server.url + '/hud/packages/battle-report/?variant=' + variant))
         wait_for(lambda: js(page, "document.documentElement.classList.contains('center-vitals') && !document.querySelector('#player').hidden"))
-    QTest.qWait(80)
-    player = json.loads(js(page, '''JSON.stringify((() => {
+    wait_for(lambda: js(page, "Boolean([...document.styleSheets].find(s=>s.href?.endsWith('/hud-match-extras.css')))") )
+    player = settled_layout_measure(page, '''JSON.stringify((() => {
         const rect = document.querySelector('#player-details').getBoundingClientRect();
         return {left: rect.left, top: rect.top, right: rect.right};
-    })())'''))
+    })())''')
     view.setUrl(QUrl(server.url + '/player-card/?observer=1&preview=1'))
     wait_for(lambda: js(page, "location.pathname === '/player-card/' && Boolean(document.querySelector('#card:not([hidden])'))"))
     card = json.loads(js(page, '''JSON.stringify((() => {
@@ -189,6 +189,7 @@ def test_desktop_player_card_docks_above_actual_battle_report_player_panel(hud, 
                 client: card.clientHeight, scroll: card.scrollHeight, height: innerHeight, width: innerWidth};
     })())'''))
     assert abs(card['left'] - player['left']) <= 3
+    assert abs(card['right'] - player['right']) <= 3
     assert card['bottom'] <= player['top'] - 5
     assert player['top'] - card['bottom'] <= 30
     assert card['right'] <= card['width'] * .35

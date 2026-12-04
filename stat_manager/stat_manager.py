@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import gzip
 import json
 import re
 import sys
@@ -17,10 +18,14 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
+from observer_assist.json_transport import COMPACT_MEDIA, unpack_shared_logos
+
 if __package__:
     from .source_tv import match_snapshot, read_records, validate_match_id
+    from .snapshot_archive import append_snapshot, recent_snapshots, compress_segment
 else:
     from source_tv import match_snapshot, read_records, validate_match_id
+    from snapshot_archive import append_snapshot, recent_snapshots, compress_segment
 
 
 COLUMNS = ('hero', 'name', 'souls', 'kills', 'deaths', 'assists',
@@ -594,8 +599,12 @@ def sheets_writer(link, tab, credentials_path):
 
 
 def get_json(url):
-    with urlopen(url, timeout=4) as response:
-        return json.load(response)
+    request = Request(url, headers={'Accept-Encoding':'gzip', 'Accept':COMPACT_MEDIA+', application/json'})
+    with urlopen(request, timeout=4) as response:
+        if response.headers.get('Content-Encoding') == 'gzip':
+            with gzip.GzipFile(fileobj=response) as decoded:
+                return unpack_shared_logos(json.load(decoded))
+        return unpack_shared_logos(json.load(response))
 
 
 def match_events(url, receive, stopped):
@@ -768,16 +777,8 @@ def run(args, *, stop=None, observe=None):
         write(table.rows)
         published = table
 
-    previous = {}
-    if args.archive.exists():
-        with args.archive.open(encoding='utf-8') as archive:
-            for line in archive:
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(record, dict) and isinstance(record.get('source'), str) and 'data' in record:
-                    previous[record['source']] = record['data']
+    previous = recent_snapshots(args.archive)
+    compression = None
     incoming = SimpleQueue()
     updates = SimpleQueue()
     stopped = Event()
@@ -822,6 +823,7 @@ def run(args, *, stop=None, observe=None):
         incoming.put(('match', snapshot))
 
     def receive(kind, snapshot):
+        nonlocal compression
         nonlocal match_problem
         if kind == 'tournament_sync':
             # Do not include tournament contents in outgoing live exports,
@@ -890,9 +892,20 @@ def run(args, *, stop=None, observe=None):
             return  # This snapshot includes the per-source frames already archived below.
         now = monotonic()
         final = isinstance(raw_snapshot, dict) and raw_snapshot.get('final')
-        if raw_snapshot != previous.get(kind) and (final or rejected_match or now - last_saved.get(kind, -2) >= 2):
-            with args.archive.open('a', encoding='utf-8') as archive:
-                archive.write(json.dumps({'source': kind, 'data': raw_snapshot}, ensure_ascii=False) + '\n')
+        if raw_snapshot != previous.get(kind) and (final or rejected_match or now - last_saved.get(kind, float('-inf')) >= getattr(args, 'archive_interval', 2)):
+            limit = getattr(args, 'archive_limit', None)
+            rotated = append_snapshot(args.archive, kind, raw_snapshot, max_bytes=limit)
+            if (rotated is not None and getattr(args,'archive_compress',False) and limit
+                    and rotated.stat().st_size <= 2*limit and (compression is None or not compression.is_alive())):
+                # Do not compress the multi-GB legacy archive during a live
+                # match, and never block collection on diagnostic compression.
+                def compress_closed(path):
+                    try:
+                        compress_segment(path)
+                    except OSError as error:
+                        report(f'Archive compression: {type(error).__name__}')
+                compression=Thread(target=compress_closed,args=(rotated,),daemon=True)
+                compression.start()
             previous[kind], last_saved[kind] = raw_snapshot, now
 
     def from_source_tv(record):

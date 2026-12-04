@@ -104,7 +104,7 @@ def stage(product, destination, key, channel, license_key, activation, pov_archi
         copytree(ROOT / 'stat_manager', destination / 'stat_manager', ignore=lambda _, names: {
             name for name in names if name == '__pycache__'
         })
-        for name in ('match_lifecycle.py', 'match_stats.py', 'broadcast_tables.py', 'fight_recap.py', 'hero_stats.py', 'pov_match_data.py',
+        for name in ('match_lifecycle.py', 'match_stats.py', 'json_transport.py', 'broadcast_tables.py', 'fight_recap.py', 'hero_stats.py', 'pov_match_data.py',
                      'activation_ui.py', 'companion_update_qt.py', 'hud_theme.py', 'windows_paste.py',
                      'hud_sync.py', 'tournament_result_sync.py', 'tournaments.py',
                      'hud_export.py', 'tournament_analytics.py', 'tournament_live_context.py'):

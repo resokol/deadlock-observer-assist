@@ -1409,7 +1409,16 @@ DMG и DPS по героям	Hero damage and DPS
 Вся статистика турнира · единый источник	Tournament statistics · unified source
 Итоговая статистика · JSON / CSV	Final statistics · JSON / CSV
 Вся статистика турнира	All tournament statistics
+Поменять цвета команд HUD	Swap HUD team colors
+Меняет только цвета левой и правой команды; составы, счёт и статистика не меняются.	Swap only the left and right team colors; rosters, score and stats stay unchanged.
+Цвета команд HUD поменяны; составы и счёт сохранены.	HUD team colors swapped; rosters and score preserved.
+Архив сырых снимков	Raw snapshot archive
+Эфир · каждые 5 сек	Broadcast · every 5 sec
+Расширенный · каждые 2 сек	Extended · every 2 sec
+Отладочный · все кадры	Debug · every frame
 Финальная сводка матча	Match final summary
+Финальная сводка матча · игроки	Match final summary · players
+Финальная сводка матча · команды	Match final summary · teams
 Итог сезона · топ-12 и рекорды	Season totals · top 12 and records
 Тип выгрузки	Export type
 Завершённый матч	Completed match

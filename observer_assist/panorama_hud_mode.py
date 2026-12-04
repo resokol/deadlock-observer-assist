@@ -15,6 +15,7 @@ from threading import Condition, Thread
 from time import monotonic, time_ns
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .json_transport import encode_response
 from .broadcast_tables import BROADCAST_ROUTES, broadcast_rows
 from .fight_recap import FIGHT_RECAP_ROUTE, FightRecap, example_recap
 from .final_winner import FinalWinnerLookup, NATIVE_FINAL_EVIDENCE
@@ -225,8 +226,13 @@ class PanoramaTelemetryServer:
                     request.send_error(404)
                     return
                 body, kind = result
+                body, encoding = encode_response(body, kind, request.headers.get('Accept-Encoding'))
                 request.send_response(200)
                 request.send_header('Content-Type', kind)
+                if kind.startswith('application/json'):
+                    request.send_header('Vary', 'Accept-Encoding')
+                if encoding:
+                    request.send_header('Content-Encoding', encoding)
                 request.send_header('Cache-Control', 'no-store')
                 request.send_header('X-Content-Type-Options', 'nosniff')
                 request.send_header('Cross-Origin-Resource-Policy', 'same-origin')

@@ -465,3 +465,18 @@ def test_intermediate_updates_alt2_alt7_without_final_or_duplicate_and_survives_
             assert r['matches']==1 and 'intermediateMatches' not in r
             assert r['leaders']['heroDamage'][0]['value']==6500
         finally:bridge.close();backup.close()
+
+
+def test_overlay_checkpoint_query_keeps_latest_per_match_even_after_many_checkpoints(tmp_path):
+    path=tmp_path/'checkpoints.sqlite3'
+    with MatchBackup(path) as backup:
+        with connect(path) as db:
+            for i in range(205):
+                mid='111' if i==0 else '222'
+                doc={'matchId':mid,'sampledAt':i,'overlayCheckpoint':{'tournamentId':'cup'}}
+                db.execute('INSERT INTO hud_checkpoints(match_id,digest,observed_at,payload) VALUES(?,?,?,?)',
+                           (mid,str(i),i,json.dumps(doc)))
+        result={p['matchId']:p['sampledAt'] for p in backup.overlay_checkpoints('cup')}
+        assert result=={'111':0,'222':204}
+        with connect(path) as db:
+            assert any('hud_checkpoint_tournament' in row[1] for row in db.execute("PRAGMA index_list('hud_checkpoints')"))

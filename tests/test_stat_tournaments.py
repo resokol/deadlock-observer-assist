@@ -198,3 +198,32 @@ def test_separate_final_and_season_broadcast_tables(tmp_path):
     assert any(r['record_type']=='match_record' and r['metric']=='hero_damage' for r in season)
     assert any(r['section']=='leaders' and r['metric']=='kda' for r in season)
     db.close()
+
+
+def test_final_match_compact_player_and_team_feeds_are_separate_and_integer(tmp_path, monkeypatch):
+    from stat_manager.tournament_exports import tournament_table
+    from stat_manager.export_profiles import profile_rows
+    db=HistoryStore(tmp_path/'compact.db')
+    cup=db.save_tournament('Cup')
+    db.save_team(cup,'Alpha',['100'])
+    db.save_team(cup,'Beta',['200'])
+    f={**frame('123',100,200),'gameClock':'21:12'}
+    f['teams'][0]['players'][0].update(name='Full player nickname',heroId=7,heroDamage=1234.6)
+    db.record_match(f,tournament_id=cup)
+    from stat_manager import tournament_exports
+    monkeypatch.setattr(tournament_exports,'_rich_rows',lambda *_: iter([
+        (('123','100',2,str(f['teams'][0]['players'][0]['heroId'])),
+         {'accuracy':.654,'headshotRate':.123,'killParticipation':.875})]))
+    players=profile_rows(*tournament_table(db,'match-123-final-players'))
+    teams=profile_rows(*tournament_table(db,'match-123-final-teams'))
+    assert len(players)==2 and len(teams)==2
+    p=next(row for row in players if row['account_id']=='100')
+    assert p['name']=='Full player nickname' and (p['kills'],p['deaths'],p['assists'])==(6,2,1)
+    assert p['hero_damage']==1235 and type(p['hero_damage']) is int
+    assert (p['accuracy_pct'],p['headshot_rate_pct'],p['kill_participation_pct'])==(65,12,88)
+    assert 'kda_text' not in p and 'detail_json' not in p and 'record_type' not in p
+    assert all(v=='' or type(v) in (int,str) for v in p.values())
+    assert all(any(row[k]!='' for row in players) for k in p)
+    assert 'name' not in teams[0] and 'team_name' in teams[0]
+    assert tournament_table(db,'match-123-final') is not None
+    db.close()

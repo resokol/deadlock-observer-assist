@@ -37,6 +37,7 @@ let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
 let spawnNotice, objectiveMeter, lastWorldMatch, worldInitialized = false;
 let lastSpawn = {}, displayed = new Map();
+let objectiveContext, lastObjectiveRows = [], objectiveMissingSince;
 // Keep the confirmed lane layout for the current match, but never turn
 // missing tower state into a live/dead assertion.
 let structureMatch, structureSeconds, structureLanes;
@@ -312,8 +313,15 @@ function paintObjectiveMeters(state, now) {
     root.toggleAttribute('data-objective-segments-off', settings.objectiveSegments === false);
     root.toggleAttribute('data-objective-gradient', settings.objectiveGradient !== false);
     if (!objectiveMeter) return;
-    const valid = t && !t.matchEnded && !t.cameraSwitching && !t.frameHeld &&
-        selected?.player && !selected.dead && selected.hp !== 0 && settings.showObjectives !== false && settings.showObjectiveHealth !== false;
+    const context = JSON.stringify([t?.matchId,t?.selection,selected?.player]);
+    const eligible = t && !t.matchEnded && !t.cameraSwitching &&
+        selected?.player && !selected.dead && selected.hp !== 0 && settings.showObjectives !== false && settings.showObjectiveHealth !== false &&
+        (t.objectiveSelection == null || t.objectiveSelection===t.selection);
+    if (!eligible || context!==objectiveContext) {
+        lastObjectiveRows=[];objectiveMissingSince=undefined;
+    }
+    objectiveContext=context;
+    const valid=eligible && !t.frameHeld;
     const selectionSide=selected?.side ?? selected?.team ?? selectedRosterMember(selected,t?.teams)?.side;
     const records = valid && Array.isArray(t.objectiveBars) &&
         (t.objectiveSelection == null || t.objectiveSelection===t.selection)
@@ -346,15 +354,29 @@ function paintObjectiveMeters(state, now) {
         ({patron:r.phase===1?8:5,midboss:6,walker:3,shield:2}[r.kind]||0);
     const candidates=records.filter(r=>labels[r?.kind] && Number.isFinite(r.percent) && r.percent>0 && r.percent<=100)
         .sort((a,b)=>priority(b)-priority(a));
-    const rows = candidates.slice(0,1)
+    let rows = candidates.slice(0,1)
         .map(r=>{
             const reading=r.kind==='midboss'? t.midBossHealth : r.kind==='patron'?t.patronHealth?.[r.side]:null;
             const measured=exact(reading) && Math.abs(100*reading.current/reading.maximum-r.percent)<=2;
-            return {kind:r.kind, side:r.side, label:labels[r.kind], percent:r.percent,
+            return {kind:r.kind, side:r.side, phase:r.phase, label:labels[r.kind], percent:r.percent,
                 text:measured ? numbers[language()].format(reading.current)+' / '+numbers[language()].format(reading.maximum)+' HP' : Math.round(r.percent)+'%'};
         });
+    // Brief gaps in the same camera's held native frame must not remove
+    // and recreate its animation track. No retention across a camera/match
+    // change or a confirmed dead target. Never extend the grace on a timer.
+    if (rows.length) {
+        lastObjectiveRows=rows;objectiveMissingSince=undefined;
+    } else if (eligible && lastObjectiveRows.length &&
+            !lastObjectiveRows.some(row=>row.kind==='midboss' && t.midBossAvailable===false ||
+                row.kind==='patron' && (t.patronHealth?.[row.side]?.unavailable===true ||
+                Number.isInteger(t.patronHealth?.[row.side]?.phase) && t.patronHealth[row.side].phase!==row.phase))) {
+        objectiveMissingSince ??= now;
+        if (now-objectiveMissingSince<=450) rows=lastObjectiveRows;
+    } else {
+        lastObjectiveRows=[];objectiveMissingSince=undefined;
+    }
     objectiveMeter.hidden = rows.length===0;
-    if (!rows.length) { objectiveMeter.replaceChildren(); return; }
+    if (!rows.length) return;
     // Reuse the nodes between samples so the damage edge can ease down.
     rows.forEach((r,i)=>{
         let bar=objectiveMeter.children[i];
@@ -363,7 +385,7 @@ function paintObjectiveMeters(state, now) {
             bar.append(element('i','hud-objective-fill'),element('strong','hud-objective-value'));
             objectiveMeter.append(bar);
         }
-        const key=[r.kind,r.side].join(':');
+        const key=[r.kind,r.side,r.phase].join(':');
         if (bar.dataset.key!==key) { bar.dataset.key=key;bar.style.setProperty('--objective-hp',r.percent+'%'); }
         bar.style.setProperty('--objective-hp',r.percent+'%');
         bar.style.setProperty('--objective-color',r.kind==='midboss'?'#e46769':teamColor(r.side,settings));

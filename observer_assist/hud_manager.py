@@ -607,6 +607,10 @@ class HudManager(QWidget):
             'Палитра меток применяется при запуске Deadlock через менеджер. '
             'Линии в игре остаются штатными. Отдельная миникарта OBS использует текущие цвета HUD для распознанных линий в режиме «Цвета HUD».')
         layout.addRow('Цвета миникарты', self.minimap_colors)
+        swap = QPushButton('Поменять цвета команд HUD')
+        swap.setToolTip('Меняет только цвета левой и правой команды; составы, счёт и статистика не меняются.')
+        swap.clicked.connect(self.swap_hud_team_colors)
+        layout.addRow(swap)
         self.native_hud_elements = {}
         captions = (
             'Миникарта', 'Верхняя панель', 'Здоровье', 'Способности', 'Предметы', 'Статистика',
@@ -697,6 +701,18 @@ class HudManager(QWidget):
         self.settings.setValue('nativeHud/minimapColors', mode)
         if self._telemetry is not None:
             self._telemetry.set_native_minimap_colors(mode == 'native')
+
+    def swap_hud_team_colors(self):
+        active = self.hud_packages.active() or {}
+        ident = active.get('id')
+        colors = self.hud_packages.settings(ident) or {}
+        if 'leftColor' not in colors or 'rightColor' not in colors:
+            return
+        values = {**colors, 'leftColor':colors['rightColor'], 'rightColor':colors['leftColor']}
+        self.hud_packages.set_settings(ident, values)
+        for key in ('leftColor','rightColor'):
+            self.settings.setValue(f'customHud/{ident}/{key}', values[key])
+        self.status.setText(ui_text(self, 'Цвета команд HUD поменяны; составы и счёт сохранены.'))
 
     def _save_minimap_numbers(self):
         mode = self.minimap_numbers.currentData()

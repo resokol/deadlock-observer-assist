@@ -26,6 +26,9 @@ def export_id(tournament_id, view, team_id=None, opponent_id=None):
 def tournament_table(store, identifier):
     if store is None:
         return None
+    compact = re.fullmatch(r'match-([0-9]{1,20})-final-(players|teams)', identifier)
+    if compact:
+        return compact_final_match_table(store, *compact.groups())
     if re.fullmatch(r'match-[0-9]{1,20}-final',identifier):
         return final_match_table(store,identifier.split('-')[1])
     if identifier=='season-all':
@@ -295,6 +298,55 @@ def final_match_table(store, match_id):
         rows.append(row)
     return _output(rows)
 
+
+
+def compact_final_match_table(store, match_id, view):
+    """Broadcast-ready rectangular views, without the legacy mixed-row union.
+
+    Only confirmed finals are eligible. Unknown values stay empty, and fields
+    absent for every row are omitted. IDs remain strings for exact precision.
+    """
+    from math import isfinite
+    match = next((m for m in store.matches() if m['match_id'] == match_id), None)
+    if match is None:
+        return None
+    ctx = {'match_id': match_id, 'tournament': match.get('tournament'),
+           'duration_seconds': match.get('duration_seconds'),
+           'winner_team': match.get('winner_team')}
+    rich = dict(_rich_rows(store, {match_id})) if view == 'players' else {}
+    rows = []
+    def present(value):
+        if type(value) is float:
+            return round(value) if isfinite(value) else ''
+        return global_cell(value)
+    def percent(value):
+        # Source rates are fractions, not whole percent values.
+        return round(value*100) if type(value) in (int,float) and isfinite(value) and 0<=value<=1 else None
+    for side in (2, 3):
+        prefix = 'amber' if side == 2 else 'sapphire'
+        group = [p for p in match['players'] if p['side'] == side]
+        if not group:
+            continue
+        team = {'team_name': match.get(prefix+'_team') or prefix.title(), 'side': side,
+                'won': int(match['winning_side']==side) if match['winning_side'] in (2,3) else None}
+        if view == 'teams':
+            totals = {key: sum(p[key] for p in group) if all(p.get(key) is not None for p in group) else None
+                      for key in METRICS}
+            rows.append({**ctx, **team, 'players': len(group), **totals})
+        else:
+            for p in group:
+                extra = rich.get((match_id,str(p['account_id']),side,str(p['hero_id'])),{})
+                rows.append({**ctx, **team, 'name': p['name'], 'account_id': p['account_id'],
+                             'hero_id': p['hero_id'], 'hero_name': extra.get('heroName'),
+                             **{k:p.get(k) for k in METRICS},
+                             'accuracy_pct':percent(extra.get('accuracy')),
+                             'headshot_rate_pct':percent(extra.get('headshotRate')),
+                             'kill_participation_pct':percent(extra.get('killParticipation')),
+                             'self_healing':extra.get('selfHealing'),
+                             'best_kill_streak_observed':extra.get('bestKillStreakObserved')})
+    columns = tuple(k for k in dict.fromkeys(k for row in rows for k in row)
+                    if any(row.get(k) is not None and row.get(k) != '' for row in rows))
+    return columns, [[present(row.get(k)) for k in columns] for row in rows]
 
 def season_table(store, season):
     """One season-wide final-only feed: totals, top 12 per category and Alt+7 records."""

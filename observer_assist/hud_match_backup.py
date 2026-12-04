@@ -263,6 +263,9 @@ class MatchBackup:
                 db.execute('''CREATE TABLE IF NOT EXISTS hud_checkpoints (
                     revision INTEGER PRIMARY KEY AUTOINCREMENT, match_id TEXT NOT NULL,
                     digest TEXT NOT NULL UNIQUE, observed_at REAL NOT NULL, payload TEXT NOT NULL)''')
+                db.execute("""CREATE INDEX IF NOT EXISTS hud_checkpoint_tournament
+                    ON hud_checkpoints(json_extract(payload,'$.overlayCheckpoint.tournamentId'), match_id, revision DESC)
+                    WHERE json_valid(payload)""")
                 db.execute('CREATE TABLE IF NOT EXISTS hud_game_final_meta (id INTEGER PRIMARY KEY CHECK(id=1), archive_id TEXT NOT NULL)')
                 db.execute('INSERT OR IGNORE INTO hud_game_final_meta(id, archive_id) VALUES(1, ?)',
                            (uuid4().hex,))
@@ -438,8 +441,10 @@ class MatchBackup:
         with closing(sqlite3.connect(self.path,timeout=2)) as db:
             rows=db.execute("""SELECT c.payload,f.payload FROM hud_checkpoints c
                 LEFT JOIN hud_game_finals f USING(match_id)
-                WHERE json_extract(c.payload,'$.overlayCheckpoint.tournamentId')=?
-                ORDER BY c.revision DESC LIMIT 200""",(tournament_id,)).fetchall()
+                JOIN (SELECT MAX(revision) AS revision FROM hud_checkpoints
+                      WHERE json_valid(payload) AND json_extract(payload,'$.overlayCheckpoint.tournamentId')=?
+                      GROUP BY match_id) latest ON c.revision=latest.revision
+                ORDER BY c.revision DESC""",(tournament_id,)).fetchall()
         result={}
         for raw,final in rows:
             snapshot=json.loads(raw);mid=snapshot['matchId']

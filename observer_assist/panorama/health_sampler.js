@@ -249,7 +249,10 @@ const nativeHudOptions = null;
             }
         }
         const damageImpact = hud.FindChildTraverse('damage_impact');
-        if (validPanel(damageImpact) && damageImpact.paneltype === 'CitadelDamageImpact') show.push(damageImpact);
+        // The native impact branch also draws the large KILL/ASSIST reward
+        // popups. The custom spectator HUD supplies its own measured hit
+        // display; leave the stock branch untouched outside selective mode.
+        if (wantsMinimapOnly && validPanel(damageImpact) && damageImpact.paneltype === 'CitadelDamageImpact') hide.push(damageImpact);
         const nativeObjectives = updateNativeObjectives(minimap, hud);
         const desired = new Set(hide);
         const keep = new Set();

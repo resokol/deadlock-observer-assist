@@ -5,6 +5,7 @@ import sys
 from argparse import Namespace
 from dataclasses import dataclass, replace
 from errno import EADDRINUSE
+from functools import cached_property
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from secrets import token_urlsafe
@@ -34,6 +35,7 @@ from .export_profiles import DEFAULT_PROFILE, csv_text, profile_rows, render_exp
 from .field_view import FIELD_CAPTIONS, SOURCE_CAPTIONS, field_records, visible_fields
 from .history import HistoryStore
 from .history_capture import HistoryCapture
+from .snapshot_archive import DEFAULT_SEGMENT_BYTES, ARCHIVE_INTERVALS
 from .network_export import (
     VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
 )
@@ -89,6 +91,10 @@ class ExportSnapshot:
     payload_json: str
     profiles: MappingProxyType
     players: tuple
+
+    @cached_property
+    def encoded(self):
+        return self.payload_json.encode("utf-8")
 
     def data(self):
         return json.loads(self.payload_json)
@@ -334,6 +340,8 @@ class StatManagerWindow(QWidget):
             self.overlay_tables.refresh()
         if key == 'manual_json':
             self.manual_panel.refresh_network()
+        if key == 'incoming' and hasattr(self, 'published'):
+            self.refresh_incoming(self.published.data())
         if key == 'database':
             self.database_tab_changed(self.database_tabs.currentIndex())
         if key == 'connection':
@@ -597,6 +605,9 @@ class StatManagerWindow(QWidget):
         self.source_kind = QComboBox()
         self.source_kind.setObjectName('sourceKind')
         self.form_row(source_form, 'Источник', self.source_kind)
+        self.archive_mode = QComboBox()
+        self.archive_mode.setObjectName('archiveMode')
+        self.form_row(source_form, 'Архив сырых снимков', self.archive_mode)
 
         self.source_stack = QStackedWidget()
         self.source_stack.setSizePolicy(self.source_stack.sizePolicy().horizontalPolicy(),
@@ -789,7 +800,7 @@ class StatManagerWindow(QWidget):
 
         tournament, form = self.group('Итоговая статистика · JSON / CSV')
         self.broadcast_mode = QComboBox()
-        self.broadcast_modes = [('tournament','Вся статистика турнира'),('match','Финальная сводка матча'),('season','Итог сезона · топ-12 и рекорды')]
+        self.broadcast_modes = [('tournament','Вся статистика турнира'),('match','Финальная сводка матча · игроки'),('match-teams','Финальная сводка матча · команды'),('season','Итог сезона · топ-12 и рекорды')]
         options(self.broadcast_mode,[(v,self.t(label)) for v,label in self.broadcast_modes],'tournament')
         self.form_row(form,'Тип выгрузки',self.broadcast_mode)
         self.broadcast_tournament = QComboBox()
@@ -873,6 +884,10 @@ class StatManagerWindow(QWidget):
         self.texts.update()
         options(self.source_kind, [(key, self.t(name)) for name, key in SOURCE_IDS.items()],
                 self.source_kind.currentData() or self.settings.value('source_kind'))
+        options(self.archive_mode, [(key,self.t(label)) for key,label in (
+            ('broadcast','Эфир · каждые 5 сек'),('extended','Расширенный · каждые 2 сек'),
+            ('debug','Отладочный · все кадры'))],
+            self.archive_mode.currentData() or self.settings.value('archive_mode','broadcast'))
         options(self.destination_mode, [(key, self.t(name)) for name, key in MODE_IDS.items()],
                 self.destination_mode.currentData() or self.settings.value('mode'))
         self.show_connection_options()
@@ -942,9 +957,10 @@ class StatManagerWindow(QWidget):
 
     def tournament_broadcast_identifier(self):
         mode=self.broadcast_mode.currentData()
-        if mode=='match':
+        if mode in ('match','match-teams'):
             match_id=self.broadcast_match.currentData()
-            return 'match-'+match_id+'-final' if match_id else None
+            suffix='players' if mode=='match' else 'teams'
+            return 'match-'+match_id+'-final-'+suffix if match_id else None
         if mode=='season':
             return self.broadcast_season.currentData()
         tournament_id = self.broadcast_tournament.currentData()
@@ -965,9 +981,10 @@ class StatManagerWindow(QWidget):
     def update_broadcast_links(self, *_):
         mode=self.broadcast_mode.currentData()
         for key,combo in (('tournament',self.broadcast_tournament),('match',self.broadcast_match),('season',self.broadcast_season)):
-            combo.setVisible(key==mode)
+            visible=key==mode or key=='match' and mode=='match-teams'
+            combo.setVisible(visible)
             title=self.broadcast_form.labelForField(combo)
-            if title: title.setVisible(key==mode)
+            if title: title.setVisible(visible)
         identifier = self.tournament_broadcast_identifier()
         for fmt, field in self.broadcast_links.items():
             value = self.export.profile_url(identifier, fmt) if self.export is not None and identifier else ''
@@ -1021,6 +1038,7 @@ class StatManagerWindow(QWidget):
     def save_settings(self):
         self.settings.setValue('source_kind', self.source_kind.currentData())
         self.settings.setValue('mode', self.destination_mode.currentData())
+        self.settings.setValue('archive_mode', self.archive_mode.currentData() or 'broadcast')
         for key, field in self.inputs.items():
             self.settings.setValue(key, field.text())
         self.settings.setValue('profiles', [profile.to_dict() for profile in self.profiles.values()])
@@ -1058,7 +1076,8 @@ class StatManagerWindow(QWidget):
 
         template = Path(inputs['template']) if inputs['template'] and required else None
         args = Namespace(match_id=match_id, source=inputs['source'], template=template, hidden_king_side=3,
-                         archive=self.directory / 'snapshots.jsonl',
+                         archive=self.directory / 'snapshots.jsonl', archive_limit=DEFAULT_SEGMENT_BYTES,
+                         archive_interval=ARCHIVE_INTERVALS.get(self.archive_mode.currentData(),5), archive_compress=True,
                          csv=Path(inputs['csv']) if mode == 'csv' else None,
                          sheet=inputs['sheet'] if mode == 'sheets' else None,
                          tab=inputs['tab'], credentials=inputs['credentials'],
@@ -1079,7 +1098,7 @@ class StatManagerWindow(QWidget):
         self.update_views()
         if self.start_workers:
             automatic = self._auto_hud_tournament()
-            capture = (HistoryCapture(self.history_store, season=inputs['season'],
+            capture = (HistoryCapture(self.history_store, season=inputs['season'], minimum_interval=1.0,
                                       tournament_provider=lambda: 0 if automatic else self.tournament_context)
                        if self.history_store else None)
             self.worker = Thread(target=self.collect, args=(args, self.generation, self.stop_event, capture),
@@ -1133,11 +1152,18 @@ class StatManagerWindow(QWidget):
             self.events.put((generation, 'source_error', message or
                              'Сбор прерван. Проверьте настройки источника и доступ к файлам выгрузки.'))
         finally:
+            if capture is not None:
+                try:
+                    if capture.flush():
+                        self.events.put((generation, 'history', None))
+                except (OSError, ValueError, SqliteError) as error:
+                    self.events.put((generation, 'history_error', str(error)))
             self.events.put((generation, 'stopped', None))
 
     def set_collecting(self, collecting):
         self.source_group.setEnabled(not collecting)
         self.destination_group.setEnabled(not collecting)
+        self.archive_mode.setEnabled(not collecting)
         self.season_input.setEnabled(not collecting)
         self.start_button.setVisible(not collecting)
         self.stop_button.setVisible(collecting)
@@ -1311,19 +1337,23 @@ class StatManagerWindow(QWidget):
         self.preview = ((self.template_table[0], self.template_table[1:]) if self.template_table else EMPTY
                         ) if self.template_active else tables[self.active_id]
         payload = snapshot_payload(self.snapshots, [self.preview[0], *self.preview[1]] if self.preview[0] else [])
-        raw = json.dumps(payload, ensure_ascii=False)
+        raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
         self.published = ExportSnapshot(raw, MappingProxyType(tables), self.render_profile(DEFAULT_PROFILE))
-        self.field_rows = tuple(field_records(payload))
         from .qt_manual_json import overlay_data
         available = frozenset(overlay_data(payload))
         if available != getattr(self, '_overlay_source_keys', None):
             self._overlay_source_keys = available
             if self.sections.currentIndex() == self.page_indexes['exports']:
                 self.overlay_tables.refresh()
-        self.update_field_filters()
-        self.update_field_table()
+        if self.sections.currentIndex() == self.page_indexes['incoming']:
+            self.refresh_incoming(payload)
         self.render_players()
         self.render_dashboard()
+
+    def refresh_incoming(self, payload):
+        self.field_rows = tuple(field_records(payload))
+        self.update_field_filters()
+        self.update_field_table()
 
     def render_profile(self, profile):
         headers, rows = render_export(self.snapshots, profile, self.slots, self.match_id, self.base_rows)
@@ -1666,6 +1696,7 @@ class StatManagerWindow(QWidget):
             server = None
             try:
                 server = start_export(address, token, lambda: self.published.data(),
+                                      encoded_snapshot=lambda: self.published.encoded,
                                       players_snapshot=lambda: self.published.default_players(),
                                       profiles_snapshot=lambda: self.published.profiles,
                                       history_profile=lambda key: tournament_table(self.history_store, key),

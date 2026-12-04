@@ -446,7 +446,8 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
         assert abs(b['outlook']['width'] - b['root']['width'] * .85) <= 2
         assert b['structures']['width'] <= b['root']['width'] * .6 + 1
         assert b['meters']['left'] >= b['name']['right'] - 1
-        assert 0 <= b['identity']['right'] - b['meters']['right'] <= 14
+        # Qt/Chromium transforms can differ by a few 1e-5 CSS pixels.
+        assert -.25 <= b['identity']['right'] - b['meters']['right'] <= 14
         assert 22 <= b['meters']['height'] <= b['identity']['height'] + 1
         assert b['meters']['width'] >= 27
         assert b['walkerRight']['top'] < b['guardianRight']['top'] < b['guardian']['top'] < b['walker']['top']
@@ -533,9 +534,11 @@ def test_center_vitals_variant_moves_thick_health_above_unchanged_ability_bar_wi
         url = server.url + f'/hud/packages/battle-report/?geometry={size[0]}'
         original = bounds(url, size, '#player-details')
         centered = bounds(url + '&variant=center-vitals', size, '.vitals-dock')
-        assert centered['abilities'] == original['abilities']
-        assert centered['items'] == original['items'], (original, centered)
-        assert centered['identity'][0] == original['identity'][0]
+        # Preserve the geometry to subpixel accuracy, not binary floating
+        # equality after Chromium's 0.9 transform.
+        assert centered['abilities'] == pytest.approx(original['abilities'], abs=.25)
+        assert centered['items'] == pytest.approx(original['items'], abs=.25), (original, centered)
+        assert centered['identity'][0] == pytest.approx(original['identity'][0], abs=.25)
         assert original['staminaHidden'] and centered['staminaHidden']
         hp, abilities = (centered[k] for k in ('health', 'abilities'))
         x, y, width, height = hp
@@ -1727,7 +1730,9 @@ def test_bridge_powerup_badges_above_selected_hp_without_roster_changes(hud, wid
         return {buffs:[...document.querySelectorAll('#player-buffs .hud-bridge-buff')].map(e=>{
             const r=e.getBoundingClientRect();return {name:e.querySelector('.effect-ring').getAttribute('aria-label'),
                 time:e.querySelector('.hud-bridge-time').textContent,above:r.bottom<=hp.top,inside:r.left>=hr.left && r.right<=hr.right && r.top>=hr.top,
-                overflow:e.scrollWidth>e.clientWidth+1};}),
+                overflow:e.scrollWidth>e.clientWidth+1,
+                centered:(()=>{const ring=e.querySelector('.effect-ring').getBoundingClientRect(),svg=e.querySelector('svg').getBoundingClientRect();
+                    return Math.abs((ring.left+ring.right-svg.left-svg.right)/2)<1 && Math.abs((ring.top+ring.bottom-svg.top-svg.bottom)/2)<1;})()};}),
             shield:[...document.querySelectorAll('#shield-status > div')].every(e=>e.getBoundingClientRect().bottom<=hp.top),
             hpInside:document.querySelector('#health-bar').contains(document.querySelector('#health-value')) && document.querySelector('#health-bar').contains(document.querySelector('#regen')) && !document.querySelector('#health').contains(h),
             hpCentered:Math.abs((hp.left+hp.right)/2-(()=>{const r=document.querySelector('#health-value').getBoundingClientRect();return (r.left+r.right)/2})())<=1, duplicates:!!document.querySelector('.roster .hud-bridge-buff,.roster .roster-shield'),
@@ -1736,7 +1741,7 @@ def test_bridge_powerup_badges_above_selected_hp_without_roster_changes(hud, wid
     })())"""))
     assert [x['name'] for x in geometry['buffs']]==['Weapon','Spirit','Speed','Health']
     assert [x['time'] for x in geometry['buffs']]==['98s','13s','22s','30s']
-    assert all(x['above'] and x['inside'] and not x['overflow'] for x in geometry['buffs']),geometry
+    assert all(x['above'] and x['inside'] and x['centered'] and not x['overflow'] for x in geometry['buffs']),geometry
     assert geometry['shield'] and geometry['hpInside'] and geometry['hpCentered'] and not geometry['duplicates'],geometry
     assert js(page,"document.querySelector('#urn-status .effect-value')?.textContent==='0:43'")
     assert geometry['flame'] and geometry['mask']=='none' and geometry['animation']=='hud-streak-flow',geometry
@@ -1884,6 +1889,18 @@ def test_custom_objective_hp_only_during_verified_combat(hud,tmp_path,profile):
         'healthSegments':False,'healthGradient':False,'objectiveSegments':False,'objectiveGradient':False})
     wait_for(lambda:js(page,"document.documentElement.hasAttribute('data-objective-segments-off') && document.documentElement.hasAttribute('data-health-segments-off')"))
     assert js(page,"getComputedStyle(document.querySelector('.health-bar'),'::after').display==='none' && getComputedStyle(document.querySelector('.hud-objective-meter'),'::after').display==='none'")
+    server.telemetry={**sample,'objectiveBars':[{'kind':'patron','side':target,'phase':1,'percent':26}]}
+    wait_for(lambda:js(page,"document.querySelector('.hud-objective-meter')?.dataset.kind==='patron'"))
+    # A held sample must not destroy the existing animated HP track.
+    server.telemetry={**sample,'frameHeld':True,'objectiveBars':[]}
+    QTest.qWait(180)
+    assert js(page,"!document.querySelector('.hud-objective-meters').hidden")
+    server.telemetry={**sample,'objectiveBars':[{'kind':'patron','side':target,'phase':1,'percent':26}]}
+    QTest.qWait(180)
+    server.telemetry={**sample,'objectiveBars':[]}
+    QTest.qWait(180)
+    assert js(page,"!document.querySelector('.hud-objective-meters').hidden")
+    wait_for(lambda:js(page,"document.querySelector('.hud-objective-meters').hidden"))
     server.telemetry={**sample,'selection':32,'objectiveSelection':31,'objectiveBars':[{'kind':'patron','side':target,'phase':1,'percent':26}]}
     wait_for(lambda:js(page,"document.querySelector('.hud-objective-meters').hidden"))
 
@@ -1902,6 +1919,7 @@ def test_streak_ring_continuously_changes_outer_contour(hud,tmp_path,profile):
     wait_for_viewport(view,page,1920,1080)
     js(page,"window.ringLoaded=false; const icon=new Image(); icon.onload=()=>window.ringLoaded=icon.naturalWidth===6400; icon.src='/hud-streak-ring.svg';")
     wait_for(lambda:js(page,"window.ringLoaded===true"))
+    assert js(page, "getComputedStyle(document.querySelector('.roster-portrait[data-streak] > .art'),'::after').boxShadow === 'none'")
     position="getComputedStyle(document.querySelector('.roster-portrait[data-streak]'),'::before').backgroundPositionX"
     first=js(page,position)
     wait_for(lambda:js(page,position)!=first)

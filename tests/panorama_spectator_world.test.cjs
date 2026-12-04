@@ -388,3 +388,17 @@ test('retains only the verified native minimap during the bounded pre-end cinema
     assert.equal(finished.ended,true);
     assert.equal(finished.terminalUntil,undefined);
 });
+
+test('minimap-only mode hides stock kill/assist impact popup without touching full HUD mode', () => {
+    for (const only of [true,false]) {
+        const minimap=panel('minimap_persp','Panel',['TeamSpectator']);
+        const impact=panel('damage_impact','CitadelDamageImpact');
+        const root=panel('Hud','Panel',[],[minimap,impact]);
+        let tick,now=2000;
+        const configured=source.replace('const wantsMinimapOnly = false;', 'const wantsMinimapOnly = '+only+';')
+            .replace('const nativeHudOptions = null;', 'const nativeHudOptions = {};');
+        vm.runInNewContext(configured,{Date:{now:()=>now},$:{GetContextPanel:()=>root,Schedule:(_,fn)=>{tick=fn;},Msg(){}}});
+        now+=1000;tick();
+        assert.equal(impact.style.opacity,only?'0.0':undefined);
+    }
+});
