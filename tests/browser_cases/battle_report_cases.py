@@ -447,7 +447,8 @@ def test_live_match_extras_show_forecast_structures_mixed_claims_and_investment(
         assert b['structures']['width'] <= b['root']['width'] * .6 + 1
         assert b['meters']['left'] >= b['name']['right'] - 1
         assert 0 <= b['identity']['right'] - b['meters']['right'] <= 14
-        assert 17 <= b['meters']['height'] <= b['identity']['height'] + 1
+        assert 22 <= b['meters']['height'] <= b['identity']['height'] + 1
+        assert b['meters']['width'] >= 27
         assert b['walkerRight']['top'] < b['guardianRight']['top'] < b['guardian']['top'] < b['walker']['top']
         assert abs(b['structures']['height'] - b['structures']['width']) < 1
         assert len(set(b['laneTops'])) == 3

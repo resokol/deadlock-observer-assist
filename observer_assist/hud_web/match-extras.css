@@ -346,15 +346,15 @@ html[data-custom-entry] #hud .hud-structures {
     padding: 0;
     border: 0;
 }
-.hud-investment-row { display: flex; align-items: center; gap: clamp(3px, .22vw, 5px); }
+.hud-investment-row { display: flex; align-items: center; gap: clamp(3px, .25vw, 6px); }
 .hud-investment-cell { display: block; min-width: 0; }
 .hud-investment-track {
     position: relative;
-    width: clamp(5px, .43vw, 8px);
-    height: clamp(17px, 1.7vw, 33px);
+    width: clamp(7px, .62vw, 12px);
+    height: clamp(22px, 2.15vw, 41px);
     max-height: 100%;
     background: #747c8237;
-    border: 1px solid #8a827771;
+    border: 1.5px solid #8a827771;
     box-sizing: border-box;
 }
 .hud-investment-track i { position: absolute; bottom: 0; inset-inline: 0; background: currentColor; }
