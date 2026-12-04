@@ -52,7 +52,7 @@ function scheduleCarousel(data, reset = false) {
     if (!carousel) return;
     const seconds = validSeconds(requestedSeconds) ? requestedSeconds :
         (validSeconds(data?.carouselSeconds) ? data.carouselSeconds : 6);
-    if (!data?.matches || !data?.tournamentName) {
+    if (!(data?.matches || data?.intermediateMatches) || !data?.tournamentName) {
         clearInterval(carouselTimer);
         carouselTimer = null;
         activeSeconds = null;
@@ -234,7 +234,7 @@ function cards(data) {
         const detail = row ? ([row.name, row.teamName].filter(Boolean).join(' · ') || matchName ||
             tr("Турнирный матч", "Tournament match")) : tr("Пока нет данных", "No results yet");
         return entry(metricNames[key], detail, row ? displayMetric(key,row.value) : '—',
-            recordedDate(row?.recordedAt), row ? playerArt(data, row) : null);
+            row?.provisional ? tr("Промежуточный результат","Intermediate result") : recordedDate(row?.recordedAt), row ? playerArt(data, row) : null);
     });
     const laneNames = {1: tr("Жёлтая линия","Yellow lane"), 4: tr("Синяя линия","Blue lane"), 6: tr("Зелёная линия","Green lane")};
     const lanes = data.lanes.map(row => entry(laneNames[row.lane] || tr("Линия", "Lane"),
@@ -268,8 +268,8 @@ function render(data, disconnected = false) {
     node('summary').replaceChildren(total(data?.matches ?? 0, tr("матчи","matches")),
         total(data?.teams?.length ?? 0, tr("команды","teams")),
         total(data?.players?.length ?? 0, tr("игроки","players")));
-    node('source').textContent = tr("Результаты завершённых матчей", "Completed match results");
-    const empty = !tournament || !data?.matches;
+    node('source').textContent = data?.intermediateMatches ? tr("С промежуточной статистикой","Includes intermediate statistics")+' · '+(data.intermediateGameClock??'') : tr("Результаты завершённых матчей", "Completed match results");
+    const empty = !tournament || !(data?.matches || data?.intermediateMatches);
     node('empty').hidden = !empty;
     node('empty').textContent = !data ? (disconnected ?
         tr("Ожидаем данные турнира…", "Waiting for tournament results…") :

@@ -789,12 +789,15 @@ class StatManagerWindow(QWidget):
 
         tournament, form = self.group('Итоговая статистика · JSON / CSV')
         self.broadcast_mode = QComboBox()
-        self.broadcast_modes = [('tournament','Вся статистика турнира'),('match','Финальная сводка матча'),('season','Суммарная статистика сезона · топ-12 и рекорды')]
+        self.broadcast_modes = [('tournament','Вся статистика турнира'),('match','Финальная сводка матча'),('season','Итог сезона · топ-12 и рекорды')]
         options(self.broadcast_mode,[(v,self.t(label)) for v,label in self.broadcast_modes],'tournament')
         self.form_row(form,'Тип выгрузки',self.broadcast_mode)
         self.broadcast_tournament = QComboBox()
         self.broadcast_match = QComboBox()
         self.broadcast_season = QComboBox()
+        for combo in (self.broadcast_mode,self.broadcast_tournament,self.broadcast_match,self.broadcast_season):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(12)
         self.form_row(form, 'Турнир', self.broadcast_tournament)
         self.form_row(form, 'Завершённый матч', self.broadcast_match)
         self.form_row(form, 'Сезон', self.broadcast_season)

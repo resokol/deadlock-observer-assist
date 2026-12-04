@@ -1410,7 +1410,7 @@ DMG и DPS по героям	Hero damage and DPS
 Итоговая статистика · JSON / CSV	Final statistics · JSON / CSV
 Вся статистика турнира	All tournament statistics
 Финальная сводка матча	Match final summary
-Суммарная статистика сезона · топ-12 и рекорды	Season totals · top 12 and records
+Итог сезона · топ-12 и рекорды	Season totals · top 12 and records
 Тип выгрузки	Export type
 Завершённый матч	Completed match
 Все сезоны	All seasons

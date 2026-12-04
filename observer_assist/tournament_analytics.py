@@ -78,21 +78,29 @@ def tournament_analytics(data):
     lanes = defaultdict(lambda: {'matches': 0, 'firstWins': 0, 'secondWins': 0})
     records = {}
     matches = data['matches']
-    report['matches'] = len(matches)
+    report['matches'] = sum(not match.get('provisional') for match in matches)
+    provisional_matches=[m for m in matches if m.get('provisional')]
+    if provisional_matches:
+        report['intermediateMatches']=len(provisional_matches)
+        report['intermediateGameClock']=max(provisional_matches,key=lambda m:m.get('sampledAt') or 0).get('gameClock')
 
     for match in matches:
         match_id = match['id']
+        provisional=bool(match.get('provisional'))
         duration = _metric(match.get('durationSeconds'))
         match_context = {'matchId': match_id, 'recordedAt': match.get('recordedAt'),
                          'leftTeamId': match['left'], 'leftTeamName': teams[match['left']]['name'],
                          'rightTeamId': match['right'], 'rightTeamName': teams[match['right']]['name']}
-        if duration:
+        if duration and not provisional:
             _record(records, 'shortestMatch', duration, match_context, minimum=True)
             _record(records, 'longestMatch', duration, match_context)
         for side, key in ((2, 'left'), (3, 'right')):
             team = teams[match[key]]
-            team['matches'] += 1
-            team['wins'] += match['winner'] == side
+            if provisional:
+                team['intermediate']=True
+            else:
+                team['matches'] += 1
+                team['wins'] += match['winner'] == side
 
         rows = match['players']
         by_side = {side: [p for p in rows if p['side'] == side] for side in (2, 3)}
@@ -114,8 +122,9 @@ def tournament_analytics(data):
             player_id, hero = person['id'], p.get('hero')
             won = match['winner'] == p['side']
             values = player_stats[player_id]
-            values['matches'] += 1
-            values['wins'] += won
+            if not provisional:
+                values['matches'] += 1
+                values['wins'] += won
             report['playerSamples'] += 1
             souls = _metric(p.get('souls'))
             if souls is None:
@@ -130,14 +139,15 @@ def tournament_analytics(data):
                                                 souls * 60 / duration if souls is not None and duration else None),
                             'heroDamage': _metric(p.get('heroDamage')), 'heroHealing': _metric(p.get('heroHealing')),
                             'objectiveDamage': _metric(p.get('objectiveDamage')),
-                            'killParticipation': kp, 'kills': kills, 'kda': kda, 'winRate': int(won)}
+                            'killParticipation': kp, 'kills': kills, 'kda': kda, 'winRate': None if provisional else int(won)}
             for field, value in measurements.items():
                 if value is not None:
                     values['metrics'][field].append(value)
                     metric_heroes[player_id, field].add(hero if _identity(hero) else None)
             historical_team = teams[match['left' if p['side'] == 2 else 'right']]
             record_row = {**person, **match_context, 'teamId': historical_team['id'],
-                          'teamName': historical_team['name'], 'hero': hero if _identity(hero) else None}
+                          'teamName': historical_team['name'], 'hero': hero if _identity(hero) else None,
+                          **({'provisional':True} if provisional else {})}
             for field in ('heroDamage', 'heroHealing', 'objectiveDamage', 'kills', 'kda'):
                 _record(records, field, measurements[field], record_row)
             _record(records, 'souls', souls, record_row)
@@ -145,6 +155,8 @@ def tournament_analytics(data):
             if not _identity(hero):
                 continue
             hero_names[hero] = p.get('heroName') or hero_names.get(hero) or (hero if isinstance(hero, str) else None)
+            if provisional:
+                continue
             hero_stats[hero]['picks'] += 1
             hero_stats[hero]['wins'] += won
             hero_player_stats[player_id, hero]['matches'] += 1
@@ -164,6 +176,8 @@ def tournament_analytics(data):
                     builds[build] += 1
                     build_wins[build] += won
 
+        if provisional:
+            continue
         for lane in (1, 4, 6):
             pairs = [tuple(sorted((p['hero'] for p in by_side[side]
                                    if p.get('lane') == lane and _identity(p.get('hero'))), key=_sort_id))
@@ -188,14 +202,14 @@ def tournament_analytics(data):
             entry.update(hero_label(entry['hero']))
 
     for team in teams.values():
-        if team['matches']:
+        if team['matches'] or team.get('intermediate'):
             team['losses'] = team['matches'] - team['wins']
-            team['winRate'] = team['wins'] / team['matches']
+            team['winRate'] = team['wins'] / team['matches'] if team['matches'] else None
             report['teams'].append(team)
-    report['teams'].sort(key=lambda t: (-t['wins'], -t['winRate'], t['id']))
+    report['teams'].sort(key=lambda t: (-t['wins'], -(t['winRate'] if t['winRate'] is not None else -1), t['id']))
     for pid, stats in player_stats.items():
         report['players'].append({**people[pid], 'matches': stats['matches'], 'wins': stats['wins'],
-                                  'winRate': stats['wins'] / stats['matches'],
+                                  'winRate': stats['wins'] / stats['matches'] if stats['matches'] else None,
                                   'metrics': {metric: _summary(stats['metrics'][metric]) for metric in _METRICS}})
     report['players'].sort(key=lambda p: (-p['matches'], -p['wins'], p['id']))
     for metric in _LEADERS:

@@ -433,6 +433,20 @@ class MatchBackup:
             return bool(db.execute('INSERT OR IGNORE INTO hud_checkpoints(match_id,digest,observed_at,payload) VALUES(?,?,?,?)',
                                    (ident,digest,time(),payload)).rowcount)
 
+    def overlay_checkpoints(self, tournament_id):
+        """Recover latest display checkpoint per match, prefer durable real final measurements."""
+        with closing(sqlite3.connect(self.path,timeout=2)) as db:
+            rows=db.execute("""SELECT c.payload,f.payload FROM hud_checkpoints c
+                LEFT JOIN hud_game_finals f USING(match_id)
+                WHERE json_extract(c.payload,'$.overlayCheckpoint.tournamentId')=?
+                ORDER BY c.revision DESC LIMIT 200""",(tournament_id,)).fetchall()
+        result={}
+        for raw,final in rows:
+            snapshot=json.loads(raw);mid=snapshot['matchId']
+            if mid not in result:
+                result[mid]={**json.loads(final),'overlayCheckpoint':snapshot['overlayCheckpoint']} if final else snapshot
+        return list(result.values())
+
     def intermediate_page(self, after=0):
         """Read bounded queued checkpoints only, not the automatic live archive."""
         with closing(sqlite3.connect(self.path,timeout=2)) as db:

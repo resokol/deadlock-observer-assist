@@ -94,10 +94,10 @@ function teamTable(team, title) {
         for (const [, field, formatter] of historyColumns) {
             const cell = row.insertCell();
             cell.textContent = format(player.history?.[field], formatter);
-            if (player.history?.matches) {
+            if (player.history?.samples || player.history?.matches) {
                 const samples = player.history.shotSamples?.[field];
                 cell.title = Number.isInteger(samples)
-                    ? `${document.documentElement.lang === 'en' ? 'Matches with measured data' : 'Матчей с измеренными данными'}: ${samples}/${player.history.matches}`
+                    ? `${document.documentElement.lang === 'en' ? 'Matches with measured data' : 'Матчей с измеренными данными'}: ${samples}/${player.history.samples ?? player.history.matches}`
                     : 'Матчей: ' + number.format(player.history.matches);
             }
         }
@@ -128,7 +128,7 @@ function render(snapshot) {
     node('preview').hidden = !preview;
     const state = snapshot.tournamentName;
     node('history-status').hidden = !state;
-    node('history-status').textContent = state ?? '';
+    node('history-status').textContent = (state ?? '')+(snapshot.intermediateMatches ? ' · '+(document.documentElement.lang==='en'?'Intermediate':'Промежуточные')+' '+(snapshot.intermediateGameClock??'') : '');
     const rows = JSON.stringify([snapshot.teams, snapshot.teamNames, snapshot.teamLogos]);
     if (rows !== lastRows) {
         lastRows = rows;

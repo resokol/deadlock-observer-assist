@@ -371,6 +371,10 @@ class HeroStatistics:
         result = _graphic(stats, history, status, matchups, lanes)
         if tournament is not None:
             result['tournamentName'] = tournament.name
+            interim=[m for m in (tournament.data or {}).get('matches',[]) if m.get('provisional')]
+            if interim:
+                result['intermediateMatches']=len(interim)
+                result['intermediateGameClock']=max(interim,key=lambda m:m.get('sampledAt') or 0).get('gameClock')
         return result
 
 

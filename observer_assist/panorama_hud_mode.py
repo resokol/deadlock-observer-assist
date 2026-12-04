@@ -161,6 +161,7 @@ class PanoramaTelemetryServer:
         self._hero_source = None
         self._hero_statistics = HeroStatistics()
         self._tournament_history = None
+        self._overlay_checkpoints = {}
         self._tournament_match = None
         self._last_tournament_observation = None
         self._prediction = None
@@ -317,6 +318,10 @@ class PanoramaTelemetryServer:
                     self._tournament_match = merge_tournament_observation(self._tournament_match, observation, match_id)
                     if self._tournament_match is not None:
                         self._last_tournament_observation = self._tournament_match
+                        prior=self._overlay_checkpoints.get(str(match_id))
+                        if prior and self._tournament_match.get('matchEnded') is True and (not prior.get('matchEnded') or prior.get('teams')!=self._tournament_match.get('teams')):
+                            self._overlay_checkpoints[str(match_id)]={**self._tournament_match,'overlayCheckpoint':prior['overlayCheckpoint']}
+                            self._refresh_overlay_history()
                 self._fight_match = match_id
                 self._hero_source = value
                 self._telemetry = public
@@ -337,6 +342,16 @@ class PanoramaTelemetryServer:
                 snapshot.get('finalEvidence')!=NATIVE_FINAL_EVIDENCE):
             return False
         saved=self._match_backup.observe(snapshot,ident)
+        with self._updates:
+            prior=self._overlay_checkpoints.get(str(ident))
+            if prior:
+                base=self._tournament_match if self._fight_match==str(ident) else prior
+                final=merge_tournament_observation(base or prior,snapshot,ident)
+                if final and final.get('matchEnded') and (not prior.get('matchEnded') or prior.get('teams')!=final.get('teams')):
+                    self._overlay_checkpoints[str(ident)]={**final,'overlayCheckpoint':prior['overlayCheckpoint']}
+                    self._refresh_overlay_history()
+                    self._revision+=1
+                    self._updates.notify_all()
         self._final_winner.observe(ident,snapshot)
         return saved
 
@@ -428,13 +443,21 @@ class PanoramaTelemetryServer:
     def set_tournament_history(self, history):
         with self._updates:
             self._tournament_history = history
-            self._analytics = build_tournament_analytics(getattr(history, 'data', None))
-            self._hero_statistics.set_tournament_history(history)
+            data=getattr(history,'data',None)
+            checkpoints=self._match_backup.overlay_checkpoints(data['id']) if self._match_backup is not None and data else []
+            self._overlay_checkpoints={str(s['matchId']):s for s in checkpoints}
+            self._refresh_overlay_history()
             self._revision += 1
             self._updates.notify_all()
         if self._match_backup is not None:
             data = getattr(history, 'data', None) or {}
             self._match_backup.confirm_results({match['id']: match['winner'] for match in data.get('matches', [])})
+
+    def _refresh_overlay_history(self):
+        from .tournaments import checkpoint_history
+        projected=checkpoint_history(self._tournament_history,self._overlay_checkpoints.values())
+        self._analytics=build_tournament_analytics(getattr(projected,'data',None))
+        self._hero_statistics.set_tournament_history(projected)
 
     def tournament_match(self):
         with self._updates:
@@ -600,7 +623,17 @@ class PanoramaTelemetryServer:
                     not any(t.get('players') for t in live.get('teams', [])) or
                     live.get('matchEnded') is True or live.get('final') is True):
                 raise ValueError('Нет данных текущего незавершённого матча.')
-        return self._match_backup.save_intermediate(snapshot, match_id)
+            from .tournaments import checkpoint_context
+            if context:=checkpoint_context(self._tournament_history,snapshot):
+                snapshot['overlayCheckpoint']=context
+        sent=self._match_backup.save_intermediate(snapshot, match_id)
+        if 'overlayCheckpoint' in snapshot:
+            with self._updates:
+                self._overlay_checkpoints[str(match_id)]=snapshot
+                self._refresh_overlay_history()
+                self._revision+=1
+                self._updates.notify_all()
+        return sent
 
     def intermediate_match_page(self, query=''):
         cursor = final_match_cursor(query)

@@ -1550,6 +1550,8 @@ class TournamentHistory:
         for match in data['matches'] if data else []:
             for player in match['players']:
                 self._by_player.setdefault(player['playerId'], []).append((match, player))
+            if match.get('provisional'):
+                continue
             for lane in (1, 4, 6):
                 sides = [tuple(sorted(p['hero'] for p in match['players'] if p['side'] == side and p.get('lane') == lane
                                       and type(p['hero']) is int)) for side in (2, 3)]
@@ -1628,7 +1630,7 @@ class TournamentHistory:
             if not registered.get('accountId'):
                 continue
             for match, row in rows:
-                if any(row.get(key) is None for key in ('accuracy', 'headshotRate')):
+                if not match.get('provisional') and any(row.get(key) is None for key in ('accuracy', 'headshotRate')):
                     identifiers[match['id']] = match.get('recordedAt', '')
         return sorted(identifiers, key=identifiers.get, reverse=True)
 
@@ -1643,7 +1645,7 @@ class TournamentHistory:
                 result = []
                 for match, row in rows:
                     value = row.get(key)
-                    if value is None and registered.get('accountId'):
+                    if value is None and registered.get('accountId') and not match.get('provisional'):
                         account = registered['accountId']
                         measured = shot_rates.get(match['id'], {})
                         if type(row.get('hero')) is int:
@@ -1661,7 +1663,9 @@ class TournamentHistory:
             souls = [p['souls'] * 60 / m['durationSeconds'] for m, p in rows
                      if p.get('souls') is not None and m.get('durationSeconds')]
             result[history_key(observed)] = {
-                'matches': len(rows), 'winRate': sum(m['winner'] == p['side'] for m, p in rows) / len(rows),
+                'matches': sum(not m.get('provisional') for m,p in rows),
+                **({'samples':len(rows),'intermediateSamples':interim} if (interim:=sum(bool(m.get('provisional')) for m,p in rows)) else {}),
+                'winRate': (sum(m['winner']==p['side'] for m,p in rows if not m.get('provisional')) / confirmed if (confirmed:=sum(not m.get('provisional') for m,p in rows)) else None),
                 'avgHeroDamage': avg('heroDamage'), 'soulsPerMinute': mean(souls) if souls else None,
                 'headshotRate': mean(headshots) if headshots else None, 'accuracy': mean(accuracy) if accuracy else None,
                 'shotSamples': {'accuracy': len(accuracy), 'headshotRate': len(headshots)},
@@ -1681,3 +1685,61 @@ class TournamentHistory:
                 result[lane] = {'matches': len(outcomes), 'winRate': sum(outcomes) / len(outcomes),
                                 'sampleMatches': None, 'soulsDiff15': None}
         return result
+
+
+def checkpoint_history(history, snapshots):
+    """Display-only projection: exact tournament roster + checkpoints; never mutate Gold."""
+    from copy import deepcopy
+    if history is None or not history.data:
+        return history
+    data=deepcopy(history.data)
+    confirmed={m['id'] for m in data['matches']}
+    teams={t['id']:t for t in data['teams']}
+    used=set()
+    for snapshot in sorted(snapshots,key=lambda s:s.get('sampledAt') or 0,reverse=True):
+        context=snapshot.get('overlayCheckpoint') or {}
+        mid=str(snapshot.get('matchId') or '')
+        if context.get('tournamentId')!=data['id'] or not mid or mid in confirmed or mid in used:
+            continue
+        left,right=context.get('left'),context.get('right')
+        if left not in teams or right not in teams or left==right:
+            continue
+        entries=[];seen=set()
+        for t in snapshot.get('teams',[]):
+            side=t.get('side')
+            if side not in (2,3):continue
+            team=teams[left if side==2 else right]
+            for observed in t.get('players',[])[:6]:
+                if not isinstance(observed,dict):continue
+                matches=_matches(team['players'],observed,include_archived=True)
+                if len(matches)!=1 or matches[0]['id'] in seen:continue
+                p=matches[0];seen.add(p['id'])
+                entries.append({'playerId':p['id'],'side':side,'hero':_hero(observed),
+                    'lane':observed.get('lane') if observed.get('lane') in (1,4,6) else None,
+                    **{k:_metric(observed.get(k)) for k in ('heroDamage','souls','kills','deaths','assists','accuracy','headshotRate')},
+                    **confirmed_player_extras(observed)})
+        if not entries:continue
+        used.add(mid)
+        data['matches'].append({'id':mid,'left':left,'right':right,'winner':None,
+            'durationSeconds':_seconds(snapshot.get('gameClock')),'players':entries,
+            'provisional':True,'gameClock':snapshot.get('gameClock'),'sampledAt':snapshot.get('sampledAt'),'recordedAt':None})
+    return TournamentHistory(data,history.left,history.right)
+
+
+def checkpoint_context(history, snapshot):
+    if not history or not history.data:
+        return None
+    left,right=history.left,history.right
+    if not left or not right:
+        inferred={}
+        for side in (2,3):
+            source=next((t for t in snapshot.get('teams',[]) if t.get('side')==side),{})
+            accounts={_observed_account(p) for p in source.get('players',[]) if isinstance(p,dict)}
+            accounts.discard(None)
+            candidates={t['id'] for t in history.data['teams'] if not t.get('archived') and
+                any(p.get('accountId') in accounts and not p.get('archived') for p in t['players'])}
+            if len(candidates)==1: inferred[side]=next(iter(candidates))
+        left,right=left or inferred.get(2),right or inferred.get(3)
+    if left and right and left!=right:
+        return {'tournamentId':history.data['id'],'left':left,'right':right}
+    return None

@@ -414,3 +414,54 @@ def test_spectator_disconnect_reentry_same_match_retains_roster_and_actual_nativ
         assert snap['teams'][0]['players'][0]['_accountId']==11
     finally:
         bridge.close();backup.close()
+
+
+def test_intermediate_updates_alt2_alt7_without_final_or_duplicate_and_survives_restart(tmp_path):
+    from observer_assist.tournaments import TournamentStore,TournamentHistory
+    path=tmp_path/'history.sqlite'
+    with TournamentStore(tmp_path/'cup.sqlite') as store:
+        tid=store.create('Cup');left=store.add_team(tid,'Alpha');right=store.add_team(tid,'Beta')
+        for side,team,people in ((2,left,[(11,'Игpа'),(12,'Other')]),(3,right,[(21,'Opponent')])):
+            for account,name in people:store.add_player_by_account(tid,team,account)
+        snap=frame('20:00',1000)
+        snap['teams'][0]['players'][0].update(assists=2,heroDamage=3200)
+        ctx=TournamentHistory(store.get(tid),left,right)
+        backup=MatchBackup(path)
+        bridge=PanoramaTelemetryServer(port=0,match_backup=backup)
+        try:
+            bridge.set_tournament_history(ctx)
+            bridge.set_hero_history_enabled(True)
+            bridge.publish(snap,match_id='148000001')
+            assert bridge.tournament_analytics()['matches']==0
+            assert bridge.queue_intermediate_match()
+            r=bridge.tournament_analytics()
+            assert r['matches']==0 and r['intermediateMatches']==1
+            assert r['leaders']['heroDamage'][0]['value']==3200
+            assert r['records']['heroDamage']['provisional'] is True
+            assert r['records']['shortestMatch'] is None
+            p=bridge.hero_stats()['teams'][0]['players'][0]['history']
+            assert p['matches']==0 and p['intermediateSamples']==1 and p['avgHeroDamage']==3200 and p['winRate'] is None
+            newer=frame('21:00',2000);newer['teams'][0]['players'][0]['heroDamage']=5000
+            bridge.publish(newer,match_id='148000001')
+            assert bridge.queue_intermediate_match()
+            assert bridge.tournament_analytics()['leaders']['heroDamage'][0]['value']==5000
+            assert bridge.tournament_analytics()['intermediateMatches']==1
+            assert store.get(tid)['matches']==[] and not backup.game_final_page()['records']
+            assert len(backup.intermediate_page()['records'])==2
+        finally: bridge.close();backup.close()
+        backup=MatchBackup(path);bridge=PanoramaTelemetryServer(port=0,match_backup=backup)
+        try:
+            bridge.set_tournament_history(ctx);bridge.set_hero_history_enabled(True)
+            assert bridge.tournament_analytics()['leaders']['heroDamage'][0]['value']==5000
+            bridge.publish(newer,match_id='148000001')
+            final=frame('22:00',3000,matchEnded=True,winningSide=2)
+            final['teams'][0]['players'][0]['heroDamage']=6500
+            bridge.publish(final,match_id='148000001');backup.flush()
+            assert bridge.tournament_analytics()['leaders']['heroDamage'][0]['value']==6500
+            observation=bridge.tournament_match()
+            store.record(tid,left,right,2,observation)
+            bridge.set_tournament_history(TournamentHistory(store.get(tid),left,right))
+            r=bridge.tournament_analytics()
+            assert r['matches']==1 and 'intermediateMatches' not in r
+            assert r['leaders']['heroDamage'][0]['value']==6500
+        finally:bridge.close();backup.close()
