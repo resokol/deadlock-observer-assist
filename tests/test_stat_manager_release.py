@@ -256,6 +256,7 @@ def test_stat_gold_modules_are_available_in_isolated_companion_stage(tmp_path):
                              'import stat_manager.hud_import; import stat_manager.qt_gold_analytics; '
                              'import stat_manager.stat_manager_ui; import stat_manager.live_tournament; '
                              'from observer_assist.tournament_live_context import read_context; '
+                             'from observer_assist.dsm_overlay_history import encode_history; '
                              'from pathlib import Path; import observer_assist.hud_export as m; '
                              'assert Path(m.__file__).resolve().is_relative_to(Path.cwd())'],
                             cwd=destination, env={**os.environ, 'PYTHONPATH': str(destination)},
