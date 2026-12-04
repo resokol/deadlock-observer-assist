@@ -593,9 +593,20 @@ def test_hero_statistics_emd_masthead_rule_does_not_cross_team_colors(hud, tmp_p
 
 @pytest.mark.parametrize('size',[(1280,720),(1920,1080)])
 @pytest.mark.parametrize('observer',[False,True])
-def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer):
+def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer,tmp_path):
     from tournament_analytics_cases import logo
-    view,page,_,server,sample = hud
+    from pathlib import Path
+    from runpy import run_path
+    view,page,packages,server,sample = hud
+    emd = (size[0] == 1280) != observer
+    english = size[0] == 1920
+    if emd:
+        source = tmp_path / 'emd.zip'
+        run_path(str(Path(__file__).resolve().parents[2] / 'hud-presets/pack.py'))['pack']('battle-report-emd', source)
+        packages.install(source)
+        packages.activate('battle-report-emd')
+    if english:
+        server.set_language('en')
     recap = deepcopy(server.fight_recap(preview=True))
     recap['teamLogos']={'2':logo(),'3':logo()}
     original=recap['recap']['events']
@@ -608,6 +619,11 @@ def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer):
         if i%2 == 0:
             row.pop('assists',None)
             row['souls']=None
+        else:
+            actor = row['actor']
+            team = next(t for t in recap['recap']['teams'] if t['side'] == actor['side'])
+            row['assists'] = [p for p in team['players'] if p['name'] != actor['name']][:2]
+            row['assistsComplete'] = True
     recap['recap']['events']=full
     server._recap_preview=recap
     wait_for_viewport(view,page,*size)
@@ -619,22 +635,31 @@ def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer):
         const headers=[...document.querySelectorAll('.team-head')].map(h=>({
             name:g(h.querySelector('.team-name')), logo:g(h.querySelector('.broadcast-team-logo')), score:g(h.querySelector('.score'))
         }));
-        const events=[...document.querySelectorAll('#events li')].map(li=>({
-            id:li.dataset.eventId, time:li.querySelector('time').textContent,
-            assist:li.querySelector('.assist').textContent, reward:li.querySelector('.award').textContent,
-            portrait:li.querySelector('.portrait').getBoundingClientRect().width
-        }));
+        const events=[...document.querySelectorAll('#events li')].map(li=>{
+            const [killer,victim]=li.querySelectorAll('.label'), a=li.querySelector('.assist'),
+                award=li.querySelector('.award'), arrow=li.querySelector('.arrow');
+            const color=e=>getComputedStyle(e).color;
+            return {id:li.dataset.eventId, time:li.querySelector('time').textContent,
+                assist:a.textContent, reward:award.textContent, portrait:killer.querySelector('.portrait').getBoundingClientRect().width,
+                helperCount:a.querySelectorAll('.portrait').length, assistTitle:a.title,
+                side:a.dataset.side, killerSide:killer.dataset.side, awardSide:award.dataset.side,
+                helperColor:color(a), killerColor:color(killer), awardColor:color(award),
+                position:g(killer)[1]<=g(a)[0]+.5 && g(a)[1]<=g(award)[0]+.5 &&
+                    g(award)[1]<=g(arrow)[0]+.5 && g(arrow)[1]<=g(victim)[0]+.5,
+                fit:[...a.querySelectorAll('.portrait')].every(p=>g(p)[0]>=g(a)[0]-.5 && g(p)[1]<=g(a)[1]+.5)};
+        });
         return {headers, events, rosterHeaders:[...document.querySelectorAll('.team:first-child th')].map(e=>e.textContent),
             rosterAssists:[...document.querySelectorAll('.team td:nth-child(3)')].map(e=>e.textContent),
             count:document.querySelector('#timeline-range').textContent,
-            columns:document.querySelector('#event-columns').textContent,
+            columns:[...document.querySelectorAll('#event-columns span')].map(e=>e.textContent),
+            columnFit:[...document.querySelectorAll('#event-columns span')].every(e=>e.scrollWidth<=e.clientWidth+1),
             fit:board.scrollHeight<=board.clientHeight+1 && board.scrollWidth<=board.clientWidth+1 &&
                 [...document.querySelectorAll('#events li')].every(li=>li.getBoundingClientRect().bottom<=r.bottom+.5),
             viewport:[innerWidth,innerHeight], board:[r.left/innerWidth,r.top/innerHeight,r.right/innerWidth,r.bottom/innerHeight]};
     })())"""
     data=settled_layout_measure(page,measure)
     assert data['fit'],data
-    assert data['rosterHeaders'] == ['Участники', 'Уб.', 'Асс.', 'Урон'],data
+    assert data['rosterHeaders'][2] == ('Ast.' if english else 'Асс.'),data
     assert any(value.isdigit() for value in data['rosterAssists']),data
     left,right=data['headers']
     assert left['name'][1]<=left['logo'][0]<=left['logo'][1]<=left['score'][0],data
@@ -644,10 +669,16 @@ def test_fight_recap_outer_headers_and_timeline_chronology(hud,size,observer):
     assert [row['id'] for row in data['events']]==[row['id'] for row in full[-len(data['events']):]],data
     if len(data['events'])<len(full):
         assert str(len(data['events'])) in data['count'] and str(len(full)) in data['count'],data
-    assert data['columns'].strip()
+    assert data['columns'] == (['Time','Killer','Assists','Souls','','Victim'] if english else
+                               ['Время','Убийца','Ассисты','Души','','Жертва']), data
+    assert data['columnFit'],data
+    assert all(row['position'] and row['fit'] for row in data['events']),data
     assert all(row['portrait']>=size[1]*.018 for row in data['events']),data
     assert all(row['assist']=='—' and row['reward']=='—' for row in data['events'] if int(row['id'][4:])%2==0),data
-    assert all('1' in row['assist'] for row in data['events'] if int(row['id'][4:])%2==1),data
+    assert all(row['helperCount']==2 and row['assist'].endswith('2') and
+               row['side']==row['killerSide']==row['awardSide'] and
+               row['helperColor']==row['killerColor']==row['awardColor']
+               for row in data['events'] if int(row['id'][4:])%2==1),json.dumps(data['events'],ensure_ascii=False)
     if observer:
         assert data['board'][0]>=.67 and data['board'][1]>=.22 and data['board'][3]<=.66,data
 

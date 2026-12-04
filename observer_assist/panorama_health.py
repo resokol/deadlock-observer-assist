@@ -427,6 +427,14 @@ class PanoramaHealthLog:
         self.broadcast_url = None
         self._native_match = None
         self._native_match_missing = False
+        # Session lifecycle bindings survive _clear at a host transition.
+        # The pending native terminal outbox is separate from live telemetry.
+        self._lifecycle_ids = {}
+        self._lifecycle_rosters = {}
+        self._lifecycle_ends = {}
+        self._pending_native_finals = {}
+        self._active_lifecycle = None
+        self._legacy_live_match = None
         self._telemetry = self._telemetry_time = None
         self._camera_switch_since = None
         self._native_end_time = self._native_end_stamp = None
@@ -611,6 +619,13 @@ class PanoramaHealthLog:
             stamp = self._roster.get('sampledAt')
             snapshot = {**snapshot,'nativeMatchLive':True,'matchEnded':False,
                         **({'sampledAt':max(stamp,snapshot.get('sampledAt') or 0)} if type(stamp) is int else {})}
+        if snapshot and self._active_lifecycle and self._lifecycle_ids.get(self._active_lifecycle)==self.match_id and self.match_id:
+            snapshot={**snapshot,'matchId':self.match_id,'matchBinding':'native-lifecycle-v2'}
+            terminal=self._lifecycle_ends.get(self._active_lifecycle)
+            if snapshot.get('matchEnded') is True and terminal:
+                if terminal.get('terminalGameClock'):
+                    snapshot.update(gameClock=terminal['terminalGameClock'],terminalGameClock=terminal['terminalGameClock'])
+                snapshot['terminalSampledAt']=terminal.get('terminalSampledAt')
         if snapshot and (snapshot.get('matchEnded') or self._roster_time is None or now - self._roster_time > NATIVE_ROSTER_GRACE):
             snapshot = {key: value for key, value in snapshot.items()
                         if key not in ('midBossAvailable', 'midBossSpawnedAt', 'midBossPercent', 'patronHealth')}
@@ -651,9 +666,115 @@ class PanoramaHealthLog:
         self._minimap_state = self._minimap_state_time = None
         self._stream = self._roster = self._frame = self._frame_time = None
         self._native_match_missing = False
+        self._active_lifecycle = None
+        self._legacy_live_match = None
         self._fragments.clear()
         self._respawns = _RespawnCountdowns()
         self._soul_readings = _SoulReadings()
+
+    def drain_final_matches(self):
+        """Consume true terminal events even if the next host was read in the same poll."""
+        records=list(self._pending_native_finals.values())
+        self._pending_native_finals.clear()
+        return records
+
+    def _native_terminal(self, ident, lifecycle, packet, prior=None):
+        if not ident or packet.get('matchEnded') is not True or packet.get('finalEvidence')!='native-visible-match-end':
+            return
+        key=lifecycle if lifecycle is not None else ('legacy',ident)
+        previous=self._lifecycle_ends.get(key)
+        # Only the actual native end event can create a finished record. Held
+        # frame/roster flags merely enrich a known end of that same lifecycle.
+        if packet.get('kind')!='match-end' and previous is None:
+            return
+        side=packet.get('winningSide')
+        winner=(previous or {}).get('winningSide')
+        if winner is None and type(side) is int and side in (2,3):
+            winner=side
+        base=self._lifecycle_rosters.get(key) or prior or {}
+        teams=packet.get('teams')
+        if not isinstance(teams,list) or not any(t.get('players') for t in teams if isinstance(t,dict)):
+            teams=(previous or {}).get('teams',base.get('teams',[]))
+        final={'version':1,'matchId':ident,'matchEnded':True,'final':True,
+               'nativeMatchLive':False,'finalEvidence':'native-visible-match-end',
+               'winningSide':winner,'teams':teams,'selected':{},
+               'gameClock':(previous or {}).get('gameClock') or packet.get('gameClock') or base.get('gameClock'),
+               'sampledAt':packet.get('sampledAt') or (previous or {}).get('sampledAt') or base.get('sampledAt')}
+        terminal_clock=(previous or {}).get('terminalGameClock') or packet.get('gameClock') or base.get('gameClock')
+        if clock_seconds(terminal_clock) is not None:
+            final.update(terminalGameClock=terminal_clock,gameClock=terminal_clock)
+        final['terminalSampledAt']=(previous or {}).get('terminalSampledAt') or packet.get('sampledAt')
+        if lifecycle is not None:
+            final['matchBinding']='native-lifecycle-v2'
+        if previous is not None and {k:v for k,v in previous.items() if k!='sampledAt'}=={k:v for k,v in final.items() if k!='sampledAt'}:
+            return
+        self._lifecycle_ends[key]=final
+        self._pending_native_finals[ident]=final
+        # Bounded memory for long tournaments; persisted archive owns history.
+        if len(self._lifecycle_ends)>64:
+            self._lifecycle_ends.pop(next(iter(self._lifecycle_ends)))
+        if len(self._pending_native_finals)>64:
+            self._pending_native_finals.pop(next(iter(self._pending_native_finals)))
+
+    def _route_native_lifecycle(self, packet, stream, kind, now):
+        generation=packet.get('matchLifecycle')
+        explicit=packet.get('matchId')
+        if type(generation) is not int or generation<=0:
+            # Compatibility with already-mounted old samplers: an event that
+            # actually occurred during the known live stream may finalize it.
+            # A retained terminal roster/frame alone never starts a final.
+            if kind=='roster' and packet.get('matchEnded') is False and self.match_id:
+                self._legacy_live_match=self.match_id
+            if (kind=='match-end' and self.match_id and self._legacy_live_match==self.match_id):
+                self._native_terminal(self.match_id,None,packet,self._roster)
+            return True,None
+        key=(stream,generation)
+        ident=self._lifecycle_ids.get(key)
+        if explicit is not None and (not isinstance(explicit,str) or not re.fullmatch(r'[1-9][0-9]{7,19}',explicit)):
+            return False,key
+        if ident and explicit and ident!=explicit:
+            return False,key
+        live=kind=='roster' and packet.get('nativeMatchLive') is True and packet.get('matchEnded') is False
+        if ident is None and explicit:
+            ident=explicit
+        if ident is None and live and self.match_id:
+            previous=self._lifecycle_ids.get((stream,generation-1))
+            # First live packet of a rewound lifecycle cannot bind to the
+            # previous match while its host label has not changed yet.
+            if packet.get('identityPending') is not True or previous and self.match_id!=previous:
+                ident=self.match_id
+        if ident:
+            self._lifecycle_ids[key]=ident
+            if len(self._lifecycle_ids)>64:
+                old=next(iter(self._lifecycle_ids));self._lifecycle_ids.pop(old,None);self._lifecycle_rosters.pop(old,None)
+        if live and ident:
+            self._lifecycle_rosters[key]=packet
+        if ident and kind in ('match-end','frame','roster'):
+            self._native_terminal(ident,key,packet)
+        current=self.match_id
+        if ident and current and ident!=current:
+            # Exact fresh roster may arrive before the independently sampled
+            # debug label, but delayed packets from a known older lifecycle
+            # are only archived for their own match, never shown as current.
+            newer=live and explicit and generation>max((k[1] for k,v in self._lifecycle_ids.items()
+                                                        if k[0]==stream and v==current),default=0)
+            if not newer:
+                return False,key
+            self.broadcast_url=None
+            self._native_match=ident
+            self._clear()
+        elif ident and not current and live and explicit:
+            self._native_match=ident
+        if not ident:
+            # Permit anonymous graphics, but never attach the old metadata
+            # ID to a new pending lifecycle or accept its terminal flag.
+            if current and packet.get('identityPending') is True:
+                return False,key
+        if self._active_lifecycle and self._active_lifecycle!=key:
+            # Do not leak held roster/terminal state across native generations.
+            self._clear()
+        self._active_lifecycle=key
+        return True,key
 
     def _accept(self, packet, now):
         kind = packet.get('kind')
@@ -664,11 +785,19 @@ class PanoramaHealthLog:
         stream = packet.get('stream')
         if not isinstance(stream, str) or not stream or len(stream) > 64:
             return
+        allowed,lifecycle=self._route_native_lifecycle(packet,stream,kind,now)
+        if not allowed:
+            return
         if stream != self._stream:
             if self._native_match_missing:
                 self._native_match = None
+            # Bindings and final outbox survive; live fields start clean.
+            legacy_live=self._legacy_live_match
             self._clear()
+            self._legacy_live_match=legacy_live
             self._stream = stream
+        if lifecycle is not None:
+            self._active_lifecycle=lifecycle
         if kind == 'minimap-state':
             generation, stamp = packet.get('generation'), packet.get('sampledAt')
             wall = time.time_ns()//1_000_000
@@ -689,7 +818,10 @@ class PanoramaHealthLog:
             self._minimap_state,self._minimap_state_time = state,now
             return
         if kind in ('frame','roster','match-end') and packet.get('matchEnded') is True:
-            if packet.get('finalEvidence') == 'native-visible-match-end':
+            event_seen=(lifecycle in self._lifecycle_ends if lifecycle is not None else
+                        (self._native_end_time is not None or kind=='match-end' and
+                         (not self.match_id or self._legacy_live_match==self.match_id)))
+            if event_seen and packet.get('finalEvidence') == 'native-visible-match-end':
                 self._native_end_evidence = packet['finalEvidence']
                 side = packet.get('winningSide')
                 if self._native_end_winner is None and type(side) is int and side in (2,3):

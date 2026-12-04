@@ -377,3 +377,49 @@ def test_database_blocks_only_exact_current_live_match_even_legacy_final(panel):
     assert widget.edit_button.isEnabled()
     widget.apply_edit('matches',widget.selected_record(),{'winning_side':3})
     assert store.calls[-1][0:2] == ('edit_match','10')
+
+
+def test_terminal_history_only_event_refreshes_visible_records_without_next_frame(tmp_path, app):
+    from stat_manager.stat_manager_ui import StatManagerWindow
+    window=StatManagerWindow(tmp_path/'settings.json',start_workers=False)
+    try:
+        store=window.history_store
+        first={'matchId':'456','final':False,'gameClock':'10:00','teams':[
+            {'side':2,'players':[{'name':'P','heroId':1,'kills':3}]}]}
+        store.record_match(first,observed_at=1)
+        window.open_section('database',tab='records')
+        panel=window.database_panel
+        panel.query.setText('456')
+        panel.table.setCurrentIndex(panel.table.model().index(0,0))
+        assert panel.selected_record()['match_id']=='456'
+        assert panel.table.model().index(0,1).data()=='Промежуточный'
+        # No match/players event after archive ingestion: history event is
+        # independently sufficient and terminal state bypasses throttle.
+        store.record_match({**first,'final':True,'matchEnded':True,'finalEvidence':'native-visible-match-end',
+                            'winningSide':2,'gameClock':'11:00'},observed_at=2)
+        from time import monotonic
+        window._history_refresh_at=monotonic()
+        window.events.put((window.generation,'history','final'))
+        window.refresh()
+        assert panel.selected_record()['match_id']=='456'
+        assert panel.query.text()=='456'
+        assert panel.table.model().index(0,1).data()=='Финальный'
+        assert panel.edit_button.isEnabled()
+    finally:
+        window.close()
+
+
+def test_auto_hud_context_default_disables_manual_tournament_but_explicit_off_restores_it(tmp_path, app):
+    from stat_manager.stat_manager_ui import StatManagerWindow
+    window=StatManagerWindow(tmp_path/'settings.json',start_workers=False)
+    try:
+        assert window.sync_enabled.isChecked()
+        assert not window.capture_tournament.isEnabled()
+        window.sync_enabled.setChecked(False)
+        assert window.capture_tournament.isEnabled()
+        window.sync_enabled.setChecked(True)
+        assert not window.capture_tournament.isEnabled()
+        window.source_kind.setCurrentIndex(window.source_kind.findData('source_tv'))
+        assert window.capture_tournament.isEnabled()
+    finally:
+        window.close()

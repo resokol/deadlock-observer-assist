@@ -8,7 +8,7 @@ from time import monotonic
 NATIVE_FINAL_EVIDENCE = 'native-visible-match-end'
 
 
-def metadata_winner(document, match_id):
+def metadata_completed_result(document, match_id):
     info = document.get('match_info') if isinstance(document, dict) else None
     if not isinstance(info, dict) or str(info.get('match_id')) != match_id:
         return None
@@ -17,14 +17,20 @@ def metadata_winner(document, match_id):
     # Lobby team 0 is in-game side 2; lobby team 1 is in-game side 3.
     if (type(duration) is int and 0 < duration <= 86400 and type(outcome) is int and outcome == 0
             and type(winning_team) is int and winning_team in (0, 1)):
-        return winning_team + 2
+        return duration, winning_team + 2
     return None
+
+
+def metadata_winner(document, match_id):
+    result = metadata_completed_result(document, match_id)
+    return result[1] if result is not None else None
 
 
 class FinalWinnerLookup:
     """Single background worker; no external lookup while a match is running."""
-    def __init__(self, fetch, on_winner, *, retry_delays=(5, 15, 30, 60, 120, 300)):
+    def __init__(self, fetch, on_winner, *, on_completed_metadata=None, retry_delays=(5, 15, 30, 60, 120, 300)):
         self._fetch, self._on_winner = fetch, on_winner
+        self._on_completed_metadata = on_completed_metadata
         self._delays = tuple(retry_delays) or (300,)
         # Keep the slow tail alive through a broadcast; a metadata upload may
         # take much longer than the first few attempts. Never query live games.
@@ -40,9 +46,11 @@ class FinalWinnerLookup:
         while len(self._done) > 512:
             self._done.popitem(last=False)
 
-    def observe(self, match_id, snapshot):
+    def observe(self, match_id, snapshot, *, reconcile=False):
         if (not isinstance(snapshot, dict) or snapshot.get('matchEnded') is not True
                 or snapshot.get('finalEvidence') != NATIVE_FINAL_EVIDENCE):
+            return False
+        if reconcile and (self._on_completed_metadata is None or snapshot.get('matchBinding') == 'native-lifecycle-v2'):
             return False
         ident = str(match_id or '')
         if not re.fullmatch(r'[1-9][0-9]{0,19}', ident):
@@ -52,15 +60,17 @@ class FinalWinnerLookup:
         with self._condition:
             if self._closed:
                 return False
-            if type(snapshot.get('winningSide')) is int and snapshot['winningSide'] in (2, 3):
+            if not reconcile and type(snapshot.get('winningSide')) is int and snapshot['winningSide'] in (2, 3):
                 self._pending.pop(ident, None)
                 self._remember(ident)
                 self._condition.notify()
                 return False
-            if ident in self._done or ident in self._pending or len(self._pending) >= 32:
+            pending = self._pending.get(ident)
+            if ident in self._done or pending and (reconcile or not pending[3]) or not pending and len(self._pending) >= 32:
                 return False
+            # A new native terminal supersedes a legacy reconciliation job.
             # Job identity prevents a late response after a cancellation.
-            self._pending[ident] = (monotonic(), 0, object())
+            self._pending[ident] = (monotonic(), 0, object(), reconcile)
             if self._worker is None:
                 self._worker = Thread(target=self._run, name='HUD-final-winner', daemon=True)
                 self._worker.start()
@@ -76,25 +86,29 @@ class FinalWinnerLookup:
                     self._condition.wait()
                     continue
                 ident = min(self._pending, key=lambda key: self._pending[key][0])
-                due, attempt, token = self._pending[ident]
+                due, attempt, token, reconcile = self._pending[ident]
                 delay = due - monotonic()
                 if delay > 0:
                     self._condition.wait(delay)
                     continue
             try:
-                side = metadata_winner(self._fetch(ident), ident)
+                result = metadata_completed_result(self._fetch(ident), ident)
             except (OSError, ValueError, TypeError):
-                side = None
+                result = None
             with self._condition:
                 if self._closed:
                     return
                 if self._pending.get(ident, (None, None, None))[2] is not token:
                     continue
-                if side is not None:
+                if result is not None:
                     self._pending.pop(ident, None)
                     self._remember(ident)
                     try:
-                        self._on_winner(ident, side)
+                        duration, side = result
+                        if reconcile:
+                            self._on_completed_metadata(ident, duration, side)
+                        else:
+                            self._on_winner(ident, side)
                     except (OSError, ValueError):
                         # A failed durable observation is retried on restart.
                         pass
@@ -102,7 +116,7 @@ class FinalWinnerLookup:
                     self._pending.pop(ident, None)
                     self._remember(ident)
                 else:
-                    self._pending[ident] = (monotonic() + self._delays[min(attempt, len(self._delays) - 1)], attempt + 1, token)
+                    self._pending[ident] = (monotonic() + self._delays[min(attempt, len(self._delays) - 1)], attempt + 1, token, reconcile)
 
     def close(self):
         with self._condition:

@@ -393,3 +393,105 @@ def test_buffered_relay_uses_the_native_playback_clock_for_objective_expiry(monk
     shown = worker.update(worker.source, state)
     assert shown['midBossEngagement']['expiresAt'] <= 103000
     assert 'midBossEngagement' not in worker.update(worker.source,{**state,'sampledAt':104000})
+
+
+def test_selected_card_native_truncated_label_requires_unique_signature_hero_and_exact_projection():
+    from observer_assist.hud_kda import canonical_selected
+    abilities = {'assassinate': 3}
+    hero_names = {'vindicta': 3}
+    snapshot = {'selected':{'player':'awed>', 'hp':1191, 'maxHp':2493,
+                            'abilitySlots':[{'name':'ASSASSINATE'}]},
+                'teams':[{'side':2,'players':[{'name':'awed><','hero':'VINDICTA','souls':'30k'}]}]}
+    assert canonical_selected(snapshot, abilities, hero_names)['selected']['player'] == 'awed><'
+    assert canonical_selected(snapshot, {}, hero_names) is snapshot
+    snapshot['teams'][0]['players'].append({'name':'awed>','hero':'OTHER'})
+    assert canonical_selected(snapshot, abilities, hero_names) is snapshot
+    snapshot['teams'][0]['players'] = [{'name':'awed><more','hero':'VINDICTA'}]
+    assert canonical_selected(snapshot, abilities, hero_names) is snapshot
+
+
+def test_partial_roster_card_uses_only_exact_same_match_player_and_keeps_native_hp():
+    snap = {'matchId':'100', 'gameClock':'27:58', 'selected':{'player':'awed><','side':2,'hp':1191,'maxHp':2493},
+            'teams':[{'side':2,'players':[{'name':'awed><','hero':'VINDICTA'}]}]}
+    source = {'gameSeconds':1677,'matchId':'100','players':[{'team':2,'name':'awed><','heroId':3,
+              'netWorth':30000,'health':1180,'maxHealth':2493,'ownedItems':[100,101]}]}
+    result = fill_kda(snap,[source])
+    assert result['selected']['ownedItemIds'] == [100,101]
+    assert result['selected']['hp'] == 1191
+    assert result['teams'][0]['players'][0]['souls'] == 30000
+    assert 'kills' not in result['teams'][0]['players'][0]
+    no_hp = {**snap,'selected':{'player':'awed><','side':2}}
+    fresh = fill_kda(no_hp,[source])['selected']
+    assert (fresh['hp'], fresh['maxHp']) == (1180, 2493)
+    assert 'hp' not in fill_kda(no_hp,[{**source,'gameSeconds':1674}])['selected']
+    assert fill_kda(snap,[{**source,'matchId':'99'}]) is snap
+    for conflict in ({'side':3}, {'heroId':44}, {'_accountId':42}):
+        other = {**snap,'selected':{**snap['selected'],**conflict}}
+        assert fill_kda(other,[source]) is other
+    snap['teams'][0]['players'][0]['heroId'] = 13
+    assert fill_kda(snap,[source]) is snap
+
+
+def test_objective_hit_window_is_identical_for_full_and_partial_sourcetv_segments():
+    # Match 108575009. Tick 121126: Mid Boss hit the selected pawn.
+    # Tick 178396: the same pawn damaged the opposing phase-0 Patron.
+    name = 'IlluminatiHottie☁'
+    teams = [{'side':side, 'players':[{'name':f'{side}-{i}'} for i in range(6)]} for side in (2,3)]
+    teams[0]['players'][0]['name'] = name
+    roster = [dict(team=t['side'],name=p['name'],kills=0,deaths=0,assists=0) for t in teams for p in t['players']]
+    state = {'teams':teams, 'selected':{'player':name}, 'matchId':'108575009', 'sampledAt':100000}
+    for clock, expired, second, fields, world, key in (
+        ('30:20','30:21',1817.515625,{'midBossHitAt':1817.515625},
+         {'midBossHealth':{'current':13000,'maximum':13000}},'midBossEngagement'),
+        ('45:15','45:16',2712.359375,{'patronHit':{'seconds':2712.359375,'targetSide':3,'phase':0}},
+         {'patronHealth':{'3':{'current':18500,'maximum':18500,'phase':0}}},'patronEngagement')):
+        for active_teams in (teams, [{**t,'players':t['players'][:2]} for t in teams]):
+            rows = [{**roster[0], **fields,'heroId':52}, *roster[1:]]
+            source = {'gameSeconds':second,'players':rows,'matchId':'108575009', **world}
+            native = {**state,'teams':active_teams,'gameClock':clock}
+            marker = fill_kda(native,[source])[key]
+            assert marker['player'] == name and marker['expiresAt'] == 100000 + round(1000 * (second % 1))
+            assert key not in fill_kda({**native,'gameClock':expired},[source])
+            assert key not in fill_kda({**native,'matchEnded':True},[source])
+
+
+def test_shipped_signature_catalog_recognizes_live_heroes_without_installed_atlas(tmp_path, monkeypatch):
+    import observer_assist.hud_kda as module
+    monkeypatch.setattr(module, 'icon_root', lambda:tmp_path)
+    _, _, abilities, heroes = module._item_catalog()
+    for hero, spell in [('VINDICTA','ASSASSINATE'), ('VISCOUS','PUDDLE PUNCH')]:
+        snapshot = {'selected':{'player':'awed>','abilitySlots':[{'name':spell}]},
+                    'teams':[{'side':3,'players':[{'name':'awed><','hero':hero}]}]}
+        result = module.canonical_selected(snapshot, abilities, heroes)
+        assert result['selected']['player'] == 'awed><'
+        assert 'heroId' not in result['selected']
+
+
+def test_objective_status_distinguishes_clock_identity_and_confirmed_hit_without_disclosing_relay_details():
+    from observer_assist.hud_kda import objective_status
+    native = {'gameClock':'30:19','matchId':'108575009','selected':{'player':'A','side':2,'heroId':52}}
+    row = {'gameSeconds':1817.515625,'matchId':'108575009','players':[
+        {'team':2,'name':'A','heroId':52,'accountId':42,'midBossHitAt':1817.515625}]}
+    status = objective_status(native,[row],True)
+    assert status['alignedRelaySeconds'] == 1817.515625 and status['ageSeconds'] == 1.484375
+    assert status['selectedMidBossHitSeconds'] == 1817.515625
+    assert status['reason'] == 'hit-not-presented' and 'account' not in str(status)
+    assert objective_status({**native,'midBossEngagement':{'player':'A'}},[row],True)['reason'] == 'engaged'
+    assert objective_status({**native,'gameClock':'30:25'},[row],True)['reason'] == 'relay-behind'
+    assert objective_status({**native,'selected':{'player':'B'}},[row],True)['reason'] == 'selected-not-matched'
+    assert objective_status(native,[{**row,'matchId':'123'}],True)['reason'] == 'different-match'
+    assert objective_status(native,[],True)['reason'] == 'waiting-for-relay'
+
+
+def test_clipped_name_proof_survives_same_selection_signature_gap_only():
+    from observer_assist.hud_kda import canonical_selected
+    memory = {}
+    snapshot = {'matchId':'1', 'selection':1, 'selected':{'player':'awed>', 'abilitySlots':[{'name':'ASSASSINATE'}]},
+                'teams':[{'side':2,'players':[{'name':'awed><','hero':'VINDICTA'}]}]}
+    def resolve():
+        return canonical_selected(snapshot, {'assassinate':3}, {'vindicta':3}, memory)['selected']['player']
+    assert resolve() == 'awed><'
+    snapshot['selected'].pop('abilitySlots')
+    assert resolve() == 'awed><'
+    snapshot['selection'] = 2
+    assert resolve() == 'awed>'

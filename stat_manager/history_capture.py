@@ -107,9 +107,18 @@ class HistoryCapture:
             self.metadata['nativeMatchLive']=False
             if frame.get('finalEvidence')=='native-visible-match-end':
                 self.metadata['finalEvidence']=frame['finalEvidence']
+            if frame.get('matchBinding') in ('native-lifecycle-v2','official-match-metadata'):
+                self.metadata['matchBinding']=frame['matchBinding']
+            if frame.get('terminalGameClock') is not None:
+                self.metadata.update(terminalGameClock=frame['terminalGameClock'],gameClock=frame['terminalGameClock'])
+            if frame.get('terminalSampledAt') is not None:
+                self.metadata['terminalSampledAt']=frame['terminalSampledAt']
         elif frame.get('nativeMatchLive') is True and frame.get('matchEnded') is False and not self.state.final:
             self.metadata.update(nativeMatchLive=True,matchEnded=False)
-            self.metadata.pop('finalEvidence',None)
+            for field in ('finalEvidence','terminalGameClock','terminalSampledAt','matchBinding'):
+                self.metadata.pop(field,None)
+            if frame.get('matchBinding')=='native-lifecycle-v2':
+                self.metadata['matchBinding']=frame['matchBinding']
         return True
 
     @staticmethod

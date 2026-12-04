@@ -328,12 +328,23 @@ test('exports native player resources and roster status without substituting una
     hpLabel.text = '123';
     const selected = tick(250).frame;
     player.classes.add('SpectatorTarget');
+    name.text = 'awed>';
+    player.FindChildrenWithClassTraverse('PlayerName')[0].text = 'awed><';
+    tick(250);
+    const decorated = tick(250).frame.selected;
+    assert.equal(decorated.player, 'awed><');
+    assert.equal(decorated.side, 2);
+    assert.equal(decorated.hp, 123);
+    name.text = 'Amber';
+    player.FindChildrenWithClassTraverse('PlayerName')[0].text = 'Amber';
+    tick(250);
+    const returned = tick(250).frame;
     name.text = '';
     const nameGap = tick(750);
     assert.equal(nameGap.frame, undefined, 'the native spectator card still confirms the target; no false deselection');
     assert.equal(nameGap.roster.teams[0].players[0].name, 'Amber');
     name.text = 'Amber';
-    assert.equal(tick(250).frame.selection, selected.selection, 'same camera resumes without incrementing selection');
+    assert.equal(tick(250).frame.selection, returned.selection, 'same camera resumes without incrementing selection');
     player.classes.delete('SpectatorTarget');
     name.text = '';
     const free = tick(750);
@@ -354,6 +365,19 @@ test('exports native player resources and roster status without substituting una
     assert.equal(held.teams[0].players[0].carryingUrn, true);
     holder.classes.delete('PlayerIsHoldingIdol');
     assert.equal(tick(1000).roster.teams[0].players[0].carryingUrn, undefined);
+
+    const twin = new Panel('TopBarPlayer1', ['SpectatorTarget'], [label('', 'PlayerName', 'Amber')],
+        {paneltype:'CitadelHudTopBarPlayer'});
+    const enemy = panel('TeamEnemy', [], [panel('PlayersContainer', [], [twin])]);
+    enemy.parent = top;
+    top.children.push(enemy);
+    player.classes.delete('SpectatorTarget');
+    const transition = tick(250).frame;
+    assert.equal(transition?.switching, true, 'same nickname on opposite side is a new camera');
+    hpLabel.text = '88';
+    const newTarget = tick(250).frame.selected;
+    assert.equal(newTarget.side, 3);
+    assert.equal(newTarget.hp, 88);
 
 });
 

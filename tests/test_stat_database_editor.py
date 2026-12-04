@@ -155,7 +155,7 @@ def test_v3_migration_preserves_history_and_pre_migration_backup(tmp_path):
         conn.execute('PRAGMA user_version=3')
     store = HistoryStore(file)
     assert store.matches()[0]['match_id'] == '10'
-    assert store._db.execute('PRAGMA user_version').fetchone()[0] == 6
+    assert store._db.execute('PRAGMA user_version').fetchone()[0] == 7
     files = list((tmp_path/'history-backups').glob('*.sqlite3'))
     assert len(files) == 1
     with sqlite3.connect(files[0]) as old:
@@ -330,7 +330,7 @@ def test_v4_database_migrates_with_existing_hidden_state_and_backup(tmp_path):
         conn.execute("INSERT INTO history_local_changes VALUES ('10','hidden',1)")
         conn.execute('PRAGMA user_version=4')
     store = HistoryStore(file)
-    assert store._db.execute('PRAGMA user_version').fetchone()[0] == 6
+    assert store._db.execute('PRAGMA user_version').fetchone()[0] == 7
     assert not store.matches()
     assert store.database_records('matches')[0]['hidden']
     backups = list((tmp_path / 'history-backups').glob('*.sqlite3'))

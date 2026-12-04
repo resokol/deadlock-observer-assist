@@ -11,6 +11,7 @@ JS_COPY = {
     "'Подтверждённый минимум ассистов'": "'Minimum confirmed assists'",
     "'Асс.'": "'Ast.'",
     "'Ассисты: '": "'Assists: '",
+    "'Души за убийство'": "'Kill reward souls'",
     '`Последние ${list.childElementCount} из ${ordered.length}`': '`Last ${list.childElementCount} of ${ordered.length}`',
 
     "'Винрейт'": "'Win rate'",

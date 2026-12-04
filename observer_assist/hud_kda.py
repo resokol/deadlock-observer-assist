@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QProcess
 
-from .game_icons import icon_root
+from .game_icons import aliases, icon_root
 from .match_analytics import number
 from .source_tv_panel import SOURCE_TV, node_executable
 
@@ -37,12 +37,36 @@ def _item_catalog():
         economy = json.loads(fallback.read_text(encoding='utf-8'))['itemEconomy']
     except (OSError, KeyError, ValueError):
         economy = {}
-    names = {}
+    names, signature_heroes, hero_names = {}, {}, {}
+    try:
+        # The shipped atlas includes the four signature spell keys even before
+        # the user's installed game catalog has been generated. Its hero aliases
+        # may share a spell kit; never interpret an atlas key as a game hero ID.
+        atlas = json.loads((Path(__file__).with_name('hud_web') / 'default' / 'icons.json').read_text(encoding='utf-8'))
+        kits = {key: tuple(spells) for key, spells in atlas['heroAbilities'].items() if any(spells)}
+        owners = {}
+        for kit in kits.values():
+            for spell in filter(None, kit):
+                parts = spell.split('-', 2)
+                if len(parts) == 3:
+                    owners.setdefault(parts[2].replace('_', ' '), set()).add(kit)
+        signature_heroes = {name: next(iter(matches)) for name, matches in owners.items() if len(matches) == 1}
+        hero_names = {name: kits[key] for name, key in atlas['heroes'].items() if key in kits}
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
     try:
         catalog = json.loads((icon_root() / 'catalog.json').read_text(encoding='utf-8'))
         names = {int(item): None for item in catalog['items']}
         economy = {**economy, **catalog.get('itemEconomy', {})}
+        owners = {}
+        for hero, slots in catalog.get('heroSlots', {}).items():
+            for ability in slots.values():
+                owners.setdefault(str(ability), set()).add(int(hero))
+        hero_names.update({label: int(hero) for label, hero in catalog.get('heroNames', {}).items()})
         for name, item in catalog['abilityNames'].items():
+            owner = owners.get(str(item), set())
+            if len(owner) == 1:
+                signature_heroes[name] = next(iter(owner))
             if not isinstance(name, str) or not name or name.startswith(('upgrade_', 'ability_')):
                 continue
             key = int(item)
@@ -53,11 +77,49 @@ def _item_catalog():
     for key in economy:
         if isinstance(key, str) and key.isascii() and key.isdecimal() and 0 < int(key) <= 0xffffffff:
             names.setdefault(int(key), None)
-    return names, economy
+    return names, economy, signature_heroes, hero_names
 
 
 def _name(value):
     return unicodedata.normalize('NFC', value.strip()) if isinstance(value, str) else ''
+
+
+def canonical_selected(snapshot, signature_heroes, hero_names, memory=None):
+    # Reuse proof across missing slot labels only within a numbered camera
+    # selection and its original match, side and roster identity.
+    previous = memory.pop('proof', None) if memory is not None else None
+    selected = snapshot.get('selected') or {}
+    name = _name(selected.get('player'))
+    if not name or not signature_heroes:
+        return snapshot
+    rows = [(team['side'], p) for team in snapshot.get('teams', ()) for p in team.get('players', ())
+            if selected.get('side') in (None, team['side'])]
+    truncated = [(side, p) for side, p in rows if _name(p.get('name')) == name + '<']
+    if len(truncated) != 1 or any(_name(p.get('name')) == name for _, p in rows):
+        return snapshot
+    side, player = truncated[0]
+    signatures = {signature_heroes[key] for slot in selected.get('abilitySlots') or ()
+                  if isinstance(slot, dict) and isinstance(slot.get('name'), str)
+                  and (key := aliases(slot['name'])) in signature_heroes}
+    label = aliases(player.get('hero') or '')
+    catalog_hero = hero_names.get(label) or hero_names.get(label.replace(' ', ''))
+    generation = snapshot.get('selection')
+    context = (snapshot.get('matchId'), generation, side, name, label, player.get('heroId'))
+    clock = _clock(snapshot.get('gameClock'))
+    held = (previous and previous[0] == context and
+            (clock is None or previous[1] is None or clock >= previous[1]))
+    if signatures:
+        if not signatures <= {player.get('heroId'), catalog_hero}:
+            return snapshot
+    elif not held:
+        return snapshot
+    hero_id = player.get('heroId') or (catalog_hero if type(catalog_hero) is int else None)
+    if selected.get('heroId') and hero_id != selected['heroId']:
+        return snapshot
+    if memory is not None and context[0] and type(generation) is int:
+        memory['proof'] = (context, clock)
+    return {**snapshot, 'selected': {**selected, 'player': player['name'], 'side': side,
+                                     **({'heroId': hero_id} if hero_id else {})}}
 
 
 def _estimated_investment(items, economy):
@@ -356,12 +418,20 @@ def _selected_boss_combat(snapshot, source, replay, native_player, current, cloc
     return result
 
 
+def _missing_selected_health(selected, replay):
+    hp, maximum = replay.get('health'), replay.get('maxHealth')
+    if (selected.get('hp') is None and selected.get('maxHp') is None and
+            type(hp) is int and type(maximum) is int and 0 <= hp <= maximum and maximum > 0):
+        return {'hp': hp, 'maxHp': maximum}
+    return {}
+
+
 def _partial_roster_combat(snapshot, source, current, clock_anchor_ms):
     # Objective hits already identify the controller and pawn. A missing KDA
     # value or an unrelated unloaded card needn't suppress a verified POV.
     match = str(snapshot.get('matchId') or '')
     if (not match.isascii() or not match.isdecimal() or match != str(source.get('matchId'))
-            or snapshot.get('matchEnded') or current - source['gameSeconds'] > 2):
+            or snapshot.get('matchEnded') or not 0 <= current - source['gameSeconds'] <= 7):
         return snapshot
     selected = snapshot.get('selected') or {}
     name = _name(selected.get('player'))
@@ -374,18 +444,33 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms):
         return snapshot
     side, native = seen[0]
     replay = candidates[0]
-    if side not in (2, 3) or side != replay.get('team') or selected.get('heroId') not in (None, 0, replay.get('heroId')):
+    if side not in (2, 3) or side != replay.get('team') or selected.get('side', selected.get('team')) not in (None, side):
         return snapshot
-    account = selected.get('_accountId', selected.get('accountId'))
-    if account not in (None, 0, replay.get('accountId')):
+    for evidence in (selected, native):
+        account = evidence.get('_accountId', evidence.get('accountId'))
+        if (account not in (None, 0, replay.get('accountId')) or
+                evidence.get('heroId') not in (None, 0, replay.get('heroId'))):
+            return snapshot
+    combat = (_selected_boss_combat(snapshot, source, replay, native, current, clock_anchor_ms)
+              if current - source['gameSeconds'] < 3 else {})
+    fallback_hp = _missing_selected_health(selected, replay) if current - source['gameSeconds'] <= 2 else {}
+    extras = {}
+    if isinstance(replay.get('ownedItems'), list) and all(type(i) is int and 0 < i <= 0xffffffff for i in replay['ownedItems']):
+        extras.update(ownedItemIds=replay['ownedItems'], inventoryGameSeconds=source['gameSeconds'])
+    if isinstance(replay.get('loadout'), list):
+        extras['loadout'] = replay['loadout']
+    if type(replay.get('netWorth')) is int and replay['netWorth'] >= 0:
+        extras['netWorth'] = replay['netWorth']
+        if number(native.get('souls')) is None:
+            extras['souls'] = replay['netWorth']
+    if not extras and not fallback_hp and not combat:
         return snapshot
-    combat = _selected_boss_combat(snapshot, source, replay, native, current, clock_anchor_ms)
-    if not combat:
-        return snapshot
-    selected = {**selected, 'side':side}
+    teams = [{**t, 'players': [{**p, **extras} if p is native else p for p in t['players']]}
+             if t['side'] == side else t for t in snapshot['teams']]
+    selected = {**selected, **extras, **fallback_hp, 'side':side}
     if type(replay.get('heroId')) is int and replay['heroId'] > 0:
         selected['heroId'] = replay['heroId']
-    return {**snapshot, **combat, 'selected':selected}
+    return {**snapshot, **(combat or {}), 'teams':teams, 'selected':selected}
 
 
 def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None, clock_anchor_ms=None):
@@ -492,13 +577,17 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
     if len(matching) == 1:
         key, replay = matching[0]
         extra = {**loadouts.get(key, {}), 'side': key[0]}
+        if world_fresh:
+            extra.update(_missing_selected_health(selected, replay))
         if type(replay.get('heroId')) is int and replay['heroId'] > 0:
             extra['heroId'] = replay['heroId']
         if type(replay.get('accountId')) is int and 0 < replay['accountId'] <= 0xffffffff:
             extra['_accountId'] = replay['accountId']
         if type(replay.get('killStreak')) is int and replay['killStreak'] >= 0:
             extra['killStreak'] = replay['killStreak']
-        if world_fresh and key[1] == selected_name:
+        # Damage windows expire by the hit itself, independently of the shorter
+        # refresh limit for unrelated world readings such as bridge buffs.
+        if age < 3 and snapshot.get('matchEnded') is not True and key[1] == selected_name:
             native_row = next(p for t in snapshot['teams'] if t['side'] == key[0]
                               for p in t['players'] if _name(p.get('name')) == selected_name)
             combat = _selected_boss_combat(snapshot, source, replay, native_row, current,
@@ -528,6 +617,51 @@ def use_current_team_kills(snapshot):
     return {**snapshot, 'teams': teams}
 
 
+def objective_status(snapshot, history, connected):
+    """Report only playback alignment and selected-participant damage evidence."""
+    clock = _clock((snapshot or {}).get('gameClock'))
+    latest = history[-1]['gameSeconds'] if history else None
+    status = {'nativeSeconds': clock, 'latestRelaySeconds': latest}
+    if not connected:
+        return {**status, 'reason': 'no-source'}
+    if clock is None:
+        return {**status, 'reason': 'no-native-clock'}
+    if latest is None:
+        return {**status, 'reason': 'waiting-for-relay'}
+    row = next((r for r in reversed(history) if r['gameSeconds'] <= clock), None)
+    if row is None:
+        return {**status, 'reason': 'relay-ahead'}
+    age = clock - row['gameSeconds']
+    status.update(alignedRelaySeconds=row['gameSeconds'], ageSeconds=age)
+    if snapshot.get('matchId') and str(snapshot['matchId']) != str(row.get('matchId')):
+        return {**status, 'reason': 'different-match'}
+    if snapshot.get('matchEnded') or snapshot.get('paused') or snapshot.get('frameHeld') or snapshot.get('cameraSwitching'):
+        return {**status, 'reason': 'inactive-camera'}
+    if age >= 3:
+        return {**status, 'reason': 'relay-behind'}
+    status.update(relayMidBossParticipants=sum('midBossHitAt' in p for p in row['players']),
+                  relayPatronParticipants=sum('patronHit' in p for p in row['players']))
+    selected = snapshot.get('selected') or {}
+    candidates = [p for p in row['players'] if _name(p.get('name')) == _name(selected.get('player'))
+                  and selected.get('side', selected.get('team')) in (None, p.get('team'))
+                  and selected.get('heroId') in (None, 0, p.get('heroId'))
+                  and selected.get('_accountId', selected.get('accountId')) in (None, 0, p.get('accountId'))]
+    if not selected.get('player') or len(candidates) != 1:
+        return {**status, 'reason': 'selected-not-matched'}
+    player = candidates[0]
+    hits = (player.get('midBossHitAt'), (player.get('patronHit') or {}).get('seconds'))
+    for key, value in zip(('selectedMidBossHitSeconds', 'selectedPatronHitSeconds'), hits):
+        if type(value) in (float, int):
+            status[key] = value
+    if snapshot.get('midBossEngagement') or snapshot.get('patronEngagement'):
+        reason = 'engaged'
+    elif any(type(hit) in (float, int) and 0 <= clock - hit < 3 for hit in hits):
+        reason = 'hit-not-presented'
+    else:
+        reason = 'no-recent-selected-hit'
+    return {**status, 'reason': reason}
+
+
 class BroadcastKda(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -536,12 +670,15 @@ class BroadcastKda(QObject):
         self.process.readyReadStandardError.connect(self.process.readAllStandardError)
         self.source = None
         self._worker_source = None
+        self.objective_status = {'reason': 'no-source'}
         self._retry_at = 0
         self.history = deque(maxlen=180)
+        self._signature_heroes, self._hero_names = {}, {}
         self._item_names = {}
         self._item_economy = {}
         self._item_catalog_stamp = None
         self._item_catalog_check = 0
+        self._selection_proof = {}
         self._feed_memory = {}
         self._feed_clock = None
         self._clock_anchor_ms = None
@@ -558,12 +695,13 @@ class BroadcastKda(QObject):
             stamp = None
         if force or stamp != self._item_catalog_stamp:
             self._item_catalog_stamp = stamp
-            self._item_names, self._item_economy = _item_catalog()
+            self._item_names, self._item_economy, self._signature_heroes, self._hero_names = _item_catalog()
 
     def update(self, source, snapshot):
         if source != self.source:
             self.source, self._retry_at = source, 0
             self.history.clear()
+            self._selection_proof.clear()
             self._feed_memory.clear()
             self._feed_clock = None
             self._clock_anchor_ms = None
@@ -582,9 +720,10 @@ class BroadcastKda(QObject):
                 self._worker_source = source
                 self.process.start(node, [str(SOURCE_TV / 'reader.mjs'), source, '60'])
         if not snapshot:
+            self._selection_proof.clear()
             return None
-        if source:
-            self._refresh_item_catalog()
+        self._refresh_item_catalog()
+        snapshot = canonical_selected(snapshot, self._signature_heroes, self._hero_names, self._selection_proof)
         snapshot = use_current_team_kills(snapshot)
         clock = _clock(snapshot.get('gameClock'))
         if clock is not None:
@@ -598,8 +737,10 @@ class BroadcastKda(QObject):
                 stamp = snapshot.get('sampledAt')
                 self._clock_anchor_ms = stamp if type(stamp) is int and stamp > 0 else None
             self._feed_clock = clock
-        return fill_kda(snapshot, self.history, self._item_names, self._item_economy,
+        result = fill_kda(snapshot, self.history, self._item_names, self._item_economy,
                         feed_memory=self._feed_memory, clock_anchor_ms=self._clock_anchor_ms)
+        self.objective_status = objective_status(result, self.history, bool(source))
+        return result
 
     def _read(self):
         while self.process.canReadLine():

@@ -72,7 +72,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40', '0.4.41', '0.4.42', '0.4.43') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40', '0.4.41', '0.4.42', '0.4.43', '0.4.44') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -873,6 +873,7 @@ class HudManager(QWidget):
         if not enabled:
             self._broadcast_kda.update(None, None)
             if self._telemetry:
+                self._telemetry.objective_status = {'reason': 'no-source'}
                 self._telemetry.set_minimap_state(None)
                 self._telemetry.telemetry = None
         self._start_panorama_log()
@@ -907,6 +908,15 @@ class HudManager(QWidget):
                 native = {**native, 'matchId': str(match_id)}
             telemetry = self._broadcast_kda.update(broadcast or match_id, native)
             if self._telemetry:
+                # Terminal events parsed in this poll retain their own exact
+                # match ID even if the live stream already switched host.
+                drain=getattr(self._health_log,'drain_final_matches',None)
+                if drain is not None:
+                    finals=drain()
+                    if isinstance(finals,list):
+                        for final in finals:
+                            self._telemetry.archive_match_final(final)
+                self._telemetry.objective_status = self._broadcast_kda.objective_status
                 self._telemetry.set_minimap_state(self._health_log.minimap_state())
                 self._telemetry.publish(telemetry, broadcast, match_id=match_id)
         self._refresh_local_minimap()

@@ -141,6 +141,8 @@ def match_stats(telemetry, broadcast_url=None):
         **({'final': True, 'winningSide': winner} if final else {}),
         **({'matchEnded': True} if ended else {}),
         **({'finalEvidence':data['finalEvidence']} if ended and data.get('finalEvidence')=='native-visible-match-end' else {}),
+        **({'matchBinding':data['matchBinding']} if data.get('matchBinding') in ('native-lifecycle-v2','official-match-metadata') else {}),
+        **({k:data[k] for k in ('terminalGameClock','terminalSampledAt') if data.get(k) is not None} if ended else {}),
         **({'nativeMatchLive':True,'matchEnded':False} if live and not final and data.get('nativeMatchLive') is True else {}),
         'midBossTimer': data.get('midBossTimer') if live else None,
         'midBossRespawnAt': data.get('midBossRespawnAt') if live else None,

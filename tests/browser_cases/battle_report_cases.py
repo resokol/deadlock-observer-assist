@@ -153,18 +153,26 @@ def test_long_player_name_stays_inside_the_identity_panel(hud, size):
 
 def test_midboss_uses_the_latest_clock_between_roster_packets_and_stops_on_pause(hud):
     _, page, _, server, sample = hud
-    wait_for(lambda: js(page, "document.querySelector('#boss-time').textContent === '1:05'"))
-    sample['gameClock'] = '12:01'
+    assert js(page, "document.querySelector('#boss-timer').hidden")
+    sample['gameClock'] = '12:04'  # 61 seconds: no countdown yet
     server.telemetry = sample
-    wait_for(lambda: js(page, "document.querySelector('#clock').textContent === '12:01'"))
-    assert js(page, "document.querySelector('#boss-time').textContent") == '1:04'
+    wait_for(lambda: js(page, "document.querySelector('#clock').textContent === '12:04'"))
+    assert js(page, "document.querySelector('#boss-timer').hidden")
+    sample['gameClock'] = '12:05'  # Exactly one minute.
+    server.telemetry = sample
+    wait_for(lambda: js(page, "!document.querySelector('#boss-timer').hidden && document.querySelector('#boss-time').textContent === '1:00'"))
+    sample['gameClock'] = '12:06'
+    server.telemetry = sample
+    wait_for(lambda: js(page, "document.querySelector('#clock').textContent === '12:06' && document.querySelector('#boss-time').textContent === '0:59'"))
     QTest.qWait(1100)
-    assert js(page, "document.querySelector('#boss-time').textContent") == '1:04'
+    assert js(page, "document.querySelector('#boss-time').textContent") == '0:59'
 
 
 
 def test_midboss_timer_stays_hidden_on_match_results(hud):
     _, page, _, server, sample = hud
+    sample['gameClock'] = '12:05'
+    server.telemetry = sample
     wait_for(lambda: js(page, "!document.querySelector('#boss-timer').hidden"))
     server.telemetry = {**sample, 'matchEnded': True, 'gameClock': '5:10',
                         'midBossTimer': '3:50', 'midBossRespawnAt': 540}
@@ -314,6 +322,7 @@ def test_bo_rift_and_midboss_can_be_hidden_independently(hud):
     packages.set_settings('battle-report', settings)
     # Series is normally added by the manager rather than stored in package fields.
     server.set_series(3, 1, 0)
+    sample['midBossRespawnAt'] = 775
     sample['rift'] = {'id': 'rift-test', 'phase': 'warning', 'secondsUntil': 20}
     server.telemetry = sample
     wait_for(lambda: js(page, "document.querySelectorAll('.team-series:not([hidden])').length === 2 && document.querySelector('#rift-warning').hidden"))
@@ -1393,7 +1402,9 @@ def test_shields_use_circular_icons_and_keep_values_in_both_player_layouts(hud, 
             return Array.from(root.children).map(row => {
                 const ring = row.querySelector('dt'), num = row.querySelector('dd');
                 const r = ring.getBoundingClientRect(), n = num.getBoundingClientRect();
-                return {key: row.dataset.shield, radius:getComputedStyle(ring).borderRadius,
+                return {above:bounds.bottom<=document.getElementById('health-bar').getBoundingClientRect().top+1 &&
+                    Math.abs(bounds.left-document.getElementById('health-bar').getBoundingClientRect().left)<5,
+                    key: row.dataset.shield, radius:getComputedStyle(ring).borderRadius,
                     color:getComputedStyle(ring).color, width:r.width, height:r.height,
                     text:num.textContent, label:ring.getAttribute('aria-label'),
                     transparent:getComputedStyle(root).backgroundColor === 'rgba(0, 0, 0, 0)' &&
@@ -1407,7 +1418,7 @@ def test_shields_use_circular_icons_and_keep_values_in_both_player_layouts(hud, 
         assert measure[0]['color'] != measure[1]['color']
         assert all(row['radius'] == '50%' and row['width'] >= 18 and
                    abs(row['width'] - row['height']) <= 1 and row['fit'] and
-                   row['transparent'] and row['label'] for row in measure), measure
+                   row['transparent'] and row['above'] and row['label'] for row in measure), measure
     settings['showProtection'] = False
     packages.set_settings(package_id, settings)
     wait_for(lambda: js(page, "document.querySelector('#shield-status').hidden && getComputedStyle(document.querySelector('#shield-status')).display === 'none'"))
@@ -1671,53 +1682,57 @@ def test_emd_clock_branding_stays_inside_the_trapezoid_for_long_times(hud, tmp_p
 
 @pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
 @pytest.mark.parametrize('width,height', [(1280, 720), (1920, 1080)])
-def test_bridge_powerup_badges_no_roster_resize_or_corner_collision(hud, width, height, profile, tmp_path):
+@pytest.mark.parametrize('variant', ['', 'center-vitals'])
+def test_bridge_powerup_badges_above_selected_hp_without_roster_changes(hud, width, height, profile, variant, tmp_path):
     view, page, packages, server, sample = hud
     if profile == 'battle-report-emd':
         archive = tmp_path / 'emd.zip'
         run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](profile, archive)
-        packages.install(archive)
-        packages.activate(profile)
-        view.setUrl(QUrl(server.url + '/hud/packages/' + profile + '/'))
-        wait_for(lambda: js(page, "document.title === 'EMD.ONE' && !!document.querySelector('#left-roster li')"))
-    player = sample['teams'][0]['players'][0]
-    player.update(carryingUrn=True, rejuvenator='ready')
-    server.telemetry = sample
-    wait_for_viewport(view, page, width, height)
-    wait_for(lambda: js(page, "!!document.querySelector('#left-roster li:first-child .urn-carrier')"))
-    sizes = "JSON.stringify([...document.querySelectorAll('#left-roster li')].map(e => [e.offsetWidth,e.offsetHeight]))"
-    before = settled_layout_measure(page, sizes)
-    player['bridgeBuffs'] = [{'kind':'gun', 'secondsRemaining': 98},
-                             {'kind':'casting', 'secondsRemaining': 12.1},
-                             {'kind':'movement', 'secondsRemaining': 0},
-                             {'kind':'unknown', 'secondsRemaining': 30}]
-    sample['teams'][0]['players'][1]['bridgeBuffs'] = [{'kind':kind, 'secondsRemaining':120} for kind in ('gun', 'casting', 'survival', 'movement')]
-    server.telemetry = sample
-    wait_for(lambda: js(page, "document.querySelectorAll('#left-roster li:first-child .hud-bridge-buff').length === 2"))
-    assert settled_layout_measure(page, sizes) == before
-    assert json.loads(js(page, "JSON.stringify([...document.querySelectorAll('#left-roster li:first-child .hud-bridge-buff')].map(e => e.dataset.kind))")) == ['gun', 'casting']
-    assert json.loads(js(page, "JSON.stringify([...document.querySelectorAll('#left-roster li:first-child .hud-bridge-time')].map(e => e.textContent))")) == ['98', '13']
-    rects = json.loads(js(page, """JSON.stringify((() => {
-        const frame = document.querySelector('#left-roster li:first-child .roster-portrait');
-        const measure = e => {const r=e.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom};};
-        return {corner:[...frame.querySelectorAll('.urn-carrier,.hud-rejuvenator')].map(measure),
-                chips:[...frame.querySelectorAll('.hud-bridge-buff')].map(measure), frame:measure(frame)};
+        packages.install(archive);packages.activate(profile)
+    view.setUrl(QUrl(server.url+'/hud/packages/'+profile+'/?variant='+variant))
+    wait_for(lambda: js(page, f"location.search.includes('variant={variant}') && document.title === {json.dumps('EMD.ONE' if profile=='battle-report-emd' else 'Боевая сводка')} && !!document.querySelector('#hud:not([hidden]) .roster li.observed')"))
+    if variant: wait_for(lambda:js(page,"!!document.querySelector('.vitals-dock #health')"))
+    wait_for_viewport(view,page,width,height)
+    selected=sample['selected']
+    selected.update(bulletShield=[{'text':'190'}],techShield=[{'text':'125'}],killStreak=4)
+    player=next(p for t in sample['teams'] for p in t['players'] if p['name']==selected['player'])
+    other=next(p for t in sample['teams'] for p in t['players'] if p is not player)
+    other['bridgeBuffs']=[{'kind':'movement','secondsRemaining':55}]
+    server.telemetry=sample
+    wait_for(lambda:js(page,"document.querySelector('#shield-status').children.length===2 && !!document.querySelector('.roster-portrait[data-streak=\"4\"]')"))
+    assert js(page,"document.querySelector('#player-buffs').hidden && !document.querySelector('.roster .hud-bridge-buff')")
+    sizes="JSON.stringify([...document.querySelectorAll('.roster li')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}))"
+    before=settled_layout_measure(page,sizes)
+    player['bridgeBuffs']=[{'kind':'gun','secondsRemaining':98},{'kind':'casting','secondsRemaining':12.1},
+        {'kind':'movement','secondsRemaining':22},{'kind':'survival','secondsRemaining':30},
+        {'kind':'unknown','secondsRemaining':99},{'kind':'gun','secondsRemaining':0}]
+    server.telemetry=sample
+    wait_for(lambda:js(page,"document.querySelectorAll('#player-buffs .hud-bridge-buff').length===4"))
+    assert settled_layout_measure(page,sizes)==before
+    geometry=json.loads(js(page,"""JSON.stringify((()=>{
+        const h=document.querySelector('#health'), hp=document.querySelector('#health-bar').getBoundingClientRect(),
+              hr=h.getBoundingClientRect(), flame=getComputedStyle(document.querySelector('.roster-portrait[data-streak]'),'::before');
+        return {buffs:[...document.querySelectorAll('#player-buffs .hud-bridge-buff')].map(e=>{
+            const r=e.getBoundingClientRect();return {name:e.querySelector('.hud-bridge-name').textContent,
+                time:e.querySelector('.hud-bridge-time').textContent,above:r.bottom<=hp.top,inside:r.left>=hr.left && r.right<=hr.right && r.top>=hr.top,
+                overflow:e.scrollWidth>e.clientWidth+1};}),
+            shield:document.querySelector('#shield-status').getBoundingClientRect().bottom<=hp.top,
+            hpInside:hp.bottom<=hr.bottom+1, duplicates:!!document.querySelector('.roster .hud-bridge-buff,.roster .roster-shield'),
+            flame:flame.backgroundImage.includes('data:image/svg+xml'), mask:flame.maskImage,
+            animation:flame.animationName};
     })())"""))
-    def overlap(a, b):
-        return a['left'] < b['right'] and b['left'] < a['right'] and a['top'] < b['bottom'] and b['top'] < a['bottom']
-    assert not any(overlap(a,b) for a in rects['corner'] for b in rects['chips']), json.dumps(rects)
-    assert js(page, """(() => {
-        const frame = document.querySelector('#left-roster li:nth-child(2) .roster-portrait');
-        const r = frame.getBoundingClientRect();
-        const chips = [...frame.querySelectorAll('.hud-bridge-buff')];
-        return chips.length === 4 && chips.every(chip => {const c=chip.getBoundingClientRect();
-            return c.right <= r.right + 1 && c.left >= r.left && c.top >= r.top && c.bottom <= r.bottom;});
-    })()""")
-    player.pop('bridgeBuffs')
-    sample['teams'][0]['players'][1].pop('bridgeBuffs')
-    server.telemetry = sample
-    wait_for(lambda: js(page, "!document.querySelector('#left-roster li:first-child .hud-bridge-buff')"))
-    assert settled_layout_measure(page, sizes) == before
+    assert [x['name'] for x in geometry['buffs']]==['Weapon','Spirit','Speed','Health']
+    assert [x['time'] for x in geometry['buffs']]==['98s','13s','22s','30s']
+    assert all(x['above'] and x['inside'] and not x['overflow'] for x in geometry['buffs']),geometry
+    assert geometry['shield'] and geometry['hpInside'] and not geometry['duplicates'],geometry
+    assert geometry['flame'] and geometry['mask']=='none' and geometry['animation']=='hud-streak-breathe',geometry
+    QTest.qWait(350)
+    assert view.grab().save(str(tmp_path/f'player-buff-effects-{width}-{variant or "normal"}.png'))
+    selected['player']=other['name'];selected['killStreak']=0
+    selected.pop('bulletShield');selected.pop('techShield');server.telemetry=sample
+    wait_for(lambda:js(page,"document.querySelector('#player-buffs .hud-bridge-time')?.textContent==='55s' && document.querySelectorAll('#player-buffs .hud-bridge-buff').length===1"))
+    other.pop('bridgeBuffs');server.telemetry=sample
+    wait_for(lambda:js(page,"document.querySelector('#player-buffs').hidden && !document.querySelector('#player-buffs .hud-bridge-buff')"))
 
 
 @pytest.mark.parametrize('profile', ['battle-report', 'battle-report-emd'])
@@ -1806,8 +1821,11 @@ def test_mid_boss_hp_and_witnessed_spawn_banners(hud):
     send(midBossAvailable=True, midBossHealth={'current':6200,'maximum':13000}, midBossEngagement=engagement(),
          midBossSpawnedAt=int(time()*1000))
     wait_for(lambda:js(page, "!document.querySelector('.hud-boss-hp').hidden && document.querySelector('.hud-boss-meter')?.getAttribute('aria-valuenow')==='6200'"))
+    send(rift={'id':'game:spawn:1','phase':'warning','secondsUntil':10})
+    wait_for(lambda: js(page, "!document.querySelector('#rift-warning').hidden"))
     send(rift={'id':'game:spawn:1','phase':'spawned','spawnedAt':int(time()*1000)})
-    wait_for(lambda: js(page, "document.querySelector('.hud-spawn-notice').textContent.includes('Рифт')"))
+    wait_for(lambda: js(page, "!document.querySelector('.hud-spawn-notice').hidden && document.querySelector('.hud-spawn-notice').textContent.includes('Рифт')"))
+    assert js(page, "document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden")
     assert js(page, "document.querySelector('.hud-boss-hp').hidden")
     send(matchEnded=True)
     wait_for(lambda: js(page, "document.querySelector('.hud-spawn-notice').hidden"))

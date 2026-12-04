@@ -194,7 +194,7 @@ def test_real_lan_collector_rejoins_same_spectator_match_and_syncs_final_and_gol
         def observe(kind,value):
             seen.append((kind,value))
             if kind=='tournament_sync':
-                return bool(apply_hud_import(dsm,value)['applied'])
+                return bool(apply_hud_import(dsm,value,live_context=True)['applied'])
             capture.observe(kind,value)
         args=Namespace(source=lane.url,tournament_sync=True,match_id=None,template=None,csv=None,sheet=None,
                        archive=tmp_path/'frames.jsonl',hidden_king_side=3,
@@ -211,6 +211,10 @@ def test_real_lan_collector_rejoins_same_spectator_match_and_syncs_final_and_gol
             bridge.publish(first,match_id=match_id)
             thread.start()
             wait_for(lambda: len(dsm.matches(include_incomplete=True))==1)
+            wait_for(lambda: bool(dsm.matches(include_incomplete=True)[0]['amber_team_id']))
+            active=dsm.matches(include_incomplete=True)[0]
+            assert active['tournament']=='Cup' and active['sapphire_team_id']
+            assert {p['account_id'] for p in active['players']}=={'11','22'}
             bridge.publish(None,match_id=None)
             wait_for(lambda: any(k=='match' and isinstance(v,dict) and v.get('status')=='waiting' for k,v in seen))
             assert not dsm.matches() and dsm.final_matches()==[]

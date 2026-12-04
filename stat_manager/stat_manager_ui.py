@@ -43,7 +43,7 @@ from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
 from .qt_tournaments import TournamentSetupDialog, choice, identity_choices
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
 from .source_tv import validate_match_id
-from .stat_manager import MatchState, panorama_endpoints, run
+from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
 from .tournament_exports import tournament_table
 from .win_probability import win_probability
@@ -119,6 +119,9 @@ class StatManagerWindow(QWidget):
         self.stop_event = Event()
         self.closing = False
         self.history_dirty = False
+        self._history_refresh_at = float('-inf')
+        self._history_urgent = False
+        self._hud_context_name = None
         self.snapshots = {'prediction': win_probability(None)}
         self._native_match_received = float('-inf')
         self.prediction_stopped = False
@@ -433,7 +436,7 @@ class StatManagerWindow(QWidget):
 
     def build_sync_group(self, layout):
         group, form = self.group('Синхронизация турнира')
-        self.sync_enabled = self.texts.bind(QCheckBox(), 'Автоматически импортировать Gold из HUD Manager')
+        self.sync_enabled = self.texts.bind(QCheckBox(), 'Автоматически получать турнир из HUD Manager')
         self.sync_enabled.setChecked(self.settings.value('tournament_sync', True, type=bool))
         self.sync_enabled.toggled.connect(self.sync_preference_changed)
         form.addRow(self.sync_enabled)
@@ -444,7 +447,7 @@ class StatManagerWindow(QWidget):
         form.addRow(self.gold_sync_status)
         form.addRow(self.gold_sync_report)
         form.addRow(self.texts.bind(label('', subtle=True),
-            'Новые подтверждённые матчи сохраняются без дубликатов. Изменения настройки действуют при следующем подключении.'))
+            'Турнир, команды и игроки берутся из HUD автоматически. Подтверждённые матчи сохраняются без дубликатов.'))
         button = self.button('Настроить запись результатов в Main…',
                              lambda: self.history_panel.result_sync.configure())
         button.setEnabled(self.history_store is not None)
@@ -498,6 +501,16 @@ class StatManagerWindow(QWidget):
                                       else 'Автоматическая синхронизация отключена.')
             self.gold_sync_status.setText(self.t(self.gold_sync_message))
         self.save_settings()
+        self._update_capture_mode()
+
+    def _auto_hud_tournament(self):
+        return (self.source_kind.currentData() == 'panorama' and self.sync_enabled.isChecked()
+                and tournament_sync_endpoint(self.inputs['source'].text().strip()) is not None)
+
+    def _update_capture_mode(self):
+        if hasattr(self,'capture_tournament'):
+            self.capture_tournament.setEnabled(self.history_store is not None and not self._auto_hud_tournament())
+            self.render_dashboard()
 
     def render_dashboard(self):
         if not hasattr(self, 'source_kind'):
@@ -509,7 +522,13 @@ class StatManagerWindow(QWidget):
         self.dashboard_match.setText(self.t(title, **values))
         self.dashboard_source.setText(self.t('Источник: {name} · Игроков: {count}',
             name=self.source_kind.currentText() or '—', count=len(self.slots)))
-        self.dashboard_context.setText(self.t('Новые матчи: {name}', name=self.capture_tournament.currentText()))
+        if self._auto_hud_tournament():
+            context = self.t('Турнир HUD: {name}', name=self._hud_context_name or self.t('Ожидание данных'))
+        else:
+            context = self.t('Новые матчи: {name}', name=self.capture_tournament.currentText())
+        self.dashboard_context.setText(context)
+        if hasattr(self,'tournament_indicator'):
+            self.tournament_indicator.setText(context)
         profile = self.active_profile.name
         if self.active_id == 'default' and profile == DEFAULT_PROFILE.name:
             profile = self.t(profile)
@@ -535,9 +554,11 @@ class StatManagerWindow(QWidget):
         if self.history_store is None or document is None:
             return None, None
         try:
-            report = preview_hud_import(self.history_store, document)
+            report = preview_hud_import(self.history_store, document, live_context=True)
             if not report.get('conflicts'):
-                report = apply_hud_import(self.history_store, document)
+                report = apply_hud_import(self.history_store, document, live_context=True)
+            if report.get('applied') and document.get('tournaments'):
+                report['active_tournament'] = document['tournaments'][0]['name']
             return report, None
         except (ValueError, OSError, SqliteError) as error:
             return None, str(error)
@@ -551,6 +572,8 @@ class StatManagerWindow(QWidget):
                 self.gold_sync_report_message = ('Конфликты синхронизации: {details}', {
                     'details': '\n'.join(map(str, report['conflicts']))})
             elif report.get('applied'):
+                if report.get('active_tournament'):
+                    self._hud_context_name = report['active_tournament']
                 skipped = len(report.get('skipped_local_matches') or ())
                 counts = {'new': report.get('new_matches', 0), 'existing': report.get('existing_matches', 0)}
                 if skipped:
@@ -599,6 +622,7 @@ class StatManagerWindow(QWidget):
         self.capture_tournament = choice()
         self.capture_tournament.setEnabled(self.history_store is not None)
         self.capture_tournament.currentIndexChanged.connect(self.change_tournament_context)
+        self.inputs['source'].textChanged.connect(lambda *_: self._update_capture_mode())
         self.form_row(history_form, 'Турнир для новых матчей', self.capture_tournament)
         history_form.addRow(self.texts.bind(label('', subtle=True),
                                             'Наблюдаемые матчи с Match ID сохраняются автоматически.'))
@@ -647,6 +671,7 @@ class StatManagerWindow(QWidget):
         self.csv_destination.setVisible(mode == 'csv')
         self.sheet_destination.setVisible(mode == 'sheets')
         self.template_destination.setVisible(mode in ('csv', 'sheets'))
+        self._update_capture_mode()
 
     def build_players(self):
         layout = self.add_page('players')
@@ -836,7 +861,6 @@ class StatManagerWindow(QWidget):
     def change_tournament_context(self, *_):
         # The collector reads the value from its thread without calling a Qt widget.
         self.tournament_context = self.capture_tournament.currentData() or 0
-        self.tournament_indicator.setText(self.t('Новые матчи: {name}', name=self.capture_tournament.currentText()))
         self.render_dashboard()
 
     def configure_tournaments(self):
@@ -927,6 +951,7 @@ class StatManagerWindow(QWidget):
         self.generation += 1
         self.stop_event = Event()
         self.snapshots = {'prediction': win_probability(None)}
+        self._hud_context_name = None
         self._native_match_received = float('-inf')
         self.prediction_stopped = False
         self.slots, self.base_rows, self.template_table = [], [], ()
@@ -937,8 +962,9 @@ class StatManagerWindow(QWidget):
         self.set_status('Поиск трансляции SourceTV…' if match_id else 'Подключение к HUD Manager…')
         self.update_views()
         if self.start_workers:
+            automatic = self._auto_hud_tournament()
             capture = (HistoryCapture(self.history_store, season=inputs['season'],
-                                      tournament_provider=lambda: self.tournament_context)
+                                      tournament_provider=lambda: 0 if automatic else self.tournament_context)
                        if self.history_store else None)
             self.worker = Thread(target=self.collect, args=(args, self.generation, self.stop_event, capture),
                                  daemon=True)
@@ -959,7 +985,8 @@ class StatManagerWindow(QWidget):
             if capture is not None and kind not in ('tournament_sync', 'tournament_sync_status'):
                 try:
                     if capture.observe(kind, value):
-                        self.events.put((generation, 'history', None))
+                        terminal = kind=='match' and isinstance(value,dict) and (value.get('final') is True or value.get('matchEnded') is True)
+                        self.events.put((generation, 'history', 'final' if terminal else None))
                 except (OSError, ValueError, SqliteError) as error:
                     self.events.put((generation, 'history_error', str(error)))
 
@@ -971,7 +998,7 @@ class StatManagerWindow(QWidget):
                 def save_final(records):
                     try:
                         if store.ingest_game_final_matches(records):
-                            self.events.put((generation, 'history', None))
+                            self.events.put((generation, 'history', 'final'))
                     except (OSError, ValueError, SqliteError) as error:
                         self.events.put((generation, 'history_error', str(error)))
                         raise OSError('Final match archive write failed') from error
@@ -1049,6 +1076,22 @@ class StatManagerWindow(QWidget):
             return
         if changed:
             self.update_views()
+        self._flush_history_refresh()
+
+    def _flush_history_refresh(self):
+        if not self.history_dirty:
+            return
+        if not self._history_urgent and monotonic()-self._history_refresh_at < .5:
+            return
+        self.history_dirty = self._history_urgent = False
+        self._history_refresh_at = monotonic()
+        if self.sections.currentIndex() != self.page_indexes['database']:
+            return
+        index = self.database_tabs.currentIndex()
+        if index == self.database_tab_indexes['records']:
+            self.database_panel.refresh()
+        elif index == self.database_tab_indexes['history']:
+            self.history_panel.refresh()
 
     def _current_native_match(self):
         # Never use a stale UI frame as evidence of current live play.
@@ -1067,6 +1110,9 @@ class StatManagerWindow(QWidget):
             return False
         if kind == 'tournament_sync_status':
             self.gold_sync_message = value
+            if value == 'На HUD не выбран турнир.':
+                self._hud_context_name = None
+                self.render_dashboard()
             self.gold_sync_status.setText(self.t(value))
         elif kind == 'tournament_sync_result':
             self.sync_gold(value)
@@ -1098,8 +1144,9 @@ class StatManagerWindow(QWidget):
             if kind == 'history_error':
                 self.set_status('Не удалось обновить историю: {error}', error=value)
             elif (self.sections.currentIndex() == self.page_indexes['database'] and
-                  self.database_tabs.currentIndex() == self.database_tab_indexes['history']):
+                  self.database_tabs.currentIndex() in (self.database_tab_indexes['history'],self.database_tab_indexes['records'])):
                 self.history_dirty = True
+                self._history_urgent |= value == 'final'
         elif kind != 'player_data':
             if kind == 'match' and isinstance(value, dict):
                 self._native_match_received=monotonic()
@@ -1157,9 +1204,6 @@ class StatManagerWindow(QWidget):
         self.update_field_filters()
         self.update_field_table()
         self.render_players()
-        if self.history_dirty:
-            self.history_dirty = False
-            self.history_panel.refresh()
         self.render_dashboard()
 
     def render_profile(self, profile):

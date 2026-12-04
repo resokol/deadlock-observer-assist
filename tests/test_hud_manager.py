@@ -511,6 +511,9 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
         assert list(payload['panorama_slots'].values()) == [player['name'] for player in players]
         assert payload['panorama_observed_slot'] == 2
         assert payload['panorama_match_id'] == '12345678'
+        with urlopen(bridge.url + '/doa-objective-status', timeout=2) as response:
+            status = json.load(response)
+        assert status['reason'] == 'waiting-for-relay' and status['nativeSeconds'] == 600
         window.panorama_enabled.setChecked(False)
         assert bridge.telemetry is None
         window.panorama_enabled.setChecked(True)

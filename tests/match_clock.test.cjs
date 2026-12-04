@@ -32,3 +32,16 @@ test('terminal match state discards both deadlines and fallback native labels', 
   clock.observe({matchEnded:false,gameClock:'1:00',midBossRespawnAt:540}, 1000);
   assert.equal(clock.text(1000), '8:00');
 });
+
+test('visible boss countdown appears only in the final sixty seconds', async () => {
+  const {visibleBossCountdown, BossClock} = await modulePromise;
+  const clock = new BossClock();
+  clock.observe({gameClock:'9:59',midBossRespawnAt:660},100);
+  assert.equal(visibleBossCountdown(clock.text(100)), null);
+  clock.observe({gameClock:'10:00',midBossRespawnAt:660},1100);
+  assert.equal(visibleBossCountdown(clock.text(1100)), '1:00');
+  assert.equal(visibleBossCountdown('0:01'), '0:01');
+  assert.equal(visibleBossCountdown('0:00'), null);
+  assert.equal(visibleBossCountdown('2:00'), null);
+  assert.equal(visibleBossCountdown(null), null);
+});

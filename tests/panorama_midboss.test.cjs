@@ -219,7 +219,13 @@ function countdownSampler() {
     let minimap = newMap();
     const endClasses = [];
     const matchEnd = panel(endClasses, {paneltype: 'CitadelHudMatchEnd'});
-    const root = panel([], {FindChildTraverse: id => ({TopBar: top, minimap_persp: minimap, MatchEnd: matchEnd})[id]});
+    let livePlayer='';
+    const debug=panel([], {text:''});
+    const target=panel([], {FindChildrenWithClassTraverse:key=>key==='playerName' && livePlayer ? [{text:livePlayer}] : []});
+    const health=panel([], {FindChildrenWithClassTraverse:key=>key==='currentHealthLabel' ? [{text:'100'}] :
+        key==='totalHealthLabel' ? [{text:'120'}] : []});
+    const root = panel([], {FindChildTraverse: id => ({TopBar: top, minimap_persp: minimap, MatchEnd: matchEnd,
+        ClientServerDebugStats:debug,spectate_target:target,health_and_abilities_container:health})[id]});
     vm.runInNewContext(script, {Date: {now: () => now}, $: {
         GetContextPanel: () => root,
         Schedule: (_, callback) => { tick = callback; },
@@ -240,6 +246,9 @@ function countdownSampler() {
     return {
         timerClasses, markerClasses, endClasses,
         nextMatch() { minimap = newMap(); },
+        set player(value) { livePlayer=value; },
+        set matchId(value) { debug.text=value; },
+        get endPackets() { return emitted.filter(packet=>packet.kind==='match-end'); },
         get roster() { return emitted.findLast(packet => packet.kind === 'roster'); },
         sample(gameClock, topText, mapText = '') {
             clock.text = gameClock;
@@ -345,7 +354,43 @@ test('ignores hidden stale MatchFinished and exports only actual victory team cl
     assert.equal(s.roster.finalEvidence,'native-visible-match-end');
     assert.equal(s.roster.winningSide,2);
     s.nextMatch();
-    s.endClasses.splice(0,s.endClasses.length,'MatchFinished','ShowMatchEnd','Team2Victory');
+    s.endClasses.length=0;
+    s.sample('00:30','8:30');
+    s.endClasses.push('MatchFinished','ShowMatchEnd','Team2Victory');
     s.sample('20:00','');
     assert.equal(s.roster.winningSide,3);
+});
+
+
+test('reused same HUD and map clear old terminal on verified live restart without new debug ID', () => {
+    const s=countdownSampler();
+    s.player='A';
+    s.matchId='148448525';
+    s.sample('28:39','');
+    s.endClasses.push('ShowMatchEnd','MatchFinished','Team1Victory');
+    s.sample('28:40','');
+    const prior=s.endPackets.at(-1);
+    assert.equal(prior.matchId,'148448525');
+    assert.equal(prior.gameClock,'28:40');
+    assert.equal(prior.winningSide,2);
+    // Native debug label is delayed until far into the next game; the same
+    // panel and stream remain alive, as in the live tournament console log.
+    s.endClasses.length=0;
+    s.player='B';
+    s.sample('01:42','');
+    s.sample('01:43','');
+    s.sample('01:44','');
+    const live=s.roster;
+    assert.equal(live.matchEnded,false);
+    assert.equal(live.matchLifecycle,prior.matchLifecycle+1);
+    assert.equal(live.identityPending,true);
+    assert.equal(live.matchId,undefined);
+    s.matchId='148452737';
+    s.sample('10:47','');
+    assert.equal(s.roster.matchId,'148452737');
+    assert.equal(s.roster.matchEnded,false);
+    s.endClasses.push('ShowMatchEnd','MatchFinished','Team2Victory');
+    s.sample('30:12','');
+    assert.equal(s.endPackets.at(-1).matchId,'148452737');
+    assert.equal(s.endPackets.at(-1).winningSide,3);
 });

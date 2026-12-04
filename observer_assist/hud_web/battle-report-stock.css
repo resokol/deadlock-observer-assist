@@ -513,6 +513,43 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     box-sizing: border-box;
     background: var(--surface);
 }
+#hud {
+    --player-shield-row: 0px;
+    --player-buff-row: 0px;
+    --buff-line: clamp(18px, 1.5vw, 26px);
+    --health-block-height: calc(clamp(29px, 2.34vw, 45px) + clamp(7px, .68vw, 13px) + var(--player-shield-row) + var(--player-buff-row));
+}
+#hud:has(#shield-status:not([hidden])) { --player-shield-row: clamp(19px, 1.9vw, 32px); }
+#hud:has(#player-buffs:not([hidden])) { --player-buff-row: calc(var(--buff-line) + 2px); }
+#hud:has(#player-buffs:not([hidden]) > :nth-child(3)) { --player-buff-row: calc(2 * var(--buff-line) + 4px); }
+.player-buffs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+    padding-bottom: 2px;
+}
+.hud-bridge-buff {
+    --buff-color: #ebd9cd;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--buff-line);
+    gap: 3px;
+    min-width: 0;
+    padding: 0 4px;
+    border-inline-start: 2px solid var(--buff-color);
+    background: #192526f5;
+    color: var(--buff-color);
+    font: 800 clamp(11px, .95vw, 16px)/1 var(--face);
+    font-variant-numeric: tabular-nums;
+    box-sizing: border-box;
+    white-space: nowrap;
+}
+.hud-bridge-buff[data-kind="gun"] { --buff-color: #ffcc80; }
+.hud-bridge-buff[data-kind="survival"] { --buff-color: #d7ff9a; }
+.hud-bridge-buff[data-kind="casting"] { --buff-color: #e1a6ff; }
+.hud-bridge-buff[data-kind="movement"] { --buff-color: #99ffdd; }
+.hud-bridge-time { color: #fff5e9; }
 .vitals-dock #health { height: var(--health-block-height); }
 .player-line { grid-area: identity; }
 #health { grid-area: health; }

@@ -63,6 +63,8 @@
                     </div>
                 </div>
                 <div id="health" hidden>
+                    <div id="player-buffs" class="player-buffs" aria-label="Bridge buffs" hidden></div>
+                    <dl class="shield-status" id="shield-status" aria-label="Щиты" hidden></dl>
                     <div class="health-line"><span id="health-value"></span><span id="regen"></span></div>
                     <div class="health-bar" role="meter" id="health-bar" aria-label="Здоровье" aria-valuemin="0"><div id="health-fill"></div></div>
                 </div>
@@ -82,7 +84,6 @@
                 </section>
             </div>
             <div class="purchase-stack">
-                <dl class="shield-status" id="shield-status" aria-label="Щиты" hidden></dl>
                 <section class="purchase-dock" id="purchase-history" aria-labelledby="purchase-heading" hidden>
                     <h2 id="purchase-heading">Покупки<span id="purchase-hero" hidden></span></h2>
                     <ol id="purchase-history-list"></ol>

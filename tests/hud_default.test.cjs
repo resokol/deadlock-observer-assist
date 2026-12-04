@@ -227,7 +227,7 @@ test('rift warning starts no earlier than 15 seconds and never invents countdown
     assert.equal(riftWarningState({phase:'warning',secondsUntil:16}), null);
     assert.deepEqual(riftWarningState({phase:'warning',secondsUntil:15,estimated:true}), {phase:'warning',seconds:15,estimated:true,location:undefined});
     assert.equal(riftWarningState({phase:'warning'}).seconds, undefined);
-    assert.equal(riftWarningState({phase:'spawned'}).phase,'spawned');
+    assert.equal(riftWarningState({phase:'spawned'}), null); // The shared large spawn notice owns the open state.
     assert.equal(riftWarningState({phase:'warning',secondsUntil:5}, {showRiftTimer:false}), null);
 });
 

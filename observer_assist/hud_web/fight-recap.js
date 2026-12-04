@@ -92,7 +92,7 @@ function teamBlock(team) {
 
 const maxTimelineRows = 24;
 const eventColumns = node('event-columns');
-for (const title of ['Время', 'Убийца', '', 'Жертва', 'Асс.', 'Души']) {
+for (const title of ['Время', 'Убийца', 'Ассисты', 'Души', '', 'Жертва']) {
     const cell = element('span', '', title);
     eventColumns.append(cell);
 }
@@ -102,21 +102,26 @@ function timelineKill(event) {
     row.dataset.eventId = event.id;
     const arrow = element('span', 'arrow', '→');
     arrow.setAttribute('aria-label', 'убивает');
-    const award = Number.isFinite(event.souls) ? '+' + count(event.souls) : '—';
+    const earned = Number.isFinite(event.souls);
+    const award = element('span', 'award', earned ? '+' + count(event.souls) : '—');
+    if (earned) award.dataset.side = event.actor.side;
+    award.title = 'Души за убийство';
     const helpers = Array.isArray(event.assists) ? event.assists : null;
     const assist = element('span', 'assist');
     if (helpers?.length) {
-        // Show the verified count and the first real helper portrait. The
-        // title/accessible label retain every helper's broadcast name.
+        // Keep assistants on the killer's side of the arrow. Show actual
+        // helper portraits and the confirmed count; a title retains every
+        // helper's broadcast name even when more than two participated.
         assist.dataset.side = event.actor.side;
-        assist.append(portrait(helpers[0]), element('b', '', count(helpers.length) + (event.assistsComplete === false ? '+' : '')));
+        assist.append(...helpers.slice(0, 2).map(helper => portrait(helper)),
+            element('b', '', count(helpers.length) + (event.assistsComplete === false ? '+' : '')));
         assist.title = 'Ассисты: ' + helpers.map(playerName).join(', ');
         assist.setAttribute('aria-label', assist.title);
     } else {
-        assist.textContent = helpers ? '0' : '—';
+        assist.textContent = helpers && event.assistsComplete !== false ? '0' : '—';
     }
-    row.append(element('time', '', clock(event.gameSeconds)), label(event.actor), arrow,
-        label(event.target), assist, element('span', 'award', award));
+    row.append(element('time', '', clock(event.gameSeconds)), label(event.actor), assist, award,
+        arrow, label(event.target));
     return row;
 }
 

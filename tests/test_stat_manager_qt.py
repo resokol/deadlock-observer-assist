@@ -478,6 +478,7 @@ def test_tournaments_switch_between_player_totals_and_a_pair(window):
     panel.opponent_filter.setCurrentIndex(panel.opponent_filter.findData(y))
     assert [row['match_id'] for row in panel.matches] == ['101']
     assert panel.team_table.model().rowCount() == 2
+    window.sync_enabled.setChecked(False)  # explicit local/manual fallback
     window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(event))
     assert window.tournament_context == event
     assert 'December' in window.tournament_indicator.text()

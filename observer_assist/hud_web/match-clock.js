@@ -3,6 +3,12 @@ export function secondsOf(value) {
     const match = /^(\d{1,4}):([0-5]\d)$/.exec(value ?? '');
     return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }
+// Preserve the full game countdown in telemetry; only the on-air graphic
+// appears in the final minute. Zero is the spawn state, not another timer.
+export function visibleBossCountdown(value) {
+    const seconds = secondsOf(value);
+    return seconds !== null && seconds > 0 && seconds <= 60 ? value : null;
+}
 export class BossClock {
     observe(telemetry, now = performance.now()) {
         if (telemetry?.matchEnded === true) {

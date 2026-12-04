@@ -2048,6 +2048,14 @@ TEMPLATES.update({
     'Некорректный JSON. В сети остаётся последний корректный документ: {error}':
         'Invalid JSON. The last valid document remains online: {error}',
 })
+CATALOG.update({
+    'Автоматически получать турнир из HUD Manager': 'Automatically receive tournament from HUD Manager',
+    'Турнир, команды и игроки берутся из HUD автоматически. Подтверждённые матчи сохраняются без дубликатов.':
+        'Tournament, teams and players are received automatically from HUD. Confirmed matches are saved without duplicates.',
+    'Некорректный контекст текущего турнира HUD.': 'Invalid current HUD tournament context.',
+    'Контекст HUD не сопоставлен с локальным турниром.': 'HUD context is not linked to a local tournament.',
+})
+TEMPLATES.update({'Турнир HUD: {name}': 'HUD tournament: {name}'})
 CATALOG.update(TEMPLATES)
 _REVERSE_CATALOG = {translated: source for source, translated in reversed(CATALOG.items())}
 _SOURCE_TEMPLATES = sorted(TEMPLATES.items(), key=lambda item: len(item[0]), reverse=True)

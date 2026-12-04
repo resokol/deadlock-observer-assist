@@ -95,6 +95,8 @@ def validate_tournament_sync(document):
             raise ValueError('Некорректный пакет синхронизации турнира.')
     if any(row.get('record_type') in ('current_snapshot', 'archived_snapshot') for row in rows):
         raise ValueError('Некорректный пакет синхронизации турнира.')
+    from observer_assist.tournament_live_context import read_context
+    read_context(document)
     return document
 
 
@@ -315,7 +317,7 @@ def roster_assignments(slots, roster, *, supplement):
         yield position, player, current
 
 
-from observer_assist.match_lifecycle import VERIFIED_END, resumes_legacy_final
+from observer_assist.match_lifecycle import VERIFIED_END, BOUND_END, OFFICIAL_END, bound_final, resumes_legacy_final
 
 @dataclass
 class MatchState:
@@ -324,6 +326,8 @@ class MatchState:
     final: bool = False
     winner: int | None = None
     final_evidence: str | None = None
+    final_binding: str | None = None
+    requires_bound_end: bool = False
     legacy_reopened: bool = False
 
     clock: int | None = None
@@ -346,12 +350,20 @@ class MatchState:
                 (type(stamp) is int and self.sampled_at is not None and stamp<self.sampled_at))
 
     def _finish(self, snapshot):
+        stronger=bound_final(snapshot) and self.final_binding not in (BOUND_END,OFFICIAL_END)
         self.final=True
         if snapshot.get('finalEvidence')==VERIFIED_END:
             self.final_evidence=VERIFIED_END
+        if stronger:
+            self.final_binding=snapshot['matchBinding']
+            self.winner=None  # discard a previously mis-bound native winner
         winner=snapshot.get('winningSide')
         if self.winner is None and type(winner) is int and winner in (2,3):
             self.winner=winner
+        if bound_final(snapshot):
+            terminal=self.observation_seconds({'gameClock':snapshot.get('terminalGameClock')})
+            if terminal is not None:
+                self.clock=terminal
 
     def update(self, snapshot, *, supplement=False, allow_new_final=False):
         """Merge a current frame and report whether it was accepted."""
@@ -365,7 +377,8 @@ class MatchState:
         changed_id = bool(match_id and self.match_id and match_id != self.match_id)
         reopened = self.final and resumes_legacy_final({
             'matchId':self.match_id,'final':self.final,'winningSide':self.winner,
-            'durationSeconds':self.clock,'sampledAt':self.sampled_at,'finalEvidence':self.final_evidence},snapshot)
+            'durationSeconds':self.clock,'sampledAt':self.sampled_at,'finalEvidence':self.final_evidence,
+            'matchBinding':self.final_binding},snapshot)
         if (not reopened and self.final and self.clock is None and self.winner is None and
                 self.final_evidence is None and match_id==self.match_id and
                 snapshot.get('nativeMatchLive') is True and snapshot.get('matchEnded') is False and
@@ -375,10 +388,13 @@ class MatchState:
             # protected until the operator explicitly resumes saving.
             reopened=True
         if reopened:
+            self.requires_bound_end=self.final_evidence==VERIFIED_END or self.winner is not None
             self.final=False
+            self.winner=None
+            self.final_evidence=self.final_binding=None
             self.legacy_reopened=True
         if (self.legacy_reopened and match_id==self.match_id and final and
-                snapshot.get('finalEvidence')!=VERIFIED_END):
+                (snapshot.get('finalEvidence')!=VERIFIED_END or self.requires_bound_end and not bound_final(snapshot))):
             return False
         if self.match_id and match_id is None:
             # A disconnect/unidentified packet does not prove a new match or
@@ -423,6 +439,8 @@ class MatchState:
             self.final = False
             self.winner = None
             self.final_evidence = None
+            self.final_binding = None
+            self.requires_bound_end = False
             self.legacy_reopened = False
             self.match_id = None
             self.clock = None
@@ -904,7 +922,7 @@ def run(args, *, stop=None, observe=None):
         if intermediate_url is not None:
             sources.append(Thread(target=poll_intermediate_matches,
                                   args=(intermediate_url, intermediate_sink, stopped), daemon=True))
-    if endpoints and observe and getattr(args, 'tournament_sync', False):
+    if endpoints and observe and getattr(args, 'tournament_sync', True):
         sync_url = tournament_sync_endpoint(args.source)
         if sync_url is not None:
             sources.append(Thread(target=poll_tournament_sync,

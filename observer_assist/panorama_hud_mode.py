@@ -128,7 +128,8 @@ def video_origin(url):
 class PanoramaTelemetryServer:
     def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None, *, match_backup=None, tournament_provider=None, winner_metadata=None):
         self._match_backup = match_backup
-        self._final_winner = FinalWinnerLookup(winner_metadata or _match_metadata, self._save_final_winner) if match_backup is not None else None
+        self._final_winner = FinalWinnerLookup(winner_metadata or _match_metadata, self._save_final_winner,
+                                              on_completed_metadata=self._save_completed_metadata) if match_backup is not None else None
         self._tournament_provider = tournament_provider
         self._analytics = build_tournament_analytics(None)
         self._carousel_seconds = CAROUSEL_DEFAULT_SECONDS
@@ -152,6 +153,7 @@ class PanoramaTelemetryServer:
         self._updates = Condition()
         self._telemetry = None
         self._hud_telemetry = None
+        self.objective_status = {'reason': 'no-source'}
         self._player_aliases = {}
         self._player_card_fields = tuple(PLAYER_CARD_FIELDS)
         self._hero_source = None
@@ -241,11 +243,16 @@ class PanoramaTelemetryServer:
         Thread(target=self._server.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
         if self._final_winner is not None and hasattr(match_backup, 'pending_game_winners'):
             try:
+                legacy = match_backup.pending_legacy_metadata() if hasattr(match_backup, 'pending_legacy_metadata') else []
                 pending_winners = match_backup.pending_game_winners()
             except (OSError, ValueError, SqliteError):
-                pending_winners = []
+                legacy, pending_winners = [], []
+            legacy_ids = {ident for ident, _ in legacy}
+            for ident, pending in legacy:
+                self._final_winner.observe(ident, pending, reconcile=True)
             for ident, pending in pending_winners:
-                self._final_winner.observe(ident, pending)
+                if ident not in legacy_ids:
+                    self._final_winner.observe(ident, pending)
         if packages and port and game_icons is None and sys.platform == 'win32':
             from .steam import find_deadlock_citadel
 
@@ -319,12 +326,38 @@ class PanoramaTelemetryServer:
             self._match_backup.observe(value, match_id)
             self._final_winner.observe(match_id, value)
 
+    def archive_match_final(self, snapshot):
+        """Archive a terminal event independently of the current spectator HUD."""
+        if self._match_backup is None or not isinstance(snapshot,dict):
+            return False
+        ident=snapshot.get('matchId')
+        if (not ident or snapshot.get('matchEnded') is not True or
+                snapshot.get('finalEvidence')!=NATIVE_FINAL_EVIDENCE):
+            return False
+        saved=self._match_backup.observe(snapshot,ident)
+        self._final_winner.observe(ident,snapshot)
+        return saved
+
     def _save_final_winner(self, match_id, side):
         # A delayed result belongs only to the durable archive of its own
         # match. It must never put a new live match in a terminal state.
+        self._match_backup.flush()
+        record = self._match_backup.game_final_record(match_id)
+        if not record or not record.get('records'):
+            return  # retraction or missing native evidence: never create a final
+        prior = record['records'][0]['snapshot']
+        if prior.get('winningSide') is not None or prior.get('finalEvidence') != NATIVE_FINAL_EVIDENCE:
+            return
+        binding = prior.get('matchBinding')
         self._match_backup.observe({'matchId': match_id, 'matchEnded': True,
                                     'finalEvidence': NATIVE_FINAL_EVIDENCE,
+                                    **({'matchBinding': binding} if binding else {}),
                                     'winningSide': side}, match_id)
+
+    def _save_completed_metadata(self, match_id, duration, side):
+        # Reconcile only an already persisted legacy native result. The store
+        # rechecks source authority and match binding at the moment of commit.
+        self._match_backup.apply_completed_metadata(match_id, duration, side)
 
     def set_pov_source(self, url, media_format):
         if not isinstance(url, str) or media_format not in VIDEO_FORMATS or (url and not video_origin(url)):
@@ -579,12 +612,14 @@ class PanoramaTelemetryServer:
         # The opt-in LAN feed carries only the active confirmed tournament;
         # the private local replay/backup archive remains local-only.
         from .hud_export import SCHEMA, VERSION
+        from .tournament_live_context import build_context
         with self._updates:
             data = deepcopy(getattr(self._tournament_history, 'data', None))
+            context = build_context(self._tournament_history,self._tournament_match,self._fight_match)
         # DSM imports the authoritative tournament objects, not duplicated
         # flattened export rows. Avoid sending each 512px logo three times.
         return {'schema': SCHEMA, 'version': VERSION, 'kind': 'all', 'current': None,
-                'history': [], 'tournaments': [data] if data else [], 'rows': []}
+                'history': [], 'tournaments': [data] if data else [], 'rows': [context] if context else []}
 
     def tournament_analytics(self, preview=False):
         # Preview is intentionally real tournament data, never fabricated results.
@@ -801,6 +836,8 @@ class PanoramaTelemetryServer:
         path = address.path
         if path == '/hud-language.json':
             return self._json({'language': self.language})
+        if path == '/doa-objective-status':
+            return self._json(self.objective_status)
         if path == '/doa-telemetry':
             return self._json(self.telemetry)
         if path == FINAL_MATCHES_ROUTE:

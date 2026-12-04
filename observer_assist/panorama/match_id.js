@@ -35,6 +35,16 @@
         const numbers = label && typeof label.text === 'string' &&
             label.text.match(/\b[1-9][0-9]{7,19}\b/g);
         const matchId = numbers && numbers.length === 1 ? numbers[0] : '';
+        // Publish exact native debug identity on the common ancestor for
+        // the sibling health sampler. The console marker stays for old clients.
+        let common=root;
+        for (let i=0; i<12; i++) {
+            const parent=common.GetParent?.();
+            if (!parent || !parent.IsValid?.()) break;
+            common=parent;
+        }
+        if (common.GetAttributeString?.('doa_match_id','')!==matchId)
+            common.SetAttributeString?.('doa_match_id',matchId);
         if (matchId !== previous) {
             previous = matchId;
             $.Msg('[DOA-MATCH-ID] ' + matchId);

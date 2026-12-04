@@ -113,7 +113,7 @@ def test_v5_migration_retains_previous_local_state_and_backup(tmp_path):
         db.execute('DROP TABLE history_cleared_matches')
         db.execute('PRAGMA user_version=5')
     with closing(HistoryStore(path)) as store:
-        assert store._db.execute('PRAGMA user_version').fetchone()[0] == 6
+        assert store._db.execute('PRAGMA user_version').fetchone()[0] == 7
         assert store.matches()[0]['tournament_id'] == tid
         backup, = (tmp_path/'history-backups').glob('*.sqlite3')
         with sqlite3.connect(backup) as db:

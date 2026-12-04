@@ -4,6 +4,7 @@ const nativeHudOptions = null;
     let previousPlayer = '';
     let previousHud = null;
     let selectedPlayer = '';
+    let selectedSide = null;
     let selectedDetails = {};
     let selection = 0;
     $.Msg('[DOA-PANORAMA] sampler loaded');
@@ -20,6 +21,49 @@ const nativeHudOptions = null;
     let bossAvailableMap = null;
     let matchEnded = false;
     let matchWinner = null;
+    // MatchEnd/TopBar may survive a host transition on Valve's reused HUD.
+    // Assign every native packet to the sampler's own match lifecycle.
+    let matchIdentity = null;
+    let matchLifecycle = 0;
+    let identityPending = false;
+    let blockedIdentity = null;
+    let terminalClock = null;
+    let restartCandidate = null;
+    let lastEndPacket = 0;
+    let lastNativeIdentity = null;
+    let nextIdentityLookup = 0;
+    let debugMatchLabel = null;
+    function nativeIdentity(now) {
+        // The debug label lives in the sibling HudAndDbOverlay layout.
+        // Search its common ancestors sparingly, never the tree every 25ms.
+        if (now < nextIdentityLookup) return lastNativeIdentity;
+        nextIdentityLookup = now + 250;
+        if (!validPanel(debugMatchLabel)) {
+            debugMatchLabel = null;
+            for (let panel = root, depth = 0; validPanel(panel) && depth < 12;
+                    panel = panel.GetParent?.(), depth += 1) {
+                const candidate = panel.FindChildTraverse?.('ClientServerDebugStats');
+                if (candidate && typeof candidate.text === 'string') {
+                    debugMatchLabel = candidate;
+                    break;
+                }
+            }
+        }
+        const ids = debugMatchLabel && typeof debugMatchLabel.text === 'string' &&
+            debugMatchLabel.text.match(/\b[1-9][0-9]{7,19}\b/g);
+        if (ids && ids.length === 1) {
+            lastNativeIdentity = ids[0];
+        } else {
+            // The overlay's metadata sampler also writes the same exact ID
+            // on the common root. The two layouts may not expose each other
+            // directly in a particular game build.
+            let common=root;
+            for (let i=0; i<12 && validPanel(common.GetParent?.()); i++) common=common.GetParent();
+            const shared=common.GetAttributeString?.('doa_match_id','');
+            lastNativeIdentity = typeof shared==='string' && /^[1-9][0-9]{7,19}$/.test(shared) ? shared : null;
+        }
+        return lastNativeIdentity;
+    }
     let matchMap = null;
     let matchHud = null;
     let minimapGeneration = 0;
@@ -661,13 +705,16 @@ const nativeHudOptions = null;
         }
         updateRiftWarningMarker(minimap, hideWarning);
         if (changed || now - lastRiftPacket >= 500) {
-            logJson('[DOA-TELEMETRY] ', { version: 1, kind: 'rift', stream: session, rift });
+            logJson('[DOA-TELEMETRY] ', {version:1,kind:'rift',stream:session,rift,matchLifecycle,
+                ...(identityPending ? {identityPending:true} : {}),...(matchIdentity ? {matchId:matchIdentity} : {})});
             lastRiftPacket = now;
         }
     }
 
     function logTelemetry(value) {
-        const payload = encode(value);
+        const payload = encode({...value,matchLifecycle,
+                                ...(identityPending ? {identityPending:true} : {}),
+                                ...(matchIdentity ? {matchId:matchIdentity} : {})});
         const length = 650;
         const total = Math.ceil(payload.length / length);
         if (total > 36) return;
@@ -1274,6 +1321,7 @@ const nativeHudOptions = null;
                 // New live HUD tree: force a new selection and roster even if the
                 // previous tree belonged to an identically named player.
                 previousPlayer = selectedPlayer = '';
+                selectedSide = null;
                 selectedDetails = {};
                 lastRoster = 0;
             }
@@ -1286,36 +1334,83 @@ const nativeHudOptions = null;
             const team1Victory = finished && end.BHasClass('Team1Victory');
             const team2Victory = finished && end.BHasClass('Team2Victory');
             const winner = team1Victory !== team2Victory ? (team1Victory ? 2 : 3) : null;
-            if (minimap?.IsValid() && isSpectating(minimap)) {
-                if (matchHud !== hud || matchMap !== minimap) {
-                    resetMinimapLifecycle();
-                    matchEnded = false;
-                    matchWinner = null;
-                    bossCountdown = null;
-                    lastRoster = 0;
-                }
-                matchMap = minimap;
-                matchHud = hud;
-            }
-            if (finished && (!matchEnded || matchWinner === null && winner !== null)) {
-                matchEnded = true;
-                if (matchWinner === null) matchWinner = winner;
-                bossCountdown = null;
-                lastRoster = 0;
-                // The native end flag must reach the durable backup even when
-                // the selected player and TopBar were already destroyed.
-                logTelemetry({version: 1, kind: 'match-end', stream: session,
-                              sampledAt: now, matchEnded: true, finalEvidence:"native-visible-match-end",
-                              ...(matchWinner !== null ? {winningSide:matchWinner} : {})});
-            }
-            previousHud = hud;
+            const observedIdentity = nativeIdentity(now);
             const target = hud.FindChildTraverse('spectate_target');
             const playerLabel = firstLabel(target, 'playerName');
-            const player = labelText(playerLabel) || '';
+            let player = labelText(playerLabel) || '';
             const health = hud.FindChildTraverse('health_and_abilities_container');
             const hp = readNumber(firstLabel(health, 'currentHealthLabel'));
             const maxHp = readNumber(firstLabel(health, 'totalHealthLabel'));
             const top = minimap && activeTopBar(minimap, hud) || hud.FindChildTraverse('TopBar');
+            const nativeClock = labelText(top?.FindChildTraverse('GameTime'));
+            const seconds = clockSeconds(nativeClock);
+            const spectator = minimap?.IsValid() && isSpectating(minimap);
+            const liveTarget = !!player && hp !== null && maxHp > 0;
+            const liveRoster = spectator && !!top && renderedMinimap(minimap) &&
+                ['Friendly','Enemy'].every(relation=>doaSpectatorCards(top.FindChildTraverse('Team'+relation)).length>0);
+            // Valve reuses the same Hud AND minimap across successive games.
+            // The postgame labels may reset briefly, so clock rewind ALONE is
+            // not a new game: require a real live spectator target/roster and
+            // at least two advancing game-clock seconds with end screen hidden.
+            const rewound = matchEnded && !finished && spectator && (liveTarget || liveRoster) &&
+                seconds !== null && terminalClock !== null && terminalClock-seconds>=30;
+            if (rewound) {
+                if (!restartCandidate || seconds<restartCandidate.first)
+                    restartCandidate={first:seconds,at:now};
+            } else restartCandidate=null;
+            const restarted=!!restartCandidate && seconds>=restartCandidate.first+2 &&
+                now-restartCandidate.at>=1000;
+            if (spectator) {
+                const changedTree = matchHud !== hud || matchMap !== minimap;
+                const changedId = !!(matchIdentity && observedIdentity && matchIdentity !== observedIdentity);
+                // A prior terminal remains owned by its original generation
+                // while the next host/debug ID arrives ahead of the new tree.
+                if ((!matchLifecycle || changedTree || changedId || restarted) && (!finished || !matchLifecycle)) {
+                    const oldEnded=matchEnded;
+                    const oldId=matchIdentity;
+                    resetMinimapLifecycle();
+                    matchEnded = false;
+                    matchWinner = null;
+                    matchLifecycle += 1;
+                    identityPending=oldEnded && !changedId;
+                    blockedIdentity=identityPending ? (oldId || observedIdentity) : null;
+                    matchIdentity=identityPending ? null : observedIdentity;
+                    terminalClock=null;
+                    restartCandidate=null;
+                    lastEndPacket=0;
+                    bossCountdown = null;
+                    lastRoster = 0;
+                }
+                if (!finished || !matchMap) {
+                    matchMap = minimap;
+                    matchHud = hud;
+                }
+                if (!matchEnded && !matchIdentity && observedIdentity && !finished &&
+                        (!identityPending || observedIdentity!==blockedIdentity)) {
+                    matchIdentity=observedIdentity;
+                    identityPending=false;
+                }
+            }
+            if (finished && (!matchEnded || matchWinner === null && winner !== null || now-lastEndPacket>=1000)) {
+                if (!matchLifecycle && observedIdentity) {
+                    matchLifecycle=1;
+                    matchIdentity=observedIdentity;
+                }
+                if (!matchEnded) terminalClock=seconds;
+                const changedEnd=!matchEnded || matchWinner===null && winner!==null;
+                matchEnded = true;
+                if (matchWinner === null) matchWinner = winner;
+                bossCountdown = null;
+                if (changedEnd) lastRoster = 0;
+                lastEndPacket=now;
+                // Repeat while the actual end screen is visible, so a bounded
+                // console tail read cannot lose the only terminal event.
+                logTelemetry({version: 1, kind: 'match-end', stream: session,
+                              sampledAt: now, gameClock:nativeClock, matchEnded: true,
+                              finalEvidence:"native-visible-match-end",
+                              ...(matchWinner !== null ? {winningSide:matchWinner} : {})});
+            }
+            previousHud = hud;
             minimap = terminalMinimap(minimap,hud,top,end,now);
             publishMinimapState(minimap,now);
             updateNativeFeed(minimap, top, now);
@@ -1328,26 +1423,35 @@ const nativeHudOptions = null;
             // the native roster still identifies the observed spectator target.
             // If the roster instead identifies a different target, the ordinary
             // bounded camera-switch hold begins immediately.
-            const focused = !player && selectedPlayer && top && spectating
-                ? ['Friendly', 'Enemy'].flatMap(relation =>
-                    doaSpectatorCards(top.FindChildTraverse('Team' + relation)))
-                    .filter(card => card.BHasClass?.('SpectatorTarget')) : [];
-            const focusedName = focused.length === 1 ? labelText(firstLabel(focused[0], 'PlayerName')) : null;
+            const focused = top && spectating ? ['Friendly', 'Enemy'].flatMap((relation, index) =>
+                doaSpectatorCards(top.FindChildTraverse('Team' + relation))
+                    .filter(card => card.BHasClass?.('SpectatorTarget'))
+                    .map(card => ({card, side: index + 2}))) : [];
+            const focusedName = focused.length === 1 ? labelText(firstLabel(focused[0].card, 'PlayerName')) : null;
+            // spectate_target can omit a literal terminal '<' that PlayerName
+            // retains. Require the actual camera marker before using its name.
+            const confirmedCard = !!player && (focusedName === player || focusedName === player + '<');
+            const side = confirmedCard ? focused[0].side : null;
+            if (confirmedCard) player = focusedName;
+            const sideChanged = player === selectedPlayer && side !== null && selectedSide !== null && side !== selectedSide;
             const targetChanged = !!focusedName && focusedName !== selectedPlayer;
             const unresolvedTarget = !player && !!selectedPlayer && (!top || focused.length > 0 && !targetChanged);
-            if (!unresolvedTarget && player !== previousPlayer && (selectedPlayer || !player)) {
+            if (!unresolvedTarget && (player !== previousPlayer || sideChanged) && (selectedPlayer || !player)) {
                 // The spectator name can change before the health and loadout panels settle.
                 selectedPlayer = '';
+                selectedSide = null;
                 publishFrame(top, null, now, !!player || targetChanged);
                 if (!player) lastRoster = 0;
             }
-            if (top && player && player === previousPlayer && hp !== null && maxHp > 0) {
+            if (top && player && !sideChanged && player === previousPlayer && hp !== null && maxHp > 0) {
                 const switched = player !== selectedPlayer;
                 const refreshRoster = !lastRoster || now - lastRoster >= 750;
                 if (switched) {
                     selectedPlayer = player;
+                    selectedSide = side;
                     selection += 1;
                 }
+                if (side !== null) selectedSide = side;
                 const abilities = hud.FindChildTraverse('hud_signature');
                 const items = hud.FindChildTraverse('ActiveAbilitiesMenu');
                 const passiveItems = hud.FindChildTraverse('hud_passive_items');
@@ -1358,7 +1462,7 @@ const nativeHudOptions = null;
                     };
                 }
                 const selected = {
-                    player, hp, maxHp,
+                    player, hp, maxHp, ...(side !== null ? {side} : {}),
                     regen: labelText(firstLabel(health, 'healthRegenLabel')),
                     bulletShield: visibleLabels(health.FindChildTraverse('BulletShieldNumbers'), 2),
                     techShield: visibleLabels(health.FindChildTraverse('TechShieldNumbers'), 2),

@@ -1,4 +1,5 @@
 import { startBroadcast } from './overlay.js';
+import { visibleBossCountdown } from '/hud-match-clock.js';
 import { activeKillStreak, selectedRosterMember, createObservedReading } from '/hud/packages/deadlock-default/signals.js';
 
 const node = id => document.getElementById(id);
@@ -42,11 +43,11 @@ function updateBlockSettings(settings = {}) {
 
 function bossCountdown(telemetry) {
     if (telemetry.matchEnded === true) return null;
-    if (!Object.hasOwn(telemetry, 'midBossRespawnAt')) return telemetry.midBossTimer;
+    if (!Object.hasOwn(telemetry, 'midBossRespawnAt')) return visibleBossCountdown(telemetry.midBossTimer);
     const clock = /^(\d{1,4}):([0-5]\d)$/.exec(telemetry.gameClock ?? '');
     if (!clock || !Number.isFinite(telemetry.midBossRespawnAt)) return null;
     const remaining = Math.ceil(telemetry.midBossRespawnAt - Number(clock[1]) * 60 - Number(clock[2]));
-    return remaining > 0 ? Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0') : null;
+    return remaining > 0 && remaining <= 60 ? Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0') : null;
 }
 
 function element(tag, text) {
@@ -84,7 +85,7 @@ function previewState(state) {
         itemSlots: [...sample.selected.itemSlots, { name: 'Extra Stamina' }, { name: 'Extra Health' }],
     };
     return { ...state, telemetry: {
-        ...sample, teams, selected, midBossTimer: '1:08',
+        ...sample, teams, selected, midBossTimer: '0:58',
         rift: { phase: 'warning', secondsUntil: 15, estimated: true },
         events: [
             { kind: 'urnDelivery', id: 'sample-urn', at: now - 1000, gameClock: '14:27', actor: 'Marrow',
@@ -127,6 +128,36 @@ function fillFacts(root, entries) {
         row.append(element('dt', label), element('dd', formatted));
         row.title = label + ' · ' + formatted;
         return row;
+    }));
+}
+
+// SourceTV's per-player bridge modifier types correspond to the native
+// weapon, magic, movement and health powerups. No guessed expiry/ownership.
+const bridgeBuffTypes = Object.freeze({gun:'Weapon', casting:'Spirit', movement:'Speed', survival:'Health'});
+function updatePlayerBuffs(member) {
+    const root = node('player-buffs');
+    if (!root) return;
+    const entries = new Map();
+    const buffs = member?.player?.bridgeBuffs;
+    for (const buff of Array.isArray(buffs) ? buffs : []) {
+        if (!Object.hasOwn(bridgeBuffTypes,buff?.kind) || !Number.isFinite(buff.secondsRemaining) || buff.secondsRemaining <= 0) continue;
+        entries.set(buff.kind, Math.max(entries.get(buff.kind) ?? 0, Math.ceil(buff.secondsRemaining)));
+    }
+    root.hidden = !entries.size;
+    const signature = JSON.stringify([...entries]);
+    if (root.dataset.signature === signature) return;
+    root.dataset.signature = signature;
+    root.replaceChildren(...Array.from(entries, ([kind, seconds]) => {
+        const chip = element('span');
+        chip.className = 'hud-bridge-buff';
+        chip.dataset.kind = kind;
+        chip.title = bridgeBuffTypes[kind] + ': ' + seconds + 's';
+        const label = element('span', bridgeBuffTypes[kind]);
+        label.className = 'hud-bridge-name';
+        const time = element('b', seconds + 's');
+        time.className = 'hud-bridge-time';
+        chip.append(label,time);
+        return chip;
     }));
 }
 
@@ -284,7 +315,7 @@ function updateObjectives(state) {
 
 function updateBroadcast(state, catalog) {
     updateBlockSettings(state.settings);
-    if (!state.telemetry) { observedTotalSouls(null); return; }
+    if (!state.telemetry) { observedTotalSouls(null); updatePlayerBuffs(null); return; }
     updateRoster(state.telemetry);
     updateObjectives(state);
     const { selected, teams } = state.telemetry;
@@ -293,6 +324,7 @@ function updateBroadcast(state, catalog) {
     updateShields(settings.showProtection === false ? null : selected, catalog);
     const playerPanel = node('player');
     const observed = selectedRosterMember(selected, teams ?? []);
+    updatePlayerBuffs(observed);
     playerPanel.dataset.side = observed?.side ?? '';
     node('total-souls-value').textContent = display(observedTotalSouls(state.telemetry, observed));
     document.documentElement.toggleAttribute('data-critical', selected?.lowHp === true);

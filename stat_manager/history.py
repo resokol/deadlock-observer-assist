@@ -72,14 +72,14 @@ class HistoryStore(DatabaseEditor):
         self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
         self._db.row_factory = sqlite3.Row
         version = self._db.execute('PRAGMA user_version').fetchone()[0]
-        if version > 6:
+        if version > 7:
             self._db.close()
             raise ValueError('This history database requires a newer application version.')
         self._db.execute('PRAGMA foreign_keys=ON')
         self._db.execute('PRAGMA journal_mode=WAL')
         # Additive v6 protects local tournament suppression from older DSM writers. Copy
         # the pre-migration database, including WAL, before changing schema.
-        if version < 6 and self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
+        if version < 7 and self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
             try:
                 with self._db:
                     self._db.execute('BEGIN IMMEDIATE')
@@ -93,6 +93,8 @@ class HistoryStore(DatabaseEditor):
                     match_id TEXT PRIMARY KEY, observed_at REAL NOT NULL, payload TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS history_verified_finals (match_id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS history_bound_finals (match_id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS history_bound_retractions (match_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS history_retracted_finals (
                     match_id TEXT PRIMARY KEY, observed_at REAL NOT NULL, payload TEXT
                 );
@@ -164,6 +166,16 @@ class HistoryStore(DatabaseEditor):
                 CREATE TABLE IF NOT EXISTS hud_gold_history (
                     match_id TEXT PRIMARY KEY REFERENCES matches(match_id), payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS hud_live_match_context (
+                    match_id TEXT PRIMARY KEY,
+                    tournament_id INTEGER NOT NULL REFERENCES tournaments(id),
+                    amber_team_id INTEGER NOT NULL,
+                    sapphire_team_id INTEGER NOT NULL,
+                    players TEXT NOT NULL,
+                    FOREIGN KEY(tournament_id,amber_team_id) REFERENCES tournament_teams(tournament_id,id),
+                    FOREIGN KEY(tournament_id,sapphire_team_id) REFERENCES tournament_teams(tournament_id,id),
+                    CHECK(amber_team_id<>sapphire_team_id)
+                );
                 CREATE TABLE IF NOT EXISTS history_local_changes (
                     match_id TEXT PRIMARY KEY, action TEXT NOT NULL CHECK(action IN ('edited','deleted','hidden')), changed_at REAL NOT NULL
                 );
@@ -193,11 +205,12 @@ class HistoryStore(DatabaseEditor):
             if 'result_source' not in columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
-            self._db.execute('PRAGMA user_version=6')
+            self._db.execute('PRAGMA user_version=7')
 
     def save_final_matches(self, records):
         """Save game-confirmed snapshots independently of history/tournament results."""
         from .stat_manager import validate_final_matches_page
+        from observer_assist.match_lifecycle import bound_final, VERIFIED_END
         if not records:
             return 0
         validate_final_matches_page({'version': 1, 'archiveId': '0' * 32, 'nextCursor': records[-1]['revision'],
@@ -207,8 +220,9 @@ class HistoryStore(DatabaseEditor):
             for record in records:
                 snapshot, stamp = record['snapshot'], record['observedAt']
                 ident = snapshot['matchId']
-                if snapshot.get('finalEvidence')!='native-visible-match-end' and self._db.execute(
-                        'SELECT 1 FROM history_retracted_finals WHERE match_id=?',(ident,)).fetchone():
+                if self._db.execute('SELECT 1 FROM history_retracted_finals WHERE match_id=?',(ident,)).fetchone() and (
+                        snapshot.get('finalEvidence')!=VERIFIED_END or self._db.execute(
+                            'SELECT 1 FROM history_bound_retractions WHERE match_id=?',(ident,)).fetchone() and not bound_final(snapshot)):
                     continue
                 old = self._db.execute('SELECT observed_at, payload FROM hud_final_matches WHERE match_id=?',
                                        (ident,)).fetchone()
@@ -218,12 +232,19 @@ class HistoryStore(DatabaseEditor):
                 # source supplies only a terminal flag for the same match.
                 if old:
                     prior = json.loads(old['payload'])
-                    if prior.get('finalEvidence')=='native-visible-match-end' and snapshot.get('finalEvidence')!='native-visible-match-end':
+                    stronger=bound_final(snapshot) and not bound_final(prior)
+                    if bound_final(prior) and not bound_final(snapshot) or (
+                            prior.get('finalEvidence')==VERIFIED_END and snapshot.get('finalEvidence')!=VERIFIED_END):
                         continue
+                    if stronger:
+                        self._db.execute('INSERT OR IGNORE INTO history_retracted_finals VALUES(?,?,?)',(ident,stamp,old['payload']))
+                        self._db.execute('INSERT OR IGNORE INTO history_bound_retractions VALUES(?)',(ident,))
                     if not snapshot['teams'] and prior['teams']:
                         snapshot = {**snapshot, 'teams': prior['teams']}
-                    if prior.get('winningSide') is not None:
+                    if not stronger and prior.get('winningSide') is not None:
                         snapshot = {**snapshot, 'winningSide': prior['winningSide']}
+                    if bound_final(prior) and prior.get('terminalGameClock') is not None:
+                        snapshot={**snapshot,'terminalGameClock':prior['terminalGameClock'],'gameClock':prior['terminalGameClock']}
                 raw = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(',', ':'), sort_keys=True)
                 if old and old['payload'] == raw:
                     continue
@@ -370,34 +391,60 @@ class HistoryStore(DatabaseEditor):
                 return 0
             if not records and not (existing and final):
                 return 0
-            from observer_assist.match_lifecycle import VERIFIED_END, resumes_legacy_final
+            from observer_assist.match_lifecycle import VERIFIED_END, BOUND_END, bound_final, resumes_legacy_final
             verified = native_end and snapshot.get('finalEvidence')==VERIFIED_END
-            if final and not verified and self._db.execute(
-                    'SELECT 1 FROM history_retracted_finals WHERE match_id=?',(match_id,)).fetchone():
+            bound=native_end and bound_final(snapshot)
+            had_bound=bool(self._db.execute('SELECT 1 FROM history_bound_finals WHERE match_id=?',(match_id,)).fetchone())
+            had_verified=bool(self._db.execute('SELECT 1 FROM history_verified_finals WHERE match_id=?',(match_id,)).fetchone())
+            if final and self._db.execute(
+                    'SELECT 1 FROM history_retracted_finals WHERE match_id=?',(match_id,)).fetchone() and (
+                        not verified or self._db.execute(
+                            'SELECT 1 FROM history_bound_retractions WHERE match_id=?',(match_id,)).fetchone() and not bound):
                 return 0
+            replacing_unbound=bool(existing and existing['final'] and bound and not had_bound and existing['result_source']=='source')
             if existing and existing['final'] and not final:
-                if existing['result_source']!='source' or self._db.execute(
-                        'SELECT 1 FROM history_verified_finals WHERE match_id=?',(match_id,)).fetchone():
+                if existing['result_source']!='source' or had_bound:
                     return 0
                 archive = self._db.execute('SELECT payload FROM hud_final_matches WHERE match_id=?',(match_id,)).fetchone()
                 prior = {'matchId':match_id,'final':True,'winningSide':existing['winning_side'],
-                         'durationSeconds':existing['duration_seconds'],'sampledAt':existing['sampled_at']}
+                         'durationSeconds':existing['duration_seconds'],'sampledAt':existing['sampled_at'],
+                         'finalEvidence':VERIFIED_END if had_verified else None}
                 if archive:
-                    prior['finalEvidence']=json.loads(archive['payload']).get('finalEvidence')
+                    raw_prior=json.loads(archive['payload'])
+                    prior['finalEvidence']=raw_prior.get('finalEvidence') or prior['finalEvidence']
+                    prior['matchBinding']=raw_prior.get('matchBinding')
                 if not resumes_legacy_final(prior,snapshot):
                     return 0
                 self._db.execute('INSERT OR REPLACE INTO history_retracted_finals VALUES(?,?,?)',
-                                 (match_id,stamp,archive['payload'] if archive else None))
+                                 (match_id,stamp,archive['payload'] if archive else json.dumps(prior)))
+                if had_verified or existing['winning_side'] is not None:
+                    self._db.execute('INSERT OR IGNORE INTO history_bound_retractions VALUES(?)',(match_id,))
                 self._db.execute('DELETE FROM hud_final_matches WHERE match_id=?',(match_id,))
+                self._db.execute('DELETE FROM history_verified_finals WHERE match_id=?',(match_id,))
                 self._db.execute("UPDATE matches SET final=0,winning_side=NULL,result_source='' WHERE match_id=?",(match_id,))
                 stamp=max(stamp,existing['last_observed'])
-                # The update of metrics and raw backup below is in the same transaction.
-            if final and not verified and self._db.execute(
-                    'SELECT 1 FROM history_verified_finals WHERE match_id=?',(match_id,)).fetchone():
-                return 0  # a pending verified winner cannot be filled by a legacy hint
+            if final and ((had_bound and not bound) or (had_verified and not verified)):
+                return 0
+            if replacing_unbound:
+                # Exact match-bound terminal (or official completed metadata)
+                # is stronger than the old unbound native winner and clock.
+                # Scope strictly to automatic source records; operator/Gold
+                # and local edits were guarded above.
+                self._db.execute("UPDATE matches SET winning_side=NULL WHERE match_id=?",(match_id,))
+                stamp=max(stamp,existing['last_observed'])
+                if sampled is not None and existing['sampled_at'] is not None:
+                    sampled=max(sampled,existing['sampled_at'])
+            if bound:
+                self._db.execute('INSERT OR IGNORE INTO history_bound_finals VALUES(?)',(match_id,))
             if verified:
                 self._db.execute('INSERT OR IGNORE INTO history_verified_finals VALUES(?)',(match_id,))
-            older_clock = (existing and duration is not None and existing['duration_seconds'] is not None and
+            if bound and had_bound and existing and existing['duration_seconds'] is not None:
+                duration=existing['duration_seconds']
+            # The first actual bound terminal clock may be below the stale
+            # postgame display previously stored. Correct it exactly.
+            if bound and existing and not had_bound and duration is not None:
+                self._db.execute('UPDATE matches SET duration_seconds=? WHERE match_id=?',(duration,match_id))
+            older_clock = (existing and not (bound and not had_bound) and duration is not None and existing['duration_seconds'] is not None and
                            duration<existing['duration_seconds'])
             older_sample = (existing and (stamp<existing['last_observed'] or
                             sampled is not None and existing['sampled_at'] is not None and sampled<existing['sampled_at']))
@@ -440,8 +487,11 @@ class HistoryStore(DatabaseEditor):
             if not existing and tournament_id:
                 self._db.execute('''INSERT INTO tournament_matches (match_id, tournament_id)
                     SELECT ?, id FROM tournaments WHERE id=?''', (match_id, tournament_id))
+            from .live_tournament import bind_recorded_match, context_accounts
+            bind_recorded_match(self,match_id)
+            verified_accounts=context_accounts(self,match_id,records)
             for side, slot, player in records:
-                account = _account(player)
+                account = _account(player) or verified_accounts.get((side,slot))
                 identity = f'account:{account}' if account else f'unknown:{match_id}:{side}:{slot}'
                 name = str(player['name'])
                 # An omitted ID must not erase an identity already confirmed for

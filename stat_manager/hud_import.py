@@ -434,9 +434,12 @@ def _merge_tournament(old, new):
     return _tournament_record(result)
 
 
-def _unique_name(db, table, name, ident, tournament_id=None):
+def _unique_name(db, table, name, ident, tournament_id=None, exclude=None):
     where = ' AND tournament_id=?' if tournament_id is not None else ''
     args = (tournament_id,) if tournament_id is not None else ()
+    if exclude is not None:
+        where += ' AND id<>?'
+        args += (exclude,)
     candidate, counter = name, 0
     while _one(db, f'SELECT id FROM {table} WHERE name=? COLLATE NOCASE' + where, (candidate, *args)):
         counter += 1
@@ -445,12 +448,13 @@ def _unique_name(db, table, name, ident, tournament_id=None):
 
 
 def _tournament_mapping(db, tournament):
+    from .live_tournament import replaceable_live_assignment
     ident = tournament['id']
     mapped = _one(db, 'SELECT local_id,payload FROM hud_gold_tournaments WHERE source_id=?', (ident,))
     candidates = set()
     for match in tournament['matches']:
-        row = _one(db, 'SELECT tournament_id FROM tournament_matches WHERE match_id=?', (match['id'],))
-        if row:
+        row = _one(db, 'SELECT * FROM tournament_matches WHERE match_id=?', (match['id'],))
+        if row and not replaceable_live_assignment(db,match['id'],row):
             candidates.add(row['tournament_id'])
     if mapped:
         candidates.add(mapped['local_id'])
@@ -465,6 +469,9 @@ def _tournament_mapping(db, tournament):
         local_id = db.execute('INSERT INTO tournaments(name) VALUES (?)',
                               (_unique_name(db, 'tournaments', tournament['name'], ident),)).lastrowid
     merged = _merge_tournament(_load(mapped['payload']) if mapped else None, tournament)
+    if mapped:
+        db.execute('UPDATE tournaments SET name=? WHERE id=?',
+                   (_unique_name(db,'tournaments',merged['name'],ident,exclude=local_id),local_id))
     db.execute('''INSERT INTO hud_gold_tournaments(source_id,local_id,payload) VALUES (?,?,?)
                   ON CONFLICT(source_id) DO UPDATE SET payload=excluded.payload''',
                (ident, local_id, _json(merged)))
@@ -472,6 +479,7 @@ def _tournament_mapping(db, tournament):
 
 
 def _team_mapping(db, tournament, local_id):
+    from .live_tournament import replaceable_live_assignment
     ident = tournament['id']
     teams = {}
     for team in tournament['teams']:
@@ -481,8 +489,8 @@ def _team_mapping(db, tournament, local_id):
         for match in tournament['matches']:
             for source, column in (('left', 'amber_team_id'), ('right', 'sapphire_team_id')):
                 if match[source] == team_id:
-                    row = _one(db, f'SELECT {column} FROM tournament_matches WHERE match_id=?', (match['id'],))
-                    if row and row[column] is not None:
+                    row = _one(db, 'SELECT * FROM tournament_matches WHERE match_id=?', (match['id'],))
+                    if row and row[column] is not None and not replaceable_live_assignment(db,match['id'],row):
                         candidates.add(row[column])
         # A transferred player's old DSM roster is not evidence that the
         # destination team and the old team are identical.
@@ -505,6 +513,9 @@ def _team_mapping(db, tournament, local_id):
             local = db.execute('INSERT INTO tournament_teams(tournament_id,name) VALUES (?,?)',
                                (local_id, _unique_name(db, 'tournament_teams', team['name'], team_id, local_id))).lastrowid
         db.execute('INSERT OR IGNORE INTO hud_gold_teams VALUES (?,?,?)', (ident, team_id, local))
+        if mapped:
+            db.execute('UPDATE tournament_teams SET name=? WHERE id=?',
+                       (_unique_name(db,'tournament_teams',team['name'],team_id,local_id,exclude=local),local))
         teams[team_id] = local
     # Every team has a stable mapping now. Allow a roster move only from an
     # explicitly recorded former team, never an unrelated native DSM team.
@@ -683,6 +694,7 @@ def _receipted_correction(db, match_id):
 
 
 def _import_tournament(db, tournament):
+    from .live_tournament import replaceable_live_assignment
     local_id, canonical = _tournament_mapping(db, tournament)
     # Previously retained canonical payloads are never a reason to undo a
     # local edit/deletion. Suppressed matches do not supply mapping evidence.
@@ -718,7 +730,7 @@ def _import_tournament(db, tournament):
                              duration=match.get('durationSeconds'), source='operator')
         local_pair = teams[match['left']], teams[match['right']]
         prior = _one(db, 'SELECT * FROM tournament_matches WHERE match_id=?', (ident,))
-        if prior and (prior['tournament_id'] != local_id or
+        if prior and not replaceable_live_assignment(db,ident,prior) and (prior['tournament_id'] != local_id or
                       any(prior[key] is not None and prior[key] != value for key, value in zip(
                           ('amber_team_id', 'sapphire_team_id'), local_pair))):
             _conflict('Conflicting local tournament assignment for Match ID ' + ident)
@@ -730,7 +742,8 @@ def _import_tournament(db, tournament):
             if corrected_receipt and request['winner'] != match['winner']:
                 _conflict('HUD result differs from the original sent DSM result: ' + ident)
         db.execute('''INSERT INTO tournament_matches VALUES(?,?,?,?,1) ON CONFLICT(match_id) DO UPDATE SET
-                     amber_team_id=excluded.amber_team_id,sapphire_team_id=excluded.sapphire_team_id,manual=1''',
+                     tournament_id=excluded.tournament_id,amber_team_id=excluded.amber_team_id,
+                     sapphire_team_id=excluded.sapphire_team_id,manual=1''',
                    (ident, local_id, *local_pair))
         if corrected_receipt:
             # The first Gold sync may follow a local correction to an already
@@ -797,7 +810,11 @@ def _import_history(db, record):
                     prefer_new=bool(not gold and (not old or not old['final'] and match['last_observed'] >= old['last_observed'])))
 
 
-def _import(store, document, *, commit):
+def _import(store, document, *, commit, live_context=False):
+    context = None
+    if live_context:
+        from observer_assist.tournament_live_context import read_context
+        context=read_context(document)
     data = parse_hud_import(document)
     matches = {m['id'] for t in data['tournaments'] for m in t['matches']}
     matches.update(str(row['match']['match_id']) for row in data['history'])
@@ -843,6 +860,12 @@ def _import(store, document, *, commit):
                     report['conflicts'].append(str(error))
                 finally:
                     db.execute('RELEASE ' + savepoint)
+            if context and not report['conflicts']:
+                from .live_tournament import save_context
+                try:
+                    save_context(store,context)
+                except (ValueError,sqlite3.IntegrityError) as error:
+                    report['conflicts'].append(str(error))
             if commit and not report['conflicts']:
                 db.commit()
                 report['applied'] = True
@@ -854,9 +877,9 @@ def _import(store, document, *, commit):
     return report
 
 
-def preview_hud_import(store, document):
-    return _import(store, document, commit=False)
+def preview_hud_import(store, document, *, live_context=False):
+    return _import(store, document, commit=False, live_context=live_context)
 
 
-def apply_hud_import(store, document):
-    return _import(store, document, commit=True)
+def apply_hud_import(store, document, *, live_context=False):
+    return _import(store, document, commit=True, live_context=live_context)

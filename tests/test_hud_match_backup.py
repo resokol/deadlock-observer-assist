@@ -122,7 +122,7 @@ def test_backup_adds_raw_table_to_existing_history_without_losing_results(tmp_pa
         store.close()
     from contextlib import closing
     with closing(connect(path)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 6
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 7
 
 
 def test_raw_and_normalized_backup_commit_together(tmp_path):

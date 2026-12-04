@@ -372,9 +372,11 @@ export function createObservedReading(valid = value => Number.isFinite(value) &&
 
 export function riftWarningState(rift, settings = {}) {
     if (settings.showObjectives === false || settings.showRiftTimer === false && settings.showRiftNotice !== true) return null;
-    if (!['warning','spawned'].includes(rift?.phase)) return null;
+    // The small warning is exclusively the countdown. The shared large
+    // spawn notice owns the actual open event (one notice on air).
+    if (rift?.phase !== 'warning') return null;
     const seconds = Number.isFinite(rift.secondsUntil) && rift.secondsUntil >= 0 ? Math.ceil(rift.secondsUntil) : undefined;
-    if (rift.phase === 'warning' && seconds > 15) return null;
-    return {phase: rift.phase, seconds: rift.phase === 'warning' ? seconds : undefined,
+    if (seconds > 15) return null;
+    return {phase: 'warning', seconds,
         estimated: rift.estimated === true, location: rift.location};
 }

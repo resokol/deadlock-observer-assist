@@ -1,5 +1,5 @@
 import { visibleInvestment } from '/hud-inventory.js';
-import { BossClock } from '/hud-match-clock.js';
+import { BossClock, visibleBossCountdown } from '/hud-match-clock.js';
 import { selectedRosterMember } from '/hud/packages/deadlock-default/signals.js';
 
 const clock = new BossClock();
@@ -402,7 +402,7 @@ function updateTimer() {
     paintObjectiveHp(latest, now);
     placeBossHp();
     const enabled = latest.settings?.showObjectives !== false && latest.settings?.showMidBossTimer !== false;
-    const text = enabled ? clock.text() : null;
+    const text = enabled ? visibleBossCountdown(clock.text()) : null;
     const existing = node('boss-time');
     if (existing) {
         node('boss-timer').hidden = !text;

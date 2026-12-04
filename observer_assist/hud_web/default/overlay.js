@@ -121,39 +121,6 @@ function paintUrnCarrier(frame, carrying, catalog) {
     frame.append(badge);
 }
 
-// Powerups are only rendered from the authoritative per-player modifier feed.
-const bridgeBuffTypes = Object.freeze({
-    gun: ['Оружие', 'О'], casting: ['Духовная сила', 'Д'],
-    movement: ['Скорость', 'С'], survival: ['Выживаемость', 'В'],
-});
-
-function bridgeBuffBadges(frame, buffs, catalog) {
-    if (!Array.isArray(buffs)) return;
-    const entries = new Map();
-    for (const entry of buffs) {
-        if (!Object.hasOwn(bridgeBuffTypes, entry?.kind) ||
-            !Number.isFinite(entry?.secondsRemaining) || entry.secondsRemaining <= 0) continue;
-        entries.set(entry.kind, Math.max(entries.get(entry.kind) ?? 0, Math.ceil(entry.secondsRemaining)));
-    }
-    if (!entries.size) return;
-    const badges = element('span', 'hud-bridge-buffs');
-    for (const [kind, remaining] of entries) {
-        const [label, short] = bridgeBuffTypes[kind];
-        const badge = element('span', 'hud-bridge-buff');
-        badge.dataset.kind = kind;
-        badge.title = label + ': ' + remaining + ' с';
-        badge.setAttribute('role', 'img');
-        badge.setAttribute('aria-label', badge.title);
-        const tile = catalog?.artReady && catalog.bridgeBuffIcons?.[kind];
-        const glyph = tile ? icon(undefined, '', tile, catalog) : element('span', '', short);
-        glyph.classList.add('hud-bridge-icon');
-        glyph.setAttribute('aria-hidden', 'true');
-        badge.append(glyph, element('span', 'hud-bridge-time', String(remaining)));
-        badges.append(badge);
-    }
-    frame.append(badges);
-}
-
 function rosterHealth(player, respawn, observedHealth) {
     const percent = fixedPlayerLayout && respawn ? 0 : observedHealth ?? healthPercent(player);
     if (percent === undefined && !fixedPlayerLayout) return null;
@@ -208,7 +175,6 @@ function playerRow(player, selected, catalog, observedHealth) {
     frame.append(art);
     paintUrnCarrier(frame, player.carryingUrn, catalog);
     paintRejuvenator(fixedPlayerLayout ? frame : art, player.rejuvenator);
-    bridgeBuffBadges(frame, player.bridgeBuffs, catalog);
     if (respawn) {
         const timer = element('span', 'roster-respawn', respawn);
         timer.setAttribute('aria-label', 'Возрождение через ' + respawn + ' с');
@@ -988,7 +954,7 @@ function renderRiftWarning(rift, settings) {
     warning.hidden = !current;
     if (!current) return;
     const seconds = current.seconds !== undefined ? ' · ' + (current.estimated ? '≈ ' : '') + current.seconds + ' с' : '';
-    const message = (current.phase === 'spawned' ? 'Рифт открыт' : 'Предупреждение о рифте') + seconds +
+    const message = 'Предупреждение о рифте' + seconds +
         (current.location ? ' · ' + current.location : '');
     if (warning.textContent !== message) warning.textContent = message;
 }
