@@ -426,7 +426,64 @@ def _missing_selected_health(selected, replay):
     return {}
 
 
-def _partial_roster_combat(snapshot, source, current, clock_anchor_ms):
+
+def damage_reading(snapshot, source, replay, native, history, current):
+    """Match/identity-bound rolling PvP damage using measured cumulative samples.
+
+    Panorama may supply the reading directly. SourceTV only supplements the
+    current native frame when its match, clock, and selected player agree.
+    Do not derive DPS from health lost, which could include other attackers.
+    """
+    selected = snapshot.get('selected') or {}
+    if isinstance(selected.get('damageReading'),dict):
+        return selected['damageReading']
+    match = str(snapshot.get('matchId') or '')
+    stamp, received = snapshot.get('sampledAt'), source.get('_receivedMs')
+    sec, total = source.get('gameSeconds'), replay.get('heroDamage')
+    if (not match.isascii() or not match.isdecimal() or match != str(source.get('matchId'))
+            or snapshot.get('matchEnded') or snapshot.get('cameraSwitching') or snapshot.get('frameHeld')
+            or snapshot.get('paused') or type(total) is not int or total < 0
+            or type(sec) not in (int,float) or not 0 <= current-sec <= 2
+            or (type(stamp) is int and type(received) is int and not -250 <= stamp-received <= 3500)):
+        return None
+    side = replay.get('team')
+    if side not in (2,3) or selected.get('side',selected.get('team')) not in (None,side):
+        return None
+    for field, incoming in (('heroId','heroId'),('_accountId','accountId'),('accountId','accountId')):
+        if native.get(field) not in (None,0,replay.get(incoming)):
+            return None
+    def historical(row):
+        if str(row.get('matchId')) != match:
+            return None
+        matches = [p for p in row.get('players',[]) if p.get('team')==side
+                    and _name(p.get('name'))==_name(replay.get('name'))
+                    and all(replay.get(key) in (None,0,p.get(key)) for key in ('accountId','heroId'))]
+        if len(matches)!=1:
+            return None
+        value=matches[0].get('heroDamage')
+        return value if type(value) is int and 0 <= value <= total else None
+    reading={'gameSeconds':sec,'source':'sourcetv'}
+    # Choose the closest observed baseline; at typical one-second sampling
+    # the tolerance is at most one second, never extrapolate a missing sample.
+    for period, field in ((15,'damage15'),(3,'dps')):
+        candidates=[]
+        for row in history:
+            then=row.get('gameSeconds')
+            if type(then) not in (int,float) or then >= sec or abs(sec-then-period)>1.0:
+                continue
+            value=historical(row)
+            if value is not None:
+                candidates.append((abs(sec-then-period),-then,value))
+        if not candidates:
+            continue
+        _, negative, value=min(candidates)
+        duration=sec+negative
+        reading[field]=total-value if field=='damage15' else round((total-value)/duration)
+        if field=='damage15':
+            reading['windowSeconds']=round(duration,2)
+    return reading if 'damage15' in reading or 'dps' in reading else None
+
+def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=()):
     # Objective hits already identify the controller and pawn. A missing KDA
     # value or an unrelated unloaded card needn't suppress a verified POV.
     match = str(snapshot.get('matchId') or '')
@@ -463,6 +520,9 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms):
         extras['netWorth'] = replay['netWorth']
         if number(native.get('souls')) is None:
             extras['souls'] = replay['netWorth']
+    damage=damage_reading(snapshot,source,replay,native,history,current)
+    if damage:
+        extras['damageReading']=damage
     if not extras and not fallback_hp and not combat:
         return snapshot
     teams = [{**t, 'players': [{**p, **extras} if p is native else p for p in t['players']]}
@@ -487,11 +547,11 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
         name = _name(player.get('name'))
         key = player.get('team'), name
         if not name or key in identities or any(type(player.get(field)) is not int for field in STATS):
-            return _partial_roster_combat(_native_feed(snapshot, feed_memory), source, current, clock_anchor_ms)
+            return _partial_roster_combat(_native_feed(snapshot, feed_memory), source, current, clock_anchor_ms, history)
         identities[key] = player
     native = [(team['side'], _name(player.get('name'))) for team in snapshot['teams'] for player in team['players']]
     if len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities):
-        return _partial_roster_combat(_native_feed(snapshot, feed_memory), source, current, clock_anchor_ms)
+        return _partial_roster_combat(_native_feed(snapshot, feed_memory), source, current, clock_anchor_ms, history)
 
     age = current - source['gameSeconds']
     world_fresh = age <= 2 and snapshot.get('matchEnded') is not True
@@ -585,6 +645,12 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             extra['_accountId'] = replay['accountId']
         if type(replay.get('killStreak')) is int and replay['killStreak'] >= 0:
             extra['killStreak'] = replay['killStreak']
+        native_member = next((p for t in snapshot['teams'] if t['side']==key[0]
+                              for p in t['players'] if _name(p.get('name'))==key[1]), None)
+        if native_member is not None:
+            damage=damage_reading(snapshot,source,replay,native_member,history,current)
+            if damage:
+                extra['damageReading']=damage
         # Damage windows expire by the hit itself, independently of the shorter
         # refresh limit for unrelated world readings such as bridge buffs.
         if age < 3 and snapshot.get('matchEnded') is not True and key[1] == selected_name:

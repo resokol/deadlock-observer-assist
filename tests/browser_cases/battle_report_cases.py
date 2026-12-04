@@ -1950,3 +1950,33 @@ def test_recorded_combat_reaches_custom_objective_hp(hud, tmp_path, profile):
         wait_for(lambda:js(page,f"document.querySelector('#clock').textContent==='{clock}'"))
         wait_for(lambda:js(page,f"!!document.querySelector('.hud-objective-meter[data-kind={kind}]')"))
         assert js(page,"document.querySelectorAll('.hud-objective-meter').length===1")
+
+
+@pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
+def test_pvp_damage_rings_left_aligned_and_not_stale(hud,tmp_path,profile):
+    view,page,packages,server,sample=hud
+    if profile=='battle-report-emd':
+        archive=tmp_path/'damage-rings-emd.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](profile,archive)
+        packages.install(archive);packages.activate(profile)
+    from copy import deepcopy
+    sample=deepcopy(sample)
+    sample['selected'].update(damageReading={'source':'panorama','gameSeconds':720,'damage15':2380,'dps':165},
+                              bulletShield=[{'text':'190'}],techShield=[{'text':'125'}])
+    server.telemetry=sample
+    for variant in ('','center-vitals'):
+        view.setUrl(QUrl(server.url+f'/hud/packages/{profile}/?variant={variant}&damage-rings=1'))
+        wait_for(lambda:js(page,"document.querySelectorAll('#damage-effects .damage-badge').length===2"))
+        for width,height in ((1280,720),(1920,1080)):
+            wait_for_viewport(view,page,width,height)
+            data=settled_layout_measure(page,"""JSON.stringify((()=>{
+                const h=document.querySelector('.health-bar').getBoundingClientRect();
+                const d=document.querySelector('#damage-effects').getBoundingClientRect();
+                const r=[...document.querySelectorAll('#damage-effects .effect-ring')].map(e=>e.textContent);
+                const b=[...document.querySelectorAll('#damage-effects .effect-value')].map(e=>e.textContent);
+                return {h:h.left,d:d.left,labels:r,values:b,above:d.bottom<=h.top+1}
+            })())""")
+            assert data['labels']==['DMG','DPS'] and data['values']==['2,380','165']
+            assert abs(data['h']-data['d'])<=2 and data['above'],data
+    server.telemetry={**sample,'gameClock':'12:04'}
+    wait_for(lambda:js(page,"document.querySelector('#damage-effects').hidden"))

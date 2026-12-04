@@ -294,7 +294,7 @@ function paintWorld(state) {
         if (!enabled || !allowed || !stamp) displayed.delete(kind);
         if (Number.isSafeInteger(stamp) && stamp > (lastSpawn[kind] || 0)) {
             lastSpawn[kind] = stamp;
-            if (!baseline && allowed && now >= stamp && now - stamp < 3000) displayed.set(kind, stamp);
+            if (enabled && allowed && now >= stamp && now - stamp < 3000) displayed.set(kind, stamp);
         }
     }
     lastWorldMatch = match;
@@ -334,8 +334,8 @@ function paintObjectiveMeters(state, now) {
             records.push({kind:'patron',side:hit.targetSide,phase:hit.phase,
                 percent:hp.percent ?? 100*hp.current/hp.maximum});
     }
-    const labels = english() ? {midboss:'Mid Boss',patron:'Patron',walker:'Walker',shield:'Shield Generator'} :
-        {midboss:'Мид-босс',patron:'Трон',walker:'Ходок',shield:'Генератор щита'};
+    const labels = english() ? {midboss:'Mid Boss',patron:'Patron',walker:'Walker',shield:'Shrine'} :
+        {midboss:'Мид-босс',patron:'Трон',walker:'Ходок',shield:'Святилище'};
     const confirmed = r => r.kind==='midboss' ? match(t?.midBossEngagement) :
         r.kind==='patron' && match(t?.patronEngagement) && t.patronEngagement.targetSide===r.side &&
         t.patronEngagement.phase===r.phase;

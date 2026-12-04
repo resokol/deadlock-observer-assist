@@ -427,6 +427,13 @@
       "type": "toggle",
       "default": true,
       "group": "Здоровье и объекты"
+    },
+    {
+      "key": "showDamageMeters",
+      "label": "DMG и DPS по героям",
+      "type": "toggle",
+      "default": true,
+      "group": "Здоровье и объекты"
     }
   ]
 }

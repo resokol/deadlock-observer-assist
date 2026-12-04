@@ -495,3 +495,22 @@ def test_clipped_name_proof_survives_same_selection_signature_gap_only():
     assert resolve() == 'awed><'
     snapshot['selection'] = 2
     assert resolve() == 'awed>'
+
+
+def test_selected_rolling_damage_15_seconds_and_dps_are_measured_not_match_total():
+    from observer_assist.hud_kda import fill_kda
+    def source(sec,damage,match='123',account=42):
+        return {'matchId':match,'gameSeconds':sec,'players':[{'name':'A','team':2,'accountId':account,
+                    'heroId':12,'heroDamage':damage}]}
+    frame={'matchId':'123','gameClock':'10:00','sampledAt':100000,'selected':{'player':'A','side':2},
+           'teams':[{'side':2,'players':[{'name':'A','heroId':12,'_accountId':42}]},{'side':3,'players':[]}]}
+    history=[source(585,12000),source(597,13400),source(600,14000)]
+    reading=fill_kda(frame,history)['selected']['damageReading']
+    assert reading == {'gameSeconds':600,'source':'sourcetv','damage15':2000,'windowSeconds':15,'dps':200}
+    assert 'damageReading' not in fill_kda({**frame,'gameClock':'10:04'},history)['selected']
+    assert 'damageReading' not in fill_kda(frame,[source(585,12000,'122'),source(597,13400,'122'),history[-1]])['selected']
+    assert 'damageReading' not in fill_kda(frame,[source(585,12000,account=43),source(597,13400,account=43),history[-1]])['selected']
+    partial=fill_kda(frame,history[-2:])['selected']['damageReading']
+    assert partial['dps']==200 and 'damage15' not in partial
+    native={**frame,'selected':{**frame['selected'],'damageReading':{'source':'panorama','damage15':17,'dps':2,'gameSeconds':600}}}
+    assert fill_kda(native,history)['selected']['damageReading']==native['selected']['damageReading']

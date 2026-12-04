@@ -631,3 +631,11 @@ html[data-health-gradient][data-critical] #hud .health-bar > #health-fill,
 html[data-health-gradient][data-low-hp] #hud .health-bar > #health-fill {
     background:linear-gradient(90deg,#b53d4a,#ff8490)!important;
 }
+
+/* DMG and DPS align against the left edge of the health track. Buffs still
+   share the same independent row and wrap instead of overlapping. */
+#hud #health-effects:has(#damage-effects:not([hidden])) { justify-content:flex-start; padding-inline-start:clamp(5px,.53vw,10px); }
+html:not([data-custom-entry]) #hud #health-effects:has(#damage-effects:not([hidden])),
+#hud .vitals-dock #health-effects:has(#damage-effects:not([hidden])) { padding-inline-start:0; }
+#hud #health-effects #damage-effects { display:flex; gap:clamp(4px,.4vw,8px); align-items:flex-start; flex:none; margin-inline-end:clamp(4px,.4vw,8px); }
+#hud #health-effects .damage-label { font:850 clamp(8px,.69vw,13px)/1 var(--face,sans-serif); }

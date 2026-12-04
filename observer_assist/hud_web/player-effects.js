@@ -67,8 +67,41 @@ export function renderPlayerEffects(state) {
     const duration=member?.player?.urnCarriedSeconds;
     const urn=active && member?.player?.carryingUrn===true ? [['urn',Number.isInteger(duration)&&duration>=0
         ? Math.floor(duration/60)+':'+String(duration%60).padStart(2,'0'):'URN']] : [];
+    // The two combat meters share the shield/buff ring style but start at
+    // the left edge of the HP track; no separate player-card modification.
+    let damage=root.querySelector('#damage-effects');
+    if(!damage) {
+        damage=document.createElement('div');damage.id='damage-effects';damage.hidden=true;
+        root.prepend(damage);
+    }
+    const reading=selected?.damageReading;
+    const matchClock=/^(\d{1,4}):([0-5]\d)$/.exec(telemetry?.gameClock||'');
+    const sec=matchClock?Number(matchClock[1])*60+Number(matchClock[2]):null;
+    const usable=active && !selected.dead && settings.showDamageMeters!==false && reading &&
+        ['panorama','sourcetv'].includes(reading.source) && Number.isFinite(reading.gameSeconds) &&
+        sec!==null && sec>=reading.gameSeconds && sec-reading.gameSeconds<=2;
+    const values=usable?[
+        ['DMG',reading.damage15,'#d6a9ff'],
+        ['DPS',reading.dps,'#f3cb75'],
+    ].filter(([,v])=>Number.isFinite(v)&&v>=0):[];
+    damage.hidden=!values.length;
+    const signature=JSON.stringify(values);
+    if(damage.dataset.signature!==signature) {
+        damage.dataset.signature=signature;
+        damage.replaceChildren(...values.map(([label,value,color])=>{
+            const badge=document.createElement('span');badge.className='effect-badge damage-badge';
+            badge.style.setProperty('--effect-color',color);
+            badge.title=label==='DMG'?'Hero damage · last 15 seconds (sampled): '+value:'Damage per second: '+value;
+            const caption=document.createElement('span');caption.className='effect-ring damage-label';caption.textContent=label;
+            const text=document.createElement('b');text.className='effect-value';
+            // Large values are compact, but exact values remain available via title.
+            text.textContent=new Intl.NumberFormat('en-US',{notation:value>=10000?'compact':'standard',maximumFractionDigits:1}).format(value);
+            badge.append(caption,text);
+            return badge;
+        }));
+    }
     drawGroup(node('shield-status'),shields,true);
     drawGroup(node('player-buffs'),buffs);
     drawGroup(node('urn-status'),urn);
-    root.hidden=!shields.length&&!buffs.length&&!urn.length;
+    root.hidden=!shields.length&&!buffs.length&&!urn.length&&!values.length;
 }
