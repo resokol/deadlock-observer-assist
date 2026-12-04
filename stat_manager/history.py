@@ -147,6 +147,13 @@ class HistoryStore(DatabaseEditor):
                     PRIMARY KEY(tournament_id, account_id),
                     FOREIGN KEY(tournament_id, team_id) REFERENCES tournament_teams(tournament_id, id)
                 );
+                CREATE TABLE IF NOT EXISTS tournament_sheet_rosters (
+                    tournament_id INTEGER NOT NULL, team_id INTEGER NOT NULL,
+                    nick_key TEXT NOT NULL, nickname TEXT NOT NULL, account_id TEXT,
+                    PRIMARY KEY(tournament_id, team_id, nick_key), UNIQUE(tournament_id, account_id),
+                    FOREIGN KEY(tournament_id, team_id) REFERENCES tournament_teams(tournament_id,id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS sheet_roster_team ON tournament_sheet_rosters(tournament_id,team_id);
                 CREATE TABLE IF NOT EXISTS tournament_matches (
                     match_id TEXT PRIMARY KEY REFERENCES matches(match_id),
                     tournament_id INTEGER NOT NULL REFERENCES tournaments(id),
@@ -919,6 +926,9 @@ class HistoryStore(DatabaseEditor):
                 elif not self._db.execute('UPDATE tournament_teams SET name=? WHERE id=? AND tournament_id=?',
                                           (name, team_id, tournament_id)).rowcount:
                     raise ValueError('Team not found in this tournament.')
+                for entry in self._db.execute('SELECT account_id FROM tournament_sheet_rosters WHERE team_id=? AND account_id IS NOT NULL',(team_id,)).fetchall():
+                    if entry['account_id'] not in normalized:
+                        self._db.execute('DELETE FROM tournament_sheet_rosters WHERE team_id=? AND account_id=?',(team_id,entry['account_id']))
                 self._db.execute('DELETE FROM tournament_rosters WHERE team_id=?', (team_id,))
                 self._db.executemany('INSERT INTO tournament_rosters VALUES (?, ?, ?)',
                                      ((tournament_id, team_id, account) for account in sorted(normalized)))
@@ -929,11 +939,152 @@ class HistoryStore(DatabaseEditor):
                 self._detect_match_teams(row['match_id'])
             return team_id
 
+    def sheet_roster_entries(self,tournament_id):
+        from observer_assist.roster_sheet import RosterEntry
+        with self._lock:
+            return [RosterEntry(r['name'],r['nickname'],int(r['account_id']) if r['account_id'] else None)
+                    for r in self._db.execute("""SELECT t.name,r.nickname,r.account_id FROM tournament_sheet_rosters r
+                      JOIN tournament_teams t ON t.id=r.team_id WHERE r.tournament_id=? ORDER BY t.name,r.nickname""",(tournament_id,))]
+
+    def import_rosters(self, tournament_id, entries, *, match_binding=None):
+        """Import names now, optional confirmed account IDs later, in one transaction."""
+        from observer_assist.roster_sheet import key
+        with self._lock,self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            if not self._db.execute('SELECT 1 FROM tournaments WHERE id=?',(tournament_id,)).fetchone():
+                raise ValueError('Tournament not found.')
+            teams={key(t['name']):t for t in self._tournament_teams(tournament_id)}
+            archived=self._archived_team_ids(tournament_id)
+            if match_binding:
+                match_id,left,right=match_binding
+                known={t['id']:t for t in teams.values()}
+                if left==right or left not in known or right not in known or left in archived or right in archived:
+                    raise ValueError('Выберите две разные зарегистрированные команды.')
+                saved=self._db.execute("""SELECT tm.tournament_id,m.final FROM tournament_matches tm JOIN matches m USING(match_id)
+                    WHERE tm.match_id=?""",(str(match_id),)).fetchone()
+                if not saved or saved['tournament_id']!=tournament_id or not saved['final']:
+                    raise ValueError('Выбранный финальный матч больше не доступен в турнире.')
+                if self._authoritative_match(str(match_id)):
+                    raise ValueError('Матч подтверждён в HUD. Исправьте состав в HUD.')
+                permitted={side:{r['account_id'] for r in self._db.execute("""SELECT p.account_id FROM player_results r
+                    JOIN players p USING(identity) WHERE r.match_id=? AND r.side=?""",(str(match_id),side))}
+                    for side in (2,3)}
+                for entry in entries:
+                    side=2 if key(entry.team)==key(known[left]['name']) else 3 if key(entry.team)==key(known[right]['name']) else None
+                    if side is None or not entry.account or str(entry.account) not in permitted[side]:
+                        raise ValueError('Steam ID не соответствует выбранной стороне матча.')
+            self._edit_backup()
+            added=joined=updated=0
+            for entry in entries:
+                team=teams.get(key(entry.team))
+                if team is None:
+                    team={'id':self._db.execute('INSERT INTO tournament_teams(tournament_id,name) VALUES (?,?)',
+                                               (tournament_id,entry.team)).lastrowid,'name':entry.team}
+                    teams[key(entry.team)]=team;added+=1
+                if team['id'] in archived:
+                    raise ValueError(f'Команда {entry.team} в архиве.')
+                account=str(entry.account) if entry.account else None
+                nick=key(entry.name)
+                prior=self._db.execute('SELECT * FROM tournament_sheet_rosters WHERE tournament_id=? AND team_id=? AND nick_key=?',
+                                      (tournament_id,team['id'],nick)).fetchone()
+                if prior and account and prior['account_id'] not in (None,account):
+                    raise ValueError(f'Конфликт Steam ID: {entry.team} / {entry.name}.')
+                account=account or (prior['account_id'] if prior else None)
+                if account:
+                    known=self._db.execute('SELECT team_id FROM tournament_rosters WHERE tournament_id=? AND account_id=?',
+                                           (tournament_id,account)).fetchone()
+                    if known and known['team_id']!=team['id']:
+                        raise ValueError(f'Steam ID уже в другой команде: {entry.name}.')
+                    registered=self._db.execute('SELECT team_id,nick_key FROM tournament_sheet_rosters WHERE tournament_id=? AND account_id=?',
+                                                (tournament_id,account)).fetchone()
+                    if registered and (registered['team_id'],registered['nick_key'])!=(team['id'],nick):
+                        raise ValueError(f'Steam ID уже связан с другим турнирным ником: {entry.name}.')
+                    self._db.execute('INSERT OR IGNORE INTO tournament_rosters VALUES (?,?,?)',(tournament_id,team['id'],account))
+                self._db.execute("""INSERT INTO tournament_sheet_rosters VALUES (?,?,?,?,?)
+                    ON CONFLICT(tournament_id,team_id,nick_key) DO UPDATE SET nickname=excluded.nickname,
+                    account_id=COALESCE(tournament_sheet_rosters.account_id,excluded.account_id)""",
+                    (tournament_id,team['id'],nick,entry.name,account))
+                if prior:updated+=1
+                else:joined+=1
+            if match_binding:
+                self._db.execute('UPDATE tournament_matches SET amber_team_id=?,sapphire_team_id=?,manual=1 WHERE match_id=? AND tournament_id=?',
+                                 (left,right,str(match_id),tournament_id))
+            # Resolve old finals after importing the qualification registrations.
+            for row in self._db.execute("""SELECT tm.match_id FROM tournament_matches tm JOIN matches m USING(match_id)
+                WHERE tm.tournament_id=? AND tm.manual=0 AND m.final=1
+                AND NOT EXISTS(SELECT 1 FROM history_local_changes c WHERE c.match_id=tm.match_id)
+                AND NOT EXISTS(SELECT 1 FROM history_cleared_matches c WHERE c.match_id=tm.match_id)""",
+                (tournament_id,)).fetchall():
+                self._detect_match_teams(row['match_id'])
+            return {'teams':added,'players':joined,'updated':updated}
+
+    def _sheet_lineups(self, match_id, tournament_id):
+        """Bind only corroborated match-side rosters, preserving game names and account identity."""
+        from observer_assist.roster_sheet import suggest_lineup,nickname_score
+        entries=self._db.execute('SELECT * FROM tournament_sheet_rosters WHERE tournament_id=?',(tournament_id,)).fetchall()
+        if not entries:
+            return
+        match=self._db.execute('SELECT final FROM matches WHERE match_id=?',(match_id,)).fetchone()
+        if not match or not match['final']:
+            return
+        archived=self._archived_team_ids(tournament_id)
+        teams={t['id']:{'id':t['id'],'players':[]} for t in self._tournament_teams(tournament_id) if t['id'] not in archived}
+        for row in entries:
+            if row['team_id'] in teams:
+                teams[row['team_id']]['players'].append({'id':(row['team_id'],row['nick_key']),
+                    'name':row['nickname'],'accountId':row['account_id'],'sheet':True})
+        # Existing manually registered accounts remain authoritative and may
+        # corroborate a side, even when their tournament nickname is not bound.
+        bound={p['accountId'] for t in teams.values() for p in t['players'] if p['accountId']}
+        for row in self._db.execute('SELECT team_id,account_id FROM tournament_rosters WHERE tournament_id=?',(tournament_id,)):
+            if row['team_id'] in teams and row['account_id'] not in bound:
+                teams[row['team_id']]['players'].append({'id':('account',row['account_id']),
+                    'name':f"Steam #{row['account_id']}",'accountId':row['account_id']})
+        if not teams:
+            return
+        actual={side:[dict(r) for r in self._db.execute("""SELECT p.account_id AS accountId,r.name
+            FROM player_results r JOIN players p USING(identity) WHERE r.match_id=? AND r.side=? ORDER BY r.slot""",
+            (match_id,side))] for side in (2,3)}
+        if sum(len(x) for x in actual.values())!=12 or any(len(x)!=6 for x in actual.values()):
+            return
+        suggestions={side:suggest_lineup(list(teams.values()),roster) for side,roster in actual.items()}
+        if not all(suggestions.values()) or suggestions[2][0]==suggestions[3][0]:
+            return
+        assigned=self._db.execute('SELECT amber_team_id,sapphire_team_id FROM tournament_matches WHERE match_id=?',(match_id,)).fetchone()
+        if any(assigned[k] is not None and assigned[k]!=suggestions[side][0] for side,k in ((2,'amber_team_id'),(3,'sapphire_team_id'))):
+            return
+        for side,(team_id,mapping) in suggestions.items():
+            used={p['id'] for p in mapping.values() if p.get('sheet')}
+            for i,p in mapping.items():
+                account=actual[side][i]['accountId']
+                if not account:
+                    continue
+                if not p.get('sheet'):
+                    # A manually known account may acquire an unbound exact
+                    # tournament alias, but never displace another registration.
+                    possible=[r for r in teams[team_id]['players'] if r.get('sheet') and not r['accountId']
+                              and r['id'] not in used and nickname_score(actual[side][i]['name'],r['name'])==2]
+                    if len(possible)!=1:
+                        continue
+                    p=possible[0];used.add(p['id'])
+                if p['accountId'] not in (None,account):
+                    continue
+                prior=self._db.execute('SELECT team_id FROM tournament_rosters WHERE tournament_id=? AND account_id=?',
+                                       (tournament_id,account)).fetchone()
+                if prior and prior['team_id']!=team_id:
+                    continue
+                self._db.execute('INSERT OR IGNORE INTO tournament_rosters VALUES (?,?,?)',(tournament_id,team_id,account))
+                self._db.execute("""UPDATE tournament_sheet_rosters SET account_id=? WHERE tournament_id=? AND team_id=? AND nick_key=?
+                    AND (account_id IS NULL OR account_id=?) AND NOT EXISTS(SELECT 1 FROM tournament_sheet_rosters
+                       WHERE tournament_id=? AND account_id=? AND (team_id<>? OR nick_key<>?))""",
+                    (account,tournament_id,team_id,p['id'][1],account,tournament_id,account,team_id,p['id'][1]))
+
     def _detect_match_teams(self, match_id):
         match = self._db.execute('''SELECT tournament_id FROM tournament_matches WHERE match_id=?
             AND manual=0''', (match_id,)).fetchone()
         if not match:
             return
+        self._sheet_lineups(match_id,match['tournament_id'])
         sides = {2: set(), 3: set()}
         archived = self._archived_team_ids(match['tournament_id'])
         for row in self._db.execute('''SELECT DISTINCT r.side, roster.team_id FROM player_results r
@@ -1034,7 +1185,7 @@ class HistoryStore(DatabaseEditor):
 
     def _results(self, **filters):
         where, values = self._filter(**filters)
-        return self._db.execute(f'''SELECT r.*, p.account_id, p.name AS current_name,
+        return self._db.execute(f'''SELECT r.*, p.account_id, COALESCE(n.nickname,p.name) AS current_name, n.nickname AS tournament_nickname,
                 m.final, m.winning_side, m.season, m.duration_seconds, m.result_source,
                 tm.tournament_id, t.name AS tournament, tm.amber_team_id, tm.sapphire_team_id, tm.manual AS teams_manual,
                 a.name AS amber_team, s.name AS sapphire_team,
@@ -1045,6 +1196,9 @@ class HistoryStore(DatabaseEditor):
             LEFT JOIN tournament_matches tm USING(match_id) LEFT JOIN tournaments t ON t.id=tm.tournament_id
             LEFT JOIN tournament_teams a ON a.id=tm.amber_team_id
             LEFT JOIN tournament_teams s ON s.id=tm.sapphire_team_id
+            LEFT JOIN tournament_sheet_rosters n ON n.tournament_id=tm.tournament_id AND n.account_id=p.account_id
+                AND (CASE r.side WHEN 2 THEN tm.amber_team_id ELSE tm.sapphire_team_id END IS NULL
+                     OR n.team_id=CASE r.side WHEN 2 THEN tm.amber_team_id ELSE tm.sapphire_team_id END)
             WHERE {where} ORDER BY played_at, r.match_id, r.side, r.slot''', values).fetchall()
 
     def matches(self, **filters):
@@ -1053,6 +1207,8 @@ class HistoryStore(DatabaseEditor):
             matches = {}
             for raw in self._results(**filters):
                 row = dict(raw)
+                if row['tournament_nickname']:
+                    row['name']=row['tournament_nickname']
                 match = matches.setdefault(row['match_id'], {
                     key: row[key] for key in ('match_id', 'season', 'final', 'winning_side', 'result_source',
                                               'duration_seconds', 'played_at', 'tournament_id', 'tournament',

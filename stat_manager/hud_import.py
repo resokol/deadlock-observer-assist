@@ -523,6 +523,22 @@ def _team_mapping(db, tournament, local_id):
         local = teams[team['id']]
         for player in team['players']:
             account = _account(player.get('accountId'))
+            active = not team.get('archived') and not player.get('archived')
+            if active and player.get('rosterImported') is True:
+                from observer_assist.roster_sheet import key
+                nickname=player.get('displayName') or player['name']
+                nick=key(nickname)
+                prior=_one(db,'SELECT account_id FROM tournament_sheet_rosters WHERE tournament_id=? AND team_id=? AND nick_key=?',
+                           (local_id,local,nick))
+                # Preserve a locally confirmed alias on any disagreement.
+                by_account=_one(db,'SELECT team_id,nick_key FROM tournament_sheet_rosters WHERE tournament_id=? AND account_id=?',
+                                (local_id,account)) if account else None
+                if ((not prior or not prior['account_id'] or not account or prior['account_id']==account)
+                        and (not by_account or (by_account['team_id'],by_account['nick_key'])==(local,nick))):
+                    db.execute("""INSERT INTO tournament_sheet_rosters VALUES (?,?,?,?,?)
+                         ON CONFLICT(tournament_id,team_id,nick_key) DO UPDATE SET
+                         account_id=COALESCE(tournament_sheet_rosters.account_id,excluded.account_id)""",
+                        (local_id,local,nick,nickname,account))
             if account is None:
                 continue
             current = _one(db, 'SELECT team_id FROM tournament_rosters WHERE tournament_id=? AND account_id=?',

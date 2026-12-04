@@ -73,6 +73,7 @@ class TournamentPanel(QWidget):
         self._slave = False
         self._remote = None
         self._import_status_match = None
+        self._sheet_match_probe = None
         self._profile_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='steam-profile')
         self._profile_generation = 0
         self._profile_closed = False
@@ -97,6 +98,9 @@ class TournamentPanel(QWidget):
                                        'Выбранные команды сохраняются, если их составы совпадают.')
         self.import_players.clicked.connect(self._import_match)
         form.addRow(self.import_players)
+        self.import_rosters = QPushButton('Импорт составов из таблицы…')
+        self.import_rosters.clicked.connect(self._import_rosters)
+        form.addRow(self.import_rosters)
         self.import_status = QLabel()
         self.import_status.setWordWrap(True)
         self.import_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -226,7 +230,7 @@ class TournamentPanel(QWidget):
         layout.addWidget(self.status)
         self._editors = (self.tournament, self.name, self.create, self.team_name, self.add_team,
                          self.player_name, self.player_account, self.add_player, self.add_player_by_account, self.amber, self.sapphire,
-                         self.winner, self.record, self.import_players, self.rename_team,
+                         self.winner, self.record, self.import_players, self.import_rosters, self.rename_team,
                          self.upload_logo, self.clear_logo, self.edit_nickname, self.edit_nickname_scale,
                          self.remove_team, self.remove_player, self.recover_result,
                          self.live_result, self.pending_attempts, self.retry_result, self.delete_result)
@@ -268,6 +272,7 @@ class TournamentPanel(QWidget):
         self._fill(self.amber, rows, amber, 'Выберите команду')
         self._fill(self.sapphire, rows, sapphire, 'Выберите команду')
         self.history = TournamentHistory(data, self.amber.currentData(), self.sapphire.currentData())
+        self._sheet_match_probe=None
         if self.dsm_history and data and self.dsm_history['id']!=data['id'] and self.dsm_history['name']!=data['name']:
             self._clear_dsm_history()
         self._refresh_winner()
@@ -407,6 +412,22 @@ class TournamentPanel(QWidget):
         self.dsm_history_status.clear()
         self.dsm_history_clear.setEnabled(False)
         self.dsm_history_changed.emit(None)
+
+    def _import_rosters(self):
+        if self._slave or not self.tournament.currentData():
+            self.import_status.setText('Выберите активный турнир.')
+            return
+        from .roster_import_qt import RosterImportDialog
+        dialog=RosterImportDialog(self,existing=self.store.sheet_roster_entries(self.tournament.currentData()))
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        tid=self.tournament.currentData()
+        try:
+            result=self.store.import_rosters(tid,dialog.entries)
+        except (ValueError,sqlite3.Error) as error:
+            self.import_status.setText(str(error));return
+        self._refresh_local()
+        self.import_status.setText(f"Добавлено команд: {result['teams']} · игроков: {result['players']} · обновлено: {result['updated']}")
 
     def _import_match(self):
         if self._slave:
@@ -790,6 +811,31 @@ class TournamentPanel(QWidget):
 
     def _refresh_match(self):
         live = self.current_match() or {}
+        # Only a corroborated imported lineup may auto-select new match sides.
+        # Manual selections for this exact match always take precedence.
+        if (not self._slave and self.history.data and live.get('matchId')
+                and self.settings.value('tournament/sideMatchId','',type=str)!=str(live['matchId'])
+                and any(p.get('rosterImported') for t in self.history.data['teams'] for p in t['players'])):
+            signature=(self.history.data['id'],str(live['matchId']),tuple(
+                (t.get('side'),tuple((p.get('name'),str(p.get('_accountId') or p.get('accountId') or ''))
+                   for p in t.get('players',[]) if isinstance(p,dict)))
+                for t in live.get('teams',[]) if isinstance(t,dict)))
+            known=None
+            if signature!=self._sheet_match_probe:
+                self._sheet_match_probe=signature
+                try:known=self.store.known_sheet_match_teams(self.history.data['id'],live)
+                except ValueError:pass
+            if known:
+                left,right=known
+                with QSignalBlocker(self.amber),QSignalBlocker(self.sapphire):
+                    self.amber.setCurrentIndex(self.amber.findData(left))
+                    self.sapphire.setCurrentIndex(self.sapphire.findData(right))
+                self.settings.setValue('tournament/amber',left)
+                self.settings.setValue('tournament/sapphire',right)
+                self.settings.setValue('tournament/sideMatchId',str(live['matchId']))
+                self.history=TournamentHistory(self.history.data,left,right)
+                self._refresh_winner()
+                self.changed.emit()
         self.result_service.set_context(None if self._slave else self.history.data, self.history.left,
                                         self.history.right, live.get('matchId'))
         snap = self._recovered if self._recovered is not None else live

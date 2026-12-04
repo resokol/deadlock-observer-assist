@@ -452,6 +452,61 @@ class TournamentStore:
         with self._db:
             self._write(data)
 
+    def sheet_roster_entries(self,tournament_id):
+        from .roster_sheet import RosterEntry
+        data=self.get(tournament_id)
+        return [RosterEntry(t['name'],p.get('displayName') or p['name'],p['accountId'])
+                for t in (data or {}).get('teams',[]) if not t.get('archived')
+                for p in t['players'] if p.get('rosterImported') and not p.get('archived')]
+
+    def import_rosters(self, tournament_id, entries):
+        """Merge a previewed sheet atomically without deleting teams or results."""
+        from .roster_sheet import key
+        with self._lock:
+            data=self._require(tournament_id)
+            added_teams=added_players=updated=0
+            for entry in entries:
+                team=next((t for t in data['teams'] if key(t['name'])==key(entry.team)),None)
+                if team is None:
+                    team={'id':uuid4().hex,'name':_name(entry.team),'players':[]}
+                    data['teams'].append(team);added_teams+=1
+                if team.get('archived'):
+                    raise ValueError(f"Команда {team['name']} в архиве. Восстановите её перед импортом.")
+                account=_account(entry.account)
+                known=[(t,p) for t in data['teams'] for p in t['players']
+                       if account and p['accountId']==account]
+                if known and (len(known)!=1 or known[0][0] is not team):
+                    raise ValueError(f'Steam ID уже зарегистрирован в другой команде: {entry.name}.')
+                same=[p for p in team['players'] if key(p.get('displayName') or p['name'])==key(entry.name)
+                      or key(p['name'])==key(entry.name)]
+                if len(same)>1 or known and same and same[0] is not known[0][1]:
+                    raise ValueError(f'Неоднозначная регистрация: {entry.team} / {entry.name}.')
+                player=known[0][1] if known else same[0] if same else None
+                if player is None:
+                    player={'id':uuid4().hex,'name':_name(entry.name),'accountId':account}
+                    team['players'].append(player);added_players+=1
+                else:
+                    if player.get('archived'):
+                        raise ValueError(f'Игрок {entry.name} в архиве. Восстановите его перед импортом.')
+                    if account and player['accountId'] not in (None,account):
+                        raise ValueError(f'Steam ID отличается у {entry.name}.')
+                    player['accountId']=player['accountId'] or account
+                    updated+=1
+                player['displayName']=entry.name
+                player['rosterImported']=True
+                if player['accountId']:
+                    player['accountOnly']=True
+            validate_tournament(data)
+            self._save(data)
+            return {'teams':added_teams,'players':added_players,'updated':updated}
+
+    @staticmethod
+    def _sheet_side_suggestion(teams, roster):
+        from .roster_sheet import suggest_lineup
+        if not any(p.get('rosterImported') for t in teams for p in t['players']):
+            return None
+        return suggest_lineup(teams,roster)
+
     def add_team(self, tournament_id, name):
         with self._lock:
             data = self._require(tournament_id)
@@ -624,6 +679,15 @@ class TournamentStore:
                 raise ValueError('Достигнут общий лимит логотипов турнира.')
             self._save(data)
 
+    def known_sheet_match_teams(self,tournament_id,snapshot):
+        with self._lock:
+            data=self._require(tournament_id)
+            sides=_live_rosters(snapshot)
+            sheet={s:self._sheet_side_suggestion(data['teams'],roster) for s,(_,roster) in sides.items()}
+            if all(sheet.values()) and sheet[2][0]!=sheet[3][0]:
+                return sheet[2][0],sheet[3][0]
+            return None
+
     def known_match_teams(self, tournament_id, snapshot, *, include_archived=False):
         """Identify both sides from existing unambiguous roster identities.
 
@@ -634,6 +698,9 @@ class TournamentStore:
         with self._lock:
             data = self._require(tournament_id)
             teams = [team for team in data['teams'] if include_archived or not team.get('archived')]
+            sheet={side:self._sheet_side_suggestion(teams,roster) for side,(_,roster) in sides.items()}
+            if all(sheet.values()) and sheet[2][0]!=sheet[3][0]:
+                return sheet[2][0],sheet[3][0]
             detected = {}
             for side, (_, roster) in sides.items():
                 ids = set()
@@ -938,6 +1005,27 @@ class TournamentStore:
                 raise ValueError('Выберите две разные команды.')
             if not restore_archived and any(team and team.get('archived') for team in chosen.values()):
                 raise ArchivedRosterError()
+            # A whole-lineup match corroborates similar imported nicknames.
+            # Add an actual observed alias only to this detached transaction;
+            # existing Steam IDs and explicit side assignments remain authoritative.
+            sheet={side:self._sheet_side_suggestion(teams,roster) for side,(_,roster) in sides.items()}
+            if all(sheet.values()) and sheet[2][0]!=sheet[3][0]:
+                for side,(_,roster) in sides.items():
+                    team_id,mapping=sheet[side]
+                    if chosen[side] is not None and chosen[side]['id']!=team_id:
+                        continue
+                    candidate=_team(data,team_id)
+                    for i,player in mapping.items():
+                        observed=roster[i]
+                        if not player.get('rosterImported') or player['accountId'] is not None:
+                            continue
+                        name=observed['name']
+                        if name.casefold() not in _names(player):
+                            aliases=player.setdefault('gameNames',[])
+                            if len(aliases)>=_MAX_GAME_NAMES:
+                                raise ValueError('Достигнут лимит игровых ников игрока.')
+                            aliases.append(name)
+                    chosen[side]=candidate
             moved = 0
             historical = []
             if confirmed_transfers is not None:
@@ -1545,6 +1633,7 @@ class TournamentHistory:
         active = {t['id'] for t in data['teams'] if not t.get('archived')} if data else set()
         self.left, self.right = (ident if ident in active else None for ident in (left, right))
         self._logos = {}
+        self._sheet_alias_cache = {}
         self._by_player = {}
         self._lane_matches = {}
         for match in data['matches'] if data else []:
@@ -1589,6 +1678,29 @@ class TournamentHistory:
         player = _resolve(team['players'], observed) if team and isinstance(observed, dict) else None
         return player.get('displayName') if player else None
 
+    def sheet_display_names(self,telemetry):
+        """Match the complete lineup once; presentation only, with no DB writes."""
+        if not self.data or not self.left or not self.right or not any(
+                p.get('rosterImported') for t in self.data['teams'] for p in t['players']):
+            return {}
+        from .roster_sheet import suggest_lineup
+        rosters={t.get('side'):t.get('players',[]) for t in (telemetry or {}).get('teams',[]) if isinstance(t,dict)}
+        signature=tuple((side,tuple((str(p.get('name') or ''),str(p.get('_accountId') or p.get('accountId') or ''))
+            for p in rosters.get(side,[]) if isinstance(p,dict))) for side in (2,3))
+        if signature in self._sheet_alias_cache:
+            return self._sheet_alias_cache[signature]
+        result={}
+        if all(len(rosters.get(side,[]))==6 and all(isinstance(p,dict) for p in rosters[side]) for side in (2,3)):
+            suggestions={side:suggest_lineup(self.data['teams'],rosters[side]) for side in (2,3)}
+            if all(suggestions.values()) and (suggestions[2][0],suggestions[3][0])==(self.left,self.right):
+                for side,(_,mapping) in suggestions.items():
+                    for i,p in mapping.items():
+                        if p.get('rosterImported') and p.get('displayName'):
+                            result[(side,rosters[side][i].get('name'))]=p['displayName']
+        if len(self._sheet_alias_cache)>=8:self._sheet_alias_cache.clear()
+        self._sheet_alias_cache[signature]=result
+        return result
+
     def player_nickname_scale(self, side, observed):
         team = self._side_team(side)
         player = _resolve(team['players'], observed) if team and isinstance(observed, dict) else None
@@ -1603,8 +1715,9 @@ class TournamentHistory:
         people = [(team.get('side'), p) for team in (telemetry or {}).get('teams', ())
                   for p in team.get('players', ()) if isinstance(p, dict) and isinstance(p.get('name'), str)]
         counts = Counter(p['name'] for _, p in people)
+        sheet=self.sheet_display_names(telemetry)
         return {p['name']: nickname for side, p in people if counts[p['name']] == 1
-                and (nickname := self.player_display_name(side, p))}
+                and (nickname := self.player_display_name(side, p) or sheet.get((side,p['name'])))}
 
     def _observed_history(self, stats):
         if not self.data:

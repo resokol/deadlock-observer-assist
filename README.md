@@ -513,3 +513,32 @@ uses Steam account IDs rather than guessed nicknames; it does not change Gold
 results, rosters, live telemetry or synchronization. Reload after results
 change; **Return to local HUD history** disables the import. It is a session
 selection, not an automatic background network write.
+
+### Import qualification rosters without Steam IDs (HUD 0.4.54 / DSM 1.0.31)
+
+In HUD Manager → Tournament, or Stat Manager → History → Tournament setup,
+open **Import rosters from spreadsheet…**. Paste Excel/Google Sheets cells,
+load CSV/TSV, or enter a public Google Sheets link (the selected sheet is
+downloaded as CSV). The automatic layout understands horizontal and vertical
+team blocks with Captain / Player / Stand-in rows, skips staff-only roles and
+deduplicates repeated captain/player names. Ordinary tabular data can use
+automatic headers or manual header row and team/nickname/optional Steam ID
+and role columns. Preview the roster before committing. Existing matches,
+teams and account IDs are not deleted; repeated imports merge by registration.
+You can reopen registered names and enter Steam IDs in the preview later.
+
+Tournament labels are distinct from observed game nicknames. Exact Steam IDs
+take priority. Similar game names are considered only with corroboration from
+both six-player lineups (at least four unique roster matches per side, including
+three exact normalized names or IDs; competing candidates are rejected).
+DSM stores the observed account and raw nickname, while tournament summaries,
+final JSON/CSV and the qualification snapshot use the official nickname for
+corroborated registrations. No single fuzzy nickname merges account histories.
+Unresolved matches remain visible with raw names and can be explicitly
+reviewed in DSM tournament setup → **Match saved-game nicknames…**; choose
+actual side teams and each tournament registration, or leave a player
+unmapped. The match supplies the exact account ID; a conflict with a previously
+registered account is rejected. In HUD, a corroborated new lineup suggests
+the sides without overriding a manual selection for the current match; click
+the existing current-match roster import to confirm registration. Names with
+no verified account can still be imported. The spreadsheet itself is read-only.

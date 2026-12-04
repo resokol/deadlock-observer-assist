@@ -3,8 +3,9 @@
 import re
 from sqlite3 import Error as SqliteError
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit, QPushButton,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit, QPushButton, QGridLayout, QLabel, QVBoxLayout,
 )
 
 from .qt_widgets import label, options
@@ -86,6 +87,10 @@ class TournamentSetupDialog(TournamentDialog):
         self.form.addRow(self.t('Состав'), self.accounts)
         self.save_team_button = self.action('Сохранить команду', self.save_team)
         self.form.addRow(self.save_team_button)
+        self.import_rosters_button=self.action('Импорт составов из таблицы…',self.import_rosters)
+        self.form.addRow(self.import_rosters_button)
+        self.review_rosters_button=self.action('Сопоставить ники сохранённого матча…',self.review_rosters)
+        self.form.addRow(self.review_rosters_button)
         self.form.addRow(self.error)
         self.form.addRow(self.action('Закрыть', self.accept))
         self.tournament.currentIndexChanged.connect(self.show_tournament)
@@ -112,7 +117,7 @@ class TournamentSetupDialog(TournamentDialog):
 
     def show_team(self):
         current = self.teams.get(self.team.currentData())
-        for widget in (self.team, self.team_name, self.accounts, self.save_team_button):
+        for widget in (self.team, self.team_name, self.accounts, self.save_team_button,self.import_rosters_button,self.review_rosters_button):
             widget.setEnabled(bool(self.tournament.currentData()))
         self.team_name.setText(current['name'] if current else '')
         self.accounts.setPlainText('\n'.join(current['accounts']) if current else '')
@@ -136,6 +141,25 @@ class TournamentSetupDialog(TournamentDialog):
         if key:
             self.load(key)
 
+    def import_rosters(self):
+        from observer_assist.roster_import_qt import RosterImportDialog
+        event=self.tournament.currentData()
+        if not event:return
+        dialog=RosterImportDialog(self,existing=self.store.sheet_roster_entries(event))
+        if dialog.exec()!=QDialog.DialogCode.Accepted:return
+        result=self.apply(lambda:self.store.import_rosters(event,dialog.entries))
+        if result is not None:
+            self.show_tournament()
+            self.error.setText(f"Добавлено команд: {result['teams']} · игроков: {result['players']} · обновлено: {result['updated']}")
+
+    def review_rosters(self):
+        event=self.tournament.currentData()
+        if not event:return
+        dialog=RosterReviewDialog(self,self.store,event)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.changed=True
+            self.show_tournament()
+
     def save_team(self):
         event = self.tournament.currentData()
         key = self.apply(lambda: self.store.save_team(event, self.team_name.text(),
@@ -144,6 +168,93 @@ class TournamentSetupDialog(TournamentDialog):
         if key:
             self.show_tournament()
             self.team.setCurrentIndex(self.team.findData(key))
+
+
+class RosterReviewDialog(QDialog):
+    """Explicit match-specific Steam account and nickname review."""
+    def __init__(self,parent,store,event):
+        super().__init__(parent)
+        self.store,self.event_id=store,event
+        self.setWindowTitle('Сопоставить турнирные ники')
+        self.resize(760,540)
+        self.roster=store.sheet_roster_entries(event)
+        self.teams={t['id']:t for t in store.tournament_teams(event,active_only=True)}
+        self.matches={m['match_id']:m for m in store.matches(tournament_id=event)}
+        layout=QVBoxLayout(self)
+        hint=QLabel('Выберите сохранённый матч, настоящие команды на сторонах и турнирный ник каждого игрока. '
+                    'Steam ID берётся из матча. Непохожие или неоднозначные ники можно оставить без сопоставления.')
+        hint.setWordWrap(True);layout.addWidget(hint)
+        form=QFormLayout()
+        self.match=choice();self.left=choice();self.right=choice()
+        for mid,m in reversed(list(self.matches.items())):
+            self.match.addItem(f"{mid} · {m['amber_team'] or '—'} / {m['sapphire_team'] or '—'}",mid)
+        for combo in (self.left,self.right):
+            combo.addItem('Выберите команду',None)
+            for tid,t in self.teams.items(): combo.addItem(t['name'],tid)
+        form.addRow('Match ID',self.match);form.addRow('Сторона 2',self.left);form.addRow('Сторона 3',self.right)
+        layout.addLayout(form)
+        self.grid=QGridLayout();layout.addLayout(self.grid,1)
+        self.notice=QLabel();self.notice.setWordWrap(True);layout.addWidget(self.notice)
+        buttons=QDialogButtonBox()
+        self.save=buttons.addButton('Подтвердить состав матча',QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton('Отмена',QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self._save);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
+        self.match.currentIndexChanged.connect(self._select)
+        self.left.currentIndexChanged.connect(self._refresh)
+        self.right.currentIndexChanged.connect(self._refresh)
+        self._select()
+
+    def _select(self,*_):
+        m=self.matches.get(self.match.currentData())
+        for combo,field in ((self.left,'amber_team_id'),(self.right,'sapphire_team_id')):
+            combo.blockSignals(True);combo.setCurrentIndex(max(0,combo.findData(m.get(field) if m else None)));combo.blockSignals(False)
+        self._refresh()
+
+    def _refresh(self,*_):
+        from observer_assist.roster_sheet import nickname_score,key
+        while self.grid.count():
+            item=self.grid.takeAt(0)
+            if item.widget():item.widget().deleteLater()
+        self.mapping=[]
+        m=self.matches.get(self.match.currentData())
+        if not m:self.save.setEnabled(False);return
+        valid=bool(self.left.currentData() and self.right.currentData() and self.left.currentData()!=self.right.currentData())
+        self.save.setEnabled(valid)
+        for i,p in enumerate(m['players']):
+            side=p['side']; team=self.teams.get((self.left if side==2 else self.right).currentData())
+            combo=choice();combo.addItem('— оставить игровой ник —',None)
+            possible=[]
+            account=int(p['account_id']) if p['account_id'] else None
+            for entry in self.roster:
+                if not team or key(entry.team)!=key(team['name']) or not account or entry.account not in (None,account):
+                    continue
+                combo.addItem(entry.name,entry)
+                score=3 if entry.account==account else nickname_score(p['name'],entry.name)
+                if score:possible.append((score,entry))
+            if possible:
+                best=max(score for score,_ in possible); top=[entry for score,entry in possible if score==best]
+                if len(top)==1 and (best>=2 or len(possible)==1):
+                    combo.setCurrentIndex(combo.findData(top[0]))
+            raw=QLabel(f"{side} · {p['name']} · {p['account_id'] or '?'}")
+            raw.setTextFormat(Qt.TextFormat.PlainText)
+            self.grid.addWidget(raw,i,0);self.grid.addWidget(combo,i,1)
+            self.mapping.append((p,combo))
+
+    def _save(self):
+        from observer_assist.roster_sheet import RosterEntry
+        from sqlite3 import Error as SqliteError
+        selected=[]
+        for p,combo in self.mapping:
+            entry=combo.currentData()
+            if entry is not None:
+                selected.append(RosterEntry(entry.team,entry.name,int(p['account_id']),entry.role))
+        if len({(r.team.casefold(),r.name.casefold()) for r in selected})!=len(selected):
+            self.notice.setText('Один турнирный ник выбран для нескольких игроков.');return
+        try:
+            self.store.import_rosters(self.event_id,selected,match_binding=(self.match.currentData(),self.left.currentData(),self.right.currentData()))
+        except (ValueError,SqliteError) as error:
+            self.notice.setText(str(error));return
+        self.accept()
 
 
 class MatchAssignmentDialog(TournamentDialog):

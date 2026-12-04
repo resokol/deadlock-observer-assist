@@ -430,6 +430,9 @@ class DatabaseEditor:
                 raise ValueError('Команда с таким названием уже существует.')
             backup = self._edit_backup()
             self._db.execute('UPDATE tournament_teams SET name=? WHERE id=?', (name, team_id))
+            for entry in self._db.execute('SELECT account_id FROM tournament_sheet_rosters WHERE team_id=? AND account_id IS NOT NULL',(team_id,)).fetchall():
+                if entry['account_id'] not in normalized:
+                    self._db.execute('DELETE FROM tournament_sheet_rosters WHERE team_id=? AND account_id=?',(team_id,entry['account_id']))
             self._db.execute('DELETE FROM tournament_rosters WHERE team_id=?', (team_id,))
             self._db.executemany('INSERT INTO tournament_rosters VALUES (?,?,?)',
                                  ((tournament_id, team_id, account) for account in sorted(normalized)))

@@ -60,6 +60,7 @@ def with_tournament_display_names(telemetry, aliases, history=None, identity_ref
         return view
     reference = {team.get('side'): team.get('players', ()) for team in
                  (identity_reference or {}).get('teams', ())}
+    sheet=history.sheet_display_names(identity_reference or telemetry) if hasattr(history,'sheet_display_names') else {}
     roster = []
     for team in view.get('teams', ()) or ():
         side = team.get('side')
@@ -73,7 +74,7 @@ def with_tournament_display_names(telemetry, aliases, history=None, identity_ref
                               (not player.get('heroId') or raw.get('heroId') == player.get('heroId'))]
                 if len(candidates) == 1:
                     observed = candidates[0]
-            display = history.player_display_name(side, observed)
+            display = history.player_display_name(side, observed) or sheet.get((side,player.get('name')))
             if display:
                 player['displayName'] = display
             scale = history.player_nickname_scale(side, observed)
