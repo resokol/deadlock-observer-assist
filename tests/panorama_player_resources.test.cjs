@@ -361,10 +361,23 @@ test('exports native player resources and roster status without substituting una
     root.classes.add('TeamSpectator');
     tick(1000);
     tick(1000);
+    const feed = dataFeed.FindChildTraverse('EventFeed');
+    const urnRow = kind => new Panel('', [kind], [
+        panel('KillerContainer', ['team_1'], [label('', 'killerInfo', 'Amber')]),
+    ], {paneltype:'CitadelHudInfoFeed'});
+    feed.children.push(urnRow('IdolPickedUp'));
+    tick(1000);
+    top.FindChildTraverse('GameTime').text = '02:25';
     const held = tick(1000).roster;
     assert.equal(held.teams[0].players[0].carryingUrn, true);
+    assert.equal(held.teams[0].players[0].urnCarriedSeconds, 7);
     holder.classes.delete('PlayerIsHoldingIdol');
     assert.equal(tick(1000).roster.teams[0].players[0].carryingUrn, undefined);
+    top.FindChildTraverse('GameTime').text = '02:26';
+    feed.children.push(urnRow('IdolReturned'));
+    const delivery = tick(1000)['world-feed-delta'];
+    assert.equal(delivery.events.find(event => event.kind === 'urnDelivery').durationSeconds, 8,
+        'delivery retains the pickup timestamp after the marker disappears');
 
     const twin = new Panel('TopBarPlayer1', ['SpectatorTarget'], [label('', 'PlayerName', 'Amber')],
         {paneltype:'CitadelHudTopBarPlayer'});

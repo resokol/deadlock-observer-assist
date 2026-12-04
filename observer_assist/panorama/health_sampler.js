@@ -745,6 +745,7 @@ const nativeHudOptions = null;
         // Brief HUD/layout gaps are not new events. Leave the old journal
         // at its original TTL; never renew it while the source is missing.
         if (!feed && (hud === nativeFeedHud || !hud)) {
+            if (activeUrnCarrier && urnCarry) urnCarry.timerValid = false;
             activeUrnCarrier = readUrnCarrier ? readUrnCarrier(minimap, null, null, null, null) : null;
             return;
         }
@@ -858,7 +859,9 @@ const nativeHudOptions = null;
             }
             const previousCarrier=activeUrnCarrier;
             activeUrnCarrier = readUrnCarrier(minimap, marker, side, newPickup, selected);
-            if (previousCarrier && !activeUrnCarrier && !newPickup) urnCarry=null;
+            // The marker can vanish before the delivery row arrives. Preserve
+            // the pickup timestamp for the feed but stop showing a live timer.
+            if (previousCarrier && !activeUrnCarrier && !newPickup && urnCarry) urnCarry.timerValid = false;
         }
         if (nativeFeedEvents.length && now - lastFeedPacket >= 1500) {
             // Periodic journal recovery remains bounded. Very long Unicode
@@ -1197,7 +1200,7 @@ const nativeHudOptions = null;
             if (matches?.length === 1) {
                 matches[0].carryingUrn = true;
                 const seconds=clockSeconds(gameClock);
-                if (urnCarry && urnCarry.name===activeUrnCarrier.name && urnCarry.side===activeUrnCarrier.side &&
+                if (urnCarry && urnCarry.timerValid !== false && urnCarry.name===activeUrnCarrier.name && urnCarry.side===activeUrnCarrier.side &&
                     seconds!==null && seconds>=urnCarry.seconds) matches[0].urnCarriedSeconds=seconds-urnCarry.seconds;
             }
         }
