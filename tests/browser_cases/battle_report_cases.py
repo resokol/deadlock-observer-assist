@@ -2007,11 +2007,19 @@ def test_bottom_docks_expand_to_safe_edges_and_leave_minimap_clear(hud,tmp_path,
             const box=s=>document.querySelector(s).getBoundingClientRect();
             const left=box('#player-details'),top=box('.team.left'),hp=box('#health-bar'),
                 ability=box('.ability-dock'),items=box('.active-item-dock');
+            const leftItems=[...document.querySelectorAll('#item-slots li')].map(e=>e.getBoundingClientRect());
+            const rightItems=[...document.querySelectorAll('#active-item-slots li')].map(e=>e.getBoundingClientRect());
+            const bag=box('#items');
+            const insets=[leftItems[0].left-bag.left,bag.right-leftItems[5].right];
             return {left:left.left,top:top.left,bottom:innerHeight-left.bottom,
                 hpWidth:hp.width,hpMid:(hp.left+hp.right)/2,ability:ability.width,
-                leftEnd:left.right,activeEnd:items.right,activeStart:items.left,abilityEnd:ability.right};
+                leftEnd:left.right,activeEnd:items.right,activeStart:items.left,abilityEnd:ability.right,
+                insets,rightGap:rightItems[1].left-rightItems[0].right,
+                leftGap:leftItems[1].left-leftItems[0].right};
         })())""")
         assert abs(bounds['left']-bounds['top'])<=2 and 5<=bounds['bottom']<=16,bounds
         assert bounds['hpWidth']>=width*.2 and abs(bounds['hpMid']-width/2)<=1,bounds
         assert bounds['leftEnd']<width/2-bounds['ability']/2 and bounds['activeStart']>=bounds['abilityEnd'],bounds
         assert bounds['activeEnd']<=width-height*.28+1,bounds
+        assert all(2<=gap<=8 for gap in bounds['insets']),bounds
+        assert 2<=bounds['leftGap']<=6,bounds
