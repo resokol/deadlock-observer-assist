@@ -253,7 +253,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
 #hud :is(.roster-portrait, .player-portrait) > .hud-rejuvenator {
     left: 1px;
     bottom: 1px;
-    width: min(48%, clamp(15px, 2.1vw, 32px));
+    width: min(30%, clamp(10px, 1.32vw, 21px));
     border: 1px solid #fff0af;
     border-radius: 3px;
     background: #123b36;
