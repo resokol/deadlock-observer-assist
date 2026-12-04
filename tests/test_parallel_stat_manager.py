@@ -260,3 +260,30 @@ def test_thirteen_official_finals_and_add_round_without_restart(tmp_path):
         assert len(called)==15
     finally:
         queue.close();db.close()
+
+
+def test_intake_context_persists_across_tournament_switch_and_restart(tmp_path):
+    path=tmp_path/'db'
+    db=HistoryStore(path)
+    cup=db.save_tournament('Cup')
+    other=db.save_tournament('Other')
+    db.register_match_intake(('1','2'),cup,'Qualification')
+    db.register_match_intake(('2','3'),cup,'Semifinal')
+    db.register_match_intake(('4',),other,'Final')
+    db.close()
+    db=HistoryStore(path)
+    queue=FinalMatchQueue(('1','2','3','4'),db,lambda *_:None,season='Final',
+                          tournament_provider=lambda:other,fetch=metadata,
+                          profiles=lambda accounts:{str(a):f'Player {a}' for a in accounts})
+    try:
+        end=time.monotonic()+5
+        while len(queue.done)<4 and time.monotonic()<end:
+            queue.step()
+            time.sleep(.02)
+        assert len(queue.done)==4
+        assert {r['match_id'] for r in db.matches(tournament_id=cup,season='Qualification')}=={'1','2'}
+        assert {r['match_id'] for r in db.matches(tournament_id=cup,season='Semifinal')}=={'3'}
+        assert {r['match_id'] for r in db.matches(tournament_id=other,season='Final')}=={'4'}
+    finally:
+        queue.close()
+        db.close()

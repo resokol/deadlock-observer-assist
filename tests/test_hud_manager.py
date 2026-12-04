@@ -889,3 +889,29 @@ def test_operator_workspace_has_quick_links_and_collapsible_settings(app, settin
         assert all(window._rail.rect().contains(b.geometry()) for b in window._nav_buttons)
     finally:
         window.close()
+
+
+def test_series_follows_team_ids_when_sides_swap(app, settings, tmp_path):
+    window=HudManager(settings,hud_directory=tmp_path/'HUDs')
+    try:
+        tid=window.tournament_store.create('Cup')
+        left=window.tournament_store.add_team(tid,'Alpha')
+        right=window.tournament_store.add_team(tid,'Beta')
+        third=window.tournament_store.add_team(tid,'Gamma')
+        panel=window.tournaments
+        panel._refresh_local()
+        panel.tournament.setCurrentIndex(panel.tournament.findData(tid))
+        panel.amber.setCurrentIndex(panel.amber.findData(left))
+        panel.sapphire.setCurrentIndex(panel.sapphire.findData(right))
+        window.series_best_of.setCurrentIndex(window.series_best_of.findData(3))
+        window.series_left_wins.setValue(2)
+        window.series_right_wins.setValue(1)
+        panel.swap_sides_button.click()
+        assert (panel.history.left,panel.history.right)==(right,left)
+        assert window._series==(3,1,2)
+        panel.swap_sides_button.click()
+        assert window._series==(3,2,1)
+        panel.sapphire.setCurrentIndex(panel.sapphire.findData(third))
+        assert window._series==(3,0,0)
+    finally:
+        window.close()

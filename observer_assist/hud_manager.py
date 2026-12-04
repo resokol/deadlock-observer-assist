@@ -222,6 +222,7 @@ class HudManager(QWidget):
         self.tournaments = TournamentPanel(self.tournament_store, self.settings,
                                            lambda: self._telemetry.tournament_match() if self._telemetry else None,
                                            recover_match=self._recover_match)
+        self._series_pair = self._selected_series_pair()
         self.tournaments.changed.connect(self._tournament_changed)
         self.tournaments.dsm_history_changed.connect(self._dsm_history_changed)
         self.hud_sync = HudSyncPanel(self.settings, self._shared_hud_state, self._apply_shared_hud_state,
@@ -637,7 +638,24 @@ class HudManager(QWidget):
         if self._telemetry:
             self._telemetry.set_dsm_overlay_history(data)
 
+    def _selected_series_pair(self):
+        data=self.tournaments.history.data
+        left,right=self.tournaments.history.left,self.tournaments.history.right
+        return (data['id'],left,right) if data and left and right and left!=right else None
+
     def _tournament_changed(self):
+        if self._sync_role!='slave':
+            pair=self._selected_series_pair()
+            if pair is not None:
+                prior=self._series_pair
+                if prior is not None and prior!=pair:
+                    best,left,right=self._series
+                    if pair==(prior[0],prior[2],prior[1]):
+                        self._show_synced_series((best,right,left))
+                    else:
+                        self._show_synced_series((best,0,0))
+                    self._change_series()
+                self._series_pair=pair
         if self._telemetry:
             self._telemetry.set_tournament_history(self.tournaments.history)
         self._refresh_operator_summary()

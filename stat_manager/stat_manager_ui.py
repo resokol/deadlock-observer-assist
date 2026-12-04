@@ -17,10 +17,10 @@ from time import monotonic
 from types import MappingProxyType
 from uuid import uuid4
 
-from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, QSize, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
+    QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QCompleter, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QPlainTextEdit, QSpinBox,
     QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
 )
@@ -237,7 +237,10 @@ class StatManagerWindow(QWidget):
         self.arrange(self.width())
         if not self.settings.value('tournament_workspace_v1',False,type=bool):
             self.settings.setValue('tournament_workspace_v1',True)
-            self.settings.setValue('section','connection')
+            # Keep an explicitly saved legacy database tab; fresh installs
+            # and other old views start on the tournament workspace.
+            if self.settings.value('section','connection',type=str) not in DATABASE_TABS:
+                self.settings.setValue('section','connection')
         self.open_section(self.settings.value('section', 'connection', type=str))
         self.refresh_profiles()
         self.update_network_choices()
@@ -570,7 +573,7 @@ class StatManagerWindow(QWidget):
         if hasattr(self,'capture_tournament') and hasattr(self,'sync_enabled'):
             self.capture_tournament.setEnabled(self.history_store is not None and
                 (not self._auto_hud_tournament() or self._parallel_tournament_fallback()) and
-                not (self.worker is not None and self.source_kind.currentData()=='final_ids'))
+                not (self.worker is not None and not self.parallel_active))
             self.render_dashboard()
 
     def render_dashboard(self):
@@ -728,7 +731,21 @@ class StatManagerWindow(QWidget):
         source_form.addRow(self.batch_panel)
         history_group, history_form = self.group('Турнир и этап')
         history_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.season_input = self.edit_row(history_form, 'Сезон', 'season')
+        self.season_input = QLineEdit(self.settings.value('season','',type=str))
+        self.season_input.setObjectName('season')
+        self.inputs['season']=self.season_input
+        self.stage_model=QStringListModel(self)
+        self.stage_completer = QCompleter(self.stage_model,self)
+        self.stage_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.season_input.setCompleter(self.stage_completer)
+        self._update_stage_choices()
+        stage_widget=QWidget()
+        stage_row=QHBoxLayout(stage_widget)
+        stage_row.setContentsMargins(0,0,0,0)
+        stage_row.addWidget(self.season_input,1)
+        self.stage_button=self.button('Выбрать…',self._choose_stage)
+        stage_row.addWidget(self.stage_button)
+        self.form_row(history_form,'Этап турнира',stage_widget)
         self.texts.bind(self.season_input, 'Например: Квалификация', 'setPlaceholderText')
         self.capture_tournament = choice()
         self.capture_tournament.setEnabled(self.history_store is not None)
@@ -768,7 +785,7 @@ class StatManagerWindow(QWidget):
         self.queue_progress.setTextVisible(False)
         self.queue_progress.setMaximumHeight(8)
         panel.addWidget(self.queue_progress)
-        self.queue_table=QTableWidget(0,5)
+        self.queue_table=QTableWidget(0,6)
         self.queue_table.setObjectName('matchQueue')
         self.queue_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.queue_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -856,6 +873,14 @@ class StatManagerWindow(QWidget):
         if not self.save_settings():
             self.final_ids_edit.setPlainText(prior)
             return False
+        try:
+            if self.history_store:
+                self.history_store.register_match_intake(added,self.tournament_context,self.season_input.text())
+        except (SqliteError,OSError,ValueError) as error:
+            self.final_ids_edit.setPlainText(prior)
+            self.save_settings()
+            self.source_error(str(error))
+            return False
         if self.worker is not None and self._final_add_requests is not None:
             self._final_add_requests.put(added)
         self.source_error('')
@@ -880,6 +905,8 @@ class StatManagerWindow(QWidget):
         rows=[]
         saved=0
         review=0
+        contexts = self.history_store.match_intake_contexts(ids) if self.history_store else {}
+        names = {row['id']:row['name'] for row in self.history_store.tournaments()} if self.history_store and ids else {}
         for ident in ids:
             st=states.get(ident,'queued')
             if (st=='saved' or self.worker is None and st=='queued') and ident not in self._queue_details:
@@ -898,12 +925,16 @@ class StatManagerWindow(QWidget):
                    else self.t('Команды не сопоставлены') if item else '—')
             winner=(item.get('winner_team') or ('Amber' if item.get('winning_side')==2 else 'Sapphire' if item.get('winning_side')==3 else '—')) if item else '—'
             needs_review=bool(item and (not item.get('amber_team') or not item.get('sapphire_team') or len(item['players'])!=12
-                                        or self.tournament_context and item.get('tournament_id')!=self.tournament_context))
+                                        or ident in contexts and contexts[ident][0] and
+                                        item.get('tournament_id')!=contexts[ident][0]))
             review+=int(needs_review)
             caption=self.t(status.get(st,st))
             if needs_review:
                 caption+=' · '+self.t('Проверить')
-            rows.append((ident,caption,teams,len(item['players']) if item else '—',winner))
+            tid,stage = contexts.get(ident,(self.tournament_context,self.season_input.text().strip()))
+            context_label = ' · '.join(filter(None,(item.get('tournament') if item else names.get(tid),
+                                                     item.get('season') if item else stage))) or '—'
+            rows.append((ident,caption,teams,len(item['players']) if item else '—',winner,context_label))
         summary=self.t('Финалы: {saved} из {total} · осталось {remaining}',
                        saved=saved,total=len(ids),remaining=len(ids)-saved)
         if review:
@@ -912,7 +943,7 @@ class StatManagerWindow(QWidget):
         self.queue_hint.setText(self.t(hint)+' · '+self.t('Декодеры: {count}',count=self.decoder_limit.value()))
         self.queue_progress.setRange(0,max(1,len(ids)))
         self.queue_progress.setValue(saved)
-        self.queue_table.setHorizontalHeaderLabels([self.t(x) for x in ('Match ID','Состояние','Команды','Игроков','Победитель')])
+        self.queue_table.setHorizontalHeaderLabels([self.t(x) for x in ('Match ID','Состояние','Команды','Игроков','Победитель','Турнир и этап')])
         self.queue_table.setRowCount(len(rows))
         for r,row in enumerate(rows):
             for c,value in enumerate(row):
@@ -1237,8 +1268,28 @@ class StatManagerWindow(QWidget):
         # The collector reads the value from its thread without calling a Qt widget.
         self.tournament_context = self.capture_tournament.currentData() or 0
         self.settings.setValue('capture_tournament_id', self.tournament_context)
+        self._update_stage_choices()
         self.render_dashboard()
         self.render_final_queue()
+
+    def _update_stage_choices(self):
+        if not hasattr(self,'stage_completer'):
+            return
+        stages = [self.t(name) for name in ('Квалификация','Основной этап','Четвертьфинал','Полуфинал','Финал')]
+        if self.history_store and self.tournament_context:
+            stages.extend(self.history_store.tournament_stages(self.tournament_context))
+        self.stage_model.setStringList(list(dict.fromkeys(s for s in stages if s)))
+
+    def _choose_stage(self):
+        self._update_stage_choices()
+        values=self.stage_completer.model().stringList()
+        current=self.season_input.text().strip()
+        if current and current not in values:
+            values.insert(0,current)
+        selected,ok=QInputDialog.getItem(self,self.t('Этап турнира'),self.t('Этап турнира'),
+                                        values,max(0,values.index(current) if current in values else 0),True)
+        if ok:
+            self.season_input.setText(selected.strip())
 
     def configure_tournaments(self):
         if self.history_store is None:
@@ -1426,6 +1477,12 @@ class StatManagerWindow(QWidget):
         if not self.save_settings():
             return
 
+        try:
+            if ids and self.history_store:
+                self.history_store.register_match_intake(ids,self.tournament_context,inputs['season'])
+        except (SqliteError,OSError,ValueError) as error:
+            self.source_error(str(error))
+            return
         template = Path(inputs['template']) if inputs['template'] and required else None
         args = Namespace(match_id=match_id, source=inputs['source'], template=template, hidden_king_side=3,
                          archive=self.directory / 'snapshots.jsonl', archive_limit=DEFAULT_SEGMENT_BYTES,
@@ -1544,7 +1601,8 @@ class StatManagerWindow(QWidget):
         self.source_group.setEnabled(not collecting)
         self.destination_group.setEnabled(not collecting)
         self.archive_mode.setEnabled(not collecting)
-        self.season_input.setEnabled(not collecting)
+        self.season_input.setEnabled(not collecting or self.source_kind.currentData()=='final_ids')
+        self.stage_button.setEnabled(self.season_input.isEnabled())
         self.start_button.setVisible(not collecting)
         self.stop_button.setVisible(collecting)
         self.stop_button.setEnabled(collecting)

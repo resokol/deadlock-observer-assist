@@ -136,6 +136,7 @@ class FinalMatchQueue:
         """Coordinator-thread only; add rounds without interrupting active work."""
         known=set(self.ids)
         new=tuple(dict.fromkeys(i for i in ids if i not in known))
+        self.store.register_match_intake(new,self.tournament_provider(),self.season)
         self.ids+=new
         for ident in new:
             if self.store.matches(match_id=ident):

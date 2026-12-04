@@ -154,6 +154,10 @@ class HistoryStore(DatabaseEditor):
                     FOREIGN KEY(tournament_id, team_id) REFERENCES tournament_teams(tournament_id,id) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS sheet_roster_team ON tournament_sheet_rosters(tournament_id,team_id);
+                CREATE TABLE IF NOT EXISTS match_intake_context (
+                    match_id TEXT PRIMARY KEY, tournament_id INTEGER NOT NULL DEFAULT 0,
+                    season TEXT NOT NULL DEFAULT ''
+                );
                 CREATE TABLE IF NOT EXISTS tournament_matches (
                     match_id TEXT PRIMARY KEY REFERENCES matches(match_id),
                     tournament_id INTEGER NOT NULL REFERENCES tournaments(id),
@@ -221,6 +225,35 @@ class HistoryStore(DatabaseEditor):
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
             self._db.execute('PRAGMA user_version=7')
+
+    def register_match_intake(self, match_ids, tournament_id, season):
+        """Freeze the original operator context, independently of final arrival."""
+        ids = tuple(dict.fromkeys(str(ident) for ident in match_ids))
+        with self._lock, self._db:
+            for ident in ids:
+                existing=self._db.execute('''SELECT m.season,tm.tournament_id FROM matches m
+                    LEFT JOIN tournament_matches tm USING(match_id)
+                    WHERE m.match_id=? AND m.final=1''',(ident,)).fetchone()
+                context=(existing['tournament_id'] or 0,existing['season']) if existing else (
+                    int(tournament_id or 0),str(season or '').strip())
+                self._db.execute('INSERT OR IGNORE INTO match_intake_context VALUES(?,?,?)',(ident,*context))
+
+    def tournament_stages(self, tournament_id):
+        with self._lock:
+            return [row[0] for row in self._db.execute(
+                """SELECT DISTINCT m.season FROM matches m JOIN tournament_matches tm USING(match_id)
+                   WHERE tm.tournament_id=? AND m.season<>'' ORDER BY m.season""", (tournament_id,))]
+
+    def match_intake_contexts(self, match_ids):
+        with self._lock:
+            result = {}
+            for ident in match_ids:
+                row = self._db.execute(
+                    'SELECT tournament_id,season FROM match_intake_context WHERE match_id=?',
+                    (str(ident),)).fetchone()
+                if row is not None:
+                    result[str(ident)] = (row['tournament_id'], row['season'])
+            return result
 
     def save_final_matches(self, records):
         """Save game-confirmed snapshots independently of history/tournament results."""
@@ -452,6 +485,10 @@ class HistoryStore(DatabaseEditor):
                                 'SELECT 1 FROM history_cleared_matches WHERE match_id=?',
                                 (match_id, match_id)).fetchone():
                 return 0
+            intake = self._db.execute('SELECT tournament_id,season FROM match_intake_context WHERE match_id=?',
+                                      (match_id,)).fetchone()
+            if intake is not None:
+                tournament_id, season = intake['tournament_id'], intake['season']
             existing = self._db.execute('SELECT final, winning_side, result_source, duration_seconds, sampled_at, last_observed FROM matches WHERE match_id=?',
                                         (match_id,)).fetchone()
             if existing and existing['final'] and self._authoritative_match(match_id):

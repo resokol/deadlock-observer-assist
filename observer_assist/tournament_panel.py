@@ -191,6 +191,9 @@ class TournamentPanel(QWidget):
         self.amber, self.sapphire = QComboBox(), QComboBox()
         form.addRow('Янтарные', self.amber)
         form.addRow('Сапфировые', self.sapphire)
+        self.swap_sides_button=QPushButton('Поменять стороны команд')
+        self.swap_sides_button.clicked.connect(self.swap_sides)
+        form.addRow(self.swap_sides_button)
         self.winner = QComboBox()
         self.winner.addItem('Выберите победителя', None)
         form.addRow('Победитель', self.winner)
@@ -246,7 +249,7 @@ class TournamentPanel(QWidget):
         layout.addWidget(self.status)
         self._editors = (self.tournament, self.name, self.create, self.team_name, self.add_team,
                          self.player_name, self.player_account, self.add_player, self.add_player_by_account, self.amber, self.sapphire,
-                         self.winner, self.record, self.import_players, self.import_rosters, self.rename_team,
+                         self.winner, self.swap_sides_button, self.record, self.import_players, self.import_rosters, self.rename_team,
                          self.upload_logo, self.clear_logo, self.edit_nickname, self.edit_nickname_scale,
                          self.remove_team, self.remove_player, self.recover_result,
                          self.live_result, self.pending_attempts, self.retry_result, self.delete_result, self.clear_results)
@@ -321,6 +324,18 @@ class TournamentPanel(QWidget):
         self.settings.remove('tournament/sideMatchId')
         self.import_status.clear()
         self._display(self.store.get(self.tournament.currentData()))
+
+    def swap_sides(self):
+        if self._slave:
+            return
+        left,right=self.amber.currentData(),self.sapphire.currentData()
+        if not left or not right or left==right:
+            return
+        with QSignalBlocker(self.amber), QSignalBlocker(self.sapphire):
+            self.amber.setCurrentIndex(self.amber.findData(right))
+            self.sapphire.setCurrentIndex(self.sapphire.findData(left))
+        self.winner.setCurrentIndex(0)
+        self._select_sides()
 
     def _select_sides(self):
         if self._slave:
@@ -809,6 +824,7 @@ class TournamentPanel(QWidget):
 
     def _refresh_result_controls(self, *_):
         active = not self._slave and self.history.data is not None
+        self.swap_sides_button.setEnabled(bool(active and self.history.left and self.history.right and self.history.left!=self.history.right))
         self.retry_result.setEnabled(bool(active and self.pending_attempts.currentData()))
         self.delete_result.setEnabled(bool(active and self.matches.currentItem()))
         self.clear_results.setEnabled(bool(active and self.history.data["matches"]))
