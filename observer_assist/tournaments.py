@@ -1184,9 +1184,15 @@ class TournamentStore:
                 if previous.get('request') != request:
                     raise ValueError('Этот код записи уже использован для другого результата.')
                 return attempt_id
+            # Some Windows clocks return the same nanosecond value for two
+            # consecutive operations. Keep a correction strictly after the
+            # receipt it supersedes even when the wall clock has not advanced.
+            created_at = time.time_ns()
+            if _supersedes is not None:
+                created_at = max(created_at, self._attempt(_supersedes)['createdAt'] + 1)
             payload = {'version': 1, 'attemptId': attempt_id, 'tournamentId': tournament_id,
                        'left': left, 'right': right, 'winner': winner, 'matchId': match_id,
-                       'createdAt': time.time_ns(), 'snapshot': snapshot}
+                       'createdAt': created_at, 'snapshot': snapshot}
             if request is not None:
                 payload['request'] = request
             if _supersedes is not None:

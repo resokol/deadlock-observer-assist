@@ -922,7 +922,7 @@ def run(args, *, stop=None, observe=None):
         if intermediate_url is not None:
             sources.append(Thread(target=poll_intermediate_matches,
                                   args=(intermediate_url, intermediate_sink, stopped), daemon=True))
-    if endpoints and observe and getattr(args, 'tournament_sync', True):
+    if endpoints and observe and getattr(args, 'tournament_sync', False):
         sync_url = tournament_sync_endpoint(args.source)
         if sync_url is not None:
             sources.append(Thread(target=poll_tournament_sync,

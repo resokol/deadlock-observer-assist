@@ -274,7 +274,10 @@ def test_panel_requires_confirmation_and_shows_both_transfer_targets(tmp_path, m
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_same_match_local_pending_result_does_not_deadlock_confirmed_team_correction(tmp_path):
+def test_same_match_local_pending_result_does_not_deadlock_confirmed_team_correction(tmp_path, monkeypatch):
+    # Windows can produce identical wall-clock timestamps for both receipts.
+    from observer_assist import tournaments
+    monkeypatch.setattr(tournaments.time, "time_ns", lambda: 1_796_380_000_000_000_000)
     with TournamentStore(tmp_path/'hud.sqlite') as store:
         tid,left,right = registered(store)
         old = previous_frame()
