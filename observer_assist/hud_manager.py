@@ -212,6 +212,7 @@ class HudManager(QWidget):
                                            lambda: self._telemetry.tournament_match() if self._telemetry else None,
                                            recover_match=self._recover_match)
         self.tournaments.changed.connect(self._tournament_changed)
+        self.tournaments.dsm_history_changed.connect(self._dsm_history_changed)
         self.hud_sync = HudSyncPanel(self.settings, self._shared_hud_state, self._apply_shared_hud_state,
                                      result_service=self.tournaments.result_service)
         self.hud_sync.role_changed.connect(self._sync_role_changed)
@@ -516,6 +517,7 @@ class HudManager(QWidget):
             self._telemetry.set_observer_fade_ms(observer_fade_ms(self.settings))
             self._telemetry.set_series(*self._series)
             self._telemetry.set_tournament_history(self.tournaments.history)
+            self._telemetry.set_dsm_overlay_history(self.tournaments.dsm_history)
             if not self.settings.contains('heroHistoryEnabled'):
                 self._telemetry.set_hero_history_enabled(True)
             # The game feed already exists; warm the observer graphics only
@@ -544,6 +546,10 @@ class HudManager(QWidget):
             self.settings.setValue(key, value)
         if self._telemetry:
             self._telemetry.set_series(*self._series)
+
+    def _dsm_history_changed(self, data):
+        if self._telemetry:
+            self._telemetry.set_dsm_overlay_history(data)
 
     def _tournament_changed(self):
         if self._telemetry:

@@ -135,6 +135,7 @@ class PanoramaTelemetryServer:
                                               on_completed_metadata=self._save_completed_metadata) if match_backup is not None else None
         self._tournament_provider = tournament_provider
         self._analytics = build_tournament_analytics(None)
+        self._dsm_overlay_data = None
         self._carousel_seconds = CAROUSEL_DEFAULT_SECONDS
         # A Browser source can remain loaded in OBS across manager upgrades.
         # Its existing JS must detect changed shipped graphics instead of
@@ -459,9 +460,20 @@ class PanoramaTelemetryServer:
             data = getattr(history, 'data', None) or {}
             self._match_backup.confirm_results({match['id']: match['winner'] for match in data.get('matches', [])})
 
+    def set_dsm_overlay_history(self, data):
+        """Opt-in read-only qualification snapshot; does not alter HUD Gold."""
+        with self._updates:
+            self._dsm_overlay_data = deepcopy(data)
+            self._refresh_overlay_history()
+            self._revision += 1
+            self._updates.notify_all()
+
     def _refresh_overlay_history(self):
         from .tournaments import checkpoint_history
-        projected=checkpoint_history(self._tournament_history,self._overlay_checkpoints.values())
+        from .dsm_overlay_history import reporting_history
+        projected=reporting_history(self._dsm_overlay_data,self._tournament_history)
+        if projected is None:
+            projected=checkpoint_history(self._tournament_history,self._overlay_checkpoints.values())
         self._analytics=build_tournament_analytics(getattr(projected,'data',None))
         self._hero_statistics.set_tournament_history(projected)
 

@@ -477,3 +477,39 @@ A LAN request reads the current database, including local corrections and remova
 intermediate results do not enter tournament rankings. Missing measurements are blank.
 `best_kill_streak_observed` is the highest directly recorded streak during
 available telemetry, not an estimate from total kills; older matches may lack it.
+
+For parallel tournament capture, register each team's Steam account IDs in one
+tournament and select it as the capture tournament. Exact HUD tournament
+bindings take priority over this fallback; direct Match ID final collection uses
+the selected tournament too. Sides are resolved afresh from the roster of each
+match. Repeated Match IDs do not count as additional games. Unknown or ambiguous
+teams must be checked and assigned manually rather than guessed by nickname.
+DSM tournament KDA is (total kills + total assists) / max(1, total deaths) over
+completed matches with all three counters available. Missing metrics are excluded
+from their averages. A correctly assigned DSM-only final is visible in the
+combined tournament analytics without modifying the canonical HUD tournament.
+
+### Qualification stages and HUD overlays (DSM 1.0.30 / HUD 0.4.53)
+
+For EMD.ONE CUP 2026, use a single tournament and a distinct season label
+such as `EMD.ONE CUP 2026 — Qualification` before starting capture. Submit all
+Match IDs in the final-only queue (13 simultaneous games are supported; only
+three metadata requests run concurrently). Use 0 decoders for API-only finals
+unless more data is required. Results arrive when exact terminal metadata is
+published; unavailable final counters are not fabricated.
+
+The first nonempty season assigned to a match survives repeated automatic
+capture; an operator can correct it explicitly in the database editor.
+After qualification, select a new season such as `EMD.ONE CUP 2026 — Playoffs`
+without creating a second tournament. The season graphics feed includes all
+players under `record_type=player, section=aggregate`, as well as the existing
+top-12, leaders and records. The tournament feed includes both stages.
+
+In Stat Manager → Analytics, select the tournament, then **Save HUD Alt+2/3/7
+history…** and select the qualification stage (or the entire tournament).
+On each HUD PC, open Tournament → **Load DSM history for Alt+2/3/7…** and
+choose that JSON file. The snapshot is explicitly read-only for overlays, and
+uses Steam account IDs rather than guessed nicknames; it does not change Gold
+results, rosters, live telemetry or synchronization. Reload after results
+change; **Return to local HUD history** disables the import. It is a session
+selection, not an automatic background network write.

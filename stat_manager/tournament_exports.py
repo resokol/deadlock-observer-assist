@@ -269,6 +269,7 @@ def _rich_rows(store, match_ids):
     from .history import _account
     allowed=('heroName','accuracy','headshotRate','killParticipation','selfHealing',
              'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout')
+    merged={}
     archives = store.final_matches(next(iter(match_ids))) if len(match_ids)==1 else store.final_matches()
     for archive in archives:
         mid=archive['matchId']
@@ -280,8 +281,16 @@ def _rich_rows(store, match_ids):
             for p in team.get('players',[]):
                 if not isinstance(p,dict) or not _account(p) or p.get('heroId') is None:
                     continue
-                yield (mid,_account(p),team['side'],str(p['heroId'])), {k:p[k] for k in allowed if p.get(k) is not None}
-    for gold in store.tournament_analytics_data():
+                key=(mid,_account(p),team['side'],str(p['heroId']))
+                merged.setdefault(key,{}).update({k:p[k] for k in allowed if p.get(k) is not None})
+    # The live final-result feed should not project every historical match.
+    if len(match_ids)==1:
+        match=next(iter(store.matches(match_id=next(iter(match_ids)))),None)
+        projections=(store.tournament_analytics_data(match['tournament_id'],match_ids=match_ids)
+                     if match and match['tournament_id'] is not None else [])
+    else:
+        projections=store.tournament_analytics_data(match_ids=match_ids)
+    for gold in projections:
         people={p['id']:p for team in gold['teams'] for p in team['players']}
         for match in gold['matches']:
             if str(match['id']) not in match_ids:
@@ -289,7 +298,9 @@ def _rich_rows(store, match_ids):
             for p in match['players']:
                 person=people.get(p['playerId'],{})
                 if person.get('accountId'):
-                    yield (str(match['id']),str(person['accountId']),p['side'],str(p.get('hero'))),{k:p[k] for k in allowed if p.get(k) is not None}
+                    key=(str(match['id']),str(person['accountId']),p['side'],str(p.get('hero')))
+                    merged.setdefault(key,{}).update({k:p[k] for k in allowed if p.get(k) is not None})
+    yield from merged.items()
 
 
 def final_match_table(store, match_id):
@@ -432,6 +443,10 @@ def season_table(store, season):
     ordered=sorted(enriched,key=lambda p:(-p['wins'],-(p['win_rate'] or 0),-(p['kda'] or 0),p['identity']))
     for rank,p in enumerate(ordered[:12],1):
         rows.append({'record_type':'player','section':'top_12',**ctx,**p,'rank':rank})
+    # Preserve the existing top-12 view, but allow a graphics station to
+    # retrieve every qualifying player (not just those on the leaderboard).
+    for rank,p in enumerate(ordered,1):
+        rows.append({'record_type':'player','section':'aggregate',**ctx,**p,'rank':rank})
     for field in (*METRICS,'kda'):
         for mode,key in [('average','kda' if field=='kda' else 'avg_'+field),
                          ('total','total_'+field)]:
@@ -452,7 +467,7 @@ def season_table(store, season):
             m=ordered_matches[0]
             rows.append({'record_type':'match_record','section':'records',**ctx,**_match_context(m),'rank':1,
                          'metric':metric,'value':m['duration_seconds'],'samples':len(timed)})
-    report=tournament_analytics({'id':season_export_id(season),'name':ctx['season'],'matches':at_matches,
+    report=tournament_analytics({'id':season_export_id(season),'name':ctx['season'],'matches':at_matches,'aggregateKda':True,
                                  'teams':[{**team,'players':list(team['players'].values())} for team in at_teams.values()]})
     for section in ('heroes','playerHeroes','builds','objectives','lanes'):
         for rank,p in enumerate(report[section][:12],1):

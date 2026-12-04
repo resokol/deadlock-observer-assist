@@ -140,6 +140,11 @@ def tournament_analytics(data):
                             'heroDamage': _metric(p.get('heroDamage')), 'heroHealing': _metric(p.get('heroHealing')),
                             'objectiveDamage': _metric(p.get('objectiveDamage')),
                             'killParticipation': kp, 'kills': kills, 'kda': kda, 'winRate': None if provisional else int(won)}
+            if kda is not None and not provisional:
+                sums=values.setdefault('kdaTotals',[0,0,0])
+                sums[0]+=kills+assists
+                sums[1]+=deaths
+                sums[2]+=1
             for field, value in measurements.items():
                 if value is not None:
                     values['metrics'][field].append(value)
@@ -208,9 +213,15 @@ def tournament_analytics(data):
             report['teams'].append(team)
     report['teams'].sort(key=lambda t: (-t['wins'], -(t['winRate'] if t['winRate'] is not None else -1), t['id']))
     for pid, stats in player_stats.items():
+        metrics={metric:_summary(stats['metrics'][metric]) for metric in _METRICS}
+        # DSM uses aggregate KDA across completed games; the native HUD keeps
+        # its existing per-match-average convention unless explicitly opted in.
+        if data.get('aggregateKda') is True:
+            totals=stats.get('kdaTotals',[0,0,0])
+            metrics['kda']={'value':totals[0]/max(1,totals[1]) if totals[2] else None,'n':totals[2]}
         report['players'].append({**people[pid], 'matches': stats['matches'], 'wins': stats['wins'],
                                   'winRate': stats['wins'] / stats['matches'] if stats['matches'] else None,
-                                  'metrics': {metric: _summary(stats['metrics'][metric]) for metric in _METRICS}})
+                                  'metrics': metrics})
     report['players'].sort(key=lambda p: (-p['matches'], -p['wins'], p['id']))
     for metric in _LEADERS:
         ordered = sorted((p for p in report['players'] if p['metrics'][metric]['n']),

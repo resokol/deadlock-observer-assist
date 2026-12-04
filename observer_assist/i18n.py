@@ -905,6 +905,8 @@ URL JSON из HUD Manager	JSON URL from HUD Manager
 Локальная история	Local history
 На ПК наблюдателя включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.	On the observer PC, enable LAN access in HUD Manager and copy the match JSON URL.
 Наблюдаемые матчи с Match ID сохраняются автоматически.	Observed matches with a Match ID are saved automatically.
+Турнир по умолчанию: {name} · точный контекст HUD имеет приоритет	Default tournament: {name} · exact HUD context takes priority
+Наблюдаемые матчи с Match ID сохраняются автоматически. При параллельном сборе выбранный турнир — резервный для новых матчей без точного контекста HUD.	Observed matches with Match ID are saved automatically. For parallel collection the selected tournament is the fallback for new games without exact HUD context.
 Название сезона (необязательно)	Season name (optional)
 Название, ключ, путь JSON или игрок	Name, key, JSON path or player
 Не удалось прочитать сетевые интерфейсы.	Could not read the network interfaces.

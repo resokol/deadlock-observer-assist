@@ -1,5 +1,6 @@
 """Durable locally observed match results, without nickname-based identity joins."""
 
+from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone as utc_timezone
 from math import isfinite
 from pathlib import Path
@@ -529,7 +530,7 @@ class HistoryStore(DatabaseEditor):
                 ON CONFLICT(match_id) DO UPDATE SET
                     last_observed=MAX(matches.last_observed, excluded.last_observed),
                     started_at=COALESCE(excluded.started_at, matches.started_at),
-                    season=CASE WHEN excluded.season='' THEN matches.season ELSE excluded.season END,
+                    season=CASE WHEN matches.season='' THEN excluded.season ELSE matches.season END,
                     final=MAX(matches.final, excluded.final),
                     winning_side=CASE WHEN matches.final=1 AND (matches.result_source='operator' OR
                             (matches.winning_side IS NOT NULL AND EXISTS (
@@ -549,6 +550,8 @@ class HistoryStore(DatabaseEditor):
             from .live_tournament import bind_recorded_match, context_accounts
             bind_recorded_match(self,match_id)
             verified_accounts=context_accounts(self,match_id,records)
+            incoming_heroes=Counter((side,str(p.get('heroId'))) for side,_,p in records
+                                    if type(p.get('heroId')) is int and p['heroId']>0)
             for side, slot, player in records:
                 account = _account(player) or verified_accounts.get((side,slot))
                 identity = f'account:{account}' if account else f'unknown:{match_id}:{side}:{slot}'
@@ -573,6 +576,19 @@ class HistoryStore(DatabaseEditor):
                 if final and account is None and any(row['account_id'] for row in prior) and not compatible:
                     continue
                 resolved = next((row for row in compatible if row['identity'].startswith('unknown:')), None)
+                # A nickname can change while the same match is being observed.
+                # A confirmed account plus the exact side, slot and unique numeric
+                # hero is independent evidence; never join unrelated nicknames.
+                hero = player.get('heroId')
+                if account and resolved is None and type(hero) is int and hero>0 and incoming_heroes[side,str(hero)]==1:
+                    candidates=[row for row in prior if row['identity'].startswith('unknown:') and
+                                row['hero_id']==str(hero) and row['account_id'] is None]
+                    same_hero=self._db.execute('''SELECT r.identity,p.account_id,r.slot FROM player_results r
+                        JOIN players p USING(identity) WHERE r.match_id=? AND r.side=? AND r.hero_id=?''',
+                        (match_id,side,str(hero))).fetchall()
+                    if len(candidates)==1 and all(row['identity']==candidates[0]['identity'] or
+                            row['account_id']==account and row['slot']==slot for row in same_hero):
+                        resolved=candidates[0]
                 self._db.execute('''INSERT INTO players VALUES (?, ?, ?, ?)
                     ON CONFLICT(identity) DO UPDATE SET
                     name=CASE WHEN excluded.last_seen >= players.last_seen THEN excluded.name ELSE players.name END,
@@ -594,7 +610,7 @@ class HistoryStore(DatabaseEditor):
                     values['souls_per_minute'] = 60 * values['souls'] / duration
                 if account and resolved:
                     for key in METRICS:
-                        if values[key] is None:
+                        if values[key] is None and (existing_player is None or existing_player[key] is None):
                             values[key] = resolved[key]
                     self._db.execute('DELETE FROM player_results WHERE match_id=? AND identity=?',
                                      (match_id, resolved['identity']))
@@ -647,7 +663,7 @@ class HistoryStore(DatabaseEditor):
                                    (str(match_id),)).fetchone()
             return json.loads(row['payload']) if row else None
 
-    def tournament_analytics_data(self, tournament_id=None):
+    def tournament_analytics_data(self, tournament_id=None, *, match_ids=None):
         """Local reporting projection of Gold and native DSM tournaments."""
         with self._lock:
             result = []
@@ -655,6 +671,11 @@ class HistoryStore(DatabaseEditor):
                 local_id = tournament['id']
                 if tournament_id is not None and tournament_id != local_id:
                     continue
+                filters={'tournament_id':local_id}
+                if match_ids is not None and len(match_ids)==1:
+                    filters['match_id']=next(iter(match_ids))
+                local_rows=[row for row in self.matches(**filters)
+                            if match_ids is None or row['match_id'] in match_ids]
                 gold = self.hud_tournament_data(local_id)
                 if gold is not None:
                     hidden = {row['match_id'] for row in self._db.execute(
@@ -662,46 +683,93 @@ class HistoryStore(DatabaseEditor):
                         "UNION SELECT match_id FROM history_cleared_matches")}
                     originals = {row['match_id']: json.loads(row['original']) for row in self._db.execute(
                         'SELECT match_id,original FROM history_gold_corrections')}
-                    local = {row['match_id']: row for row in self.matches(tournament_id=local_id)}
+                    local = {row['match_id']: row for row in local_rows}
                     matches = []
                     for match in gold['matches']:
                         ident = str(match['id'])
-                        if ident in hidden:
+                        if ident in hidden or (match_ids is not None and ident not in match_ids):
                             continue
                         if ident in originals:
                             current = local.get(ident)
                             if current is None or current['winning_side'] not in (2, 3):
                                 continue
                             match = self._corrected_gold_match(match, current, originals[ident], gold['teams'])
+                        if ident in local:
+                            match={**match,'season':local[ident]['season']}
                         matches.append(match)
-                    result.append({**gold, 'matches': matches, 'localId': local_id})
+                    # Gold may be shared by several HUDs, while DSM can finish
+                    # additional games directly. Keep the canonical payload
+                    # immutable, but project each correctly assigned local final
+                    # exactly once into the reporting view.
+                    projected_teams={t['id']:t for t in gold['teams']}
+                    mapped={r['local_id']:r['source_id'] for r in self._db.execute(
+                        '''SELECT g.local_id,g.source_id FROM hud_gold_teams g JOIN hud_gold_tournaments t
+                          ON g.tournament_id=t.source_id WHERE t.local_id=?''',(local_id,))}
+                    local_teams=self._analytics_local_teams(local_id,projected_teams,mapped,gold_mode=True)
+                    canonical_ids={str(m['id']) for m in gold['matches']}
+                    for ident, row in local.items():
+                        if ident not in canonical_ids:
+                            projected=self._analytics_local_match(row,local_teams)
+                            if projected:
+                                matches.append(projected)
+                    result.append({**gold,'teams':list(projected_teams.values()),'matches':matches,
+                                   'localId':local_id,'aggregateKda':True})
                     continue
-                teams = {t['id']: {'id': str(t['id']), 'name': t['name'], 'players': {}}
-                         for t in self._tournament_teams(local_id)}
-                matches = []
-                for match in self.matches(tournament_id=local_id):
-                    left, right = match['amber_team_id'], match['sapphire_team_id']
-                    if left not in teams or right not in teams or match['winning_side'] not in (2,3):
-                        continue
-                    players = []
-                    for p in match['players']:
-                        team = teams[left if p['side'] == 2 else right]
-                        ident = p['identity']
-                        # Stable account/match-specific identity; team membership is explicit.
-                        player_id = f"{team['id']}:{ident}"
-                        team['players'][player_id] = {'id': player_id, 'name': p['name'],
-                                                       'accountId': p['account_id']}
-                        hero = p['hero_id']
-                        players.append({'playerId': player_id, 'side': p['side'],
-                                        'hero': int(hero) if hero and hero.isdecimal() else hero,
-                                        **{PLAYER_FIELDS.get(key,key):p[key] for key in METRICS}})
-                    matches.append({'id':match['match_id'],'left':str(left),'right':str(right),
-                                    'winner':match['winning_side'],'durationSeconds':match['duration_seconds'],
-                                    'players':players})
-                result.append({'id':f'dsm:{local_id}', 'localId':local_id, 'name':tournament['name'],
-                               'teams':[{**t,'players':list(t['players'].values())} for t in teams.values()],
-                               'matches':matches})
+                projected_teams={}
+                teams=self._analytics_local_teams(local_id,projected_teams,{})
+                matches=[]
+                for row in local_rows:
+                    projected=self._analytics_local_match(row,teams)
+                    if projected:
+                        matches.append(projected)
+                result.append({'id':f'dsm:{local_id}','localId':local_id,'name':tournament['name'],
+                               'teams':list(projected_teams.values()),'matches':matches,'aggregateKda':True})
             return result
+
+    def _analytics_local_teams(self, local_id, projected, mapped, *, gold_mode=False):
+        teams={}
+        for team in self._tournament_teams(local_id):
+            source=mapped.get(team['id'],'dsm-team:'+str(team['id']) if gold_mode else str(team['id']))
+            if source not in projected:
+                projected[source]={'id':source,'name':team['name'],'players':[]}
+            teams[team['id']]=projected[source]
+        return teams
+
+    def _analytics_local_match(self,match,teams):
+        left,right=match['amber_team_id'],match['sapphire_team_id']
+        if left not in teams or right not in teams or match['winning_side'] not in (2,3):
+            return None
+        # The archive may contain genuine extra counters; corroborate by match,
+        # account, hero and actual side. Never substitute a later roster.
+        extras={}
+        for original in self.final_matches(match['match_id']):
+            for team in original['snapshot'].get('teams',[]):
+                for p in team.get('players',[]):
+                    if not isinstance(p,dict) or not _account(p) or p.get('heroId') is None:
+                        continue
+                    key=(_account(p),team.get('side'),str(p['heroId']))
+                    extras[key]={k:p[k] for k in ('heroName','accuracy','headshotRate','selfHealing',
+                        'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout') if p.get(k) is not None}
+        players=[]
+        for p in match['players']:
+            team=teams[left if p['side']==2 else right]
+            account=p['account_id']
+            candidates=[person for person in team['players'] if account and str(person.get('accountId'))==account]
+            if len(candidates)==1:
+                player_id=candidates[0]['id']
+            else:
+                player_id=f"{team['id']}:{p['identity']}"
+                if not any(person['id']==player_id for person in team['players']):
+                    team['players'].append({'id':player_id,'name':p['name'],'accountId':account})
+            hero=p['hero_id']
+            fields={PLAYER_FIELDS.get(k,k):p[k] for k in METRICS}
+            fields['heroHealing']=p['healing']
+            players.append({**extras.get((account,p['side'],str(hero)),{}),
+                            'playerId':player_id,'side':p['side'],'localName':p['name'],
+                            'hero':int(hero) if hero and hero.isdecimal() else hero,**fields})
+        return {'id':match['match_id'],'left':teams[left]['id'],'right':teams[right]['id'],
+                'winner':match['winning_side'],'durationSeconds':match['duration_seconds'],
+                'recordedAt':match['played_at'],'season':match['season'],'localCorrection':True,'players':players}
 
     @staticmethod
     def _corrected_gold_match(match, current, original, teams):

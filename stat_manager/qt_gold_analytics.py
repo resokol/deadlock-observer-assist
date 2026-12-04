@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlite3 import Error as SqliteError
 
 from PySide6.QtCore import QIODevice, QSaveFile, Qt
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QInputDialog,
                                QPushButton, QSizePolicy, QTabWidget, QVBoxLayout, QWidget)
 
 from observer_assist.hud_export import encode_export, overlay_export
@@ -130,6 +130,9 @@ class GoldAnalyticsPanel(QWidget):
         self.notice = label('', subtle=True)
         self.notice.setProperty('i18nUserData', True)
         layout.addWidget(self.notice)
+        self.overlay_export_button = self._bind(QPushButton(), ('Сохранить сводку для HUD Alt+2/3/7…', 'Save HUD Alt+2/3/7 history…'))
+        self.overlay_export_button.clicked.connect(self.choose_overlay_history)
+        layout.addWidget(self.overlay_export_button)
 
         self.category_row = QWidget()
         selector_layout = QHBoxLayout(self.category_row)
@@ -322,7 +325,7 @@ class GoldAnalyticsPanel(QWidget):
         for key, (_, headers) in TABLES.items():
             model = self.tables[key].model()
             model.replace([self._t(*pair) for pair in headers], rows[key], export_headers=[pair[1] for pair in headers])
-        for button in self.export_buttons:
+        for button in (*self.export_buttons,self.overlay_export_button):
             button.setEnabled(self.report is not None)
         if self._error:
             self.notice.setText(self._t('Не удалось загрузить аналитику:', 'Could not load analytics:') + ' ' + self._error)
@@ -351,6 +354,40 @@ class GoldAnalyticsPanel(QWidget):
             raise OSError(target.errorString())
         if not target.commit():
             raise OSError(target.errorString())
+
+    def choose_overlay_history(self):
+        from observer_assist.dsm_overlay_history import encode_history
+        self.refresh_tournaments()
+        data=self._tournaments.get(self.tournament.currentData())
+        if data is None:
+            return
+        seasons=sorted({m.get('season','') for m in data['matches']})
+        season=None
+        if any(seasons):
+            options=[self._t('Весь турнир','Entire tournament')]+[s or self._t('Без сезона','Unlabelled') for s in seasons]
+            selected,ok=QInputDialog.getItem(self,self._t('Этап турнира','Tournament stage'),
+                self._t('Выберите сезон/этап','Select season/stage'),options,0,False)
+            if not ok:
+                return
+            index=options.index(selected)
+            season=seasons[index-1] if index else None
+        path,_=QFileDialog.getSaveFileName(self,self._t('Сводка для HUD','HUD history'),'dsm-overlay-history.json','JSON (*.json)')
+        if not path:
+            return
+        try:
+            body=encode_history(data,season=season)
+            target=QSaveFile(path)
+            if not target.open(QIODevice.OpenModeFlag.WriteOnly):
+                raise OSError(target.errorString())
+            if target.write(body)!=len(body):
+                target.cancelWriting()
+                raise OSError(target.errorString())
+            if not target.commit():
+                raise OSError(target.errorString())
+        except (OSError,ValueError,TypeError) as exc:
+            self.notice.setText(str(exc))
+        else:
+            self.notice.setText(self._t('Сводка сохранена:', 'History saved:')+' '+path)
 
     def choose_export(self, file_format):
         if self.report is None:

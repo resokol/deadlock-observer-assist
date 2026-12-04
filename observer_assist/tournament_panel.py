@@ -60,6 +60,7 @@ def read_team_logo(path):
 
 class TournamentPanel(QWidget):
     changed = Signal()
+    dsm_history_changed = Signal(object)
     remote_result = Signal()
     remote_failure = Signal()
     profile_result = Signal(object)
@@ -103,6 +104,17 @@ class TournamentPanel(QWidget):
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         form.addRow(self.summary)
+        self.dsm_history_load = QPushButton('Загрузить сводку DSM для Alt+2/3/7…')
+        self.dsm_history_load.clicked.connect(self._load_dsm_history)
+        self.dsm_history_clear = QPushButton('Вернуть локальную историю HUD')
+        self.dsm_history_clear.clicked.connect(self._clear_dsm_history)
+        self.dsm_history_clear.setEnabled(False)
+        self.dsm_history_status = QLabel()
+        self.dsm_history_status.setWordWrap(True)
+        self.dsm_history_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.dsm_history = None
+        form.addRow(self.dsm_history_load, self.dsm_history_clear)
+        form.addRow(self.dsm_history_status)
         layout.addWidget(tournament)
 
         roster = QGroupBox('Команды и составы')
@@ -256,6 +268,8 @@ class TournamentPanel(QWidget):
         self._fill(self.amber, rows, amber, 'Выберите команду')
         self._fill(self.sapphire, rows, sapphire, 'Выберите команду')
         self.history = TournamentHistory(data, self.amber.currentData(), self.sapphire.currentData())
+        if self.dsm_history and data and self.dsm_history['id']!=data['id'] and self.dsm_history['name']!=data['name']:
+            self._clear_dsm_history()
         self._refresh_winner()
         self._show_players()
         self.matches.clear()
@@ -369,6 +383,30 @@ class TournamentPanel(QWidget):
             except ValueError:
                 pass
         self._refresh_controls()
+
+    def _load_dsm_history(self):
+        from .dsm_overlay_history import read_history
+        path,_=QFileDialog.getOpenFileName(self,'Сводка DSM для оверлеев','','JSON (*.json)')
+        if not path:
+            return
+        try:
+            data=read_history(path)
+        except (OSError,ValueError,TypeError,KeyError) as error:
+            self.dsm_history_status.setText(str(error))
+            return
+        if self.history.data and data['name']!=self.history.name and data['id']!=self.history.data['id']:
+            self.dsm_history_status.setText('Выберите тот же турнир в HUD.')
+            return
+        self.dsm_history=data
+        self.dsm_history_status.setText(f"{data['name']} · {len(data['matches'])} матчей · только оверлеи")
+        self.dsm_history_clear.setEnabled(True)
+        self.dsm_history_changed.emit(data)
+
+    def _clear_dsm_history(self):
+        self.dsm_history=None
+        self.dsm_history_status.clear()
+        self.dsm_history_clear.setEnabled(False)
+        self.dsm_history_changed.emit(None)
 
     def _import_match(self):
         if self._slave:

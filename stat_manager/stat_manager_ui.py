@@ -160,7 +160,7 @@ class StatManagerWindow(QWidget):
         self.field_sort = None
         self.field_descending = False
         self.history_store = None
-        self.tournament_context = 0
+        self.tournament_context = self.settings.value('capture_tournament_id',0,type=int)
         try:
             self.history_store = HistoryStore(self.directory / 'history.sqlite3')
         except (OSError, SqliteError, ValueError) as error:
@@ -524,9 +524,14 @@ class StatManagerWindow(QWidget):
         return (self.source_kind.currentData() == 'panorama' and self.sync_enabled.isChecked()
                 and tournament_sync_endpoint(self.inputs['source'].text().strip()) is not None)
 
+    def _parallel_tournament_fallback(self):
+        return (self.source_kind.currentData()=='panorama' and
+                (bool(self.additional_sources.toPlainText().strip()) or bool(self.final_ids_edit.toPlainText().strip())))
+
     def _update_capture_mode(self):
         if hasattr(self,'capture_tournament'):
-            self.capture_tournament.setEnabled(self.history_store is not None and not self._auto_hud_tournament())
+            self.capture_tournament.setEnabled(self.history_store is not None and
+                (not self._auto_hud_tournament() or self._parallel_tournament_fallback()))
             self.render_dashboard()
 
     def render_dashboard(self):
@@ -539,7 +544,9 @@ class StatManagerWindow(QWidget):
         self.dashboard_match.setText(self.t(title, **values))
         self.dashboard_source.setText(self.t('Источник: {name} · Игроков: {count}',
             name=self.source_kind.currentText() or '—', count=len(self.slots)))
-        if self._auto_hud_tournament():
+        if self._auto_hud_tournament() and self._parallel_tournament_fallback():
+            context=self.t('Турнир по умолчанию: {name} · точный контекст HUD имеет приоритет',name=self.capture_tournament.currentText())
+        elif self._auto_hud_tournament():
             context = self.t('Турнир HUD: {name}', name=self._hud_context_name or self.t('Ожидание данных'))
         else:
             context = self.t('Новые матчи: {name}', name=self.capture_tournament.currentText())
@@ -668,9 +675,11 @@ class StatManagerWindow(QWidget):
         self.capture_tournament.setEnabled(self.history_store is not None)
         self.capture_tournament.currentIndexChanged.connect(self.change_tournament_context)
         self.inputs['source'].textChanged.connect(lambda *_: self._update_capture_mode())
+        self.additional_sources.textChanged.connect(self._update_capture_mode)
+        self.final_ids_edit.textChanged.connect(self._update_capture_mode)
         self.form_row(history_form, 'Турнир для новых матчей', self.capture_tournament)
         history_form.addRow(self.texts.bind(label('', subtle=True),
-                                            'Наблюдаемые матчи с Match ID сохраняются автоматически.'))
+            'Наблюдаемые матчи с Match ID сохраняются автоматически. При параллельном сборе выбранный турнир — резервный для новых матчей без точного контекста HUD.'))
         layout.addWidget(history_group)
         layout.addStretch(1)
         self.source_kind.currentIndexChanged.connect(self.show_connection_options)
@@ -972,6 +981,7 @@ class StatManagerWindow(QWidget):
     def change_tournament_context(self, *_):
         # The collector reads the value from its thread without calling a Qt widget.
         self.tournament_context = self.capture_tournament.currentData() or 0
+        self.settings.setValue('capture_tournament_id', self.tournament_context)
         self.render_dashboard()
 
     def configure_tournaments(self):
@@ -1246,8 +1256,9 @@ class StatManagerWindow(QWidget):
                         raise OSError('Intermediate match archive write failed') from error
                 args.intermediate_match_sink = save_intermediate
             if getattr(args,'parallel',False):
-                automatic=bool(args.hud_sources and args.tournament_sync)
-                provider=lambda: 0 if automatic else self.tournament_context
+                # Use the explicit local fallback for newly captured games.
+                # An exact imported HUD match context remains authoritative.
+                provider=lambda: self.tournament_context
                 queue=FinalMatchQueue(args.final_ids,self.history_store,observe,season=args.season,
                                       tournament_provider=provider,decoders=args.decoder_limit) if args.final_ids else None
                 run_parallel(args,self.history_store,stop,observe,selection=lambda:self.multi_selected_slot,
