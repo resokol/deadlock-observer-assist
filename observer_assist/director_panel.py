@@ -12,6 +12,7 @@ from .i18n_qt import ui_text
 STATUS={
     'waiting':'Автокамера: жду свежие данные наблюдателя.',
     'quiet':'Автокамера: сохраняю текущий ракурс.',
+    'roster':'Автокамера: жду подтверждённого наблюдаемого игрока и его слот.',
     'hold':'Автокамера: удерживаю кадр.',
     'manual':'Автокамера: ручное управление (15 с).',
     'failed':'Автокамера: игра не подтвердила переключение. Выключите и включите режим.',
@@ -28,7 +29,7 @@ STATUS={
 
 class DirectorPanel(QGroupBox):
     def __init__(self,settings,sync,parent=None,*,input_factory=WindowsCameraInput):
-        super().__init__('Observer Assist — авторежиссёр',parent)
+        super().__init__('Deadlock Observer Assist — авторежиссёр (Panorama)',parent)
         self.sync=sync; self.settings=settings; self.input_factory=input_factory; self.input=None
         self.engine=AutoDirector(); self.client=settings.value("director/client", "", type=str)
         if len(self.client)!=32 or any(c not in "0123456789abcdef" for c in self.client):
@@ -36,15 +37,17 @@ class DirectorPanel(QGroupBox):
         self.standby=Standby(self.client)
         self._next=0; self._generation=0; self._latest=None; self._request_at=0
         layout=QVBoxLayout(self)
-        self.enabled=QCheckBox('Автоматически выбирать игрока')
+        self.enabled=QCheckBox('Включить авторежиссёр')
         layout.addWidget(self.enabled)
         row=QHBoxLayout(); row.addWidget(QLabel('Минимальная длительность кадра (с)'))
         self.hold=QSpinBox(); self.hold.setRange(3,15); self.hold.setValue(settings.value('director/hold',5,type=int))
         row.addWidget(self.hold); row.addStretch(); layout.addLayout(row)
         self.hold.valueChanged.connect(lambda n:settings.setValue('director/hold',n))
-        hint=QLabel('Panorama — основной источник. Main выбирает главный сюжет, Slave — свободный. '
+        hint=QLabel('Работает непосредственно по данным Panorama, без скриншотов и калибровки миникарты. Main выбирает главный сюжет, Slave — свободный. '
                     'Ручное переключение приостанавливает авто на 15 с. При потере Main резервный Slave берёт управление, остальные удерживают кадр.')
         hint.setWordWrap(True); layout.addWidget(hint)
+        self.source_status=QLabel('Данные Panorama: ожидание')
+        self.source_status.setWordWrap(True); layout.addWidget(self.source_status)
         self.status=QLabel(); self.status.setTextFormat(Qt.TextFormat.PlainText); self.status.setWordWrap(True); layout.addWidget(self.status)
         self.enabled.toggled.connect(self._reset)
         self.sync.role_changed.connect(self._role_changed)
@@ -72,6 +75,8 @@ class DirectorPanel(QGroupBox):
         enabled=self.enabled.isChecked()
         role=self.sync.role
         if not enabled and role!='main' and role!='slave': return
+        source_text='Данные Panorama: активный наблюдатель' if ready else 'Данные Panorama: ожидание свежего кадра. Если игра запущена без нового сборщика, перезапустите её через менеджер.'
+        if self.source_status.text()!=ui_text(self,source_text): self.source_status.setText(ui_text(self,source_text))
         if not ready:
             self.engine.propose(None,now=now)
             self._latest=None
@@ -88,7 +93,9 @@ class DirectorPanel(QGroupBox):
         if allowed:
             try:
                 if self.input is None: self.input=self.input_factory()
-                if not self.input.foreground() or self.input.operator_busy():
+                if not self.input.foreground():
+                    allowed=False; self._status('focus')
+                elif self.input.operator_busy():
                     allowed=False; self.engine.manual_until=now+15; self._status('focus')
             except (OSError,RuntimeError): allowed=False; self._status('focus')
         elif enabled: self._status(self.engine.status)

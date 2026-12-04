@@ -273,8 +273,10 @@ def test_native_urn_carrier_survives_log_and_public_hud_and_clears_on_drop(hud, 
     def publish(held):
         if held:
             player['carryingUrn'] = True
+            player['urnCarriedSeconds'] = 76
         else:
             player.pop('carryingUrn', None)
+            player.pop('urnCarriedSeconds', None)
         with path.open('a') as log:
             for packet in [dict(kind='roster', teams=sample['teams']),
                            dict(kind='frame', selected=sample['selected'])]:
@@ -288,17 +290,21 @@ def test_native_urn_carrier_survives_log_and_public_hud_and_clears_on_drop(hud, 
         server.publish(state)
 
     publish(True)
-    wait_for(lambda: js(page, "document.querySelectorAll('.urn-carrier').length === 2"))
+    wait_for(lambda: js(page, "document.querySelectorAll('.urn-carrier').length === 1 && document.querySelector('#urn-status .effect-value')?.textContent==='1:16'"))
     # Before local game art is exported the verified carrier has a textual badge.
     assert js(page, "document.querySelector('.urn-carrier').textContent") == 'Урна'
     sheet = 'icons-0000000000000001.webp'
     cv2.imwrite(str(tmp_path / sheet), np.full((16, 16, 4), 255, np.uint8))
     (tmp_path / 'catalog.json').write_text(json.dumps(dict(image=sheet, columns=1, rows=1,
         fingerprint='carrier-test', items=[], heroNames={}, heroIcons={}, abilityIcons={}, urnIcon=[0, 0])))
-    wait_for(lambda: js(page, "document.querySelectorAll('.urn-carrier .art.has-art').length === 2"))
+    wait_for(lambda: js(page, "document.querySelectorAll('.urn-carrier .art.has-art').length === 1"))
     assert js(page, "document.querySelector('.urn-glyph').style.backgroundImage.includes('icons-0000000000000001.webp')")
+    js(page,"window.lastEffectError=null;window.addEventListener('error',e=>window.lastEffectError=e.error?.stack||e.message)")
     publish(False)
-    wait_for(lambda: js(page, "!document.querySelector('.urn-carrier')"))
+    try:
+        wait_for(lambda: js(page, "!document.querySelector('.urn-carrier') && document.querySelector('#urn-status').hidden"))
+    except pytest.fail.Exception:
+        pytest.fail(str(js(page,"JSON.stringify({error:window.lastEffectError,urn:document.querySelector('#urn-status').outerHTML,roster:document.querySelector('.urn-carrier')?.outerHTML})")))
 
 
 def test_all_roster_names_share_the_configurable_font_scale(hud):
@@ -1398,18 +1404,17 @@ def test_shields_use_circular_icons_and_keep_values_in_both_player_layouts(hud, 
         view.resize(width, height)
         QTest.qWait(60)
         measure = json.loads(js(page, """JSON.stringify((() => {
-            const root = document.querySelector('#shield-status'), bounds = root.getBoundingClientRect();
+            const root = document.querySelector('#shield-status'), bounds = document.querySelector('#health-effects').getBoundingClientRect();
             return Array.from(root.children).map(row => {
                 const ring = row.querySelector('dt'), num = row.querySelector('dd');
                 const r = ring.getBoundingClientRect(), n = num.getBoundingClientRect();
-                return {above:bounds.bottom<=document.getElementById('health-bar').getBoundingClientRect().top+1 &&
-                    Math.abs(bounds.left-document.getElementById('health-bar').getBoundingClientRect().left)<5,
+                return {above:bounds.bottom<=document.getElementById('health-bar').getBoundingClientRect().top+1 && !document.querySelector('#health').contains(root),
                     key: row.dataset.shield, radius:getComputedStyle(ring).borderRadius,
                     color:getComputedStyle(ring).color, width:r.width, height:r.height,
                     text:num.textContent, label:ring.getAttribute('aria-label'),
                     transparent:getComputedStyle(root).backgroundColor === 'rgba(0, 0, 0, 0)' &&
                         getComputedStyle(root).backgroundImage === 'none',
-                    fit:n.left >= r.right - 1 && r.left >= bounds.left - 1 &&
+                    fit:n.top >= r.bottom - 1 && r.left >= bounds.left - 1 &&
                         n.right <= bounds.right+1 && n.bottom <= bounds.bottom+1 &&
                         r.bottom <= bounds.bottom+1};
             });
@@ -1703,6 +1708,7 @@ def test_bridge_powerup_badges_above_selected_hp_without_roster_changes(hud, wid
     assert js(page,"document.querySelector('#player-buffs').hidden && !document.querySelector('.roster .hud-bridge-buff')")
     sizes="JSON.stringify([...document.querySelectorAll('.roster li')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}))"
     before=settled_layout_measure(page,sizes)
+    player['carryingUrn']=True; player['urnCarriedSeconds']=43
     player['bridgeBuffs']=[{'kind':'gun','secondsRemaining':98},{'kind':'casting','secondsRemaining':12.1},
         {'kind':'movement','secondsRemaining':22},{'kind':'survival','secondsRemaining':30},
         {'kind':'unknown','secondsRemaining':99},{'kind':'gun','secondsRemaining':0}]
@@ -1710,21 +1716,23 @@ def test_bridge_powerup_badges_above_selected_hp_without_roster_changes(hud, wid
     wait_for(lambda:js(page,"document.querySelectorAll('#player-buffs .hud-bridge-buff').length===4"))
     assert settled_layout_measure(page,sizes)==before
     geometry=json.loads(js(page,"""JSON.stringify((()=>{
-        const h=document.querySelector('#health'), hp=document.querySelector('#health-bar').getBoundingClientRect(),
+        const h=document.querySelector('#health-effects'), hp=document.querySelector('#health-bar').getBoundingClientRect(),
               hr=h.getBoundingClientRect(), flame=getComputedStyle(document.querySelector('.roster-portrait[data-streak]'),'::before');
         return {buffs:[...document.querySelectorAll('#player-buffs .hud-bridge-buff')].map(e=>{
-            const r=e.getBoundingClientRect();return {name:e.querySelector('.hud-bridge-name').textContent,
+            const r=e.getBoundingClientRect();return {name:e.querySelector('.effect-ring').getAttribute('aria-label'),
                 time:e.querySelector('.hud-bridge-time').textContent,above:r.bottom<=hp.top,inside:r.left>=hr.left && r.right<=hr.right && r.top>=hr.top,
                 overflow:e.scrollWidth>e.clientWidth+1};}),
-            shield:document.querySelector('#shield-status').getBoundingClientRect().bottom<=hp.top,
-            hpInside:hp.bottom<=hr.bottom+1, duplicates:!!document.querySelector('.roster .hud-bridge-buff,.roster .roster-shield'),
+            shield:[...document.querySelectorAll('#shield-status > div')].every(e=>e.getBoundingClientRect().bottom<=hp.top),
+            hpInside:document.querySelector('#health-bar').contains(document.querySelector('#health-value')) && document.querySelector('#health-bar').contains(document.querySelector('#regen')) && !document.querySelector('#health').contains(h),
+            hpCentered:Math.abs((hp.left+hp.right)/2-(()=>{const r=document.querySelector('#health-value').getBoundingClientRect();return (r.left+r.right)/2})())<=1, duplicates:!!document.querySelector('.roster .hud-bridge-buff,.roster .roster-shield'),
             flame:flame.backgroundImage.includes('/hud-streak-ring.svg'), mask:flame.maskImage,
             animation:flame.animationName};
     })())"""))
     assert [x['name'] for x in geometry['buffs']]==['Weapon','Spirit','Speed','Health']
     assert [x['time'] for x in geometry['buffs']]==['98s','13s','22s','30s']
     assert all(x['above'] and x['inside'] and not x['overflow'] for x in geometry['buffs']),geometry
-    assert geometry['shield'] and geometry['hpInside'] and not geometry['duplicates'],geometry
+    assert geometry['shield'] and geometry['hpInside'] and geometry['hpCentered'] and not geometry['duplicates'],geometry
+    assert js(page,"document.querySelector('#urn-status .effect-value')?.textContent==='0:43'")
     assert geometry['flame'] and geometry['mask']=='none' and geometry['animation']=='hud-streak-flow',geometry
     QTest.qWait(350)
     assert view.grab().save(str(tmp_path/f'player-buff-effects-{width}-{variant or "normal"}.png'))

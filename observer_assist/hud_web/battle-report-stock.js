@@ -131,68 +131,6 @@ function fillFacts(root, entries) {
     }));
 }
 
-// SourceTV's per-player bridge modifier types correspond to the native
-// weapon, magic, movement and health powerups. No guessed expiry/ownership.
-const bridgeBuffTypes = Object.freeze({gun:'Weapon', casting:'Spirit', movement:'Speed', survival:'Health'});
-function updatePlayerBuffs(member) {
-    const root = node('player-buffs');
-    if (!root) return;
-    const entries = new Map();
-    const buffs = member?.player?.bridgeBuffs;
-    for (const buff of Array.isArray(buffs) ? buffs : []) {
-        if (!Object.hasOwn(bridgeBuffTypes,buff?.kind) || !Number.isFinite(buff.secondsRemaining) || buff.secondsRemaining <= 0) continue;
-        entries.set(buff.kind, Math.max(entries.get(buff.kind) ?? 0, Math.ceil(buff.secondsRemaining)));
-    }
-    root.hidden = !entries.size;
-    const signature = JSON.stringify([...entries]);
-    if (root.dataset.signature === signature) return;
-    root.dataset.signature = signature;
-    root.replaceChildren(...Array.from(entries, ([kind, seconds]) => {
-        const chip = element('span');
-        chip.className = 'hud-bridge-buff';
-        chip.dataset.kind = kind;
-        chip.title = bridgeBuffTypes[kind] + ': ' + seconds + 's';
-        const label = element('span', bridgeBuffTypes[kind]);
-        label.className = 'hud-bridge-name';
-        const time = element('b', seconds + 's');
-        time.className = 'hud-bridge-time';
-        chip.append(label,time);
-        return chip;
-    }));
-}
-
-function updateShields(selected, catalog) {
-    const root = node('shield-status');
-    const atlas = catalog?.shieldAtlas;
-    const shields = [
-        ['bulletShield', 'Пулевой щит', '▰'], ['techShield', 'Спиритический щит', '✦'],
-    ].filter(([key]) => Array.isArray(selected?.[key]) && selected[key].some(item => valueText(item?.text)));
-    root.hidden = !shields.length;
-    const signature = JSON.stringify([atlas?.image, ...shields.map(([key]) => selected[key])]);
-    if (root.dataset.signature === signature) return;
-    root.dataset.signature = signature;
-    root.replaceChildren(...shields.map(([key, label, fallback]) => {
-        const row = element('div');
-        row.dataset.shield = key;
-        const caption = element('dt');
-        caption.setAttribute('aria-label', label);
-        const glyph = element('i');
-        glyph.setAttribute('aria-hidden', 'true');
-        const tile = atlas?.tiles?.[key];
-        if (tile && /^icons-[0-9a-f]{16}\.webp$/.test(atlas.image)) {
-            glyph.style.maskImage = `url(/game-icons/${atlas.image})`;
-            glyph.style.maskSize = `${atlas.columns * 100}% ${atlas.rows * 100}%`;
-            glyph.style.maskPosition = `${tile[0] / Math.max(1, atlas.columns - 1) * 100}% ${tile[1] / Math.max(1, atlas.rows - 1) * 100}%`;
-            glyph.className = 'atlas-glyph';
-        } else glyph.textContent = fallback;
-        const value = selected[key].map(item => valueText(item?.text)).filter(Boolean).join(' ');
-        caption.append(glyph);
-        row.append(caption, element('dd', value));
-        row.title = label + ' · ' + value;
-        return row;
-    }));
-}
-
 function teamName(side, state) {
     const info = sides.find(([id]) => side === id);
     if (!info) return '';
@@ -315,16 +253,14 @@ function updateObjectives(state) {
 
 function updateBroadcast(state, catalog) {
     updateBlockSettings(state.settings);
-    if (!state.telemetry) { observedTotalSouls(null); updatePlayerBuffs(null); return; }
+    if (!state.telemetry) { observedTotalSouls(null); return; }
     updateRoster(state.telemetry);
     updateObjectives(state);
     const { selected, teams } = state.telemetry;
     const settings = state.settings ?? {};
     updateStamina(selected);
-    updateShields(settings.showProtection === false ? null : selected, catalog);
     const playerPanel = node('player');
     const observed = selectedRosterMember(selected, teams ?? []);
-    updatePlayerBuffs(observed);
     playerPanel.dataset.side = observed?.side ?? '';
     node('total-souls-value').textContent = display(observedTotalSouls(state.telemetry, observed));
     document.documentElement.toggleAttribute('data-critical', selected?.lowHp === true);
@@ -512,7 +448,7 @@ if (variant === 'minimap') {
         document.documentElement.classList.add('center-vitals');
         const vitals = element('div');
         vitals.className = 'vitals-dock';
-        vitals.append(node('health'), node('stamina'));
+        vitals.append(node('health-effects'), node('health'), node('stamina'));
         document.querySelector('.action-bar').prepend(vitals);
     }
     startBroadcast({ transform: broadcastState, afterRender: updateBroadcast, fixedLayout: true });

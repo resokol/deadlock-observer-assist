@@ -62,11 +62,15 @@
                         </div>
                     </div>
                 </div>
-                <div id="health" hidden>
+                <div id="health-effects" class="health-effects" aria-label="Player effects" hidden>
+                    <dl id="shield-status" class="shield-status" aria-label="Shields" hidden></dl>
                     <div id="player-buffs" class="player-buffs" aria-label="Bridge buffs" hidden></div>
-                    <dl class="shield-status" id="shield-status" aria-label="Щиты" hidden></dl>
-                    <div class="health-line"><span id="health-value"></span><span id="regen"></span></div>
-                    <div class="health-bar" role="meter" id="health-bar" aria-label="Здоровье" aria-valuemin="0"><div id="health-fill"></div></div>
+                    <div id="urn-status" class="urn-status" aria-label="Urn" hidden></div>
+                </div>
+                <div id="health" hidden>
+                    <div class="health-bar" role="meter" id="health-bar" aria-label="Здоровье" aria-valuemin="0">
+                        <div id="health-fill"></div><div class="health-line"><span id="health-value"></span><span id="regen"></span></div>
+                    </div>
                 </div>
                 <div id="stamina" hidden>
                     <div class="stamina-bar" id="stamina-bar" role="meter" aria-label="Выносливость" aria-valuemin="0"></div>

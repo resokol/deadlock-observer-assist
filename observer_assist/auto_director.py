@@ -43,15 +43,22 @@ def roster(frame):
     sides={t.get('side'):t.get('players') for t in teams}
     if set(sides)!={2,3} or any(not isinstance(v,list) for v in sides.values()):
         return {}
-    if len(sides[2])!=len(sides[3]) or len(sides[2]) not in (4,6):
-        return {}
+    complete=len(sides[2])==len(sides[3]) and len(sides[2]) in (4,6)
+    if any(len(v)>6 for v in sides.values()): return {}
+    all_rows=[p for side in (2,3) for p in sides[side]]
+    explicit=bool(all_rows) and all(isinstance(p,dict) and type(p.get('cameraSlot')) is int and 1<=p['cameraSlot']<=12 for p in all_rows)
+    if not explicit and (not complete or any(isinstance(p,dict) and "cameraSlot" in p for p in all_rows)): return {}
+    if explicit:
+        slots=[p['cameraSlot'] for p in all_rows]
+        if len(slots)!=len(set(slots)) or any(a>=b for a,b in zip(slots,slots[1:])): return {}
+        if not any(all(p['cameraSlot']<=n for p in sides[2]) and all(n<p['cameraSlot']<=2*n for p in sides[3]) for n in (4,6)): return {}
     result={}
     for side in (2,3):
         for p in sides[side]:
             if not isinstance(p,dict): return {}
             key=ident(side,p.get('name'))
             if not key or len(key)>258 or key in result: return {}
-            result[key]=(len(result)+1,p)
+            result[key]=(p['cameraSlot'] if explicit else len(result)+1,p)
     return result
 
 
@@ -125,7 +132,7 @@ class AutoDirector:
         self.last_clock=sec
         players=roster(frame); selected=observed(frame,players)
         if not selected:
-            self.status='waiting'; self.shots=[]; return None,[]
+            self.status='roster'; self.shots=[]; return None,[]
         if self.pending:
             target,when=self.pending
             if selected==target:

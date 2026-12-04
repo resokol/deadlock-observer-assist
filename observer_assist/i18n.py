@@ -5,7 +5,16 @@ import re
 from string import Formatter
 
 
-_ROWS = '''Observer Assist — авторежиссёр	Observer Assist — Auto director
+_ROWS = '''Deadlock Observer Assist — авторежиссёр (Panorama)	Deadlock Observer Assist — Auto director (Panorama)
+Включить авторежиссёр	Enable auto director
+Автокамера: жду подтверждённого наблюдаемого игрока и его слот.	Auto camera: waiting for confirmed observed player and camera slot.
+Распознавание миникарты по изображению (старый эксперимент)	Image-based minimap recognition (legacy experiment)
+Не требуется для авторежиссёра. Только дополнительная диагностика изображения.	Not required for auto director. Optional image diagnostic only.
+Данные Panorama: ожидание	Panorama data: waiting
+Данные Panorama: активный наблюдатель	Panorama data: active spectator
+Данные Panorama: ожидание свежего кадра. Если игра запущена без нового сборщика, перезапустите её через менеджер.	Panorama data: waiting for a fresh frame. If the game was launched without the new sampler, restart it through the manager.
+Работает непосредственно по данным Panorama, без скриншотов и калибровки миникарты. Main выбирает главный сюжет, Slave — свободный. Ручное переключение приостанавливает авто на 15 с. При потере Main резервный Slave берёт управление, остальные удерживают кадр.	Uses native Panorama data, without screenshots or minimap calibration. Main takes the primary story; Slave takes a free story. Manual cuts suspend auto for 15 s. If Main is lost, the standby takes over; others hold their views.
+Observer Assist — авторежиссёр	Observer Assist — Auto director
 Автоматически выбирать игрока	Automatically select player
 Минимальная длительность кадра (с)	Minimum shot duration (s)
 Panorama — основной источник. Main выбирает главный сюжет, Slave — свободный. Ручное переключение приостанавливает авто на 15 с. При потере Main резервный Slave берёт управление, остальные удерживают кадр.	Panorama first. Main takes the primary story, Slave takes a free story. Manual cuts suspend auto for 15 s. If Main is lost, the standby Slave takes over; others hold their shots.

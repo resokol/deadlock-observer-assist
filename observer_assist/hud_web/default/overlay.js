@@ -4,6 +4,7 @@ import { inventory, createInventoryTracker, itemId } from '/hud-inventory.js';
 import { setRejuvenatorBadge } from '/hud-mid-boss.js';
 import { fadeVisibility } from '/hud-observer-fade.js';
 import { renderMatchExtras } from '/hud-match-extras.js';
+import { renderPlayerEffects } from '/hud-player-effects.js';
 import { createPurchaseNotice, selectedRosterMember, createClaimWindow, createObservedReading, riftWarningState } from '/hud/packages/deadlock-default/signals.js';
 import { ACTIVE_KEYS, createAmmoReading, englishItemName, eventParticipant, heroPortraitState, meter, purchaseOrder, createEventChronology, recentPlayerPurchases,
     recentPurchases, seriesScore, splitInventory } from './signals.js';
@@ -521,9 +522,9 @@ function renderSlots(list, slots, kind, elapsed, player, catalog, bindings = [])
         const bindingIndex = /^[1-4]$/.test(slot.key || '') ? Number(slot.key) - 1 : null;
         const slotIndex = slot.index ?? (slots.length === 4 ? index : bindingIndex);
         const id = (kind === 'item' ? itemId(slot, catalog, battleAssets?.itemAliases) : slot.id) ?? (kind === 'ability' && slotIndex != null
-            ? catalog?.heroSlots[nativeHero(player, catalog)]?.[slotIndex + 1] : undefined)
-            ?? catalog?.abilityNames[localizedKey(slot.name)];
-        const tile = catalog?.abilityIcons[id];
+            ? catalog?.heroSlots?.[nativeHero(player, catalog)]?.[slotIndex + 1] : undefined)
+            ?? catalog?.abilityNames?.[localizedKey(slot.name)];
+        const tile = catalog?.abilityIcons?.[id];
         const caption = kind === 'item' ? itemCaption({ ...slot, id }, catalog) : slot.name;
         const image = tile ? undefined : iconKey(slot, kind, player?.hero, slotIndex) ?? iconKey({ ...slot, name: caption }, kind, player?.hero, slotIndex);
         const tier = kind === 'item' ? catalog?.itemTiers?.[id] : undefined;
@@ -987,7 +988,7 @@ function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, s
             frame.replaceChildren(portrait(player, catalog, state));
             frame.dataset.appearance = appearance;
         }
-        paintUrnCarrier(frame, player.carryingUrn, catalog);
+        paintUrnCarrier(frame, !node('health-effects') && player.carryingUrn, catalog);
         paintRejuvenator(fixedPlayerLayout ? frame : frame.firstElementChild, selected.rejuvenator ?? player.rejuvenator);
     }
     renderHealth({...selected, respawn:selected.respawn ?? player.respawn}, changed, identity, sampledAt);
@@ -1083,6 +1084,7 @@ async function loadGameArt(paint) {
 export function startBroadcast({ transform = state => state, afterRender = () => {}, fixedLayout = false } = {}) {
     fixedPlayerLayout = fixedLayout;
     const paint = state => {
+        renderPlayerEffects(state);
         render(state);
         afterRender(state, gameAtlas);
         renderMatchExtras(state, gameAtlas, battleAssets);

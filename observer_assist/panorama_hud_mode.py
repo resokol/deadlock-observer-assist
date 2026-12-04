@@ -48,6 +48,7 @@ WEB_FILES = {
     '/hud-mid-boss.js': ('mid-boss.js', 'text/javascript; charset=utf-8'),
     '/hud-match-extras.js': ('match-extras.js', 'text/javascript; charset=utf-8'),
     '/hud-match-extras.css': ('match-extras.css', 'text/css; charset=utf-8'),
+    '/hud-player-effects.js': ('player-effects.js', 'text/javascript; charset=utf-8'),
     '/hud-streak-ring.svg': ('streak-ring.svg', 'image/svg+xml'),
     '/hud-match-clock.js': ('match-clock.js', 'text/javascript; charset=utf-8'),
     '/hud-inventory.js': ('inventory.js', 'text/javascript; charset=utf-8'),
@@ -140,7 +141,7 @@ class PanoramaTelemetryServer:
         # revision independent from live telemetry and operator preferences.
         graphic_names = ('observer-', 'overlay-palette.', 'overview.', 'stats.',
                          'hero-stats.', 'fight-recap.', 'player-card.',
-                         'tournament-analytics.', 'purchases.', 'match-extras.', 'streak-ring.')
+                         'tournament-analytics.', 'purchases.', 'match-extras.', 'streak-ring.', 'player-effects.')
         digest = sha256()
         for path in sorted(WEB_ROOT.iterdir()):
             if path.is_file() and path.name.startswith(graphic_names):

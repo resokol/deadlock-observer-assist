@@ -342,7 +342,7 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
 .health-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--health); font-weight: 750; }
 .health-line > span + span { color: var(--muted); font-size: 12px; }
 .health-bar { height: 6px; margin-top: 3px; overflow: hidden; border: 1px solid #716348; background: var(--ink); }
-.health-bar > div { width: 0; height: 100%; background: var(--health); transition: width 110ms linear; }
+.health-bar > #health-fill { width: 0; height: 100%; background: var(--health); transition: width 110ms linear; }
 .vitals { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
 .vital { display: inline-flex; align-items: baseline; gap: 4px; color: var(--muted); font-size: 10px; }
 .vital strong { color: var(--paper); font-size: 12px; }
@@ -438,7 +438,7 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
 .purchase-history time { color: var(--muted); white-space: nowrap; }
 @keyframes purchase-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-    .health-bar > div { transition: none; }
+    .health-bar > #health-fill { transition: none; }
     .purchase { animation: none; }
 }
 .preview {
@@ -559,4 +559,66 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
 }
 @media (prefers-reduced-motion: reduce) {
     #hud :is(.roster-portrait, .player-portrait)[data-streak]::before { animation: none; }
+}
+
+
+/* Approved flat health bar. Numbers are above the fill and damage layers,
+   inside the track, with no separate caption panel or background blur. */
+#hud .health-bar {
+    position: relative;
+    height: clamp(25px, 2.05vw, 40px);
+    margin-top: 0;
+    border: 1px solid #819795;
+    background: #142324;
+    clip-path: none;
+    box-sizing: border-box;
+}
+#hud .health-bar > #health-fill { position: relative; z-index: 1; background: #70d2a5; }
+#hud .health-bar::after {
+    content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+    background: repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#172d2988 calc(10% - 1px) 10%);
+}
+#hud .health-bar .health-line {
+    position: absolute; inset: 0; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; place-items: center;
+    color: #fff; font: 850 clamp(12px, 1.15vw, 22px)/1 var(--face, sans-serif);
+    font-variant-numeric: tabular-nums; pointer-events: none;
+    text-shadow: 0 1px 2px #102020;
+}
+#hud .health-bar #health-value { color: #fff; white-space: nowrap; justify-self: center; text-align: center; }
+#hud .health-bar #regen {
+    position: absolute; right: .35em; top: 50%; transform: translateY(-50%);
+    color: #e9f4e9; font: 750 clamp(9px, .82vw, 16px)/1 var(--face,sans-serif);
+    white-space: nowrap;
+}
+html[data-critical] #hud .health-bar > #health-fill { background: var(--warning); }
+
+/* Independent transparent effect strip. Values sit below their circles. */
+#hud #health-effects {
+    --effect-size: clamp(19px,1.62vw,31px);
+    display: flex; align-items: flex-start; justify-content: center; flex-wrap: wrap;
+    gap: 3px clamp(3px,.37vw,7px); padding: 2px 3px 5px;
+    min-width: 0; box-sizing: border-box; background: transparent; box-shadow: none;
+    color: #fff;
+}
+#hud #health-effects[hidden], #hud #health-effects > [hidden] { display: none !important; }
+#hud #health-effects > :is(#shield-status,#player-buffs,#urn-status):not([hidden]) {
+    display: contents; background: transparent; padding: 0; margin: 0; border: 0; box-shadow: none;
+}
+#hud #health-effects .effect-badge {
+    display: inline-flex; flex: 0 0 auto; flex-direction: column; align-items: center; justify-content: start;
+    gap: 2px; padding: 0; margin: 0; border: 0;
+    height: auto; background: transparent; box-shadow: none; color: var(--effect-color);
+    font: 800 clamp(10px,.85vw,16px)/1 var(--face,sans-serif);
+    white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+#hud #health-effects .effect-ring {
+    display: grid; place-items: center; width: var(--effect-size); height: var(--effect-size);
+    flex: none; margin: 0; box-sizing: border-box;
+    border: 1.5px solid currentColor; border-radius: 50%; background: #132323;
+    box-shadow: none;
+}
+#hud #health-effects .effect-ring svg { width: 73%; height: 73%; }
+#hud #health-effects .effect-value {
+    display: block; color: var(--effect-color); background: transparent;
+    padding: 0; margin: 0; font: inherit; text-shadow: 0 1px 2px #101719;
 }

@@ -856,7 +856,9 @@ const nativeHudOptions = null;
                 if (name && targets.length === 1 && labelText(firstLabel(targets[0], 'PlayerName')) === name)
                     selected = {name, side};
             }
+            const previousCarrier=activeUrnCarrier;
             activeUrnCarrier = readUrnCarrier(minimap, marker, side, newPickup, selected);
+            if (previousCarrier && !activeUrnCarrier && !newPickup) urnCarry=null;
         }
         if (nativeFeedEvents.length && now - lastFeedPacket >= 1500) {
             // Periodic journal recovery remains bounded. Very long Unicode
@@ -897,9 +899,9 @@ const nativeHudOptions = null;
         }
     }
 
-    function playerRows(team, side, now, spectating) {
+    function playerRows(team, side, now, spectating, offset = null) {
         const result = [];
-        for (const row of doaSpectatorCards(team)) {
+        for (const [index,row] of doaSpectatorCards(team).entries()) {
             const name = labelText(firstLabel(row, 'PlayerName'));
             if (!name) continue;
             const portrait = row.FindChildTraverse('HeroImageArea') || row;
@@ -915,6 +917,7 @@ const nativeHudOptions = null;
                 ? {unlocked, ready: unlocked && !!row.BHasClass?.('UltimateCooldownReady')} : undefined;
             result.push({
                 name,
+                cameraSlot: offset === null ? undefined : offset + index + 1,
                 portraitX: Number.isFinite(portraitX) ? portraitX : undefined,
                 hero: labelText(firstLabel(row, 'HeroName')),
                 souls: soulLabel(row, 'SoulsValue'),
@@ -1170,6 +1173,9 @@ const nativeHudOptions = null;
         const structures = structureRows(top, spectating);
         const patronHealth = spectating && !matchEnded && typeof doaPatronHealth === 'function'
             ? doaPatronHealth(activeHud(minimap)) : {};
+        const leftSlots=doaSpectatorCards(top.FindChildTraverse('TeamFriendly')).length;
+        const rightSlots=doaSpectatorCards(top.FindChildTraverse('TeamEnemy')).length;
+        const verifiedSlots=spectating && leftSlots===rightSlots && [4,6].includes(leftSlots);
         const teams = [[2, 'Friendly'], [3, 'Enemy']].map(([side, relation]) => {
             const team = top.FindChildTraverse('Team' + relation);
             const score = top.FindChildTraverse('TeamScore' + relation);
@@ -1181,14 +1187,19 @@ const nativeHudOptions = null;
                 netWorth: netWorth ? netWorth.replace(/<[^>]+>/g, '').trim() : null,
                 kills: readNumber(firstLabel(top, relation + 'Kills')),
                 rejuvenatorCharges: rejuv.length === 1 ? rejuv[0] : undefined,
-                players: playerRows(team, side, now, spectating),
+                players: playerRows(team, side, now, spectating, verifiedSlots ? (side===2 ? 0 : leftSlots) : null),
                 ...(structures ? {structures: structures[side]} : {}),
             };
         });
         if (activeUrnCarrier) {
             const matches = teams.find(team => team.side === activeUrnCarrier.side)?.players
                 .filter(player => player.name === activeUrnCarrier.name);
-            if (matches?.length === 1) matches[0].carryingUrn = true;
+            if (matches?.length === 1) {
+                matches[0].carryingUrn = true;
+                const seconds=clockSeconds(gameClock);
+                if (urnCarry && urnCarry.name===activeUrnCarrier.name && urnCarry.side===activeUrnCarrier.side &&
+                    seconds!==null && seconds>=urnCarry.seconds) matches[0].urnCarriedSeconds=seconds-urnCarry.seconds;
+            }
         }
         const midBossTimer = midBossCountdown(top, minimap, gameClock);
         const midBossPercent = bossAvailable && typeof doaMidBossPercent === 'function'

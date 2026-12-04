@@ -820,3 +820,18 @@ def test_stock_battle_report_rift_notice_respects_objectives_and_variant(app, se
             assert launch.call_args.kwargs.get('native_hud', {}).get('suppressRiftAnnouncement', False) is expected
     finally:
         window.close()
+
+
+def test_primary_observer_director_enables_panorama_without_legacy_image_calibration(app, settings, monkeypatch):
+    from observer_assist import hud_manager
+    monkeypatch.setattr(hud_manager,'create_panel',lambda:pytest.fail('legacy image recognizer opened'))
+    window=HudManager(settings)
+    try:
+        assert not window.panorama_enabled.isChecked()
+        window.director.enabled.setChecked(True)
+        assert window.panorama_enabled.isChecked()
+        assert window.observer_panel is None and not window.observer_enabled.isChecked()
+        window.panorama_enabled.setChecked(False)
+        assert not window.director.enabled.isChecked()
+    finally:
+        window.close()

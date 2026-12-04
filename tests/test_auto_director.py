@@ -218,3 +218,18 @@ def test_private_map_packet_strict_match_and_no_visible_marker_mutation():
     ident,at,objectives,players=_parse_director_map(DIRECTOR_MAP_MARKER+json.dumps(payload))
     assert ident=='123' and objectives[0].key=='midboss' and players[0].key=='7'
     assert _parse_director_map(DIRECTOR_MAP_MARKER+json.dumps({**payload,'rows':[['midboss',5100,5200,100,100],['midboss',5100,5200,100,100]]})) is None
+
+
+def test_native_camera_slots_allow_partial_roster_without_manual_calibration():
+    f=frame()
+    for i,p in enumerate([p for team in f['teams'] for p in team['players']],1): p['cameraSlot']=i
+    f['teams'][0]['players'].pop(2)
+    f['teams'][1]['players'].pop(1)
+    assert roster(f)['3:B2'][0]==9
+    d=AutoDirector(); d.propose(f,now=0,wall=100000)
+    f=deepcopy(f); f['sampledAt']+=250
+    next(p for p in f['teams'][1]['players'] if p['name']=='B2')['hpPercent']=30
+    _,choices=d.propose(f,now=.25,wall=100250)
+    assert choices[0].slot==9
+    f['teams'][1]['players'][1]['cameraSlot']=1
+    assert not roster(f)

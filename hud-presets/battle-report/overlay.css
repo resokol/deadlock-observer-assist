@@ -493,6 +493,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     --inventory-row: calc(2 * var(--inventory-slot) + var(--spacing) + 2 * var(--inventory-padding));
     grid-template:
         "identity" var(--identity-row)
+        "effects" var(--effects-row, auto)
         "health" var(--health-row, var(--health-block-height))
         "souls" var(--souls-row)
         "inventory" var(--inventory-row) / minmax(0, 1fr);
@@ -514,43 +515,17 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     background: var(--surface);
 }
 #hud {
-    --player-shield-row: 0px;
-    --player-buff-row: 0px;
-    --buff-line: clamp(18px, 1.5vw, 26px);
-    --health-block-height: calc(clamp(29px, 2.34vw, 45px) + clamp(7px, .68vw, 13px) + var(--player-shield-row) + var(--player-buff-row));
+    --health-block-height: clamp(31px, 2.53vw, 48px);
+    --effect-row: 0px;
 }
-#hud:has(#shield-status:not([hidden])) { --player-shield-row: clamp(19px, 1.9vw, 32px); }
-#hud:has(#player-buffs:not([hidden])) { --player-buff-row: calc(var(--buff-line) + 2px); }
-#hud:has(#player-buffs:not([hidden]) > :nth-child(3)) { --player-buff-row: calc(2 * var(--buff-line) + 4px); }
-.player-buffs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 2px;
-    padding-bottom: 2px;
-}
-.hud-bridge-buff {
-    --buff-color: #ebd9cd;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    height: var(--buff-line);
-    gap: 3px;
-    min-width: 0;
-    padding: 0 4px;
-    border-inline-start: 2px solid var(--buff-color);
-    background: #192526f5;
-    color: var(--buff-color);
-    font: 800 clamp(11px, .95vw, 16px)/1 var(--face);
-    font-variant-numeric: tabular-nums;
-    box-sizing: border-box;
-    white-space: nowrap;
-}
-.hud-bridge-buff[data-kind="gun"] { --buff-color: #ffcc80; }
-.hud-bridge-buff[data-kind="survival"] { --buff-color: #d7ff9a; }
-.hud-bridge-buff[data-kind="casting"] { --buff-color: #e1a6ff; }
-.hud-bridge-buff[data-kind="movement"] { --buff-color: #99ffdd; }
-.hud-bridge-time { color: #fff5e9; }
-.vitals-dock #health { height: var(--health-block-height); }
+#hud:has(#health-effects:not([hidden])) { --effect-row: clamp(35px, 2.65vw, 51px); }
+#health-effects { grid-area: effects; }
+html[data-hide-health] #health-effects { display: none !important; }
+html[data-hide-health] .player { --effects-row: 0px; }
+.vitals-dock #health-effects { background: transparent; }
+.player:has(> #health-effects:not([hidden])) { background: transparent; }
+.player:has(> #health-effects:not([hidden])) > :is(.player-line,#health,.soul-counters,.inventory) { background: var(--surface); }
+.vitals-dock #health { height: auto; padding: 0; background: transparent; box-shadow: none; }
 .player-line { grid-area: identity; }
 #health { grid-area: health; }
 .soul-counters {
@@ -620,7 +595,7 @@ html[data-hide-items] .player { --inventory-row: 0px; }
     font-size: clamp(9px, .68vw, 12px);
     font-weight: 700;
 }
-#health { padding: clamp(4px, .42vw, 8px) clamp(5px, .53vw, 10px) 0; box-shadow: inset 0 1px var(--rule); }
+#health { padding: clamp(3px, .3vw, 6px) clamp(5px, .53vw, 10px) 0; box-shadow: inset 0 1px var(--rule); }
 .health-line { font-size: clamp(13px, 1.24vw, 23px); line-height: 1; font-weight: 850; }
 .health-bar {
     position: relative;
@@ -992,7 +967,7 @@ html[data-critical] #health-fill { background: var(--warning); }
             + var(--center-health, 0px));
     }
     .center-vitals:not([data-hide-playercard], [data-hide-health]):has(.vitals-dock #health:not([hidden])) {
-        --center-health: var(--health-block-height);
+        --center-health: calc(var(--health-block-height) + var(--effect-row));
     }
 }
 @media (max-width: 620px) {

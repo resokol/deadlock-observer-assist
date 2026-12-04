@@ -73,7 +73,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40', '0.4.41', '0.4.42', '0.4.43', '0.4.44', '0.4.45', '0.4.46') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40', '0.4.41', '0.4.42', '0.4.43', '0.4.44', '0.4.45', '0.4.46', '0.4.47') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -219,9 +219,15 @@ class HudManager(QWidget):
 
         modules = QGroupBox('Модули')
         modules_layout = QVBoxLayout(modules)
-        self.observer_enabled = QCheckBox('Deadlock Observer Assist')
+        # The primary Observer Assist is the native telemetry director.
+        # Keep the old screenshot experiment optional and unmistakably separate.
+        self.director=DirectorPanel(self.settings,self.hud_sync)
+        self.director.enabled.toggled.connect(self._enable_director_panorama)
+        modules_layout.addWidget(self.director)
+        self.observer_enabled = QCheckBox('Распознавание миникарты по изображению (старый эксперимент)')
         self.observer_enabled.toggled.connect(self._toggle_observer)
-        modules_layout.addWidget(self.observer_enabled)
+        legacy_hint=QLabel('Не требуется для авторежиссёра. Только дополнительная диагностика изображения.')
+        legacy_hint.setWordWrap(True)
         self.minimap_numbers = QComboBox()
         for text, mode in [('Выкл.', 'off'), ('Поверх портретов', 'overlay'), ('Вместо портретов', 'replace')]:
             self.minimap_numbers.addItem(text, mode)
@@ -260,8 +266,8 @@ class HudManager(QWidget):
         modules_layout.addWidget(self._native_hud_controls())
         self.spectator_camera = SpectatorCameraPanel(self.settings)
         modules_layout.addWidget(self.spectator_camera)
-        self.director=DirectorPanel(self.settings,self.hud_sync)
-        modules_layout.addWidget(self.director)
+        modules_layout.addWidget(self.observer_enabled)
+        modules_layout.addWidget(legacy_hint)
         self._match_section = self._add_section('Матч', overview)
         self._add_section('HUD', self.hud_library)
         self._statistics_section = self._add_section('Статистика', statistics)
@@ -844,6 +850,13 @@ class HudManager(QWidget):
                 raise
             raise RuntimeError(f'{error}\nПредыдущий пакет сохранён: {backup}') from error
         return True
+
+    def _enable_director_panorama(self, enabled):
+        if not enabled: return
+        if self.observer_panel is not None:
+            self.observer_enabled.setChecked(False)
+        if not self.panorama_enabled.isChecked():
+            self.panorama_enabled.setChecked(True)
 
     def _toggle_observer(self, enabled):
         if enabled:
