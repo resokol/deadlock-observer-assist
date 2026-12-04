@@ -448,3 +448,19 @@ def test_bot_master_lookup_returns_only_the_active_owner_token(tmp_path):
     assert store.active_master_token(token_file) == master.code
     assert store.revoke(master.id)
     assert store.active_master_token(token_file) is None
+
+
+def test_windows_ctrl_c_cyrillic_copies_readonly_url(monkeypatch):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication, QLineEdit
+    from observer_assist.windows_paste import WindowsPaste
+    monkeypatch.setenv('QT_QPA_PLATFORM','offscreen')
+    app=QApplication.instance() or QApplication([])
+    handler=WindowsPaste(app)
+    field=QLineEdit('http://example.invalid/test')
+    field.setReadOnly(True)
+    field.selectAll()
+    event=QKeyEvent(QEvent.Type.KeyPress,0x0421,Qt.KeyboardModifier.ControlModifier,0x2e,0x43,0,'с')
+    assert handler.eventFilter(field,event)
+    assert app.clipboard().text()==field.text()

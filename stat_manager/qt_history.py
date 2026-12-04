@@ -735,10 +735,13 @@ class HistoryPanel(QWidget):
         tab = self.tabs.currentWidget()
         view = 'teams' if tab is self.team_table else 'matches' if tab is self.match_table else 'players'
         identifier = export_id(tournament, view, self.team_filter.currentData(), self.opponent_filter.currentData())
-        if self.copy_tournament_url(identifier, file_format):
+        copied = self.copy_tournament_url(identifier, file_format)
+        if copied:
             self.notice.setText(self.t('Скопировано.'))
-        else:
+        elif copied is None:
             self.notice.setText(self.t('Откройте LAN-доступ в разделе «Экспорт», чтобы скопировать ссылку.'))
+        else:
+            self.notice.setText(self.t('Не удалось скопировать в буфер обмена Windows. Выделите ссылку и повторите.'))
 
     def edit_result(self):
         match = self.selected_match()

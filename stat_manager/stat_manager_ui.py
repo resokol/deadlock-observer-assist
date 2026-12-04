@@ -29,6 +29,7 @@ from observer_assist.hud_theme import COLORS, hud_palette, hud_stylesheet, theme
 from observer_assist.i18n_qt import LanguageController
 from observer_assist.windows_paste import install_windows_paste
 
+from .clipboard import copy_text
 from .export_profiles import DEFAULT_PROFILE, csv_text, profile_rows, render_export
 from .field_view import FIELD_CAPTIONS, SOURCE_CAPTIONS, field_records, visible_fields
 from .history import HistoryStore
@@ -788,13 +789,29 @@ class StatManagerWindow(QWidget):
         tournament, form = self.group('Вся статистика турнира · единый источник')
         self.broadcast_tournament = QComboBox()
         self.form_row(form, 'Турнир', self.broadcast_tournament)
+        self.broadcast_links, self.broadcast_copy, self.broadcast_save = {}, {}, {}
         for file_format in ('json','csv'):
             row = QHBoxLayout()
-            row.addWidget(self.button('Сохранить '+file_format.upper()+'…',
-                                      lambda _=False, fmt=file_format:self.save_tournament_broadcast(fmt)))
-            row.addWidget(self.button('Копировать LAN URL '+file_format.upper(),
-                                      lambda _=False, fmt=file_format:self.copy_tournament_broadcast(fmt)))
+            field = QLineEdit()
+            field.setReadOnly(True)
+            field.setMinimumWidth(120)
+            field.setObjectName('tournamentBroadcast'+file_format.upper())
+            field.setAccessibleName('LAN URL '+file_format.upper())
+            self.texts.bind(field, 'Откройте LAN-доступ для получения URL', 'setPlaceholderText')
+            self.texts.bind(field, 'Ссылка доступна для выделения и копирования вручную.', 'setToolTip')
+            form.addRow('LAN URL '+file_format.upper(),field)
+            save = self.button('Сохранить '+file_format.upper()+'…',
+                               lambda _=False, fmt=file_format:self.save_tournament_broadcast(fmt))
+            copy = self.button('Копировать LAN URL '+file_format.upper(),
+                               lambda _=False, fmt=file_format:self.copy_tournament_broadcast(fmt))
+            row.addWidget(save)
+            row.addWidget(copy)
             form.addRow(row)
+            self.broadcast_links[file_format] = field
+            self.broadcast_copy[file_format] = copy
+            self.broadcast_save[file_format] = save
+        self.broadcast_tournament.currentIndexChanged.connect(self.update_broadcast_links)
+        self.update_broadcast_links()
         form.addRow(self.texts.bind(label('', subtle=True),
             'Одна таблица: матчи, игроки, команды, герои, лидеры и рекорды. LAN-URL обновляется из базы автоматически.'))
         page.addWidget(tournament)
@@ -870,6 +887,7 @@ class StatManagerWindow(QWidget):
         if hasattr(self, 'broadcast_tournament'):
             options(self.broadcast_tournament, identity_choices(events),
                     self.broadcast_tournament.currentData() or self.tournament_context)
+            self.update_broadcast_links()
         if refresh_history:
             self.history_panel.refresh_tournaments()
         if hasattr(self, 'analytics_panel'):
@@ -909,18 +927,36 @@ class StatManagerWindow(QWidget):
             document = csv_text(*table) if file_format == 'csv' else json.dumps(profile_rows(*table), ensure_ascii=False, indent=2)
             self.save_file(name, document)
 
-    def copy_tournament_broadcast(self, file_format):
+    def update_broadcast_links(self, *_):
         identifier = self.tournament_broadcast_identifier()
-        if not identifier:
+        for fmt, field in self.broadcast_links.items():
+            value = self.export.profile_url(identifier, fmt) if self.export is not None and identifier else ''
+            # Preserve any manually selected substring while the DB refreshes.
+            if field.text() != value:
+                field.setText(value)
+                field.setCursorPosition(0)
+            self.broadcast_copy[fmt].setEnabled(bool(value))
+            self.broadcast_save[fmt].setEnabled(bool(identifier))
+
+    def copy_tournament_broadcast(self, file_format):
+        self.update_broadcast_links()
+        field = self.broadcast_links[file_format]
+        if not self.tournament_broadcast_identifier():
             self.set_status('Выберите турнир.')
-        elif not self.copy_tournament_url(identifier,file_format):
+        elif not field.text():
             self.set_status('Откройте LAN-доступ для получения URL')
+        else:
+            copied = self.copy(field.text())
+            if not copied:
+                field.setFocus()
+                field.selectAll()
+            return copied
+        return False
 
     def copy_tournament_url(self, identifier, file_format):
         if self.export is None:
-            return False
-        self.copy(self.export.profile_url(identifier, file_format))
-        return True
+            return None
+        return self.copy(self.export.profile_url(identifier, file_format))
 
     def set_theme(self, theme, *, save=True):
         theme = theme if theme in THEMES else 'dark'
@@ -1437,9 +1473,11 @@ class StatManagerWindow(QWidget):
             self.copy(self.export.data_url(pointer))
 
     def copy(self, value):
-        if value:
-            QApplication.clipboard().setText(value)
-            self.set_status('Скопировано.')
+        if not value:
+            return False
+        copied = copy_text(self, value)
+        self.set_status('Скопировано.' if copied else 'Не удалось скопировать в буфер обмена Windows. Выделите ссылку и повторите.')
+        return copied
 
     def copy_csv(self):
         if self.preview[0]:
@@ -1633,6 +1671,7 @@ class StatManagerWindow(QWidget):
         self.export_links_update.setEnabled(self.lan_job is None and server is None and
                                             bool(self.settings.value('export_token', '', type=str)))
         self.field_selection_changed()
+        self.update_broadcast_links()
         self.manual_panel.refresh_network()
 
     def set_lan_message(self, message):

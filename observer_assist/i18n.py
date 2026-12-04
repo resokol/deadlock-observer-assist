@@ -283,6 +283,8 @@ CSV-шаблон (необязательно)	CSV template (optional)
 Копировать JSON	Copy JSON
 Копировать URL	Copy URL
 Скопировано.	Copied.
+Не удалось скопировать в буфер обмена Windows. Выделите ссылку и повторите.	Could not copy to the Windows clipboard. Select the URL and retry.
+Ссылка доступна для выделения и копирования вручную.	The URL can be selected and copied manually.
 Остановить	Stop
 Остановка…	Stopping…
 Сбор остановлен.	Collection stopped.

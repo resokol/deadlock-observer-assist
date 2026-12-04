@@ -1,4 +1,4 @@
-"""Recognize the Windows Ctrl+V shortcut even with a Cyrillic key symbol."""
+"""Recognize Windows Ctrl+C/V even with Cyrillic key symbols."""
 
 import sys
 
@@ -11,12 +11,14 @@ class WindowsPaste(QObject):
         event_type = event.type()
         if (event_type not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
                 or not isinstance(widget, (QLineEdit, QPlainTextEdit, QTextEdit))
-                or widget.isReadOnly()
                 or event.modifiers() != Qt.KeyboardModifier.ControlModifier
-                or event.nativeVirtualKey() != 0x56):
+                or event.nativeVirtualKey() not in (0x43, 0x56)
+                or (event.nativeVirtualKey() == 0x56 and widget.isReadOnly())):
             return False
         if event_type == QEvent.Type.ShortcutOverride:
             event.accept()
+        elif event.nativeVirtualKey() == 0x43:
+            widget.copy()
         else:
             widget.paste()
         return True

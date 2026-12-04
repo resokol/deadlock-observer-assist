@@ -660,3 +660,40 @@ def test_manual_block_source_includes_published_tables_and_local_history(window)
     assert blocks['local_history']['matches'][0]['match_id'] == '42'
     assert any(row['name'] == 'Ada' for row in blocks['local_history']['players'])
     assert 'token' not in blocks and 'export_token' not in blocks
+
+
+def test_unified_tournament_links_are_selectable_and_report_copy_failure(window, app, monkeypatch):
+    from urllib.request import urlopen
+    from PySide6.QtTest import QTest
+    from test_stat_tournaments import frame
+    real_start = ui.start_export
+    monkeypatch.setattr(ui,'start_export',lambda *args,**kwargs:real_start(*args,port=0,**kwargs))
+    event=window.history_store.save_tournament('Cup')
+    window.history_store.save_team(event,'X',['100'])
+    window.history_store.save_team(event,'Y',['200'])
+    window.history_store.record_match(frame('12',100,200),tournament_id=event)
+    window.refresh_tournaments()
+    window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(event))
+    assert not window.broadcast_copy['json'].isEnabled()
+    window.toggle_export()
+    for _ in range(80):
+        if window.export is not None:
+            break
+        QTest.qWait(15)
+    assert window.export is not None
+    for fmt in ('json','csv'):
+        field=window.broadcast_links[fmt]
+        assert field.isReadOnly() and field.text().endswith(window.export.profile_url(f'tournament-{event}-broadcast',fmt))
+        window.broadcast_copy[fmt].click()
+        assert app.clipboard().text()==field.text()
+        with urlopen(field.text(),timeout=2) as response:
+            assert response.status==200
+    monkeypatch.setattr(ui,'copy_text',lambda *args:False)
+    window.broadcast_copy['json'].click()
+    assert 'Не удалось скопировать' in window.status_message[0]
+    assert window.broadcast_links['json'].selectedText()==window.broadcast_links['json'].text()
+    window.update_broadcast_links()
+    assert window.broadcast_links['json'].hasSelectedText()
+    window.toggle_export()
+    assert not window.broadcast_links['json'].text()
+    assert not window.broadcast_copy['json'].isEnabled()
