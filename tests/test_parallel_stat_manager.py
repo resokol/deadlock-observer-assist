@@ -230,3 +230,33 @@ def test_seven_optional_decoders_stop_on_official_final(tmp_path):
     finally:
         queue.close();store.close()
     assert stopped==started
+
+
+def test_thirteen_official_finals_and_add_round_without_restart(tmp_path):
+    from queue import SimpleQueue
+    db=HistoryStore(tmp_path/'db')
+    event=db.save_tournament('Cup')
+    additions=SimpleQueue()
+    called=[]
+    def fetch(ident):
+        called.append(ident)
+        return metadata(ident)
+    queue=FinalMatchQueue(tuple(map(str,range(1,14))),db,lambda *_:None,season='Qualification',
+                          tournament_provider=lambda:event,fetch=fetch,profiles=lambda a:{str(x):f'Name {x}' for x in a},
+                          add_requests=additions)
+    try:
+        queue.step()
+        additions.put(('1','14','15','14'))
+        end=time.monotonic()+5
+        while len(queue.done)<15 and time.monotonic()<end:
+            queue.step()
+            assert len(queue.pending)<=3
+            time.sleep(.02)
+        assert len(queue.done)==15 and len(called)==15
+        assert len(db.matches(tournament_id=event,season='Qualification'))==15
+        assert len(db.final_matches())==15
+        additions.put(('14','15'))
+        queue.step()
+        assert len(called)==15
+    finally:
+        queue.close();db.close()

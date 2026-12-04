@@ -21,7 +21,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QPlainTextEdit, QSpinBox,
-    QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
 )
 
 from observer_assist.activation_ui import ActivationAccess
@@ -58,7 +58,7 @@ APP_DIR = Path.home() / '.deadlock-stat-manager'
 SETTINGS = APP_DIR / 'settings.json'
 APP_ICON = Path(__file__).with_name('dsm.ico')
 THEMES = {'light': 'Светлая тема', 'dark': 'Тёмная тема'}
-PAGES = {'connection': 'Подключение', 'incoming': 'Входящие данные', 'players': 'Игроки',
+PAGES = {'connection': 'Турнир · матчи', 'incoming': 'Входящие данные', 'players': 'Игроки',
          'exports': 'Экспорт', 'manual_json': 'Ручной JSON', 'database': 'База данных'}
 DATABASE_TABS = {'records': 'Записи', 'history': 'История', 'import_gold': 'Импорт', 'analytics': 'Аналитика'}
 FIELD_HEADERS = ('Источник', 'Показатель', 'Значение', 'Путь JSON')
@@ -137,6 +137,10 @@ class StatManagerWindow(QWidget):
         self.multi_tables = {}
         self.multi_live_frames = ()
         self.parallel_active = False
+        self._final_add_requests = None
+        self._queue_report = {}
+        self._queue_details = {}
+        self._advanced_navigation = False
         self._native_match_received = float('-inf')
         self.prediction_stopped = False
         self.slots = []
@@ -211,6 +215,10 @@ class StatManagerWindow(QWidget):
                                            live_source=self._manual_live_payload)
         self.add_page('manual_json', scrolling=True).addWidget(self.manual_panel, 1)
         self.build_database(history_error)
+        self.more_sections = self.button('Дополнительно…', self.toggle_advanced_navigation)
+        self.more_sections.setCheckable(True)
+        self._advanced_navigation = self.settings.value('advanced_navigation',False,type=bool)
+        self.more_sections.setChecked(self._advanced_navigation)
 
         footer = QHBoxLayout()
         self.status = self.dynamic_label()
@@ -224,6 +232,9 @@ class StatManagerWindow(QWidget):
         self.sections.currentChanged.connect(self.section_changed)
         self.set_theme(self.settings.value('theme', 'dark', type=str), save=False)
         self.arrange(self.width())
+        if not self.settings.value('tournament_workspace_v1',False,type=bool):
+            self.settings.setValue('tournament_workspace_v1',True)
+            self.settings.setValue('section','connection')
         self.open_section(self.settings.value('section', 'connection', type=str))
         self.refresh_profiles()
         self.update_network_choices()
@@ -329,6 +340,10 @@ class StatManagerWindow(QWidget):
         if key not in self.page_indexes:
             key = 'connection'
         index = self.page_indexes[key]
+        if key in ('incoming','manual_json') and not self._advanced_navigation:
+            self._advanced_navigation=True
+            self.more_sections.setChecked(True)
+            self.arrange(self.width(),force=True)
         self.sections.setCurrentIndex(index)
         self.section_buttons.button(index).setChecked(True)
         self.settings.setValue('section', key)
@@ -368,10 +383,17 @@ class StatManagerWindow(QWidget):
         elif key == 'analytics':
             self.analytics_panel.refresh_tournaments()
 
-    def arrange(self, width):
+    def toggle_advanced_navigation(self, checked=False):
+        self._advanced_navigation=bool(checked)
+        self.settings.setValue('advanced_navigation',self._advanced_navigation)
+        if not checked and self.sections.currentIndex() in (self.page_indexes['incoming'],self.page_indexes['manual_json']):
+            self.open_section('connection')
+        self.arrange(self.width(),force=True)
+
+    def arrange(self, width, *, force=False):
         wide = width >= 870
         self.workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
-        if getattr(self, '_wide_navigation', None) == wide:
+        if not force and getattr(self, '_wide_navigation', None) == wide:
             return
         self._wide_navigation = wide
         columns = 1 if wide else 3
@@ -379,9 +401,17 @@ class StatManagerWindow(QWidget):
             self.navigation.removeWidget(button)
         for col in range(5):
             self.navigation.setColumnStretch(col, int(col < columns))
-        for index in range(self.sections.count()):
-            button = self.section_buttons.button(index)
-            self.navigation.addWidget(button, index // columns, index % columns)
+        visible=[]
+        for key in ('connection','players','database','exports','incoming','manual_json'):
+            button=self.section_buttons.button(self.page_indexes[key])
+            show=self._advanced_navigation or key not in ('incoming','manual_json')
+            button.setVisible(show)
+            if show: visible.append(button)
+        if hasattr(self,'more_sections'):
+            self.navigation.removeWidget(self.more_sections)
+            visible.append(self.more_sections)
+        for index,button in enumerate(visible):
+            self.navigation.addWidget(button,index//columns,index%columns)
         self.rail.setMinimumWidth(180 if wide else 0)
         self.rail.setMaximumWidth(180 if wide else 16777215)
 
@@ -453,6 +483,7 @@ class StatManagerWindow(QWidget):
 
     def build_sync_group(self, layout):
         group, form = self.group('Синхронизация турнира')
+        self.sync_group = group
         self.sync_enabled = self.texts.bind(QCheckBox(), 'Автоматически получать турнир из HUD Manager')
         self.sync_enabled.setChecked(self.settings.value('tournament_sync', True, type=bool))
         self.sync_enabled.toggled.connect(self.sync_preference_changed)
@@ -529,9 +560,10 @@ class StatManagerWindow(QWidget):
                 (bool(self.additional_sources.toPlainText().strip()) or bool(self.final_ids_edit.toPlainText().strip())))
 
     def _update_capture_mode(self):
-        if hasattr(self,'capture_tournament'):
+        if hasattr(self,'capture_tournament') and hasattr(self,'sync_enabled'):
             self.capture_tournament.setEnabled(self.history_store is not None and
-                (not self._auto_hud_tournament() or self._parallel_tournament_fallback()))
+                (not self._auto_hud_tournament() or self._parallel_tournament_fallback()) and
+                not (self.worker is not None and self.source_kind.currentData()=='final_ids'))
             self.render_dashboard()
 
     def render_dashboard(self):
@@ -541,7 +573,10 @@ class StatManagerWindow(QWidget):
         title, values = self.display_match
         if 'clock' in values and not values['clock']:
             values = {**values, 'clock': self.t('таймер недоступен')}
-        self.dashboard_match.setText(self.t(title, **values))
+        final_only=self.source_kind.currentData()=='final_ids'
+        self.dashboard_match.setText(self.t('Сбор финалов по Match ID') if final_only else self.t(title, **values))
+        self.dashboard_source.setVisible(not final_only)
+        self.dashboard_export.setVisible(not final_only)
         self.dashboard_source.setText(self.t('Источник: {name} · Игроков: {count}',
             name=self.source_kind.currentText() or '—', count=len(self.slots)))
         if self._auto_hud_tournament() and self._parallel_tournament_fallback():
@@ -564,6 +599,8 @@ class StatManagerWindow(QWidget):
         self.gold_sync_report.setVisible(bool(self.gold_sync_report_message[0]))
 
     def database_data_changed(self):
+        self._queue_details.clear()
+        self.render_final_queue()
         self.refresh_tournaments()
         self.history_panel.refresh()
 
@@ -613,6 +650,7 @@ class StatManagerWindow(QWidget):
     def build_connection(self):
         layout = self.add_page('connection', scrolling=True)
         self.inputs = {}
+        # Daily workflow first: context, source and the full queue.
         self.build_session_overview(layout)
         source_group, source_form = self.group('Источник данных')
         self.source_group = source_group
@@ -621,6 +659,7 @@ class StatManagerWindow(QWidget):
         self.form_row(source_form, 'Источник', self.source_kind)
         self.archive_mode = QComboBox()
         self.archive_mode.setObjectName('archiveMode')
+        self.source_form=source_form
         self.form_row(source_form, 'Архив сырых снимков', self.archive_mode)
 
         self.source_stack = QStackedWidget()
@@ -654,7 +693,7 @@ class StatManagerWindow(QWidget):
         batch_form.setContentsMargins(0,0,0,0)
         self.final_ids_edit=QPlainTextEdit(self.settings.value('final_match_ids','',type=str))
         self.final_ids_edit.setObjectName('finalMatchIds')
-        self.final_ids_edit.setMaximumHeight(100)
+        self.final_ids_edit.setMaximumHeight(76)
         self.texts.bind(self.final_ids_edit,'Match ID через пробел или с новой строки','setPlaceholderText')
         self.form_row(batch_form,'Финалы по Match ID',self.final_ids_edit)
         self.decoder_limit=QSpinBox()
@@ -662,28 +701,175 @@ class StatManagerWindow(QWidget):
         self.decoder_limit.setRange(0,2147483647)
         self.decoder_limit.setValue(max(0,min(2147483647,self.settings.value('parallel_decoders',0,type=int))))
         self.form_row(batch_form,'Декодеры SourceTV (0 — только API)',self.decoder_limit)
-        batch_form.addRow(self.texts.bind(label('',subtle=True),'Список ID не ограничен. Количество одновременных декодеров выбирает оператор; API проверяет финалы с паузами.'))
+        self.batch_form=batch_form
+        self.decoder_hint=self.texts.bind(label('',subtle=True),'Список ID не ограничен. Количество одновременных декодеров выбирает оператор; API проверяет финалы с паузами.')
+        batch_form.addRow(self.decoder_hint)
         source_form.addRow(self.batch_panel)
-        layout.addWidget(source_group)
-
-        self.build_sync_group(layout)
-
-        history_group, history_form = self.group('Локальная история')
+        history_group, history_form = self.group('Турнир и этап')
         self.season_input = self.edit_row(history_form, 'Сезон', 'season')
-        self.texts.bind(self.season_input, 'Название сезона (необязательно)', 'setPlaceholderText')
+        self.texts.bind(self.season_input, 'Например: Квалификация', 'setPlaceholderText')
         self.capture_tournament = choice()
         self.capture_tournament.setEnabled(self.history_store is not None)
         self.capture_tournament.currentIndexChanged.connect(self.change_tournament_context)
         self.inputs['source'].textChanged.connect(lambda *_: self._update_capture_mode())
         self.additional_sources.textChanged.connect(self._update_capture_mode)
         self.final_ids_edit.textChanged.connect(self._update_capture_mode)
+        self.final_ids_edit.textChanged.connect(self.render_final_queue)
         self.form_row(history_form, 'Турнир для новых матчей', self.capture_tournament)
-        history_form.addRow(self.texts.bind(label('', subtle=True),
-            'Наблюдаемые матчи с Match ID сохраняются автоматически. При параллельном сборе выбранный турнир — резервный для новых матчей без точного контекста HUD.'))
+        context_actions=QGridLayout()
+        context_actions.addWidget(self.button('Команды и составы…',self.configure_tournaments),0,0)
+        context_actions.addWidget(self.button('Аналитика турнира',self.open_tournament_analytics),0,1)
+        context_actions.addWidget(self.button('Сохранить сводку для HUD Alt+2/3/7…',self.export_tournament_overlays,primary=True),1,0,1,2)
+        history_form.addRow(context_actions)
         layout.addWidget(history_group)
+        layout.addWidget(source_group)
+        self.build_queue_workspace(layout)
+        self.advanced_connection=self.texts.bind(QCheckBox(),'Расширенные настройки подключения')
+        self.advanced_connection.setChecked(self.settings.value('advanced_connection',False,type=bool))
+        self.advanced_connection.toggled.connect(self.show_connection_options)
+        layout.addWidget(self.advanced_connection)
+        self.build_sync_group(layout)
         layout.addStretch(1)
         self.source_kind.currentIndexChanged.connect(self.show_connection_options)
         self.source_kind.currentIndexChanged.connect(lambda *_: self.render_dashboard())
+
+    def build_queue_workspace(self, layout):
+        self.queue_group=QGroupBox()
+        self.texts.bind(self.queue_group,'Очередь матчей','setTitle')
+        panel=QVBoxLayout(self.queue_group)
+        self.queue_summary=self.dynamic_label()
+        self.queue_summary.setObjectName('operatorStatus')
+        panel.addWidget(self.queue_summary)
+        self.queue_progress=QProgressBar()
+        self.queue_progress.setTextVisible(False)
+        self.queue_progress.setMaximumHeight(8)
+        panel.addWidget(self.queue_progress)
+        self.queue_table=QTableWidget(0,5)
+        self.queue_table.setObjectName('matchQueue')
+        self.queue_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.queue_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.queue_table.setAlternatingRowColors(True)
+        self.queue_table.verticalHeader().hide()
+        self.queue_table.verticalHeader().setDefaultSectionSize(25)
+        self.queue_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.queue_table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
+        self.queue_table.setMinimumHeight(175)
+        self.queue_table.setMaximumHeight(385)
+        panel.addWidget(self.queue_table,1)
+        actions=QGridLayout()
+        self.append_ids_button=self.button('Добавить Match ID…',self.append_match_ids,primary=True)
+        actions.addWidget(self.append_ids_button,0,0)
+        actions.addWidget(self.button('Открыть сохранённые матчи',lambda:self.open_section('database',tab='records')),0,1)
+        panel.addLayout(actions)
+        self.queue_hint=self.dynamic_label()
+        panel.addWidget(self.queue_hint)
+        layout.addWidget(self.queue_group)
+
+    def open_tournament_analytics(self):
+        self.open_section('database',tab='analytics')
+        self.analytics_panel.refresh_tournaments()
+        if self.tournament_context:
+            self.analytics_panel.select_tournament(self.tournament_context)
+
+    def export_tournament_overlays(self):
+        self.open_tournament_analytics()
+        if not self.tournament_context or self.analytics_panel.tournament.currentData()!=self.tournament_context:
+            self.source_error('Сначала выберите турнир для новых матчей.')
+            return
+        self.analytics_panel.choose_overlay_history()
+
+    def append_match_ids(self):
+        text,ok=QInputDialog.getMultiLineText(self,self.t('Добавить Match ID…'),
+            self.t('Вставьте Match ID новых матчей (пробел, запятая или новая строка).'))
+        if ok:
+            self.add_match_ids(text)
+
+    def add_match_ids(self,text):
+        """Append only; persist before notifying the active collector."""
+        if self.source_kind.currentData()=='source_tv' or self.worker is not None and not self.parallel_active:
+            return False
+        try:
+            existing=match_ids(self.final_ids_edit.toPlainText())
+            added=tuple(i for i in match_ids(text) if i not in existing)
+        except ValueError as error:
+            self.source_error(str(error))
+            return False
+        if not added:
+            self.source_error('Новых Match ID нет.')
+            return False
+        prior=self.final_ids_edit.toPlainText()
+        self.final_ids_edit.setPlainText('\n'.join((*existing,*added)))
+        if not self.save_settings():
+            self.final_ids_edit.setPlainText(prior)
+            return False
+        if self.worker is not None and self._final_add_requests is not None:
+            self._final_add_requests.put(added)
+        self.source_error('')
+        self.render_final_queue()
+        return True
+
+    def render_final_queue(self,*_):
+        if not hasattr(self,'queue_table'):
+            return
+        try:
+            ids=match_ids(self.final_ids_edit.toPlainText())
+        except ValueError:
+            ids=()
+            hint='Проверьте список Match ID: допускаются только номера.'
+        else:
+            hint=('Ожидает финала — API ещё не подтвердил завершение. Это не ошибка и не доказательство, что матч сейчас идёт.'
+                  if ids else 'Вставьте Match ID и нажмите «Подключить». Для финалов HUD не требуется.')
+        self.queue_hint.setText(self.t(hint))
+        states=dict(self._queue_report.get('matches',()))
+        status={'queued':'В очереди','checking':'Проверка','waiting':'Ожидание финала',
+                'hud':'Собирается через HUD','saved':'Сохранено','protected':'Локальная запись защищена'}
+        rows=[]
+        saved=0
+        review=0
+        for ident in ids:
+            st=states.get(ident,'queued')
+            if (st=='saved' or self.worker is None and st=='queued') and ident not in self._queue_details:
+                try:
+                    found=self.history_store.matches(match_id=ident) if self.history_store else []
+                except (OSError,SqliteError,ValueError):
+                    found=[]
+                self._queue_details[ident]=found[0] if found else None
+            if self.worker is None and st=='queued' and self._queue_details.get(ident):
+                st='saved'
+            item=self._queue_details.get(ident) if st=='saved' else None
+            if st=='saved' and item is None:
+                st='protected'
+            saved+=int(st=='saved')
+            teams=(f"{item['amber_team']} — {item['sapphire_team']}" if item and item.get('amber_team') and item.get('sapphire_team')
+                   else self.t('Команды не сопоставлены') if item else '—')
+            winner=(item.get('winner_team') or ('Amber' if item.get('winning_side')==2 else 'Sapphire' if item.get('winning_side')==3 else '—')) if item else '—'
+            needs_review=bool(item and (not item.get('amber_team') or not item.get('sapphire_team') or len(item['players'])!=12
+                                        or self.tournament_context and item.get('tournament_id')!=self.tournament_context))
+            review+=int(needs_review)
+            caption=self.t(status.get(st,st))
+            if needs_review:
+                caption+=' · '+self.t('Проверить')
+            rows.append((ident,caption,teams,len(item['players']) if item else '—',winner))
+        summary=self.t('Финалы: {saved} из {total} · осталось {remaining}',
+                       saved=saved,total=len(ids),remaining=len(ids)-saved)
+        if review:
+            summary+=' · '+self.t('Проверить: {count}',count=review)
+        self.queue_summary.setText(summary)
+        self.queue_progress.setRange(0,max(1,len(ids)))
+        self.queue_progress.setValue(saved)
+        self.queue_table.setHorizontalHeaderLabels([self.t(x) for x in ('Match ID','Состояние','Команды','Игроков','Победитель')])
+        self.queue_table.setRowCount(len(rows))
+        for r,row in enumerate(rows):
+            for c,value in enumerate(row):
+                cell=self.queue_table.item(r,c)
+                if cell is None:
+                    cell=QTableWidgetItem()
+                    self.queue_table.setItem(r,c,cell)
+                if cell.text()!=str(value):
+                    cell.setText(str(value))
+        self.queue_table.setMaximumHeight(min(385, max(175, 44+25*len(rows))))
+        if hasattr(self,'append_ids_button'):
+            self.append_ids_button.setEnabled(self.worker is None or self.parallel_active)
 
     def add_write_export_tab(self):
         page = QWidget()
@@ -722,6 +908,17 @@ class StatManagerWindow(QWidget):
     def show_connection_options(self, *_):
         source=self.source_kind.currentData()
         self.source_stack.setCurrentIndex({'source_tv':1,'final_ids':2}.get(source,0))
+        self.source_form.setRowVisible(self.source_stack,source!='final_ids')
+        advanced=self.advanced_connection.isChecked()
+        self.settings.setValue('advanced_connection',advanced)
+        self.source_form.setRowVisible(self.archive_mode,advanced)
+        self.batch_form.setRowVisible(self.decoder_limit,advanced or self.decoder_limit.value()>0)
+        self.batch_form.setRowVisible(self.decoder_hint,advanced)
+        self.sync_group.setVisible(advanced)
+        self.queue_group.setVisible(source!='source_tv')
+        self.append_ids_button.setVisible(source!='source_tv')
+        self.render_final_queue()
+
         self.batch_panel.setVisible(source!='source_tv')
         mode = self.destination_mode.currentData()
         self.csv_destination.setVisible(mode == 'csv')
@@ -963,6 +1160,7 @@ class StatManagerWindow(QWidget):
         self.export_tabs.setTabText(1, self.t('Профили'))
         self.render_status()
         self.render_dashboard()
+        self.render_final_queue()
 
     def refresh_tournaments(self, *, refresh_history=True):
         events = self.history_store.tournaments() if self.history_store else []
@@ -983,6 +1181,7 @@ class StatManagerWindow(QWidget):
         self.tournament_context = self.capture_tournament.currentData() or 0
         self.settings.setValue('capture_tournament_id', self.tournament_context)
         self.render_dashboard()
+        self.render_final_queue()
 
     def configure_tournaments(self):
         if self.history_store is None:
@@ -1182,6 +1381,11 @@ class StatManagerWindow(QWidget):
                          hud_sources=sources,final_ids=ids,parallel=parallel,decoder_limit=self.decoder_limit.value(),
                          season=inputs['season'])
         self.parallel_active=parallel
+        self._final_add_requests=SimpleQueue() if parallel else None
+        args.final_add_requests=self._final_add_requests
+        self._queue_report={'matches':[(ident,'queued') for ident in ids],'decoders':0,'maximum':self.decoder_limit.value()}
+        self._queue_details={}
+        self.render_final_queue()
         self.multi_sources=[{'slot':slot,'matchId':None,'role':'waiting'} for slot in range(1,len(sources)+1)] if parallel else []
         self.multi_tables={}
         self.multi_live_frames=()
@@ -1214,7 +1418,7 @@ class StatManagerWindow(QWidget):
                                  daemon=True)
             self.set_collecting(True)
             self.worker.start()
-        self.open_section('players')
+        self.open_section('connection' if source_kind=='final_ids' else 'players')
 
     def collect(self, args, generation, stop, capture):
         def observe(kind, value):
@@ -1260,7 +1464,8 @@ class StatManagerWindow(QWidget):
                 # An exact imported HUD match context remains authoritative.
                 provider=lambda: self.tournament_context
                 queue=FinalMatchQueue(args.final_ids,self.history_store,observe,season=args.season,
-                                      tournament_provider=provider,decoders=args.decoder_limit) if args.final_ids else None
+                                      tournament_provider=provider,decoders=args.decoder_limit,
+                                      add_requests=getattr(args,'final_add_requests',None))
                 run_parallel(args,self.history_store,stop,observe,selection=lambda:self.multi_selected_slot,
                              tournament_provider=provider,season=args.season,final_queue=queue)
             else:
@@ -1287,6 +1492,9 @@ class StatManagerWindow(QWidget):
         self.stop_button.setVisible(collecting)
         self.stop_button.setEnabled(collecting)
         self.sync_enabled.setEnabled(not collecting)
+        self._update_capture_mode()
+        self.append_ids_button.setEnabled(not collecting or self.parallel_active)
+        self.render_final_queue()
         self.gold_sync_message = ('Синхронизация турнира доступна только через HUD Manager.'
                                   if collecting and self.source_kind.currentData() == 'source_tv'
                                   else 'Ожидание подключения к HUD Manager.' if self.sync_enabled.isChecked()
@@ -1423,6 +1631,8 @@ class StatManagerWindow(QWidget):
             saved=sum(st=='saved' for _,st in rows)
             pending=[(mid,st) for mid,st in rows if st!='saved']
             details=pending[:12] if pending else rows[:12]
+            self._queue_report=value
+            self.render_final_queue()
             self.final_queue_status.setText(self.t('Финалы по Match ID · декодеры {count}/{maximum}',count=value['decoders'],maximum=value['maximum'])+
                 f' · {saved}/{len(rows)} '+self.t('Сохранено')+'\n'+' · '.join(f'{mid}: {self.t(status.get(st,st))}' for mid,st in details)+
                 (f' · +{max(0,len(pending or rows)-len(details))}' if len(pending or rows)>len(details) else ''))

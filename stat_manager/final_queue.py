@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import Event, Thread, Lock
+from queue import Empty
 from time import monotonic, time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -117,8 +118,9 @@ class Decoder:
 class FinalMatchQueue:
     """Unlimited queued IDs; bounded metadata traffic and operator-set decoder concurrency."""
     def __init__(self,ids,store,notify,*,season='',tournament_provider=lambda:0,decoders=0,
-                 fetch=_match_metadata,profiles=public_names,decode=read_records):
-        self.ids=tuple(dict.fromkeys(ids))
+                 fetch=_match_metadata,profiles=public_names,decode=read_records,add_requests=None):
+        self.ids=()
+        self.add_requests=add_requests
         self.store,self.notify=store,notify
         self.season,self.tournament_provider=season,tournament_provider
         self.fetch,self.profiles,self.decode=fetch,profiles,decode
@@ -128,8 +130,15 @@ class FinalMatchQueue:
         self.decoders={};self.decoder_due={};self.rosters={};self.lock=Lock()
         self.backoff=0.;self.last=None;self.blocked_check={}
         # Avoid asking the external API again for existing confirmed archive results.
-        for ident in self.ids:
-            if store.matches(match_id=ident):
+        self.add_ids(ids)
+
+    def add_ids(self, ids):
+        """Coordinator-thread only; add rounds without interrupting active work."""
+        known=set(self.ids)
+        new=tuple(dict.fromkeys(i for i in ids if i not in known))
+        self.ids+=new
+        for ident in new:
+            if self.store.matches(match_id=ident):
                 self.done.add(ident);self.state[ident]='saved'
 
     def _fetch(self,ident):
@@ -169,6 +178,14 @@ class FinalMatchQueue:
     def step(self,now=None,*,blocked=()):
         now=monotonic() if now is None else now
         blocked=set(blocked)
+        if self.add_requests is not None:
+            # Bounded drain per tick preserves pending metadata processing.
+            for _ in range(64):
+                try:
+                    additional=self.add_requests.get_nowait()
+                except Empty:
+                    break
+                self.add_ids(additional)
         for ident,decoder in list(self.decoders.items()):
             if ident in blocked or ident in self.done:
                 decoder.stop.set()

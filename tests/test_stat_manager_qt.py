@@ -794,3 +794,30 @@ def test_parallel_hud_and_final_queue_configuration_and_links(window):
     assert window.source_stack.currentIndex()==2
     window.start()
     assert window.parallel_active and not window.multi_sources
+
+
+def test_tournament_operator_queue_displays_all_ids_and_preserves_settings(window, app):
+    window.show()
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    window.season_input.setText('Qualification')
+    ids=tuple(str(i) for i in range(101,114))
+    window.final_ids_edit.setPlainText('\n'.join(ids))
+    window.start()
+    assert window.sections.currentIndex()==window.page_indexes['connection']
+    feed(window,'final_queue',{'matches':[(i,'waiting') for i in ids],'decoders':0,'maximum':0})
+    assert window.queue_table.rowCount()==13
+    assert window.queue_table.item(12,0).text()=='113'
+    assert window.queue_progress.value()==0
+    assert window.add_match_ids('113, 114 115')
+    assert window.queue_table.rowCount()==15 and window.queue_table.item(14,0).text()=='115'
+    assert window.settings.value('final_match_ids').splitlines()[-2:]==['114','115']
+    assert not window.add_match_ids('x')
+    assert window.queue_table.rowCount()==15
+    assert not window.section_buttons.button(window.page_indexes['incoming']).isVisible()
+    window.more_sections.click()
+    assert window.section_buttons.button(window.page_indexes['incoming']).isVisible()
+    window.open_section('incoming')
+    window.more_sections.click()
+    assert window.sections.currentIndex()==window.page_indexes['connection']
+    window.resize(710,590);app.processEvents()
+    assert window.rail.rect().contains(window.more_sections.geometry())
