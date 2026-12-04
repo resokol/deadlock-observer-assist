@@ -27,6 +27,7 @@ from .tournament_panel import TournamentPanel
 from .hud_packages import HudPackages
 from .i18n_qt import LanguageController, ui_text
 from .spectator_camera import SpectatorCameraPanel
+from .director_panel import DirectorPanel
 from .hud_theme import hud_palette, hud_stylesheet, theme_icon
 from .live_stats_panel import LiveStatsPanel, saved_player_card_fields
 from .observer_graphics import analytics_interval
@@ -72,7 +73,7 @@ class HudManager(QWidget):
                 current = version('deadlock-observer-assist')
             except PackageNotFoundError:
                 current = ''
-        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40', '0.4.41', '0.4.42', '0.4.43', '0.4.44') else current
+        current = current + ' Gold' if current in ('0.4.21', '0.4.22', '0.4.23', '0.4.24', '0.4.25', '0.4.26', '0.4.27', '0.4.28', '0.4.29', '0.4.30', '0.4.31', '0.4.32', '0.4.33', '0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39', '0.4.40', '0.4.41', '0.4.42', '0.4.43', '0.4.44', '0.4.45') else current
         self.setWindowTitle(f'Deadlock HUD Manager {current}'.rstrip())
         self.setMinimumSize(600, 370)
         self.setObjectName('manager')
@@ -259,6 +260,8 @@ class HudManager(QWidget):
         modules_layout.addWidget(self._native_hud_controls())
         self.spectator_camera = SpectatorCameraPanel(self.settings)
         modules_layout.addWidget(self.spectator_camera)
+        self.director=DirectorPanel(self.settings,self.hud_sync)
+        modules_layout.addWidget(self.director)
         self._match_section = self._add_section('Матч', overview)
         self._add_section('HUD', self.hud_library)
         self._statistics_section = self._add_section('Статистика', statistics)
@@ -744,6 +747,8 @@ class HudManager(QWidget):
         number_mode = self.minimap_numbers.currentData()
         if number_mode != 'off':
             options['minimap_numbers'] = number_mode if self.minimap_in_broadcast.isChecked() else 'local'
+        elif self.director.enabled.isChecked() and self.panorama_enabled.isChecked():
+            options['minimap_numbers']='local' # invisible native map calibration
         native = {
             'minimapBackground': self.minimap_background.isChecked(),
             'elements': {name: control.currentData() for name, control in self.native_hud_elements.items()
@@ -871,6 +876,8 @@ class HudManager(QWidget):
         self.settings.setValue('panoramaEnabled', enabled)
         self.panorama_status.setVisible(enabled)
         if not enabled:
+            if hasattr(self,"director"):
+                self.director.enabled.setChecked(False)
             self._broadcast_kda.update(None, None)
             if self._telemetry:
                 self._telemetry.objective_status = {'reason': 'no-source'}
@@ -898,7 +905,7 @@ class HudManager(QWidget):
     def _poll_panorama_health(self):
         enabled = self.panorama_enabled.isChecked()
         number_mode = self.minimap_numbers.currentData()
-        sample = self._health_log.poll(include_telemetry=enabled, include_minimap=number_mode != 'off')
+        sample = self._health_log.poll(include_telemetry=enabled, include_minimap=number_mode != 'off' or self.director.enabled.isChecked())
         match_id = self._health_log.match_id
         telemetry = None
         if enabled:
@@ -907,6 +914,17 @@ class HudManager(QWidget):
             if native and match_id and not native.get('matchId'):
                 native = {**native, 'matchId': str(match_id)}
             telemetry = self._broadcast_kda.update(broadcast or match_id, native)
+            if hasattr(self,'director'):
+                # Score from original Panorama rows, not display aliases or
+                # delayed KDA overlays. Canonical selection fixes only actual
+                # observed identity; raw native counters stay untouched.
+                director_frame=native
+                if native and telemetry and telemetry.get('selected'):
+                    director_frame={**native,'selected':telemetry['selected']}
+                proof=getattr(self._health_log,'director_ready',lambda:False)()
+                self.director.tick(director_frame,self._broadcast_kda.history,
+                                   getattr(self._health_log,'director_markers',self._health_log.minimap_markers)(),ready=proof is True,
+                                   objectives=getattr(self._health_log,'director_objectives',lambda:())())
             if self._telemetry:
                 # Terminal events parsed in this poll retain their own exact
                 # match ID even if the live stream already switched host.

@@ -1,6 +1,7 @@
 """Explicit Main/Slave LAN controls; all manager callbacks run on the Qt thread."""
 
 from time import monotonic
+import json
 
 from PySide6.QtCore import QRegularExpression, QSettings, QTimer, QUrl, Signal
 from PySide6.QtGui import QRegularExpressionValidator
@@ -15,7 +16,7 @@ from .hud_sync import (DEFAULT_PORT, MAX_PAYLOAD_BYTES, POLL_INTERVAL, SNAPSHOT_
 
 
 class HudSyncPanel(QGroupBox):
-    """Manage opt-in networking without sharing camera or telemetry callbacks."""
+    """Manage opt-in HUD snapshots and ephemeral director reservations."""
 
     role_changed = Signal(str)
 
@@ -28,6 +29,7 @@ class HudSyncPanel(QGroupBox):
         self._role = 'standalone'
         self._store = self._server = None
         self._reply = None
+        self._director_reply = None
         self._reply_data = bytearray()
         self._reply_too_large = False
         self._last_session = None
@@ -100,7 +102,7 @@ class HudSyncPanel(QGroupBox):
         self._warning = QLabel('Только доверенная локальная сеть: данные и код передаются без шифрования.')
         self._warning.setWordWrap(True)
         layout.addWidget(self._warning)
-        self._code_hint = QLabel('Код подключения: чтение HUD для Slave. Код DSM: запись результатов турнира. '
+        self._code_hint = QLabel('Код подключения: чтение HUD и координация камер Slave. Код DSM: запись результатов турнира. '
                                  'Оба кода содержат 6 цифр и сохраняются; «Обновить код» аннулирует старый код. '
                                  'Перед обновлением отключите соответствующий доступ.')
         self._code_hint.setWordWrap(True)
@@ -380,7 +382,42 @@ class HudSyncPanel(QGroupBox):
         reply.deleteLater()
         self._reply_data.clear()
 
+    def director_claim(self, value, callback):
+        """Separate small asynchronous lease request; never blocks the GUI."""
+        from .director_coordination import PATH
+        if self.role=='main':
+            callback(self._server.director_claim(value) if self._server else None)
+            return
+        if self.role!='slave' or self._director_reply is not None:
+            return
+        address=lan_address(self.slave_address.text())
+        request=QNetworkRequest(QUrl(f'http://{address}:{self.port.value()}{PATH}'))
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                             QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
+        request.setRawHeader(TOKEN_HEADER.encode('ascii'),self.token.text().strip().encode('ascii'))
+        request.setRawHeader(b'Content-Type',b'application/json')
+        request.setRawHeader(b'Connection',b'close')
+        reply=self._network.post(request,json.dumps(value,ensure_ascii=False).encode('utf-8'))
+        self._director_reply=reply
+        reply.setReadBufferSize(32769)
+        def finish():
+            if self._director_reply is not reply: return
+            self._director_reply=None
+            result=None
+            try:
+                if reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)==200 and reply.error()==QNetworkReply.NetworkError.NoError:
+                    raw=bytes(reply.readAll())
+                    if len(raw)<=32768: result=json.loads(raw)
+            except (ValueError,TypeError): pass
+            callback(result)
+            reply.deleteLater()
+        reply.finished.connect(finish)
+        QTimer.singleShot(1000,lambda: reply.abort() if self._director_reply is reply else None)
+
     def stop(self):
+        if self._director_reply is not None:
+            reply,self._director_reply=self._director_reply,None
+            reply.abort(); reply.deleteLater()
         self._timer.stop()
         self._timeout.stop()
         if self._reply is not None:

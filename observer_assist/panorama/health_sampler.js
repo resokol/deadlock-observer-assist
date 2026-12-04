@@ -1204,13 +1204,30 @@ const nativeHudOptions = null;
         });
     }
 
+    function directorReady(top, selected, switching) {
+        if (!top || !selected?.player || switching || matchEnded) return false;
+        // The native Escape/settings classes are on ancestors of the HUD.
+        // Never send camera keys while this local UI owns input.
+        for (let panel = top; validPanel(panel); panel = panel.GetParent?.()) {
+            if (['InEscapeMenu','SettingsVisible','InHideout'].some(c => panel.BHasClass?.(c))) return false;
+        }
+        for (let panel = root; validPanel(panel); panel = panel.GetParent?.()) {
+            if (['InEscapeMenu','SettingsVisible','InHideout'].some(c => panel.BHasClass?.(c))) return false;
+        }
+        const chat=root.FindChildTraverse?.('Chat');
+        if (validPanel(chat) && (chat.HasKeyFocus?.() || chat.HasDescendantKeyFocus?.() ||
+                chat.FindChildTraverse?.('ChatInput')?.HasKeyFocus?.())) return false;
+        return true;
+    }
+
     function publishFrame(top, selected, now, switching = false) {
         const gameClock = labelText(top?.FindChildTraverse('GameTime'));
         const paused = nativePaused();
-        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded]);
+        const cameraReady = directorReady(top, selected, switching);
+        const frameKey = JSON.stringify([gameClock, paused, selected, switching, matchEnded, cameraReady]);
         if (frameKey === lastFrameKey && now - lastFrame < 250) return;
         logTelemetry({ version: 1, kind: 'frame', stream: session, selection,
-                       sampledAt: now, gameClock, paused, matchEnded,
+                       sampledAt: now, gameClock, paused, matchEnded, directorReady: cameraReady,
                        ...(matchEnded ? {finalEvidence:"native-visible-match-end", ...(matchWinner !== null ? {winningSide:matchWinner} : {})} : {}), selected, ...(switching ? {switching} : {}) });
         lastFrameKey = frameKey;
         lastFrame = now;

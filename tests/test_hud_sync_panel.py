@@ -409,3 +409,29 @@ def test_numeric_codes_keep_leading_zero_and_unrelated_keys(app, tmp_path):
         panel.close()
         panel.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_qt_director_claim_uses_existing_connection_and_never_blocks(app,tmp_path):
+    from observer_assist.hud_sync import HudSyncServer, SnapshotStore
+    settings=QSettings(str(tmp_path/'director.ini'),QSettings.Format.IniFormat)
+    store=SnapshotStore(); store.publish({'name':'Main'})
+    server=HudSyncServer('127.0.0.1',0,store,token='123456')
+    server.start()
+    def request(client,target,choices=()):
+        return {'client':client*32,'match':'123','current':{'target':target,'group':[target]},
+                'choices':[{'target':s,'group':[s]} for s in choices],'alternatives':[],'enabled':True}
+    slave=HudSyncPanel(settings,lambda:{},lambda value:None)
+    try:
+        server.director_claim(request('a','2:A'))
+        slave.role_selector.setCurrentIndex(slave.role_selector.findData('slave'))
+        slave.slave_address.setText('127.0.0.1'); slave.port.setValue(server.port); slave.token.setText(server.token)
+        slave.start_button.click()
+        answers=[]
+        slave.director_claim(request('b','2:B',['2:A','3:X']),answers.append)
+        assert not answers
+        assert wait_for(app,lambda:bool(answers))
+        assert answers[0]['target']=='3:X'
+        assert answers[0]['backup']=='b'*32
+    finally:
+        slave.stop(); slave.close(); slave.deleteLater(); server.stop()
+        app.sendPostedEvents(None,QEvent.Type.DeferredDelete)

@@ -13,6 +13,7 @@ MARKER = '[DOA-HEALTH] '
 TELEMETRY_MARKER = '[DOA-TELEMETRY] '
 PART_MARKER = '[DOA-TELEMETRY-PART] '
 MINIMAP_MARKER = '[DOA-MINIMAP-LOCAL] '
+DIRECTOR_MAP_MARKER = '[DOA-DIRECTOR-MAP] '
 HOST_MARKER = '[HostStateManager] Host activate:'
 MATCH_MARKER = '[DOA-MATCH-ID]'
 MINIMAP_LIFETIME_MS = 600
@@ -42,6 +43,37 @@ class MinimapMarker:
     width: int
     height: int
     client_pixels: bool = False
+
+
+@dataclass(frozen=True)
+class DirectorObjectiveMarker:
+    key: str
+    x: int
+    y: int
+    width: int
+    height: int
+    client_pixels: bool = False
+
+
+def _parse_director_map(line):
+    try:
+        raw=line.partition(DIRECTOR_MAP_MARKER)[2]
+        if len(raw)>1400: return None
+        frame=json.loads(raw)
+        if not isinstance(frame,dict) or frame.get('version')!=1: return None
+        match,at,space,rows=(frame.get(k) for k in ('match','at','space','rows'))
+        if not isinstance(match,str) or not re.fullmatch(r'[1-9][0-9]{0,19}',match) or type(at) is not int or space not in ('normalized','client') or not isinstance(rows,list) or len(rows)>3: return None
+        markers=[]; seen=set(); maximum=20000 if space=='client' else 10000
+        for row in rows:
+            if not isinstance(row,list) or len(row)!=5: return None
+            key,x,y,w,h=row
+            if key not in ('midboss','patron:2','patron:3') or key in seen or any(type(v) is not int for v in (x,y,w,h)) or not 0<=x<=maximum or not 0<=y<=maximum or not 0<w<=1500 or not 0<h<=1500: return None
+            seen.add(key); markers.append(DirectorObjectiveMarker(key,x,y,w,h,space=='client'))
+        players=_parse_minimap_line(MINIMAP_MARKER+json.dumps({'version':1,'at':at,'space':space,'markers':frame.get('players',[])},separators=(',',':')))
+        if players is None: return None
+        return match,at,tuple(markers),players[1]
+    except (ValueError,TypeError,RecursionError):
+        return None
 
 
 def _parse_minimap_line(line):
@@ -443,6 +475,7 @@ class PanoramaHealthLog:
         self._mid_boss = self._mid_boss_time = self._roster_time = None
         self._world_events = self._world_feed_time = None
         self._minimap = None
+        self._director_map = None
         self._minimap_state = self._minimap_state_time = None
         self._fragments = {}
         self._respawns = _RespawnCountdowns()
@@ -528,6 +561,11 @@ class PanoramaHealthLog:
                         else:
                             self._native_match_missing = False
                             self._native_match = current
+                    elif DIRECTOR_MAP_MARKER in text:
+                        if include_minimap:
+                            frame=_parse_director_map(text)
+                            if frame is not None and self._fresh_minimap(frame[1]):
+                                self._director_map=frame
                     elif MINIMAP_MARKER in text:
                         if include_minimap:
                             frame = _parse_minimap_line(text)
@@ -582,6 +620,20 @@ class PanoramaHealthLog:
         if not terminal:
             result.pop('terminalUntil',None)
         return result
+
+    def director_markers(self):
+        data=self._director_map
+        return data[3] if data and str(self.match_id)==data[0] and self._fresh_minimap(data[1]) else self.minimap_markers()
+
+    def director_objectives(self):
+        data=self._director_map
+        return data[2] if data and str(self.match_id)==data[0] and self._fresh_minimap(data[1]) else ()
+
+    def director_ready(self):
+        # Private local control proof, not part of the LAN broadcast telemetry.
+        return (self._frame is not None and self._frame.get('directorReady') is True
+                and self._frame_time is not None and time.monotonic()-self._frame_time<0.6
+                and self._camera_switch_since is None)
 
     def telemetry(self):
         snapshot = self._current_telemetry()
@@ -655,6 +707,7 @@ class PanoramaHealthLog:
         return self._telemetry
 
     def _clear(self):
+        self._director_map=None
         self._last = self._time = None
         self._telemetry = self._telemetry_time = None
         self._camera_switch_since = None

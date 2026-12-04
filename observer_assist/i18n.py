@@ -5,7 +5,29 @@ import re
 from string import Formatter
 
 
-_ROWS = '''Настройки	Settings
+_ROWS = '''Observer Assist — авторежиссёр	Observer Assist — Auto director
+Автоматически выбирать игрока	Automatically select player
+Минимальная длительность кадра (с)	Minimum shot duration (s)
+Panorama — основной источник. Main выбирает главный сюжет, Slave — свободный. Ручное переключение приостанавливает авто на 15 с. При потере Main резервный Slave берёт управление, остальные удерживают кадр.	Panorama first. Main takes the primary story, Slave takes a free story. Manual cuts suspend auto for 15 s. If Main is lost, the standby Slave takes over; others hold their shots.
+Автокамера: жду свежие данные наблюдателя.	Auto camera: waiting for fresh spectator data.
+Автокамера: сохраняю текущий ракурс.	Auto camera: holding current view.
+Автокамера: удерживаю кадр.	Auto camera: holding shot.
+Автокамера: ручное управление (15 с).	Auto camera: manual override (15 s).
+Автокамера: игра не подтвердила переключение. Выключите и включите режим.	Auto camera: game did not confirm cut. Toggle the mode off and on.
+Автокамера: жду подтверждение камеры.	Auto camera: waiting for cut confirmation.
+Автокамера: найдено интересное событие.	Auto camera: interesting event detected.
+Автокамера: жду координацию Main.	Auto camera: waiting for Main coordination.
+Автокамера: событие уже снимает другой наблюдатель.	Auto camera: event already covered by another observer.
+Автокамера: окно игры неактивно или занято управление.	Auto camera: game not focused or operator input active.
+Автокамера выключена.	Auto camera off.
+Резервный Main: автоуправление при потере связи.	Backup Main: automatic control during connection loss.
+Резервный Slave: Main подключён.	Standby Slave: Main connected.
+Файт	Fight
+Командный файт	Team fight
+Мидбосс	Mid Boss
+Финальная фаза трона	Final Patron phase
+Тихий ракурс	Quiet view
+Настройки	Settings
 Матч	Match
 Игрок	Player
 Игроки	Players
@@ -1787,8 +1809,8 @@ CATALOG.update({
     'Код DSM недействителен. Обновите код.': 'DSM code is invalid. Update the code.',
     '6 цифр с компьютера Main': '6 digits from the primary computer',
     '6 цифр для DSM': '6 digits for DSM',
-    'Код подключения: чтение HUD для Slave. Код DSM: запись результатов турнира. Оба кода содержат 6 цифр и сохраняются; «Обновить код» аннулирует старый код. Перед обновлением отключите соответствующий доступ.':
-        'Connection code: HUD read access for the secondary observer. DSM code: tournament result submission. Both are six digits and are saved; Update code invalidates the old code. Disable the corresponding access before updating.',
+    'Код подключения: чтение HUD и координация камер Slave. Код DSM: запись результатов турнира. Оба кода содержат 6 цифр и сохраняются; «Обновить код» аннулирует старый код. Перед обновлением отключите соответствующий доступ.':
+        'Connection code: read HUD and coordinate secondary cameras. DSM code: tournament result submission. Both are six digits and are saved; Update code invalidates the old code. Disable the corresponding access before updating.',
     'Старые коды заменены на шестизначные. Переподключите Slave и DSM с новыми кодами.':
         'Old codes were replaced with six-digit codes. Reconnect the secondary observer and DSM using the new codes.',
     'Введите новый шестизначный код с компьютера Main.': 'Enter the new six-digit code from the primary computer.',

@@ -1,7 +1,7 @@
 """Explicit paired synchronization on a trusted local IPv4 LAN.
 
-Observers have read-only HUD snapshots. A separate, opt-in DSM token permits
-only validated tournament result submission. No remote commands, filesystem,
+Observers have read-only HUD snapshots and volatile camera reservations. A
+separate, opt-in DSM token permits only validated tournament result submission. No remote commands, filesystem,
 discovery, proxy or Internet connection support.
 """
 
@@ -202,6 +202,8 @@ class _LanServer(ThreadingHTTPServer):
         self.results_lock = Lock()
         self.auth = _FailedAuth()
         self.results = None
+        from .director_coordination import DirectorReservations
+        self.director = DirectorReservations()
         super().__init__(*args, **kwargs)
 
     def server_bind(self):
@@ -344,10 +346,30 @@ class _SnapshotHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         from .tournament_result_sync import RESULT_PATH
-        if self.path == RESULT_PATH:
+        from .director_coordination import PATH
+        if self.path == PATH:
+            self._director_reply()
+        elif self.path == RESULT_PATH:
             self._result_reply(write=True)
         else:
             self._read_only()
+
+    def _director_reply(self):
+        status = self.server.auth.check('read', self.client_address[0], self.headers.get(TOKEN_HEADER, ''), self.server.token)
+        if status != 200:
+            self._reply(status)
+            return
+        length=self.headers.get('Content-Length','')
+        if (not length.isascii() or not length.isdecimal() or len(length)>5 or not 0<int(length)<=16384
+                or self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type')!='application/json'):
+            self._reply(400)
+            return
+        try:
+            value=json.loads(self.rfile.read(int(length)))
+            answer=self.server.director.claim(value, owner=self.client_address[0])
+            self._reply(200,_encode(answer))
+        except (ValueError,TypeError,OverflowError,OSError,RecursionError):
+            self._reply(400)
 
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = _read_only
 
@@ -374,6 +396,11 @@ class HudSyncServer:
         self.port = server.server_port
         self._thread = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True)
         self._thread.start()
+
+    def director_claim(self, request):
+        if self._server is None:
+            return None
+        return self._server.director.claim(request, main=True)
 
     def enable_results(self, service, *, token=None):
         if self._server is None:

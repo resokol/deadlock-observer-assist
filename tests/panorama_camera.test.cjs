@@ -10,6 +10,7 @@ const script = ['spectator_slots.js', 'health_sampler.js']
 test('clears a changing camera then sends the new player with HP and loadout in the same frame', () => {
     let now = 1000;
     let player = 'A';
+    let inEscape = false;
     let hp = '60';
     let signature = 'A ability';
     let item = 'A item';
@@ -44,6 +45,7 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     vm.runInNewContext(script, {Date: {now: () => now}, $: {
         GetContextPanel: () => ({
             IsValid: () => true,
+            BHasClass: c => inEscape && c === 'InEscapeMenu',
             FindChildTraverse: id => id === 'hud_signature' ? loadout(() => signature, () => abilityClasses, '1', '30') :
                 id === 'ActiveAbilitiesMenu' ? loadout(() => item, () => itemClasses, 'Z', '89') :
                 id === 'hud_passive_items' ? loadout(() => 'Passive ' + player, () => [], null, null) : panels[id],
@@ -87,6 +89,9 @@ test('clears a changing camera then sends the new player with HP and loadout in 
     assert.equal(frame.selection, 2);
     assert.equal(frame.selected.player, 'B');
     assert.equal(frame.selected.hp, 35);
+    assert.equal(frame.directorReady, true);
+    inEscape = true;
+    assert.equal(tick().directorReady, false);
     assert.equal(frame.selected.abilitySlots[0].name, signature);
     assert.equal(frame.selected.itemSlots[0].name, item);
     assert.equal(frame.selected.passiveItemSlots[0].name, 'Passive B');

@@ -13,6 +13,7 @@
     let viewportCorner = null;
     let publishedMarkers = false;
     let positionReport = '';
+    let lastDirectorMap = 0;
 
     function roster(top) {
         const cards = [];
@@ -147,9 +148,45 @@
             y: outer.y + outer.height * 0.088 * outer.scaleY };
     }
 
+    function publishDirectorMap(map, bounds, space, players) {
+        const now = Date.now();
+        if (now-lastDirectorMap<250) return;
+        lastDirectorMap=now;
+        let common=root;
+        for (let i=0; i<12 && common.GetParent?.()?.IsValid?.(); i++) common=common.GetParent();
+        const match=common.GetAttributeString?.('doa_match_id','');
+        if (!/^[1-9][0-9]{0,19}$/.test(match || '')) return;
+        const rows=[];
+        const buttons=map.FindChildrenWithClassTraverse('map_button').filter(p=>p.IsValid() && visible(p));
+        const groups=[['midboss',buttons.filter(p=>p.BHasClass('mid_boss') && p.BHasClass('midboss_spawned'))]];
+        for (const [side,team] of [[2,1],[3,2]]) {
+            groups.push(['patron:'+side,buttons.filter(p=>(p.BHasClass('is_titan') || p.BHasClass('Titan')) &&
+                (p.BHasClass('team_'+team) || p.BHasClass('Team'+team)))]);
+        }
+        for (const [key,panels] of groups) {
+            if (panels.length!==1) continue;
+            const p=panels[0], point=position(p);
+            const width=p.actuallayoutwidth, height=p.actuallayoutheight;
+            if (!point || !Number.isFinite(width) || !Number.isFinite(height) || width<=0 || height<=0) continue;
+            let w,h,x,y;
+            if (space==='normalized' && bounds) {
+                w=Math.round(10000*width/bounds.width); h=Math.round(10000*height/bounds.height);
+                x=Math.round(10000*(point.x-bounds.x)/bounds.windowWidth+w/2);
+                y=Math.round(10000*(point.y-bounds.y)/bounds.windowHeight+h/2);
+            } else {
+                w=Math.round(width*(p.actualuiscale_x||1)); h=Math.round(height*(p.actualuiscale_y||1));
+                x=Math.round(point.x+w/2); y=Math.round(point.y+h/2);
+            }
+            const max=space==='normalized'?10000:20000;
+            if (x>=0 && x<=max && y>=0 && y<=max && w>0 && w<=1500 && h>0 && h<=1500)
+                rows.push([key,x,y,w,h]);
+        }
+        $.Msg('[DOA-DIRECTOR-MAP] '+JSON.stringify({version:1,match,at:now,space,rows,players}));
+    }
+
     function publishPositions(map, slots) {
         if (!visible(map)) {
-            publish();
+            if (local) publish();
             return;
         }
         const bounds = viewport();
@@ -192,8 +229,11 @@
                 image: geometry(image), active: marker.BHasClass('active'), visible: visible(marker),
             }));
         }
-        if (space === 'normalized') publish(normalized);
-        else publish(client, space);
+        publishDirectorMap(map,bounds,space,space==='normalized'?normalized:client);
+        if (local) {
+            if (space === 'normalized') publish(normalized);
+            else publish(client, space);
+        }
     }
 
     function update(map, top, target) {
@@ -240,9 +280,8 @@
         }
         previousChoice = card && marker ? {identity: card.identity, marker} : null;
 
-        if (local) {
-            publishPositions(map, slots);
-        } else {
+        publishPositions(map, slots);
+        if (!local) {
             for (const {identity, label} of bindings.values()) {
                 const [key] = slots.get(identity);
                 if (label.text !== key) label.text = key;
