@@ -5,7 +5,7 @@ from PySide6.QtCore import Signal, Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QHeaderView, QAbstractItemView)
-from .roster_sheet import (MAX_BYTES, read_grid, detect_columns, parse_rosters, column_rosters,
+from .roster_sheet import (MAX_BYTES, MAX_ROWS, read_grid, detect_columns, parse_rosters, column_rosters,
                            block_rosters, fetch_google_csv)
 
 
@@ -39,7 +39,7 @@ class RosterImportDialog(QDialog):
         self.mode.addItem('Блоки команд (Captain / Player / Stand-in)','blocks')
         self.mode.addItem('Выбрать столбцы вручную','columns')
         form.addRow('Формат',self.mode)
-        self.header=QSpinBox();self.header.setRange(1,5000);form.addRow('Строка заголовков',self.header)
+        self.header=QSpinBox();self.header.setRange(1,MAX_ROWS);form.addRow('Строка заголовков',self.header)
         self.columns={}
         for field,label in [('team','Команда'),('name','Турнирный ник'),('account','Steam ID (необязательно)'),('role','Роль (необязательно)')]:
             combo=QComboBox();self.columns[field]=combo;form.addRow(label,combo)
@@ -140,12 +140,16 @@ class RosterImportDialog(QDialog):
         except ValueError as error:
             self.table.setRowCount(0);self._invalidate();self.status.setText(str(error));return
         self.entries=entries
-        self.table.setRowCount(len(entries))
-        for i,r in enumerate(entries):
-            for j,v in enumerate((r.team,r.name,str(r.account or ''),r.role)):
-                item=QTableWidgetItem(v)
-                if j!=2:item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self.table.setItem(i,j,item)
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.setRowCount(len(entries))
+            for i,r in enumerate(entries):
+                for j,v in enumerate((r.team,r.name,str(r.account or ''),r.role)):
+                    item=QTableWidgetItem(v)
+                    if j!=2:item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    self.table.setItem(i,j,item)
+        finally:
+            self.table.setUpdatesEnabled(True)
         self.status.setText(f'Команд: {len({r.team.casefold() for r in entries})} · Игроков: {len(entries)} · Steam ID: {sum(bool(r.account) for r in entries)}. '
                             'Проверьте составы; пустые ID допустимы, Steam ID можно исправить в таблице двойным щелчком.')
         self.confirm.setEnabled(True)

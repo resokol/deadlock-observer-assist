@@ -2285,3 +2285,9 @@ CATALOG.update({
     'Закройте все окна этого менеджера и запустите его снова. База и резервные копии будут скопированы в новую папку. Исходные данные останутся на месте.': 'Close all windows of this manager and start it again. The database and backups will be copied to the new folder. The original data will be kept.',
     'Используется текущая папка.': 'The current folder is in use.',
 })
+
+
+CATALOG.update({
+    'Команда с таким названием уже есть.': 'A team with this name already exists.',
+    'Игрок уже есть в команде.': 'Player is already on the team.',
+})

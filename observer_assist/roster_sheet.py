@@ -8,9 +8,12 @@ import unicodedata
 from urllib.parse import urlsplit, parse_qs, urlencode
 from urllib.request import Request, urlopen
 
-MAX_BYTES = 2 * 1024 * 1024
-MAX_ROWS = 5000
-MAX_COLS = 256
+# Input resource limits, not a limit on the number of teams/players.
+# A wide sheet may contain hundreds of horizontal team blocks.
+MAX_BYTES = 16 * 1024 * 1024
+MAX_ROWS = 100_000
+MAX_COLS = 18_278
+MAX_CELLS = 2_000_000
 
 
 @dataclass(frozen=True)
@@ -69,8 +72,10 @@ def read_grid(text):
     except csv.Error:
         delimiter='\t' if '\t' in text else ',' if ',' in text else ';'
     rows=[]
+    cells=0
     for row in csv.reader(StringIO(text),delimiter=delimiter):
-        if len(rows)>=MAX_ROWS or len(row)>MAX_COLS:
+        cells+=len(row)
+        if len(rows)>=MAX_ROWS or len(row)>MAX_COLS or cells>MAX_CELLS:
             raise ValueError('Слишком много строк или столбцов.')
         rows.append([v.strip() for v in row])
     return rows
@@ -101,9 +106,6 @@ def _check(entries):
             unique[ident]=row
     if not unique:
         raise ValueError('Не найдено игроков. Проверьте формат или выберите столбцы.')
-    teams={key(r.team) for r in unique.values()}
-    if len(teams)>64 or any(sum(key(r.team)==t for r in unique.values())>64 for t in teams):
-        raise ValueError('Не более 64 команд и 64 игроков в команде.')
     return list(unique.values())
 
 
@@ -112,14 +114,22 @@ def block_rosters(rows):
     entries=[]
     def at(i,j):
         return rows[i][j] if 0<=i<len(rows) and j<len(rows[i]) else ''
+    def field_header(i,j):
+        return (nickname_key(at(i,j)) in HEADERS['role'] and
+                nickname_key(at(i,j+1)) in HEADERS['name'])
     for i,row in enumerate(rows):
         for j,cell in enumerate(row):
-            if not cell or role_kind(cell) or j+1>=MAX_COLS:
+            if not cell or role_kind(cell) or field_header(i,j):
                 continue
-            if role_kind(at(i+1,j)) not in ('captain','player','reserve'):
+            # A team heading can have an extra Role/Nickname/SteamID64
+            # header row. Never interpret that repeated header as a team.
+            start=i+1
+            if field_header(start,j):
+                start+=1
+            if role_kind(at(start,j)) not in ('captain','player','reserve'):
                 continue
             team=_label(cell,team=True)
-            for k in range(i+1,len(rows)):
+            for k in range(start,len(rows)):
                 role=role_kind(at(k,j))
                 if not role:
                     if not at(k,j) and not at(k,j+1):

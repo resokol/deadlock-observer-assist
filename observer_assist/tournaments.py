@@ -465,16 +465,23 @@ class TournamentStore:
         with self._lock:
             data=self._require(tournament_id)
             added_teams=added_players=updated=0
+            team_index={}
+            account_index={}
+            for t in data['teams']:
+                team_index.setdefault(key(t['name']),t)
+                for p in t['players']:
+                    if p['accountId']:
+                        account_index.setdefault(p['accountId'],[]).append((t,p))
             for entry in entries:
-                team=next((t for t in data['teams'] if key(t['name'])==key(entry.team)),None)
+                team=team_index.get(key(entry.team))
                 if team is None:
                     team={'id':uuid4().hex,'name':_name(entry.team),'players':[]}
                     data['teams'].append(team);added_teams+=1
+                    team_index[key(entry.team)]=team
                 if team.get('archived'):
                     raise ValueError(f"Команда {team['name']} в архиве. Восстановите её перед импортом.")
                 account=_account(entry.account)
-                known=[(t,p) for t in data['teams'] for p in t['players']
-                       if account and p['accountId']==account]
+                known=account_index.get(account,[]) if account else []
                 if known and (len(known)!=1 or known[0][0] is not team):
                     raise ValueError(f'Steam ID уже зарегистрирован в другой команде: {entry.name}.')
                 same=[p for p in team['players'] if key(p.get('displayName') or p['name'])==key(entry.name)
@@ -492,6 +499,8 @@ class TournamentStore:
                         raise ValueError(f'Steam ID отличается у {entry.name}.')
                     player['accountId']=player['accountId'] or account
                     updated+=1
+                if player['accountId'] and not account_index.get(player['accountId']):
+                    account_index.setdefault(player['accountId'],[]).append((team,player))
                 player['displayName']=entry.name
                 player['rosterImported']=True
                 if player['accountId']:
@@ -517,8 +526,8 @@ class TournamentStore:
                 existing['archived'] = False
                 self._save(data)
                 return existing['id']
-            if len(data['teams']) >= 64 or existing:
-                raise ValueError('Команда с таким названием уже есть или достигнут лимит команд.')
+            if existing:
+                raise ValueError('Команда с таким названием уже есть.')
             team = {'id': uuid4().hex, 'name': name, 'players': []}
             data['teams'].append(team)
             self._save(data)
@@ -543,13 +552,13 @@ class TournamentStore:
                     raise ValueError('Такой Steam Account ID уже зарегистрирован в турнире.')
                 if any(p is not existing and not p.get('archived') and p['name'].casefold() == name.casefold()
                        for p in team['players']):
-                    raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
+                    raise ValueError('Игрок уже есть в команде.')
                 existing['archived'] = False
                 existing['accountId'] = existing['accountId'] or account
                 self._save(data)
                 return existing['id']
-            if len(team['players']) >= 64 or any(p['name'].casefold() == name.casefold() for p in team['players']):
-                raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
+            if any(p['name'].casefold() == name.casefold() for p in team['players']):
+                raise ValueError('Игрок уже есть в команде.')
             if account and any(p['accountId'] == account for t in data['teams'] for p in t['players']):
                 raise ValueError('Такой Steam Account ID уже зарегистрирован в турнире.')
             player = {'id': uuid4().hex, 'name': name, 'accountId': account}
@@ -584,8 +593,6 @@ class TournamentStore:
                             self._save(data)
                         return player['id']
                     raise ValueError('Такой Steam Account ID уже зарегистрирован в турнире.')
-            if len(team['players']) >= 64:
-                raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
             player = {'id': uuid4().hex, 'name': nickname or f'Steam #{account}',
                       'accountId': account, 'accountOnly': True}
             team['players'].append(player)
@@ -632,7 +639,7 @@ class TournamentStore:
             team = _team(data, team_id)
             name = _name(name)
             if any(t['id'] != team_id and t['name'].casefold() == name.casefold() for t in data['teams']):
-                raise ValueError('Команда с таким названием уже есть или достигнут лимит команд.')
+                raise ValueError('Команда с таким названием уже есть.')
             team['name'] = name
             self._save(data)
 
@@ -826,8 +833,6 @@ class TournamentStore:
             origin['players'].remove(player)
             changes.append((target, player))
         for target, player in changes:
-            if len(target['players']) >= 64:
-                raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
             target['players'].append(player)
         return historical
 
@@ -954,7 +959,7 @@ class TournamentStore:
                 team=_team(data,item['teamId'],include_archived=True)
                 account=item['accountId']
                 if chosen is None:
-                    if not item['allowNew'] or len(team['players'])>=64:
+                    if not item['allowNew']:
                         raise ValueError('Некорректное сопоставление состава.')
                     if account and any(p['accountId']==account for t in data['teams'] for p in t['players']):
                         raise ValueError('Такой Steam Account ID уже зарегистрирован в турнире.')
@@ -1092,8 +1097,6 @@ class TournamentStore:
                 if same is not None and not same.get('archived') and (not same['players'] or given_name):
                     chosen[side] = same
                     continue
-                if len(teams) >= 64:
-                    raise ValueError('Команда с таким названием уже есть или достигнут лимит команд.')
                 original = name
                 suffix = 2
                 while any(t['name'].casefold() == name.casefold() for t in teams):
@@ -1168,8 +1171,6 @@ class TournamentStore:
                                 raise ValueError('Достигнут лимит игровых ников игрока.')
                             known.append(name)
                     else:
-                        if len(team['players']) >= 64:
-                            raise ValueError('Игрок уже есть в команде или достигнут лимит игроков.')
                         # A nickname with a different known account denotes a
                         # different person, not an implicit roster transfer.
                         player = {'id': uuid4().hex, 'name': name, 'accountId': account}
@@ -1553,7 +1554,7 @@ def validate_tournament(data):
         raise ValueError('Некорректная база турнира.')
     _name(data.get('name'))
     teams, matches = data.get('teams'), data.get('matches')
-    if not isinstance(teams, list) or len(teams) > 64 or not isinstance(matches, list) or len(matches) > MAX_MATCHES:
+    if not isinstance(teams, list) or not isinstance(matches, list) or len(matches) > MAX_MATCHES:
         raise ValueError('Некорректные составы или матчи турнира.')
     ids, players, accounts, player_teams, logo_bytes = set(), set(), set(), {}, 0
     for team in teams:
@@ -1567,7 +1568,7 @@ def validate_tournament(data):
         if logo_bytes > MAX_LOGOS_ENCODED_BYTES:
             raise ValueError('Достигнут общий лимит логотипов турнира.')
         roster = team.get('players')
-        if not isinstance(roster, list) or len(roster) > 64:
+        if not isinstance(roster, list):
             raise ValueError('Некорректный состав команды.')
         for player in roster:
             if not isinstance(player, dict) or not isinstance(player.get('id'), str) or player['id'] in players:

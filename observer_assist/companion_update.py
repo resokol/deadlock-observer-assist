@@ -8,7 +8,7 @@ from .release_security import decode
 from .release_update import https_url, version_tuple
 
 
-DEVELOPMENT_VERSIONS = {'dpm': '2.8.14', 'dsm': '1.0.38'}
+DEVELOPMENT_VERSIONS = {'dpm': '2.8.14', 'dsm': '1.0.39'}
 
 
 def config_for(product):

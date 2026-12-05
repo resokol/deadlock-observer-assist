@@ -242,3 +242,77 @@ def test_manual_review_dialog_selects_account_from_match(tmp_path):
         assert dlg.result()==QDialog.DialogCode.Accepted
         assert db.matches()[0]['players'][1]['name']=='AlphaOne'
     finally:db.close()
+
+
+def test_repeated_field_headers_belong_to_real_team_not_role():
+    source = """1. Team Alpha,,,,2. Team Beta,,
+Role,Nickname,SteamID64,,Role,Nickname,SteamID64
+Captain,AlphaCaptain,76561197960265828,,Captain,BetaCaptain,76561197960265928
+Player 1,AlphaCaptain,76561197960265828,,Player 1,BetaOne,
+Player 2,AlphaTwo,,,Player 2,BetaTwo,
+Coach,AlphaStaff,76561197960266028,,Manager,BetaStaff,
+Stand-in 1,AlphaReserve,,,Stand-in 1,BetaReserve,
+,,,,,,
+3. Team Gamma,,,,,,
+Role,Nickname,SteamID64,,,,
+Captain,GammaCaptain,76561197960266128,,,,
+Player 1,GammaOne,,,,,
+"""
+    parsed=parse_rosters(read_grid(source))
+    assert {p.team for p in parsed}=={'Team Alpha','Team Beta','Team Gamma'}
+    assert len(parsed)==9
+    assert next(p for p in parsed if p.name=='AlphaCaptain').account==100
+    assert next(p for p in parsed if p.name=='BetaCaptain').account==200
+    assert not any(p.name.endswith('Staff') for p in parsed)
+
+
+def test_200_wide_teams_and_large_roster_roundtrip(tmp_path):
+    import csv
+    from io import StringIO
+    from observer_assist.tournaments import validate_tournament
+    from observer_assist.hud_export import full_export
+    from stat_manager.hud_import import apply_hud_import
+    # Four columns per team, so 804 columns, greater than the old grid limit.
+    count=201
+    output=StringIO()
+    writer=csv.writer(output)
+    writer.writerow([v for i in range(count) for v in (f'{i+1}. Team {i+1:03d}','','','')])
+    writer.writerow([v for _ in range(count) for v in ('Role','Nickname','SteamID64','')])
+    for j in range(6):
+        writer.writerow([v for i in range(count) for v in
+            ('Captain' if j==0 else f'Player {j}',f'Player {i+1:03d} {j+1}',str(100000+i*100+j),'')])
+    parsed=parse_rosters(read_grid(output.getvalue()))
+    assert len(parsed)==count*6 and len({p.team for p in parsed})==count
+    # A registration list is not a match lineup: reserves/history can exceed 64.
+    parsed += [RosterEntry('Team 001',f'Additional {j}',300000+j) for j in range(75)]
+    with TournamentStore(tmp_path/'hud.db') as hud:
+        cup=hud.create('Cup')
+        result=hud.import_rosters(cup,parsed)
+        assert result['teams']==count and result['players']==len(parsed)
+        before=hud.get(cup)
+        assert hud.import_rosters(cup,parsed)['players']==0
+        assert hud.get(cup)==before
+        assert validate_tournament(before)==before
+        first=before['teams'][0]['id']
+        hud.add_player(cup,first,'Manual registration',400001)
+        hud.add_team(cup,'Team 202')
+        data=hud.get(cup)
+        assert len(data['teams'])==202
+        assert len(data['teams'][0]['players'])==82
+        assert validate_tournament(data)==data
+        db=HistoryStore(tmp_path/'dsm.db')
+        try:
+            assert apply_hud_import(db,full_export(None,tournaments=[data]))['applied']
+            dsm_cup=db.tournaments()[0]['id']
+            assert len(db.tournament_teams(dsm_cup))==202
+            assert len(db.sheet_roster_entries(dsm_cup))==len(parsed)
+        finally:db.close()
+    # Direct DSM import is also uncapped, including duplicate-safe rerun.
+    db=HistoryStore(tmp_path/'direct.db')
+    try:
+        cup=db.save_tournament('Cup')
+        db.import_rosters(cup,parsed)
+        db.import_rosters(cup,parsed)
+        assert len(db.tournament_teams(cup))==count
+        assert len(db.sheet_roster_entries(cup))==len(parsed)
+    finally:db.close()
