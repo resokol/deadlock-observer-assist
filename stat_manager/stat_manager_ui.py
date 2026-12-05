@@ -1369,7 +1369,7 @@ class StatManagerWindow(QWidget):
         dialog = TournamentSetupDialog(self, self.history_store, self.t, event)
         dialog.exec()
         if dialog.changed:
-            self.refresh_tournaments()
+            self.database_data_changed()
             if (self.sections.currentIndex() == self.page_indexes['database'] and
                     self.database_tabs.currentIndex() == self.database_tab_indexes['records']):
                 self.database_panel.refresh()
@@ -1740,6 +1740,12 @@ class StatManagerWindow(QWidget):
         final_changed=self._history_urgent
         self.history_dirty = self._history_urgent = False
         self._history_refresh_at = monotonic()
+        if final_changed:
+            # A final may resolve previously unknown rosters or correct another
+            # queued match. Refresh the saved-row projection once per event
+            # batch, not on each live snapshot or repeated API poll.
+            self._queue_details.clear()
+            self.render_final_queue()
         if self.sections.currentIndex()==self.page_indexes['exports']:
             self.refresh_broadcast_choices()
             return
@@ -1870,7 +1876,7 @@ class StatManagerWindow(QWidget):
         elif kind in ('history', 'history_error'):
             if kind == 'history_error':
                 self.set_status('Не удалось обновить историю: {error}', error=value)
-            elif (self.sections.currentIndex()==self.page_indexes['exports'] or
+            elif (value == 'final' or self.sections.currentIndex()==self.page_indexes['exports'] or
                   self.sections.currentIndex() == self.page_indexes['database'] and
                   self.database_tabs.currentIndex() in (self.database_tab_indexes['history'],self.database_tab_indexes['records'])):
                 self.history_dirty = True

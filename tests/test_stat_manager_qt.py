@@ -909,3 +909,55 @@ def test_active_analytics_refreshes_when_new_final_is_saved(window,monkeypatch):
     window.history_dirty=True;window._history_urgent=True
     window._flush_history_refresh()
     assert refreshed==[True]
+
+
+def test_queue_refreshes_saved_match_on_roster_confirmation(window,monkeypatch):
+    from test_parallel_stat_manager import frame
+    db=window.history_store
+    tid=db.save_tournament('Cup')
+    left=db.save_team(tid,'Divine',[])
+    right=db.save_team(tid,'WASTED',[])
+    db.record_match(frame(479,final=True),tournament_id=tid,season='Qualification')
+    window.refresh_tournaments()
+    window.final_ids_edit.setPlainText('479')
+    feed(window,'final_queue',{'matches':[('479','saved')],'decoders':0,'maximum':0})
+    assert window.queue_table.item(0,2).text()==window.t('Команды не сопоставлены')
+
+    class Setup:
+        changed=True
+        def __init__(self,*args):pass
+        def exec(self):
+            db.assign_matches(['479'],tid,amber_team_id=left,sapphire_team_id=right)
+        def deleteLater(self):pass
+
+    monkeypatch.setattr(ui,'TournamentSetupDialog',Setup)
+    window.configure_tournaments()
+    assert window.queue_table.item(0,2).text()=='Divine — WASTED'
+    assert window.queue_table.item(0,4).text()=='Divine'
+    assert len(db.matches(match_id='479'))==1
+
+
+def test_final_event_refreshes_cached_queue_while_connection_page_open(window,monkeypatch):
+    from test_parallel_stat_manager import frame
+    db=window.history_store
+    tid=db.save_tournament('Cup')
+    a=db.save_team(tid,'A',[])
+    b=db.save_team(tid,'B',[])
+    db.record_match(frame(479,final=True),tournament_id=tid,season='Qualification')
+    window.open_section('connection')
+    window.final_ids_edit.setPlainText('479')
+    feed(window,'final_queue',{'matches':[('479','saved')],'decoders':0,'maximum':0})
+    assert window.queue_table.item(0,2).text()==window.t('Команды не сопоставлены')
+
+    # Learning roster IDs from a new final may resolve an older queued match.
+    db.save_team(tid,'A',['47920','47921'],team_id=a)
+    db.save_team(tid,'B',['47930','47931'],team_id=b)
+    assert db.matches(match_id='479')[0]['amber_team']=='A'
+    feed(window,'history','final')
+    assert window.queue_table.item(0,2).text()=='A — B'
+    assert window.queue_table.item(0,4).text()=='A'
+    assert window.queue_progress.value()==1
+    # Live checkpoints must not repeatedly query saved matches.
+    cached=window._queue_details['479']
+    feed(window,'history',None)
+    assert window._queue_details['479'] is cached
