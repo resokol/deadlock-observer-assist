@@ -42,7 +42,7 @@ def test_qt_shell_restores_legacy_settings(app, tmp_path):
     window = ui.StatManagerWindow(path, start_workers=False)
     try:
         assert isinstance(window, QWidget)
-        assert tuple(window.page_indexes) == ('connection','incoming','players','exports','manual_json','database')
+        assert tuple(window.page_indexes) == ('connection','exports','database')
         assert window.source_kind.currentData() == 'source_tv'
         assert window.destination_mode.currentData() == 'csv'
         assert window.inputs['match_id'].text() == '1890'
@@ -279,9 +279,9 @@ def test_language_switch_preserves_user_data_and_export_headers(window):
     window.language.set_language('en')
     assert window.section_buttons.button(window.page_indexes['database']).text() == 'Database'
     assert window.database_tabs.tabText(window.database_tab_indexes['history']) == 'History'
-    assert window.section_buttons.button(window.page_indexes['manual_json']).text() == 'Manual JSON'
+    assert window.export_tool_selector.itemText(window.export_tool_selector.findData('manual')) == 'Manual JSON'
     assert window.manual_panel.preset_selector.itemText(1) == 'All overlays (Alt+1–7)'
-    assert window.export_tabs.tabText(0) == 'Overlay tables'
+    assert window.export_tabs.tabText(0) == 'Data'
     assert window.source_kind.currentData() == 'source_tv'
     assert window.layout_selector.currentData() == 'single_row'
     assert window.layout_selector.currentText() == 'One row per match'
@@ -536,7 +536,8 @@ def test_manual_json_uses_same_lan_server_and_local_overlay_tables(window, app, 
     assert json.loads(window.manual_documents['overview']) == frame['overview']
     assert not manual.url.text()
     window.open_section('exports')
-    assert window.export_tabs.currentIndex() == 0
+    window.open_export_tool('overlays')
+    assert window.export_tabs.currentIndex() == window.export_advanced_tab
     assert window.overlay_tables.table.model().rowCount() == 7
     target = tmp_path / 'overlay.csv'
     assert window.overlay_tables.export_file(target)
@@ -601,13 +602,14 @@ def test_saved_dsm_export_urls_require_no_separate_code_and_only_explicit_update
         window.resize(710, 700)
         window.show()
         window.open_section('exports')
+        window.open_export_tool('compatibility')
         app.processEvents()
         assert not hasattr(window, 'export_token_field') and not hasattr(window, 'export_token_copy')
         assert window.settings.value('export_token') == old_token
         assert window.export_links_update.isVisible()
         assert all(field.isVisible() and field.width() >= 120 for field in window.lan_links.values())
         # Full-width rows remain usable on a narrow operator display.
-        viewport = window.sections.currentWidget().viewport()
+        viewport = window.sections.currentWidget()
         for control in (*window.lan_links.values(), *window.lan_copy.values(), window.export_links_update):
             left = control.mapTo(viewport, control.rect().topLeft()).x()
             assert 0 <= left and left + control.width() <= viewport.width()
@@ -675,6 +677,7 @@ def test_unified_tournament_links_are_selectable_and_report_copy_failure(window,
     window.history_store.record_match(frame('12',100,200),tournament_id=event)
     window.refresh_tournaments()
     window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(event))
+    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('tournament'))
     assert not window.broadcast_copy['json'].isEnabled()
     window.toggle_export()
     for _ in range(80):
@@ -684,7 +687,7 @@ def test_unified_tournament_links_are_selectable_and_report_copy_failure(window,
     assert window.export is not None
     for fmt in ('json','csv'):
         field=window.broadcast_links[fmt]
-        assert field.isReadOnly() and field.text().endswith(window.export.profile_url(f'tournament-{event}-broadcast',fmt))
+        assert field.isReadOnly() and field.text().endswith(window.export.profile_url(f'report-{event}-matches-all',fmt))
         window.broadcast_copy[fmt].click()
         assert app.clipboard().text()==field.text()
         with urlopen(field.text(),timeout=2) as response:
@@ -813,14 +816,16 @@ def test_tournament_operator_queue_displays_all_ids_and_preserves_settings(windo
     assert window.settings.value('final_match_ids').splitlines()[-2:]==['114','115']
     assert not window.add_match_ids('x')
     assert window.queue_table.rowCount()==15
-    assert not window.section_buttons.button(window.page_indexes['incoming']).isVisible()
-    window.more_sections.click()
-    assert window.section_buttons.button(window.page_indexes['incoming']).isVisible()
+    assert tuple(window.page_indexes)==('connection','exports','database')
+    assert not window._internal_player_panel.isVisible()
+    assert not hasattr(window.sections.currentWidget(),'viewport')
     window.open_section('incoming')
-    window.more_sections.click()
-    assert window.sections.currentIndex()==window.page_indexes['connection']
+    assert window.sections.currentIndex()==window.page_indexes['exports']
+    assert window.export_tool_selector.currentData()=='diagnostics'
+    window.open_section('connection')
     window.resize(710,590);app.processEvents()
-    assert window.rail.rect().contains(window.more_sections.geometry())
+    for button in window.section_buttons.buttons():
+        assert window.rail.rect().contains(button.geometry())
 
 
 def test_selected_database_folder_persists_tournament_on_restart(app,tmp_path):
@@ -893,6 +898,10 @@ def test_copy_hud_history_link_pins_scope(window,monkeypatch):
     monkeypatch.setattr(window,'copy',lambda url:copied.append(url) or True)
     try:
         window.copy_hud_history_link()
+        window.refresh_broadcast_choices()
+        from stat_manager.tournament_exports import season_export_id
+        window.broadcast_season.setCurrentIndex(window.broadcast_season.findData(season_export_id('Qualification')))
+        window.copy_tournament_broadcast('json')
         assert len(copied)==1
         assert validate_lan_history_url(copied[0])
         assert 'stage-' in copied[0]

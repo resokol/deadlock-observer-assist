@@ -13,9 +13,9 @@ def test_operator_sections_and_narrow_navigation(tmp_path):
     window = StatManagerWindow(path, start_workers=False)
     try:
         assert window.sections.currentIndex() == window.page_indexes['connection']
-        assert tuple(window.page_indexes) == ('connection', 'incoming', 'players', 'exports', 'manual_json', 'database')
-        assert window.sections.count() == 6
-        assert len(window.section_buttons.buttons()) == 6
+        assert tuple(window.page_indexes) == ('connection', 'exports', 'database')
+        assert window.sections.count() == 3
+        assert len(window.section_buttons.buttons()) == 3
         assert tuple(window.database_tab_indexes) == ('records','history','import_gold','analytics')
         for width in (710, 1120):
             window.resize(width, 760)
@@ -148,11 +148,11 @@ def test_legacy_navigation_migrates_and_database_actions_are_contextual(tmp_path
             assert window.database_tabs.currentIndex()==window.database_tab_indexes[key]
         window.open_section('connection')
         app.processEvents()
-        assert window.dashboard_match.isVisible() and window.source_kind.isVisible()
+        assert window.dashboard_match.isVisible() and not window.source_kind.isVisible()
         # File-writing controls are not a second connection setup.
         assert not window.destination_mode.isVisible()
         window.open_section('exports')
-        window.export_tabs.setCurrentIndex(window.write_export_tab)
+        window.open_export_tool('write')
         app.processEvents()
         assert window.destination_mode.isVisible()
         window.open_section('connection')
@@ -160,6 +160,6 @@ def test_legacy_navigation_migrates_and_database_actions_are_contextual(tmp_path
         window.inputs['csv'].clear()
         window.start()
         assert window.sections.currentIndex()==window.page_indexes['exports']
-        assert window.export_tabs.currentIndex()==window.write_export_tab
+        assert window.export_tool_selector.currentData()=='write'
     finally:
         window.close()

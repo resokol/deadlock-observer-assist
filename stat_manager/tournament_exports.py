@@ -26,6 +26,9 @@ def export_id(tournament_id, view, team_id=None, opponent_id=None):
 def tournament_table(store, identifier):
     if store is None:
         return None
+    if identifier.startswith('report-'):
+        from .report_exports import report_table
+        return report_table(store,identifier)
     pending = re.fullmatch(r'id-([1-9][0-9]{0,19})-final-(players|teams)',identifier)
     if pending:
         return compact_final_match_table(store,pending[1],pending[2],stable=True) or (final_columns(pending[2]),[])

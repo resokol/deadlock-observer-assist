@@ -1,0 +1,141 @@
+"""Purpose-specific tournament tables. Legacy mixed exports remain compatible."""
+from collections import defaultdict
+from datetime import date,datetime
+from math import isfinite
+import re
+from observer_assist.dsm_overlay_history import lan_history_id,parse_lan_history_scope
+from .history import METRICS
+from .table_layout import global_cell
+
+REPORT_KINDS=('matches','players','teams','heroes','records','series')
+MATCH_FIELDS=('match_id','played_at','season','amber_team','sapphire_team','winner_team','winning_side','duration_seconds')
+AVERAGES=tuple('avg_'+m for m in METRICS)
+TOTALS=tuple('total_'+m for m in METRICS if m!='souls_per_minute')
+PLAYER_FIELDS=('identity','account_id','name','team_names','matches','wins','result_samples','win_rate','kda_x100','avg_dps',*TOTALS,*AVERAGES)
+TEAM_FIELDS=('team_id','name','matches','wins','losses','result_samples','win_rate',*TOTALS,*AVERAGES)
+HERO_FIELDS=('hero_id','picks','wins','result_samples','win_rate','avg_dps',*AVERAGES)
+RECORD_FIELDS=('metric','value','match_id','identity','name','team_name','hero_id')
+SERIES_FIELDS=('series_id','title','season','team_a','team_b','best_of','score_a','score_b','status','winner_team','match_ids')
+
+
+def report_id(tid,kind,*,season=None,day=None):
+    if kind not in REPORT_KINDS:raise ValueError('Unknown report.')
+    return lan_history_id(tid,season=season,day=day).replace(f'dsm-overlay-{tid}-',f'report-{tid}-{kind}-',1)
+
+
+def _rounded(value):
+    if type(value) is float:return round(value) if isfinite(value) else None
+    return value
+
+
+def _table(columns,records):
+    return columns,[[global_cell(_rounded(r.get(c))) for c in columns] for r in records]
+
+
+def report_table(store,identifier):
+    with store._lock:
+        return _report_table(store,identifier)
+
+
+def _totals(rows):
+    return {'total_'+metric:sum(values) if (values:=[r[metric] for r in rows if r.get(metric) is not None]) else None
+            for metric in METRICS if metric!='souls_per_minute'}
+
+
+def _report_table(store,identifier):
+    m=re.fullmatch(r'report-([1-9][0-9]{0,17})-([a-z]+)-(.+)',identifier)
+    if not m or m[2] not in REPORT_KINDS:return None
+    try:tid,season,day,qualified=parse_lan_history_scope(f'dsm-overlay-{m[1]}-{m[3]}')
+    except (ValueError,UnicodeError):return None
+    if qualified or not any(t['id']==tid for t in store.tournaments()):return None
+    filters={'tournament_id':tid,'season':season,'start':day,'end':day}
+    kind=m[2]
+    if kind=='series':
+        # A technical win has no game start date; do not invent one.
+        if day is not None:return None
+        names={t['id']:t['name'] for t in store.team_statuses(tid)}
+        return _table(SERIES_FIELDS,({**r,'series_id':r['id'],'team_a':names.get(r['team_a_id']),
+              'team_b':names.get(r['team_b_id']),'winner_team':names.get(r['winner_team_id']),
+              'match_ids':' / '.join(r['match_ids'])} for r in store.tournament_series(tid)
+              if season is None or r['season']==season))
+    matches=store.matches(**filters)
+    if kind=='matches':
+        return _table(MATCH_FIELDS,({**m,'played_at':datetime.fromtimestamp(m['played_at'],store.timezone).isoformat(timespec='seconds')} for m in matches))
+    if kind=='teams':
+        by_team=defaultdict(list)
+        for m in matches:
+            for side,prefix in ((2,'amber'),(3,'sapphire')):
+                group=[p for p in m['players'] if p['side']==side]
+                if m[prefix+'_team_id'] and group:
+                    by_team[m[prefix+'_team_id']].append({k:sum(p[k] for p in group) if all(p.get(k) is not None for p in group) else None for k in METRICS})
+        return _table(TEAM_FIELDS,({**r,**_totals(by_team[r['team_id']])} for r in store._team_rows(matches)))
+    if kind=='players':
+        groups=defaultdict(list)
+        for match in matches:
+            for p in match['players']:groups[p['identity']].append(p)
+        return _table(PLAYER_FIELDS,({**r,**_totals(groups[r['identity']]),'name':groups[r['identity']][-1]['name'],
+                                    'kda_x100':r['kda']*100 if r['kda'] is not None else None,
+                                    'team_names':' / '.join(r['team_names'])} for r in store.summary(**filters)))
+    performances=[]
+    for match in matches:
+        for p in match['players']:
+            row={**p,'match_id':match['match_id'],
+                 'won':int(p['side']==match['winning_side']) if match['winning_side'] in (2,3) else None}
+            duration=match.get('duration_seconds')
+            row['dps']=p['hero_damage']/duration if p.get('hero_damage') is not None and duration and duration>0 else None
+            if all(p.get(k) is not None for k in ('kills','deaths','assists')):
+                row['kda']=(p['kills']+p['assists'])/max(1,p['deaths'])
+            performances.append(row)
+    if kind=='records':
+        records=[]
+        for metric in (*METRICS,'dps','kda'):
+            eligible=[p for p in performances if p.get(metric) is not None]
+            if eligible:
+                best=max(eligible,key=lambda p:(p[metric],p['match_id'],p['identity']))
+                records.append({**best,'metric':'kda_x100' if metric=='kda' else metric,'value':best[metric]*(100 if metric=='kda' else 1)})
+        timed=[m for m in matches if m.get('duration_seconds')]
+        for metric,fn in (('shortest_match',min),('longest_match',max)):
+            if timed:
+                best=fn(timed,key=lambda m:(m['duration_seconds'],m['match_id']))
+                records.append({'metric':metric,'value':best['duration_seconds'],'match_id':best['match_id']})
+        return _table(RECORD_FIELDS,records)
+    groups=defaultdict(list)
+    for p in performances:
+        if p['hero_id'] is not None:groups[p['hero_id']].append(p)
+    records=[]
+    for hero,rows in sorted(groups.items(),key=lambda pair:str(pair[0])):
+        known=[p['won'] for p in rows if p['won'] is not None]
+        r={'hero_id':hero,'picks':len(rows),'wins':sum(known),'result_samples':len(known),
+           'win_rate':100*sum(known)/len(known) if known else None}
+        for metric in (*METRICS,'dps'):
+            observed=[p[metric] for p in rows if p.get(metric) is not None]
+            r['avg_'+metric]=sum(observed)/len(observed) if observed else None
+        records.append(r)
+    return _table(HERO_FIELDS,records)
+
+
+def encode_day_archive(store,tid,day):
+    with store._lock:
+        return _encode_day_archive(store,tid,day)
+
+def _encode_day_archive(store,tid,day):
+    """One operator package: match facts, player performances, derived tables.
+    No repeated raw player rows or mixed schema, no HUD-private fields.
+    """
+    import json
+    from .export_profiles import profile_rows
+    if type(day) is not date:raise ValueError('Choose a date.')
+    matches=store.matches(tournament_id=tid,start=day,end=day)
+    event=next((t for t in store.tournaments() if t['id']==tid),None)
+    if not event:raise ValueError('Tournament not found.')
+    match_ids=[m['match_id'] for m in matches]
+    unmatched=[m['match_id'] for m in matches if not m['amber_team_id'] or not m['sapphire_team_id']]
+    performances=[]
+    for m in matches:
+        for p in m['players']:
+            performances.append({'match_id':m['match_id'],**{k:_rounded(p.get(k)) for k in ('identity','account_id','name','side','hero_id',*METRICS)}})
+    tables={kind:profile_rows(*report_table(store,report_id(tid,kind,day=day))) for kind in REPORT_KINDS if kind!='series'}
+    return json.dumps({'schema':'deadlock-day-archive','version':2,'tournament':event['name'],'day':day.isoformat(),
+                       'receivedMatchCount':len(match_ids),'includedMatchCount':len(match_ids)-len(unmatched),
+                       'unassignedMatches':unmatched,'matchPlayers':performances,**tables},ensure_ascii=False,allow_nan=False,
+                      separators=(',',':')).encode('utf-8')
