@@ -6,6 +6,9 @@ from queue import Empty, SimpleQueue
 from contextlib import nullcontext
 from time import monotonic, time
 from urllib.error import HTTPError
+from email.utils import parsedate_to_datetime
+from math import isfinite
+from sqlite3 import Error as SqliteError
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 import json
@@ -43,6 +46,9 @@ def public_names(accounts):
         return {str(row['account_id']):row['personaname'] for row in rows if isinstance(row,dict)
                 and str(row.get('account_id')) in allowed and isinstance(row.get('personaname'),str)
                 and 0<len(row['personaname'])<=256} if isinstance(rows,list) else {}
+    except HTTPError as error:
+        if error.code in (429,503):raise
+        return {}
     except (OSError,ValueError,TypeError):
         return {}
 
@@ -117,6 +123,30 @@ class Decoder:
 
 
 @dataclass(frozen=True)
+class QueueRefresh:
+    """Recheck waiting IDs without overriding a server-directed pause."""
+
+
+@dataclass(frozen=True)
+class FetchOutcome:
+    snapshot: dict | None
+    state: str = 'waiting'
+    cooldown: HTTPError | None = None
+
+
+def retry_delay(error,wall_now):
+    """Retry-After is either a number of seconds or an HTTP-date."""
+    fallback=120 if error.code==429 else 60
+    raw=error.headers.get('Retry-After') if error.headers is not None else None
+    if not raw:return fallback
+    try:
+        delay=float(raw) if re.fullmatch(r'[0-9]+',raw.strip()) else parsedate_to_datetime(raw).timestamp()-wall_now
+        return max(5,delay) if isfinite(delay) else fallback
+    except (ValueError,TypeError,OverflowError,OSError):
+        return fallback
+
+
+@dataclass(frozen=True)
 class QueueEdit:
     old: str
     new: str | None = None
@@ -138,7 +168,8 @@ class FinalQueueRequests:
 class FinalMatchQueue:
     """Unlimited queued IDs; bounded metadata traffic and operator-set decoder concurrency."""
     def __init__(self,ids,store,notify,*,season='',tournament_provider=lambda:0,decoders=0,
-                 fetch=_match_metadata,profiles=public_names,decode=read_records,add_requests=None,intake_pre_registered=False):
+                 fetch=_match_metadata,profiles=public_names,decode=read_records,add_requests=None,intake_pre_registered=False,
+                 clock=monotonic,wall_clock=time):
         self.ids=()
         self.add_requests=add_requests
         self.intake_pre_registered=intake_pre_registered
@@ -147,9 +178,15 @@ class FinalMatchQueue:
         self.fetch,self.profiles,self.decode=fetch,profiles,decode
         self.max_decoders=max(0,int(decoders))
         self.pool=ThreadPoolExecutor(max_workers=3,thread_name_prefix='Final metadata')
-        self.pending={}; self.due={}; self.attempts={}; self.done=set();self.state={}
+        self.pending={}; self.due={}; self.attempts={}; self.done=set();self.state={};self.last_checked={}
+        self.clock,self.wall_clock=clock,wall_clock
         self.decoders={};self.decoder_due={};self.rosters={};self.lock=Lock()
-        self.backoff=0.;self.last=None;self.blocked_check={}
+        self.pause_until,self.pause_status=store.final_api_pause()
+        remaining=max(0,self.pause_until-self.wall_clock())
+        self.backoff=self.clock()+remaining if remaining else 0.
+        self.resume_probe=bool(remaining)
+        self.last=None;self.blocked_check={}
+        self.refresh_requested=False
         # Avoid asking the external API again for existing confirmed archive results.
         self.add_ids(ids)
 
@@ -175,7 +212,7 @@ class FinalMatchQueue:
         decoder=self.decoders.get(old)
         if decoder:decoder.stop.set()
         self.done.discard(old)
-        for mapping in (self.state,self.due,self.attempts,self.decoder_due,self.blocked_check):
+        for mapping in (self.state,self.due,self.attempts,self.decoder_due,self.blocked_check,self.last_checked):
             mapping.pop(old,None)
         with self.lock:self.rosters.pop(old,None)
         if new and new not in self.ids:
@@ -186,7 +223,8 @@ class FinalMatchQueue:
         document=self.fetch(ident)
         snapshot=official_final(document,ident)
         if snapshot is None:
-            return None
+            state='incomplete' if metadata_completed_result(document,ident) is not None else 'waiting'
+            return FetchOutcome(None,state)
         # Prefer the actual match nickname from a decoder, then already known
         # exact account names, then one public batch lookup (not 12 requests).
         with self.lock:
@@ -195,8 +233,45 @@ class FinalMatchQueue:
                   if (str(p['accountId']),t['side'],str(p['heroId'])) not in decoder_names]
         known=self.store.known_account_names(accounts)
         remaining=[a for a in accounts if str(a) not in known]
-        known.update(self.profiles(remaining))
-        return official_final(document,ident,names=known,decoder_names=decoder_names)
+        cooldown=None
+        if remaining and self.clock()>=self.backoff:
+            try:known.update(self.profiles(remaining))
+            except HTTPError as error:
+                # Don't drop an otherwise complete final because optional
+                # nickname lookup was rate-limited.
+                if error.code in (429,503):cooldown=error
+            except (OSError,ValueError,TypeError):pass
+        return FetchOutcome(official_final(document,ident,names=known,decoder_names=decoder_names),cooldown=cooldown)
+
+    def _pause(self,error,now):
+        wall=self.wall_clock()
+        retry_at=wall+retry_delay(error,wall)
+        if retry_at>=self.pause_until:
+            self.pause_until,self.pause_status=retry_at,error.code
+        self.backoff=max(self.backoff,now+max(0,self.pause_until-wall))
+        self.resume_probe=True
+        try:
+            self.pause_until,self.pause_status=self.store.remember_final_api_pause(self.pause_until,self.pause_status)
+            self.backoff=max(self.backoff,now+max(0,self.pause_until-wall))
+        except (OSError,SqliteError,ValueError) as exc:
+            self.notify('history_error',str(exc))
+
+    def refresh_pending(self,now,blocked):
+        for ident in self.ids:
+            if ident in self.done:continue
+            if self.store.matches(match_id=ident):
+                self.done.add(ident);self.state[ident]='saved'
+                future=self.pending.pop(ident,None)
+                if future is not None:future.cancel()
+                decoder=self.decoders.get(ident)
+                if decoder:decoder.stop.set()
+                continue
+            if ident not in blocked and ident not in self.pending:
+                # Never lower the server's global pause or hammer a recently
+                # checked individual match, even if Refresh is clicked repeatedly.
+                earliest=self.last_checked.get(ident,now-30)+30
+                self.due[ident]=max(now,earliest)
+                self.state[ident]='queued'
 
     def _decode(self,ident,stop):
         def receive(record):
@@ -224,7 +299,7 @@ class FinalMatchQueue:
             self._step(now,blocked=blocked)
 
     def _step(self,now=None,*,blocked=()):
-        now=monotonic() if now is None else now
+        now=self.clock() if now is None else now
         blocked=set(blocked)
         if self.add_requests is not None:
             # Bounded drain per tick preserves pending metadata processing.
@@ -234,10 +309,14 @@ class FinalMatchQueue:
                 except Empty:
                     break
                 if isinstance(additional,QueueEdit):self.edit_ids(additional)
+                elif isinstance(additional,QueueRefresh):self.refresh_requested=True
                 else:self.add_ids(additional)
             else:
                 # Don't commit a result while a later queued edit may cancel it.
                 return
+        if self.refresh_requested:
+            self.refresh_requested=False
+            self.refresh_pending(now,blocked)
         for ident,decoder in list(self.decoders.items()):
             if ident not in self.ids or ident in blocked or ident in self.done:
                 decoder.stop.set()
@@ -248,12 +327,20 @@ class FinalMatchQueue:
             if not future.done():continue
             del self.pending[ident]
             try:
-                result=future.result()
+                outcome=future.result()
+                result,state=outcome.snapshot,outcome.state
+                if outcome.cooldown is not None:self._pause(outcome.cooldown,now)
             except HTTPError as exc:
                 result=None
-                if exc.code==429:self.backoff=max(self.backoff,now+120)
+                if exc.code in (429,503):
+                    self._pause(exc,now)
+                    state='rate_limited' if exc.code==429 else 'api_unavailable'
+                elif exc.code==404:state='not_found'
+                else:state='api_error'
             except (OSError,ValueError,TypeError):
-                result=None
+                result=None;state='network_error'
+            if self.resume_probe and now>=self.backoff:
+                self.resume_probe=False
             if ident in blocked:
                 self.state[ident]='hud';self.due[ident]=now+30;continue
             if result is not None:
@@ -270,15 +357,22 @@ class FinalMatchQueue:
             else:
                 count=self.attempts.get(ident,0)+1;self.attempts[ident]=count
                 self.due[ident]=now+min(180,30*2**min(3,count-1))
-                self.state[ident]='waiting'
-        # Fairly queue all requested IDs, with no hard list limit.
+                self.state[ident]=state
+        # First give every new ID a turn. Earlier failed games cannot occupy
+        # all three slots indefinitely while new games remain unexamined.
+        if now>=self.backoff:
+            eligible=[ident for ident in self.ids if ident not in self.done and ident not in blocked
+                      and ident not in self.pending and now>=self.due.get(ident,0)]
+            eligible.sort(key=lambda ident:(ident in self.attempts,self.due.get(ident,0)))
+            capacity=1 if self.resume_probe else 3
+            for ident in eligible[:max(0,capacity-len(self.pending))]:
+                self.last_checked[ident]=now
+                self.pending[ident]=self.pool.submit(self._fetch,ident);self.state[ident]='checking'
         for ident in self.ids:
             if ident in self.done: continue
             if ident in blocked:
                 self.state[ident]='hud'
                 continue
-            if ident not in self.pending and now>=self.due.get(ident,0) and now>=self.backoff and len(self.pending)<3:
-                self.pending[ident]=self.pool.submit(self._fetch,ident);self.state[ident]='checking'
             if (ident in self.attempts and ident not in self.decoders and len(self.decoders)<self.max_decoders
                     and now>=self.decoder_due.get(ident,0)):
                 stop=Event()
@@ -296,8 +390,11 @@ class FinalMatchQueue:
                 self.blocked_check[ident]=now+3
                 if self.store.matches(match_id=ident):
                     self.done.add(ident);self.state[ident]='saved'
+        paused=now<self.backoff and bool(set(self.ids)-self.done)
         report={'matches':[(ident,self.state.get(ident,'queued')) for ident in self.ids],
-                'decoders':len(self.decoders),'maximum':self.max_decoders}
+                'decoders':len(self.decoders),'maximum':self.max_decoders,
+                'pause_until':self.pause_until if paused else 0,
+                'pause_http':self.pause_status if paused else 0}
         if report!=self.last:
             self.notify('final_queue',report);self.last=report
 

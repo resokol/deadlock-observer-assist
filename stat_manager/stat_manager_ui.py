@@ -13,7 +13,7 @@ from secrets import token_urlsafe
 from sqlite3 import Error as SqliteError
 from subprocess import SubprocessError
 from threading import Event, Thread
-from time import monotonic
+from time import monotonic, time
 from types import MappingProxyType
 from uuid import uuid4
 
@@ -49,7 +49,7 @@ from .qt_tournaments import TournamentSetupDialog, RosterReviewDialog, needs_ros
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
 from .source_tv import validate_match_id
 from .multi_hud import hud_urls, run_parallel
-from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEdit
+from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEdit, QueueRefresh
 from contextlib import nullcontext
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
@@ -777,11 +777,18 @@ class StatManagerWindow(QWidget):
         self.texts.bind(self.queue_search,'Поиск по Match ID','setPlaceholderText')
         self.texts.bind(self.queue_search,'Поиск по Match ID','setAccessibleName')
         queue_header.addWidget(self.queue_search)
+        self.refresh_queue_button=self.button('Обновить очередь',self.refresh_final_queue)
+        queue_header.addWidget(self.refresh_queue_button)
+        self._queue_refresh_at=float('-inf')
         panel.addLayout(queue_header)
         self.queue_progress=QProgressBar()
         self.queue_progress.setTextVisible(False)
         self.queue_progress.setMaximumHeight(8)
         panel.addWidget(self.queue_progress)
+        self.queue_pause=self.dynamic_label()
+        self.queue_pause.setWordWrap(True)
+        self.queue_pause.hide()
+        panel.addWidget(self.queue_pause)
         self.queue_table=QTableWidget(0,6)
         self.queue_table.setObjectName('matchQueue')
         self.queue_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1084,6 +1091,18 @@ class StatManagerWindow(QWidget):
         self.set_status('Очередь изменена. Старый финал сохранён в базе.' if saved else 'Очередь изменена. Остальные матчи продолжают собираться.')
         return True
 
+    def refresh_final_queue(self):
+        if monotonic()-self._queue_refresh_at<2:return
+        self._queue_refresh_at=monotonic()
+        self._queue_details.clear()
+        if self.worker is not None and self.parallel_active and self._final_add_requests is not None:
+            self._final_add_requests.put(QueueRefresh())
+            self.set_status('Очередь обновлена. Проверка начнётся после разрешённой паузы API.')
+        elif self.worker is None:
+            self._queue_report={}
+            self.set_status('Очередь обновлена из базы. Для запросов API нажмите «Подключить».')
+        self.render_final_queue()
+
     def render_final_queue(self,*_):
         if not hasattr(self,'queue_table'):
             return
@@ -1098,7 +1117,14 @@ class StatManagerWindow(QWidget):
         self.queue_hint.setText(self.t(hint))
         states=dict(self._queue_report.get('matches',()))
         status={'queued':'В очереди','checking':'Проверка','waiting':'Ожидание финала',
-                'hud':'Собирается через HUD','saved':'Сохранено','protected':'Локальная запись защищена'}
+                'hud':'Собирается через HUD','saved':'Сохранено','protected':'Локальная запись защищена',
+                'incomplete':'Неполные данные','not_found':'Нет данных API','network_error':'Нет связи',
+                'api_error':'Ошибка API','rate_limited':'Лимит API','api_unavailable':'API недоступен'}
+        pause_until=self._queue_report.get('pause_until',0)
+        pause_http=self._queue_report.get('pause_http',0)
+        if self.history_store and not pause_until:
+            pause_until,pause_http=self.history_store.final_api_pause()
+        paused=bool(pause_until and pause_until>time())
         rows=[]
         saved=0
         review=0
@@ -1125,7 +1151,7 @@ class StatManagerWindow(QWidget):
                                         ident in contexts and contexts[ident][0] and
                                         item.get('tournament_id')!=contexts[ident][0]))
             review+=int(needs_review)
-            caption=self.t(status.get(st,st))
+            caption=self.t('Пауза API') if paused and st in ('queued','rate_limited','api_unavailable') else self.t(status.get(st,st))
             if needs_review:
                 caption+=' · '+self.t('Проверить')
             tid,stage = contexts.get(ident,(self.tournament_context,self.season_input.text().strip()))
@@ -1137,6 +1163,12 @@ class StatManagerWindow(QWidget):
         if review:
             summary+=' · '+self.t('Проверить: {count}',count=review)
         self.queue_summary.setText(summary)
+        if paused and saved<len(ids):
+            until=datetime.fromtimestamp(pause_until,self.history_store.timezone if self.history_store else None).strftime('%d.%m %H:%M:%S')
+            self.queue_pause.setText(self.t('API HTTP {code} · повтор после {time}. Обновление очереди не отменяет паузу.',code=pause_http,time=until))
+            self.queue_pause.show()
+        else:self.queue_pause.hide()
+        self.refresh_queue_button.setEnabled(bool(ids) and (self.worker is None or self.parallel_active and self._final_add_requests is not None))
         self.queue_hint.setText(self.t(hint)+' · '+self.t('Декодеры: {count}',count=self.decoder_limit.value()))
         self.queue_summary.setToolTip(self.queue_hint.text())
         self.queue_progress.setRange(0,max(1,len(ids)))
@@ -2084,7 +2116,9 @@ class StatManagerWindow(QWidget):
                     self.set_status(status)
             return True
         if kind=='final_queue':
-            status={'queued':'В очереди','checking':'Проверка','waiting':'Ожидание финала','hud':'Собирается через HUD','saved':'Сохранено','protected':'Локальная запись защищена'}
+            status={'queued':'В очереди','checking':'Проверка','waiting':'Ожидание финала','hud':'Собирается через HUD','saved':'Сохранено','protected':'Локальная запись защищена',
+                    'incomplete':'Неполные данные','not_found':'Нет данных API','network_error':'Нет связи',
+                    'api_error':'Ошибка API','rate_limited':'Лимит API','api_unavailable':'API недоступен'}
             rows=value['matches']
             saved=sum(st=='saved' for _,st in rows)
             pending=[(mid,st) for mid,st in rows if st!='saved']
@@ -2096,7 +2130,7 @@ class StatManagerWindow(QWidget):
                 (f' · +{max(0,len(pending or rows)-len(details))}' if len(pending or rows)>len(details) else ''))
             self.final_queue_status.setVisible(True)
             if not self.multi_sources:
-                status='Финалы сохранены.' if rows and saved==len(rows) else 'Ожидание финалов по Match ID…'
+                status='Финалы сохранены.' if rows and saved==len(rows) else 'Пауза API' if value.get('pause_until',0)>time() else 'Ожидание финалов по Match ID…'
                 if self.status_message[0]!=status:
                     self.set_status(status)
             return False

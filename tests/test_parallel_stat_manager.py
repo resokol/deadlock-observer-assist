@@ -351,3 +351,90 @@ def test_queue_edit_stops_only_removed_decoder(tmp_path):
         assert stops[0].is_set() and not stops[1].is_set()
         assert q.ids==('2',)
     finally:q.close();db.close()
+
+
+def test_queue_respects_api_retry_after_across_refresh_and_restart(tmp_path):
+    from email.message import Message
+    from urllib.error import HTTPError
+    from stat_manager.final_queue import FinalQueueRequests,QueueRefresh
+    path=tmp_path/'db'
+    db=HistoryStore(path)
+    actual_time=[1_800_000_000.]
+    tick=[100.]
+    called=[]
+    headers=Message();headers['Retry-After']='3460'
+    def limited(ident):
+        called.append(ident)
+        raise HTTPError('https://example.invalid',429,'Too many requests',headers,None)
+    control=FinalQueueRequests()
+    events=[]
+    q=FinalMatchQueue(('1',),db,lambda *args:events.append(args),fetch=limited,profiles=lambda _:{},
+                      add_requests=control,clock=lambda:tick[0],wall_clock=lambda:actual_time[0])
+    try:
+        q.step();future=q.pending['1']
+        try:future.result(timeout=2)
+        except HTTPError:pass
+        q.step()
+        assert q.backoff==3560 and q.pause_until==actual_time[0]+3460
+        assert db.final_api_pause()==(actual_time[0]+3460,429)
+        assert events[-1][1]['pause_http']==429
+        tick[0]+=30;actual_time[0]+=30
+        control.put(QueueRefresh());q.step()
+        assert called==['1'] and not q.pending
+    finally:q.close();db.close()
+    db=HistoryStore(path)
+    recovered=[]
+    q=FinalMatchQueue(('1','2','3','4'),db,lambda *_:None,fetch=lambda mid:recovered.append(mid) or metadata(mid),
+                      profiles=lambda a:{str(x):f'Name {x}' for x in a},
+                      clock=lambda:tick[0],wall_clock=lambda:actual_time[0])
+    try:
+        q.step()
+        assert not q.pending and not recovered
+        tick[0]=3559;actual_time[0]+=3429
+        q.step();assert not q.pending
+        tick[0]=3560;actual_time[0]+=1
+        q.step()
+        assert len(q.pending)==1  # single cautious probe after server cooldown
+        next(iter(q.pending.values())).result(timeout=2)
+        q.step()
+        assert len(q.pending)<=3 and len(q.done)==1
+    finally:q.close();db.close()
+
+
+def test_queue_checks_new_ids_before_due_retries(tmp_path):
+    db=HistoryStore(tmp_path/'db')
+    tick=[100.]
+    called=[]
+    def fetch(ident):
+        called.append(ident)
+        return None
+    q=FinalMatchQueue(('1','2','3','4','5','6'),db,lambda *_:None,fetch=fetch,
+                      clock=lambda:tick[0],profiles=lambda _:{})
+    try:
+        q.step()
+        for f in q.pending.values():f.result(timeout=2)
+        # A sufficiently slow batch made earlier retries due again: never
+        # checked IDs must still get a turn.
+        tick[0]=200
+        q.step()
+        for f in q.pending.values():f.result(timeout=2)
+        assert set(called[:3])=={'1','2','3'}
+        assert set(called[3:6])=={'4','5','6'}
+    finally:q.close();db.close()
+
+
+def test_queue_preserves_completed_match_when_optional_names_rate_limited(tmp_path):
+    from email.message import Message
+    from urllib.error import HTTPError
+    db=HistoryStore(tmp_path/'db')
+    headers=Message();headers['Retry-After']='120'
+    def profiles(_):
+        raise HTTPError('https://example.invalid',429,'Too many requests',headers,None)
+    q=FinalMatchQueue(('1',),db,lambda *_:None,fetch=metadata,profiles=profiles)
+    try:
+        q.step()
+        q.pending['1'].result(timeout=2)
+        q.step()
+        assert db.matches(match_id='1')
+        assert q.done=={'1'} and db.final_api_pause()[1]==429
+    finally:q.close();db.close()

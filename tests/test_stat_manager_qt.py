@@ -1145,3 +1145,30 @@ def test_queue_id_search_filters_view_not_collection(window,app,monkeypatch):
     window.queue_search.clear()
     assert all(not table.isRowHidden(i) for i in range(3))
     assert window.settings.value('final_match_ids').splitlines()==['14903870','14903871','14903999']
+
+
+def test_refresh_queue_and_visible_api_pause(window,app):
+    from time import time
+    from stat_manager.final_queue import FinalQueueRequests,QueueRefresh
+    from test_parallel_stat_manager import frame
+    db=window.history_store
+    db.record_match(frame(101,final=True))
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    assert window.add_match_ids('101 102 103')
+    control=FinalQueueRequests()
+    window.worker=object();window.parallel_active=True;window._final_add_requests=control
+    try:
+        until=time()+3460
+        db.remember_final_api_pause(until,429)
+        feed(window,'final_queue',{'matches':[('101','saved'),('102','rate_limited'),('103','queued')],
+                                  'decoders':0,'maximum':0,'pause_until':until,'pause_http':429})
+        assert window.queue_progress.value()==1
+        assert not window.queue_pause.isHidden() and '429' in window.queue_pause.text()
+        assert window.queue_table.item(2,1).text()==window.t('Пауза API')
+        window.refresh_final_queue()
+        assert control.get_nowait()==QueueRefresh()
+        assert window.queue_progress.value()==1
+        assert not window.queue_pause.isHidden()
+        assert db.matches(match_id='101')
+    finally:
+        window.worker=None;window.parallel_active=False;window._final_add_requests=None

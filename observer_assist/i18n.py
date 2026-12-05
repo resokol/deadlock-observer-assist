@@ -2322,6 +2322,17 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    'Обновить очередь': 'Refresh queue',
+    'Пауза API': 'API cooldown',
+    'Лимит API': 'API rate limit',
+    'API недоступен': 'API unavailable',
+    'Нет данных API': 'No API data',
+    'Неполные данные': 'Incomplete data',
+    'Нет связи': 'Connection unavailable',
+    'Ошибка API': 'API error',
+    'API HTTP {code} · повтор после {time}. Обновление очереди не отменяет паузу.': 'API HTTP {code} · retry after {time}. Refresh does not bypass cooldown.',
+    'Очередь обновлена. Проверка начнётся после разрешённой паузы API.': 'Queue refreshed. Checks resume after the API cooldown.',
+    'Очередь обновлена из базы. Для запросов API нажмите «Подключить».': 'Queue refreshed from database. Connect to query the API.',
     'Экспорт CSV': 'Export CSV',
     'Поиск по Match ID': 'Search Match ID',
     'Найдено: {count} из {total}': 'Found: {count} of {total}',
