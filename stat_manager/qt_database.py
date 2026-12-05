@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
 )
 
 from .history import METRICS
-from .qt_history import PLAYER_DETAIL_FIELDS, MATCH_FIELDS, searchable_table, replace_rows
+from .qt_history import PLAYER_DETAIL_FIELDS, MATCH_FIELDS, searchable_table, replace_rows, column_filter_button
+from .qt_tournaments import needs_roster_review
 from .qt_widgets import TextBindings, label, options
 
 
@@ -40,7 +41,7 @@ HEADERS = {
     'confirmed_identity': 'Сопоставленная запись',
     'status': 'Статус', 'matchup': 'Команды',
 }
-MATCH_STATUS = {'active': 'Все активные', 'intermediate': 'Промежуточные', 'final': 'Финальные', 'deleted': 'Удалённые'}
+MATCH_STATUS = {'active': 'Все активные', 'intermediate': 'Промежуточные', 'final': 'Финальные', 'review': 'Требуют подтверждения', 'deleted': 'Удалённые'}
 KEYS = {
     'matches': ('match_id',), 'players': ('match_id', 'identity'), 'tournaments': ('id',),
     'teams': ('tournament_id', 'id'), 'rosters': ('tournament_id', 'team_id', 'account_id'),
@@ -266,6 +267,7 @@ class DatabasePanel(QWidget):
         self.records = []
         self._match_scope = None
         self.current_live_match = None
+        self.review_match = None
         self.last_backup = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -295,18 +297,23 @@ class DatabasePanel(QWidget):
         self.count.setProperty('i18nUserData', True)
         layout.addWidget(self.count)
         self.table = searchable_table(self)
+        self.column_filter=column_filter_button(self.table,self.t,self,self._count)
+        filters.addWidget(self.column_filter)
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
         actions = QHBoxLayout()
         self.edit_button = self.texts.bind(QPushButton(), 'Изменить запись…')
         self.edit_button.setObjectName('primary')
         self.edit_button.clicked.connect(self.edit_selected)
+        self.review_button=self.texts.bind(QPushButton(),'Подтвердить матч…')
+        self.review_button.clicked.connect(self.confirm_selected)
         self.delete_button = self.texts.bind(QPushButton(), 'Удалить запись…')
         self.delete_button.clicked.connect(self.delete_selected)
         self.clear_button = self.texts.bind(QPushButton(), 'Очистить результаты…')
         self.clear_button.clicked.connect(self.clear_selected_tournament)
         self.players_button = self.texts.bind(QPushButton(), 'Игроки матча…')
         self.players_button.clicked.connect(self.open_match_players)
+        actions.addWidget(self.review_button)
         actions.addWidget(self.edit_button)
         actions.addWidget(self.delete_button)
         actions.addWidget(self.players_button)
@@ -329,7 +336,7 @@ class DatabasePanel(QWidget):
         self.status_filter.currentIndexChanged.connect(self.refresh)
         self.query.textChanged.connect(self._filter)
         self.table.selectionModel().currentChanged.connect(self._selection_changed)
-        self.table.doubleClicked.connect(lambda _: self.edit_selected())
+        self.table.doubleClicked.connect(lambda _: self.open_selected())
         self.table.model().modelReset.connect(self._count)
         self.table.model().rowsInserted.connect(self._count)
         self.table.model().rowsRemoved.connect(self._count)
@@ -379,6 +386,8 @@ class DatabasePanel(QWidget):
         allowed = bool(self.store and row and row.get('editable') and not live)
         self.edit_button.setEnabled(allowed)
         kind = self.kind.currentData()
+        self.review_button.setVisible(kind=='matches')
+        self.review_button.setEnabled(bool(self.review_match and kind=='matches' and row and row.get('final') and row.get('tournament_id') and not row.get('hidden') and not live))
         deletable = bool(self.store and row and
             (row.get('deletable', row.get('editable')) if kind in ('matches','tournaments') else row.get('editable') and not live))
         restorable = bool(self.store and row and kind in ('matches', 'tournaments') and row.get('restorable'))
@@ -416,12 +425,14 @@ class DatabasePanel(QWidget):
         replace_rows(self.table, [self.t('Игрок' if field == 'name' and kind in ('players','unidentified') else HEADERS[field]) for field in columns],
                      [[display_cell(kind,row,field,self.t) for field in columns] for row in self.records])
         if changed_columns:
+            self.table.model().clear_column_filters()
+            self.column_filter.refresh_caption()
             self._shown_columns = tuple(columns)
             widths = {'match_id':104,'played_at':140,'status':106,'outcome':112,'matchup':150,'duration_seconds':88,
                       'name':156,'account_id':116,'access':150,'kills':90,'deaths':85,'assists':85}
             for index, field in enumerate(columns):
                 self.table.setColumnWidth(index,widths.get(field,125))
-                self.table.setColumnHidden(index, kind == 'matches' and field == 'season')
+                self.table.setColumnHidden(index,False)
         self._restore_selection(key)
         self._count()
 
@@ -449,7 +460,8 @@ class DatabasePanel(QWidget):
                 mode = self.status_filter.currentData()
                 records = [row for row in records if (bool(row.get('hidden')) == (mode == 'deleted'))
                            and (mode not in ('intermediate','final') or
-                               bool(row.get('final') and not row.get('currentLive')) == (mode == 'final'))]
+                               bool(row.get('final') and not row.get('currentLive')) == (mode == 'final'))
+                           and (mode!='review' or needs_roster_review(row) and not row.get('currentLive'))]
             elif kind == 'players' and self._match_scope is not None:
                 records = [row for row in records if row.get('match_id') == self._match_scope]
             self.records = records
@@ -542,6 +554,17 @@ class DatabasePanel(QWidget):
         else:
             raise ValueError(self.t('Эта запись доступна только для чтения.'))
         self._complete(result)
+
+    def confirm_selected(self):
+        row=self.selected_record()
+        if self.review_match and row and self.kind.currentData()=='matches' and row.get('final') and row.get('tournament_id') and not row.get('hidden') and not self._is_current_live(row):
+            self.review_match(row['match_id'])
+
+    def open_selected(self):
+        row=self.selected_record()
+        if self.kind.currentData()=='matches' and self.review_match and needs_roster_review(row):
+            self.confirm_selected()
+        else:self.edit_selected()
 
     def edit_selected(self):
         row = self.selected_record()

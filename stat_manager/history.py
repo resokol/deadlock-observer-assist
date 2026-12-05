@@ -986,9 +986,11 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     for r in self._db.execute("""SELECT t.name,r.nickname,r.account_id FROM tournament_sheet_rosters r
                       JOIN tournament_teams t ON t.id=r.team_id WHERE r.tournament_id=? ORDER BY t.name,r.nickname""",(tournament_id,))]
 
-    def import_rosters(self, tournament_id, entries, *, match_binding=None):
+    def import_rosters(self, tournament_id, entries, *, match_binding=None, account_bindings=()):
         """Import names now, optional confirmed account IDs later, in one transaction."""
-        from observer_assist.roster_sheet import key
+        from observer_assist.roster_sheet import key, account_id
+        if account_bindings and not match_binding:
+            raise ValueError('Для привязки Steam ID требуется сохранённый матч.')
         with self._lock,self._db:
             self._db.execute('BEGIN IMMEDIATE')
             if not self._db.execute('SELECT 1 FROM tournaments WHERE id=?',(tournament_id,)).fetchone():
@@ -1004,8 +1006,36 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     WHERE tm.match_id=?""",(str(match_id),)).fetchone()
                 if not saved or saved['tournament_id']!=tournament_id or not saved['final']:
                     raise ValueError('Выбранный финальный матч больше не доступен в турнире.')
-                if self._authoritative_match(str(match_id)):
+                if self._authoritative_match(str(match_id)) or self._match_source_lock(str(match_id)):
                     raise ValueError('Матч подтверждён в HUD. Исправьте состав в HUD.')
+                if self.match_edit_status(str(match_id))['hidden']:
+                    raise ValueError('Сначала восстановите скрытый матч.')
+                # Explicit mapping for missing IDs only; never replace a known
+                # account or join two participants in a single match.
+                self._edit_backup()
+                for identity, raw in account_bindings:
+                    account = str(account_id(raw) or '')
+                    before = self._player_row(str(match_id), identity)
+                    if not account or before['account_id']:
+                        raise ValueError('Новый Steam ID можно указать только для неизвестного аккаунта.')
+                    target = 'account:' + account
+                    if self._db.execute('SELECT 1 FROM player_results WHERE match_id=? AND identity=?',
+                                        (str(match_id),target)).fetchone():
+                        raise ValueError('Этот Steam ID уже присутствует в матче.')
+                    stamp=self._db.execute('SELECT last_observed FROM matches WHERE match_id=?',(str(match_id),)).fetchone()[0]
+                    self._db.execute('INSERT INTO players VALUES (?,?,?,?) ON CONFLICT(identity) DO NOTHING',
+                                     (target,account,before['name'],stamp))
+                    self._db.execute('INSERT OR IGNORE INTO nicknames SELECT ?,name FROM nicknames WHERE identity=?',(target,identity))
+                    self._db.execute('INSERT OR IGNORE INTO nicknames VALUES (?,?)',(target,before['name']))
+                    team_id=left if before['side']==2 else right
+                    registered=self._db.execute('SELECT team_id FROM tournament_rosters WHERE tournament_id=? AND account_id=?',
+                                                (tournament_id,account)).fetchone()
+                    if registered and registered['team_id']!=team_id:
+                        raise ValueError('Steam ID уже зарегистрирован в другой команде.')
+                    self._db.execute('INSERT OR IGNORE INTO tournament_rosters VALUES (?,?,?)',(tournament_id,team_id,account))
+                    self._db.execute('UPDATE player_results SET identity=? WHERE match_id=? AND identity=?',
+                                     (target,str(match_id),identity))
+                    self._mark_local_change(str(match_id))
                 permitted={side:{r['account_id'] for r in self._db.execute("""SELECT p.account_id FROM player_results r
                     JOIN players p USING(identity) WHERE r.match_id=? AND r.side=?""",(str(match_id),side))}
                     for side in (2,3)}
@@ -1013,7 +1043,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     side=2 if key(entry.team)==key(known[left]['name']) else 3 if key(entry.team)==key(known[right]['name']) else None
                     if side is None or not entry.account or str(entry.account) not in permitted[side]:
                         raise ValueError('Steam ID не соответствует выбранной стороне матча.')
-            self._edit_backup()
+            if not match_binding:self._edit_backup()
             added=joined=updated=0
             for entry in entries:
                 team=teams.get(key(entry.team))

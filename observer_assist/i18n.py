@@ -2322,6 +2322,15 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    'Подтвердить матч…': 'Confirm match…',
+    'Требует подтверждения': 'Needs confirmation',
+    'Требуют подтверждения': 'Needs confirmation',
+    'Подтверждение': 'Confirmation',
+    'Фильтры столбцов': 'Column filters',
+    'Фильтр столбца': 'Column filter',
+    'Сбросить фильтры столбцов': 'Clear column filters',
+    'Матч ещё не сохранён или не назначен турниру.': 'Match has not been saved or assigned to a tournament.',
+    'Нет сохранённых матчей для подтверждения.': 'No saved matches to confirm.',
     'Журнал турнира': 'Tournament journal',
     'Журнал турнира · серии и команды…': 'Tournament journal · series and teams…',
     'Серия матчей': 'Match series',

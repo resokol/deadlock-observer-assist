@@ -20,7 +20,7 @@ from uuid import uuid4
 from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, QSize, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QCompleter, QFileDialog, QFormLayout, QFrame, QGridLayout,
+    QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QPlainTextEdit, QSpinBox,
     QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
 )
@@ -45,7 +45,7 @@ from .qt_history import HistoryPanel
 from .qt_database import DatabasePanel
 from .qt_gold_import import GoldImportPanel
 from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
-from .qt_tournaments import TournamentSetupDialog, choice, identity_choices
+from .qt_tournaments import TournamentSetupDialog, RosterReviewDialog, needs_roster_review, choice, identity_choices
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
 from .source_tv import validate_match_id
 from .multi_hud import hud_urls, run_parallel
@@ -529,7 +529,9 @@ class StatManagerWindow(QWidget):
         self.database_panel.current_live_match=self._all_current_native_matches
         self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
                                           copy_tournament_url=self.copy_tournament_url,
-                                          show_result_config=False,current_match=self._all_current_native_matches)
+                                          show_result_config=False,current_match=self._all_current_native_matches,
+                                          review_match=self.review_saved_match)
+        self.database_panel.review_match=self.review_saved_match
         self.history_panel.result_sync.set_settings(self.settings)
         self.gold_import_panel = GoldImportPanel(self.history_store, self.t, self)
         self.gold_import_panel.imported.connect(self.gold_data_changed)
@@ -826,10 +828,49 @@ class StatManagerWindow(QWidget):
         self.append_ids_button=self.button('Добавить Match ID…',self.append_match_ids,primary=True)
         actions.addWidget(self.append_ids_button,0,0)
         actions.addWidget(self.button('Открыть сохранённые матчи',lambda:self.open_section('database',tab='records')),0,1)
+        self.review_queue_button=self.button('Подтвердить матч…',lambda:self.review_queue_match())
+        actions.addWidget(self.review_queue_button,1,0,1,2)
+        self.queue_table.cellDoubleClicked.connect(lambda *_:self.review_queue_match(force_selected=True))
         panel.addLayout(actions)
         self.queue_hint=self.dynamic_label()
         panel.addWidget(self.queue_hint)
         layout.addWidget(self.queue_group)
+
+    def review_saved_match(self, match_id=None, *, only_pending=False):
+        if not self.history_store:return
+        ident=str(match_id) if match_id else None
+        rows=self.history_store.matches(match_id=ident) if ident else []
+        match=rows[0] if rows else None
+        tid=match.get('tournament_id') if match else self.tournament_context
+        if not tid:
+            self.source_error('Сначала выберите турнир для новых матчей.')
+            return
+        if ident and (not match or not match.get('final') or not match.get('tournament_id')):
+            self.source_error('Матч ещё не сохранён или не назначен турниру.')
+            return
+        dialog=RosterReviewDialog(self,self.history_store,tid,match_id=ident,only_pending=only_pending)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.database_data_changed()
+            if self.sections.currentIndex()==self.page_indexes['database']:
+                self.database_panel.refresh()
+        dialog.deleteLater()
+
+    def review_queue_match(self, *, force_selected=False):
+        selected=self.queue_table.currentRow()
+        cell=self.queue_table.item(selected,0) if selected>=0 else None
+        ident=cell.text() if cell else None
+        item=self._queue_details.get(ident)
+        if item and (force_selected or needs_roster_review(item)):
+            self.review_saved_match(ident,only_pending=True)
+            return
+        # No valid selected final: open the first match needing attention.
+        for ident,match in self._queue_details.items():
+            if needs_roster_review(match):
+                self.review_saved_match(ident,only_pending=True)
+                return
+        if item:
+            self.review_saved_match(ident)
+        else:self.source_error('Нет сохранённых матчей для подтверждения.')
 
     def open_tournament_journal(self):
         if not self.history_store or not self.tournament_context:
@@ -994,8 +1035,8 @@ class StatManagerWindow(QWidget):
             teams=(f"{item['amber_team']} — {item['sapphire_team']}" if item and item.get('amber_team') and item.get('sapphire_team')
                    else self.t('Команды не сопоставлены') if item else '—')
             winner=(item.get('winner_team') or ('Amber' if item.get('winning_side')==2 else 'Sapphire' if item.get('winning_side')==3 else '—')) if item else '—'
-            needs_review=bool(item and (not item.get('amber_team') or not item.get('sapphire_team') or len(item['players'])!=12
-                                        or ident in contexts and contexts[ident][0] and
+            needs_review=bool(item and (needs_roster_review(item) or
+                                        ident in contexts and contexts[ident][0] and
                                         item.get('tournament_id')!=contexts[ident][0]))
             review+=int(needs_review)
             caption=self.t(status.get(st,st))
@@ -1028,6 +1069,9 @@ class StatManagerWindow(QWidget):
         self.queue_table.setMaximumHeight(table_height)
         if hasattr(self,'append_ids_button'):
             self.append_ids_button.setEnabled(self.worker is None or self.parallel_active)
+        if hasattr(self,'review_queue_button'):
+            self.review_queue_button.setText(self.t('Подтвердить матч…')+(f' ({review})' if review else ''))
+            self.review_queue_button.setEnabled(bool(saved))
 
     def add_write_export_tab(self):
         page = QWidget()

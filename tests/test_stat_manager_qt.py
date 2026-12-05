@@ -961,3 +961,39 @@ def test_final_event_refreshes_cached_queue_while_connection_page_open(window,mo
     cached=window._queue_details['479']
     feed(window,'history',None)
     assert window._queue_details['479'] is cached
+
+
+def test_queue_review_opens_specific_unconfirmed_match_and_column_filters(window,monkeypatch):
+    from test_parallel_stat_manager import frame
+    db=window.history_store
+    tid=db.save_tournament('Cup')
+    a=db.save_team(tid,'A',[]);b=db.save_team(tid,'B',[])
+    db.record_match(frame(479,final=True),tournament_id=tid,season='Qualification')
+    db.record_match(frame(480,final=True),tournament_id=tid,season='Main')
+    db.assign_matches(['480'],tid,amber_team_id=a,sapphire_team_id=b)
+    window.refresh_tournaments()
+    window.final_ids_edit.setPlainText('479\n480')
+    feed(window,'final_queue',{'matches':[('479','saved'),('480','saved')],'decoders':0,'maximum':0})
+    calls=[]
+    monkeypatch.setattr(window,'review_saved_match',lambda mid,**kw:calls.append((mid,kw)))
+    window.queue_table.selectRow(0)
+    window.review_queue_match()
+    assert calls==[('479',{'only_pending':True})]
+    panel=window.database_panel
+    panel.refresh()
+    proxy=panel.table.model()
+    proxy.set_column_filter(0,'479')
+    proxy.set_column_filter(7,'Qualification')
+    assert proxy.rowCount()==1
+    proxy.set_column_filter(7,'Main')
+    assert proxy.rowCount()==0
+    proxy.clear_column_filters()
+    assert proxy.rowCount()==2
+    history=window.history_panel
+    history.refresh()
+    proxy=history.match_table.model()
+    fields=history._table_columns[history.match_table]
+    proxy.set_column_filter(fields.index('match_id'),'480')
+    assert proxy.rowCount()==1
+    proxy.clear_column_filters()
+    assert proxy.rowCount()==2

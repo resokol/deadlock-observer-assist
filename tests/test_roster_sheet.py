@@ -316,3 +316,43 @@ def test_200_wide_teams_and_large_roster_roundtrip(tmp_path):
         assert len(db.tournament_teams(cup))==count
         assert len(db.sheet_roster_entries(cup))==len(parsed)
     finally:db.close()
+
+
+def test_review_exact_match_new_nick_and_missing_account_atomic(tmp_path):
+    from PySide6.QtWidgets import QApplication,QDialog
+    from stat_manager.qt_tournaments import RosterReviewDialog
+    app=QApplication.instance() or QApplication([])
+    db=HistoryStore(tmp_path/'dsm.db')
+    try:
+        cup=db.save_tournament('Cup')
+        db.import_rosters(cup,entries())
+        snapshot=game('179')
+        snapshot['teams'][0]['players'][0].pop('accountId')
+        for group in snapshot['teams']:
+            for i,p in enumerate(group['players']):p['name']=f"Raw {i}"
+        db.record_match(snapshot,tournament_id=cup)
+        db.record_match(game('180'),tournament_id=cup)
+        dlg=RosterReviewDialog(None,db,cup,match_id='179',only_pending=True)
+        assert dlg.match.currentData()=='179'
+        dlg.left.setCurrentIndex(dlg.left.findText('Team Alpha'))
+        dlg.right.setCurrentIndex(dlg.right.findText('Team Beta'))
+        p,combo=dlg.mapping[0]
+        assert p['account_id'] is None
+        account=dlg.account_fields[p['identity']]
+        assert not account.isReadOnly()
+        # Duplicate known account must leave all saved results unchanged.
+        account.setText('101');combo.setEditText('NewTournamentNick')
+        before=db.matches(match_id='179')
+        dlg._save()
+        assert dlg.result()!=QDialog.DialogCode.Accepted
+        assert db.matches(match_id='179')==before
+        account.setText('999')
+        dlg._save()
+        assert dlg.result()==QDialog.DialogCode.Accepted
+        after=db.matches(match_id='179')[0]
+        assert after['amber_team']=='Team Alpha'
+        new=next(p for p in after['players'] if p['account_id']=='999')
+        assert new['name']=='NewTournamentNick' and new['kills']==1
+        assert len(after['players'])==12
+        assert len(db.matches(tournament_id=cup))==2
+    finally:db.close()

@@ -9,14 +9,14 @@ from sqlite3 import Error as SqliteError
 from PySide6.QtCore import QDate, QSignalBlocker, QSortFilterProxyModel, QTimer, Qt
 from PySide6.QtWidgets import (
     QCalendarWidget, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QTabWidget, QVBoxLayout, QWidget,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QTabWidget, QVBoxLayout, QWidget, QInputDialog,
 )
 
 from .export_profiles import csv_text
 from .history import METRICS
 from .result_sync_qt import DsmResultSync
 from observer_assist.i18n_qt import USER_TEXT_ROLE
-from .qt_tournaments import MatchAssignmentDialog, choice, identity_choices
+from .qt_tournaments import MatchAssignmentDialog, choice, identity_choices, needs_roster_review
 from .qt_widgets import TextBindings, label, options, table_view
 from .source_tv import validate_match_id
 from .tournament_exports import PLAYER_COLUMNS, TEAM_COLUMNS, export_id
@@ -35,7 +35,7 @@ MATCH_FIELDS = {
     'match_id': 'Match ID', 'played_at': 'Дата матча', 'season': 'Сезон', 'final': 'Результат',
     'winning_side': 'Победитель', 'result_source': 'Источник результата', 'duration_seconds': 'Длительность, с',
 }
-TOURNAMENT_MATCH_FIELDS = {'tournament': 'Турнир', 'amber_team': 'Команда Amber', 'sapphire_team': 'Команда Sapphire'}
+TOURNAMENT_MATCH_FIELDS = {'tournament': 'Турнир', 'amber_team': 'Команда Amber', 'sapphire_team': 'Команда Sapphire', 'review': 'Подтверждение'}
 TEAM_FIELDS = {'name': 'Команда', 'tournament': 'Турнир', 'matches': 'Матчи', 'wins': 'Победы', 'losses': 'Поражения',
                'win_rate': 'Процент побед', 'avg_kills': 'Убийства в среднем', 'avg_deaths': 'Смерти в среднем',
                'avg_assists': 'Ассисты в среднем', 'avg_hero_damage': 'Средний урон героям',
@@ -71,7 +71,7 @@ TEAM_DISPLAY_ORDER = (
 )
 MATCH_DISPLAY_ORDER = (
     'match_id', 'played_at', 'winning_side', 'duration_seconds', 'amber_team',
-    'sapphire_team', 'tournament', 'final', 'result_source', 'season',
+    'sapphire_team', 'tournament', 'final', 'result_source', 'season', 'review',
 )
 SHORT_HEADINGS = {'win_rate': 'Винрейт', 'avg_hero_damage': 'Урон героям',
                   'avg_objective_damage': 'Урон объектам', 'avg_healing': 'Лечение',
@@ -102,6 +102,7 @@ class HistoryTableProxy(QSortFilterProxyModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.terms = ()
+        self.column_filters = {}
 
     def set_query(self, query):
         terms = tuple(query.casefold().split())
@@ -122,11 +123,24 @@ class HistoryTableProxy(QSortFilterProxyModel):
             return (lkey[0] != 2) if self.sortOrder() == Qt.SortOrder.AscendingOrder else (lkey[0] == 2)
         return lkey < rkey
 
+    def set_column_filter(self, column, query):
+        query=query.strip().casefold()
+        if query:self.column_filters[column]=query
+        else:self.column_filters.pop(column,None)
+        self.invalidateFilter()
+
+    def clear_column_filters(self):
+        self.column_filters.clear()
+        self.invalidateFilter()
+
     def filterAcceptsRow(self, source_row, parent):
+        row=self.sourceModel().rows[source_row]
+        for column,term in self.column_filters.items():
+            if column>=len(row) or term not in str(row[column] if row[column] is not None else '').casefold():
+                return False
         if not self.terms:
             return True
-        text = ' '.join('' if cell is None else str(cell)
-                        for cell in self.sourceModel().rows[source_row]).casefold()
+        text = ' '.join('' if cell is None else str(cell) for cell in row).casefold()
         return all(term in text for term in self.terms)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
@@ -148,6 +162,45 @@ def searchable_table(parent):
     return view
 
 
+def column_filter_button(view,tr,parent,on_change=lambda:None):
+    """Independent AND-ed column search. Sorting via the normal headers remains."""
+    button=QPushButton(tr('Фильтры столбцов'))
+    menu=QMenu(button)
+    button.setMenu(menu)
+    proxy=view.model()
+    def refresh_caption():
+        n=len(proxy.column_filters)
+        button.setText(tr('Фильтры столбцов')+(f' ({n})' if n else ''))
+        on_change()
+    def choose(column):
+        model=proxy.sourceModel()
+        old=proxy.column_filters.get(column,'')
+        query,ok=QInputDialog.getText(parent,tr('Фильтр столбца'),str(model.headers[column]),text=old)
+        if ok:
+            proxy.set_column_filter(column,query)
+            refresh_caption()
+    def reset():
+        proxy.clear_column_filters();refresh_caption()
+    def populate():
+        menu.clear()
+        for i,name in enumerate(proxy.sourceModel().headers):
+            if view.isColumnHidden(i):continue
+            active=proxy.column_filters.get(i)
+            action=menu.addAction(f'{name} · {active}' if active else str(name))
+            action.triggered.connect(lambda _=False,c=i:choose(c))
+        menu.addSeparator()
+        menu.addAction(tr('Сбросить фильтры столбцов'),reset)
+    menu.aboutToShow.connect(populate)
+    header=view.horizontalHeader()
+    header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    def context(point):
+        col=header.logicalIndexAt(point)
+        if col>=0:choose(col)
+    header.customContextMenuRequested.connect(context)
+    button.refresh_caption=refresh_caption
+    return button
+
+
 def replace_rows(view, headers, rows, *, full_headers=()):
     view.model().sourceModel().replace(headers, rows, export_headers=full_headers)
 
@@ -160,7 +213,7 @@ def export_value(value):
 
 class HistoryPanel(QWidget):
     def __init__(self, store, translate, parent=None, *, open_error='', configure_tournaments=None,
-                 copy_tournament_url=None, show_result_config=True, current_match=lambda:None):
+                 copy_tournament_url=None, show_result_config=True, current_match=lambda:None,review_match=None):
         super().__init__(parent)
         self.store = store
         self.open_error = open_error
@@ -173,6 +226,7 @@ class HistoryPanel(QWidget):
         self.teams = []
         self.copy_tournament_url = copy_tournament_url
         self.current_match = current_match
+        self.review_match = review_match
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -307,6 +361,9 @@ class HistoryPanel(QWidget):
         self.open_match_button.clicked.connect(self.open_match)
         self.open_match_button.setEnabled(False)
         search.addWidget(self.open_match_button)
+        self.review_button=self.texts.bind(QPushButton(),'Подтвердить матч…')
+        self.review_button.clicked.connect(self.confirm_selected)
+        search.addWidget(self.review_button)
         layout.addLayout(search)
 
         self.notice = label('', subtle=True)
@@ -315,6 +372,8 @@ class HistoryPanel(QWidget):
         self.tabs = QTabWidget()
         self.summary_table = searchable_table(self.tabs)
         self.match_table = searchable_table(self.tabs)
+        self.column_filter=column_filter_button(self.match_table,self.t,self,self._column_filter_changed)
+        search.addWidget(self.column_filter)
         self.team_table = searchable_table(self.tabs)
         self._table_keys = {}
         self._table_columns = {}
@@ -413,6 +472,8 @@ class HistoryPanel(QWidget):
             self.tournament_filter.setCurrentIndex(0)
             self.incomplete.setChecked(False)
         self.table_query.clear()
+        self.match_table.model().clear_column_filters()
+        self.column_filter.refresh_caption()
         self.advanced_button.setChecked(False)
         self.scope_changed()
 
@@ -533,6 +594,8 @@ class HistoryPanel(QWidget):
         replace_rows(view, (heading(key, value) for key, value in fields.items()), rows,
                      full_headers=(self.t(value) for value in fields.values()))
         if old_columns != new_columns:
+            model.clear_column_filters()
+            if view is self.match_table:self.column_filter.refresh_caption()
             for index, key in enumerate(new_columns):
                 view.setColumnWidth(index, widths.get(key, COLUMN_WIDTHS.get(key, 125)))
             if sort_key not in fields:
@@ -559,8 +622,22 @@ class HistoryPanel(QWidget):
         self._update_tab_counts()
         self._update_open_match()
 
+    def _column_filter_changed(self):
+        self._update_tab_counts()
+        self._update_open_match()
+
     def _update_open_match(self, *_):
-        self.open_match_button.setEnabled(self.selected_match() is not None)
+        match=self.selected_match()
+        self.open_match_button.setEnabled(match is not None)
+        available=bool(self.review_match and match and match.get('final') and match.get('tournament_id'))
+        self.review_button.setEnabled(available)
+        self.review_button.setVisible(self.tabs.currentWidget() is self.match_table)
+        self.column_filter.setVisible(self.tabs.currentWidget() is self.match_table)
+
+    def confirm_selected(self):
+        match=self.selected_match()
+        if self.review_match and match and match.get('final') and match.get('tournament_id'):
+            self.review_match(match['match_id'])
 
     @staticmethod
     def summary_cells(row, fields=SUMMARY_FIELDS):
@@ -577,7 +654,8 @@ class HistoryPanel(QWidget):
         values = {**row, 'played_at': datetime.fromtimestamp(row['played_at']).strftime('%Y-%m-%d %H:%M'),
                   'final': self.t('Завершён' if row['final'] else 'Незавершён'),
                   'winning_side': row.get('winner_team') or TEAMS.get(row['winning_side']),
-                  'result_source': self.t(RESULT_SOURCES.get(row.get('result_source'), ''))}
+                  'result_source': self.t(RESULT_SOURCES.get(row.get('result_source'), '')),
+                  'review': self.t('Требует подтверждения') if needs_roster_review(row) else '—'}
         return tuple(values.get(key) for key in fields)
 
     def retranslate(self):
@@ -595,6 +673,9 @@ class HistoryPanel(QWidget):
     def open_match(self, *_):
         match = self.selected_match()
         if match is None:
+            return
+        if self.review_match and needs_roster_review(match):
+            self.review_match(match['match_id'])
             return
         dialog = QDialog(self)
         dialog.setWindowTitle(f"{self.t('Матчи')} · #{match['match_id']}")

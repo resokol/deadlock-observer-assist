@@ -5,7 +5,7 @@ from sqlite3 import Error as SqliteError
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit, QPushButton, QGridLayout, QLabel, QVBoxLayout,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit, QPushButton, QGridLayout, QLabel, QVBoxLayout, QScrollArea, QWidget,
 )
 
 from .qt_widgets import label, options
@@ -170,41 +170,62 @@ class TournamentSetupDialog(TournamentDialog):
             self.team.setCurrentIndex(self.team.findData(key))
 
 
+def needs_roster_review(match):
+    return bool(match and match.get('tournament_id') and match.get('final') and (
+        not match.get('amber_team_id') or not match.get('sapphire_team_id') or
+        len(match.get('players',()))!=12 or any(not p.get('account_id') for p in match.get('players',()))))
+
+
 class RosterReviewDialog(QDialog):
-    """Explicit match-specific Steam account and nickname review."""
-    def __init__(self,parent,store,event):
+    """A single guided confirmation workspace; never changes match metrics."""
+    def __init__(self,parent,store,event,*,match_id=None,only_pending=False):
         super().__init__(parent)
         self.store,self.event_id=store,event
-        self.setWindowTitle('Сопоставить турнирные ники')
-        self.resize(760,540)
+        self.setWindowTitle('Подтверждение матча и составов')
+        self.resize(1050,650)
         self.roster=store.sheet_roster_entries(event)
         self.teams={t['id']:t for t in store.tournament_teams(event,active_only=True)}
         self.matches={m['match_id']:m for m in store.matches(tournament_id=event)}
+        self.account_fields={}
+        self.mapping=[]
+        self._drafts={}
         layout=QVBoxLayout(self)
-        hint=QLabel('Выберите сохранённый матч, настоящие команды на сторонах и турнирный ник каждого игрока. '
-                    'Steam ID берётся из матча. Непохожие или неоднозначные ники можно оставить без сопоставления.')
+        hint=QLabel('Выберите команды на игровых сторонах Amber и Sapphire. Выберите турнирный ник или введите новый. '
+                    'Steam ID можно дописать только там, где игра его не передала.')
         hint.setWordWrap(True);layout.addWidget(hint)
         form=QFormLayout()
         self.match=choice();self.left=choice();self.right=choice()
+        self.match.addItem('Выберите матч',None)
         for mid,m in reversed(list(self.matches.items())):
-            self.match.addItem(f"{mid} · {m['amber_team'] or '—'} / {m['sapphire_team'] or '—'}",mid)
+            if only_pending and not needs_roster_review(m) and mid!=str(match_id):continue
+            self.match.addItem(f"{mid} · {m['amber_team'] or 'Amber'} — {m['sapphire_team'] or 'Sapphire'}",mid)
         for combo in (self.left,self.right):
             combo.addItem('Выберите команду',None)
-            for tid,t in self.teams.items(): combo.addItem(t['name'],tid)
-        form.addRow('Match ID',self.match);form.addRow('Сторона 2',self.left);form.addRow('Сторона 3',self.right)
+            for tid,t in self.teams.items():combo.addItem(t['name'],tid)
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(15)
+        form.addRow('Match ID',self.match);form.addRow('Amber · сторона 2',self.left);form.addRow('Sapphire · сторона 3',self.right)
         layout.addLayout(form)
-        self.grid=QGridLayout();layout.addLayout(self.grid,1)
+        scroll=QScrollArea();scroll.setWidgetResizable(True)
+        content=QWidget();self.grid=QGridLayout(content);scroll.setWidget(content)
+        layout.addWidget(scroll,1)
         self.notice=QLabel();self.notice.setWordWrap(True);layout.addWidget(self.notice)
         buttons=QDialogButtonBox()
         self.save=buttons.addButton('Подтвердить состав матча',QDialogButtonBox.ButtonRole.AcceptRole)
+        self.save.setObjectName('primary')
         buttons.addButton('Отмена',QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(self._save);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
         self.match.currentIndexChanged.connect(self._select)
         self.left.currentIndexChanged.connect(self._refresh)
         self.right.currentIndexChanged.connect(self._refresh)
+        index=self.match.findData(str(match_id)) if match_id is not None else (1 if self.match.count()>1 else 0)
+        self.match.setCurrentIndex(max(0,index))
         self._select()
 
     def _select(self,*_):
+        self.mapping=[]
+        self.account_fields={}
+        self._drafts={}
         m=self.matches.get(self.match.currentData())
         for combo,field in ((self.left,'amber_team_id'),(self.right,'sapphire_team_id')):
             combo.blockSignals(True);combo.setCurrentIndex(max(0,combo.findData(m.get(field) if m else None)));combo.blockSignals(False)
@@ -212,47 +233,75 @@ class RosterReviewDialog(QDialog):
 
     def _refresh(self,*_):
         from observer_assist.roster_sheet import nickname_score,key
+        for p,combo in self.mapping:
+            self._drafts[p['identity']]=(combo.property('rosterTeam'),combo.currentText(),
+                self.account_fields[p['identity']].text())
         while self.grid.count():
             item=self.grid.takeAt(0)
             if item.widget():item.widget().deleteLater()
-        self.mapping=[]
+        self.mapping=[];self.account_fields={}
         m=self.matches.get(self.match.currentData())
+        self.notice.clear()
         if not m:self.save.setEnabled(False);return
         valid=bool(self.left.currentData() and self.right.currentData() and self.left.currentData()!=self.right.currentData())
         self.save.setEnabled(valid)
-        for i,p in enumerate(m['players']):
+        for col,caption in enumerate(('Игрок в матче','Steam Account ID / SteamID64','Турнирный ник (можно ввести новый)')):
+            self.grid.addWidget(QLabel(caption),0,col)
+        self.grid.setColumnStretch(2,1)
+        for i,p in enumerate(m['players'],1):
             side=p['side']; team=self.teams.get((self.left if side==2 else self.right).currentData())
             combo=choice();combo.addItem('— оставить игровой ник —',None)
+            combo.setEditable(True);combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+            combo.setProperty('rosterTeam',team['id'] if team else None)
             possible=[]
             account=int(p['account_id']) if p['account_id'] else None
+            id_edit=QLineEdit(str(account or ''));id_edit.setReadOnly(bool(account));id_edit.setPlaceholderText('Ввести Steam ID')
+            self.account_fields[p['identity']]=id_edit
             for entry in self.roster:
-                if not team or key(entry.team)!=key(team['name']) or not account or entry.account not in (None,account):
+                if not team or key(entry.team)!=key(team['name']) or account and entry.account not in (None,account):
                     continue
                 combo.addItem(entry.name,entry)
-                score=3 if entry.account==account else nickname_score(p['name'],entry.name)
+                score=3 if account and entry.account==account else nickname_score(p['name'],entry.name) if account else 0
                 if score:possible.append((score,entry))
             if possible:
-                best=max(score for score,_ in possible); top=[entry for score,entry in possible if score==best]
+                best=max(score for score,_ in possible);top=[entry for score,entry in possible if score==best]
                 if len(top)==1 and (best>=2 or len(possible)==1):
                     combo.setCurrentIndex(combo.findData(top[0]))
-            raw=QLabel(f"{side} · {p['name']} · {p['account_id'] or '?'}")
+            draft=self._drafts.get(p['identity'])
+            if draft:
+                if not account:id_edit.setText(draft[2])
+                if draft[0]==(team['id'] if team else None):combo.setCurrentText(draft[1])
+            def use_registered(_index, box=combo, field=id_edit):
+                entry=box.currentData()
+                if not field.isReadOnly() and entry and entry.account and not field.text().strip():
+                    field.setText(str(entry.account))
+            combo.currentIndexChanged.connect(use_registered)
+            raw=QLabel(f"{'Amber' if side==2 else 'Sapphire'} · {p['name']}")
             raw.setTextFormat(Qt.TextFormat.PlainText)
-            self.grid.addWidget(raw,i,0);self.grid.addWidget(combo,i,1)
+            combo.setEnabled(bool(team))
+            self.grid.addWidget(raw,i,0);self.grid.addWidget(id_edit,i,1);self.grid.addWidget(combo,i,2)
             self.mapping.append((p,combo))
 
     def _save(self):
-        from observer_assist.roster_sheet import RosterEntry
-        from sqlite3 import Error as SqliteError
-        selected=[]
-        for p,combo in self.mapping:
-            entry=combo.currentData()
-            if entry is not None:
-                selected.append(RosterEntry(entry.team,entry.name,int(p['account_id']),entry.role))
-        if len({(r.team.casefold(),r.name.casefold()) for r in selected})!=len(selected):
-            self.notice.setText('Один турнирный ник выбран для нескольких игроков.');return
+        from observer_assist.roster_sheet import RosterEntry,account_id,key
+        selected=[];bindings=[]
         try:
-            self.store.import_rosters(self.event_id,selected,match_binding=(self.match.currentData(),self.left.currentData(),self.right.currentData()))
-        except (ValueError,SqliteError) as error:
+            for p,combo in self.mapping:
+                account=account_id(self.account_fields[p['identity']].text())
+                if not p['account_id'] and account:
+                    bindings.append((p['identity'],account))
+                nickname=combo.currentText().strip()
+                if not nickname or nickname=='— оставить игровой ник —':continue
+                if not account:
+                    raise ValueError(f"Укажите Steam ID для {p['name']} или оставьте игровой ник.")
+                team=self.teams[(self.left if p['side']==2 else self.right).currentData()]
+                if len(nickname)>120:raise ValueError('Турнирный ник слишком длинный.')
+                selected.append(RosterEntry(team['name'],nickname,account))
+            if len({(key(r.team),key(r.name)) for r in selected})!=len(selected):
+                raise ValueError('Один турнирный ник выбран для нескольких игроков.')
+            self.store.import_rosters(self.event_id,selected,match_binding=(self.match.currentData(),self.left.currentData(),self.right.currentData()),
+                                      account_bindings=bindings)
+        except (ValueError,SqliteError,KeyError) as error:
             self.notice.setText(str(error));return
         self.accept()
 
