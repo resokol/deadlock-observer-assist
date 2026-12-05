@@ -768,7 +768,16 @@ class StatManagerWindow(QWidget):
         panel=QVBoxLayout(self.queue_group)
         self.queue_summary=self.dynamic_label()
         self.queue_summary.setObjectName('operatorStatus')
-        panel.addWidget(self.queue_summary)
+        queue_header=QHBoxLayout()
+        queue_header.addWidget(self.queue_summary,1)
+        self.queue_search=QLineEdit()
+        self.queue_search.setObjectName('queueMatchIdSearch')
+        self.queue_search.setClearButtonEnabled(True)
+        self.queue_search.setMaximumWidth(215)
+        self.texts.bind(self.queue_search,'Поиск по Match ID','setPlaceholderText')
+        self.texts.bind(self.queue_search,'Поиск по Match ID','setAccessibleName')
+        queue_header.addWidget(self.queue_search)
+        panel.addLayout(queue_header)
         self.queue_progress=QProgressBar()
         self.queue_progress.setTextVisible(False)
         self.queue_progress.setMaximumHeight(8)
@@ -794,6 +803,7 @@ class StatManagerWindow(QWidget):
         actions.addWidget(self.review_queue_button,1,0)
         self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.queue_table.customContextMenuRequested.connect(self.queue_id_context_menu)
+        self.queue_search.textChanged.connect(self.filter_queue_ids)
         self.queue_table.cellDoubleClicked.connect(lambda *_:self.review_queue_match(force_selected=True))
         panel.addLayout(actions)
         self.queue_hint=self.dynamic_label()
@@ -824,13 +834,17 @@ class StatManagerWindow(QWidget):
         cell=self.queue_table.item(selected,0) if selected>=0 else None
         ident=cell.text() if cell else None
         item=self._queue_details.get(ident)
-        if item and (force_selected or needs_roster_review(item)):
+        query=self.queue_search.text().strip()
+        if item and (force_selected or query or needs_roster_review(item)):
             self.review_saved_match(ident,only_pending=True)
             return
-        # No valid selected final: open the first match needing attention.
-        for ident,match in self._queue_details.items():
+        # No valid selected final: open the first visible match needing attention.
+        for row in range(self.queue_table.rowCount()):
+            if self.queue_table.isRowHidden(row):continue
+            candidate=self.queue_table.item(row,0).text()
+            match=self._queue_details.get(candidate)
             if needs_roster_review(match):
-                self.review_saved_match(ident,only_pending=True)
+                self.review_saved_match(candidate,only_pending=True)
                 return
         if item:
             self.review_saved_match(ident)
@@ -931,9 +945,25 @@ class StatManagerWindow(QWidget):
         self.render_final_queue()
         return True
 
+    def filter_queue_ids(self,*_):
+        query=self.queue_search.text().strip()
+        visible=[]
+        for row in range(self.queue_table.rowCount()):
+            cell=self.queue_table.item(row,0)
+            matches=bool(cell and query in cell.text())
+            self.queue_table.setRowHidden(row,not matches)
+            if matches:visible.append(row)
+        current=self.queue_table.currentRow()
+        if current>=0 and current not in visible:
+            self.queue_table.clearSelection()
+            self.queue_table.setCurrentCell(-1,-1)
+        if query and len(visible)==1 and self.queue_table.currentRow()!=visible[0]:
+            self.queue_table.selectRow(visible[0])
+        self.queue_search.setToolTip(self.t('Найдено: {count} из {total}',count=len(visible),total=self.queue_table.rowCount()))
+
     def _selected_queue_id(self):
         row=self.queue_table.currentRow()
-        item=self.queue_table.item(row,0) if row>=0 else None
+        item=self.queue_table.item(row,0) if row>=0 and not self.queue_table.isRowHidden(row) else None
         return item.text() if item else None
 
     def queue_id_context_menu(self, pos):
@@ -951,35 +981,25 @@ class StatManagerWindow(QWidget):
         action.setEnabled(self.worker is None or self.parallel_active and self._final_add_requests is not None)
         # Freeze the ID so a live queue refresh cannot redirect the edit.
         action.triggered.connect(lambda _checked=False, old=ident:self.edit_selected_queue_id(old))
-        export_menu=menu.addMenu(self.t('Экспорт'))
+        export_menu=menu.addMenu(self.t('Экспорт CSV'))
         export_menu.setObjectName('queueMatchExportMenu')
         # A finalized match may have arrived before the queue's next report.
-        # Verify the actual DB row once on opening the context menu.
         try:
             saved=bool(self.history_store and self.history_store.matches(match_id=ident))
         except (OSError,SqliteError,ValueError):
             saved=False
         for view,caption in (('players','Игроки'),('teams','Команды')):
-            for fmt in ('json','csv'):
-                save=export_menu.addAction(f'{self.t(caption)} · {fmt.upper()}…')
-                save.setObjectName(f'save-{view}-{fmt}')
-                save.setEnabled(saved)
-                save.triggered.connect(lambda _=False,mid=ident,kind=view,file_format=fmt:
-                                       self.save_queued_match_export(mid,kind,file_format))
-        export_menu.addSeparator()
-        for view,caption in (('players','Игроки'),('teams','Команды')):
-            link=export_menu.addAction(f"{self.t('Копировать URL')} · {self.t(caption)} (JSON)")
-            link.setObjectName(f'copy-{view}-json')
-            link.setEnabled(self.export is not None)
-            # A fixed-ID URL can be prepared even before the final arrives.
-            link.triggered.connect(lambda _=False,mid=ident,kind=view:
-                                   self.copy_queued_match_export(mid,kind))
+            save=export_menu.addAction(self.t(caption)+'…')
+            save.setObjectName(f'save-{view}-csv')
+            save.setEnabled(saved)
+            save.triggered.connect(lambda _=False,mid=ident,kind=view:
+                                   self.save_queued_match_export(mid,kind))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.queue_table.viewport().mapToGlobal(pos))
 
-    def save_queued_match_export(self, match_id, view, file_format):
-        """Save only the clicked match using the existing compact final schema."""
-        if not self.history_store or view not in ('players','teams') or file_format not in ('json','csv'):
+    def save_queued_match_export(self, match_id, view):
+        """Save only the clicked match as CSV, using the compact final schema."""
+        if not self.history_store or view not in ('players','teams'):
             return
         identifier=f'id-{validate_match_id(str(match_id))}-final-{view}'
         try:
@@ -988,17 +1008,11 @@ class StatManagerWindow(QWidget):
                 return
             table=tournament_table(self.history_store,identifier)
             if table is None:return
-            document=csv_text(*table) if file_format=='csv' else json.dumps(profile_rows(*table),ensure_ascii=False,indent=2)
+            document=csv_text(*table)
         except (OSError,SqliteError,ValueError,TypeError) as error:
             self.set_status(str(error));return
-        path,_=QFileDialog.getSaveFileName(self,self.t('Сохранить '+file_format.upper()+'…'),
-                                         identifier+'.'+file_format,file_format.upper()+' (*.'+file_format+')')
+        path,_=QFileDialog.getSaveFileName(self,self.t('Сохранить CSV…'),identifier+'.csv','CSV (*.csv)')
         if path:self.save_file(path,document)
-
-    def copy_queued_match_export(self, match_id, view):
-        if self.export is None or view not in ('players','teams'):return
-        identifier=f'id-{validate_match_id(str(match_id))}-final-{view}'
-        self.copy_tournament_url(identifier,'json')
 
     def edit_selected_queue_id(self, old=None):
         old=old or self._selected_queue_id()
@@ -1138,6 +1152,7 @@ class StatManagerWindow(QWidget):
                 if cell.text()!=str(value):cell.setText(str(value))
                 tip=str(value)+( '\n'+self.t('ПКМ — править Match ID') if c==0 else '')
                 if cell.toolTip()!=tip:cell.setToolTip(tip)
+        self.filter_queue_ids()
         if hasattr(self,'append_ids_button'):
             self.append_ids_button.setEnabled(self.worker is None or self.parallel_active)
         if hasattr(self,'review_queue_button'):

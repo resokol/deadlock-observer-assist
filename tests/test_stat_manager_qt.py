@@ -1078,12 +1078,9 @@ def test_right_click_match_id_opens_edit_for_clicked_row(window,app,monkeypatch)
     assert not hasattr(window,'edit_queue_button')
 
 
-def test_queue_context_export_targets_clicked_saved_match(window,app,monkeypatch,tmp_path):
+def test_queue_context_export_only_csv_targets_clicked_saved_match(window,app,monkeypatch,tmp_path):
     from PySide6.QtWidgets import QMenu,QFileDialog
     from test_parallel_stat_manager import frame
-    from urllib.request import urlopen
-    from stat_manager.network_export import start_export,snapshot_payload
-    from stat_manager.tournament_exports import tournament_table
     db=window.history_store
     db.record_match(frame(102,final=True))
     db.record_match(frame(103,final=True))
@@ -1092,35 +1089,59 @@ def test_queue_context_export_targets_clicked_saved_match(window,app,monkeypatch
     window.show();app.processEvents()
     table=window.queue_table
     table.selectRow(2)
-    server=start_export('127.0.0.1/8','test-key',lambda:snapshot_payload({},[]),port=0,
-                        history_profile=lambda key:tournament_table(db,key))
-    window.export=server
-    try:
-        dest=tmp_path/'clicked.json'
-        monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a,**kw:(str(dest),'JSON (*.json)'))
-        window.queue_id_context_menu(table.visualItemRect(table.item(1,0)).center())
-        menu=table.findChild(QMenu,'queueMatchIdContextMenu')
-        exports=menu.findChild(QMenu,'queueMatchExportMenu')
-        assert exports is not None
-        actions={a.objectName():a for a in exports.actions()}
-        assert actions['save-players-json'].isEnabled() and actions['copy-teams-json'].isEnabled()
-        table.selectRow(2)
-        actions['save-players-json'].trigger()
-        rows=json.loads(dest.read_text(encoding='utf-8'))
-        assert rows and {r['match_id'] for r in rows}=={'102'}
-        copied=[]
-        monkeypatch.setattr(window,'copy',lambda url:copied.append(url) or True)
-        actions['copy-teams-json'].trigger()
-        assert copied==[server.profile_url('id-102-final-teams')]
-        with urlopen(copied[0],timeout=2) as response:
-            assert {r['match_id'] for r in json.load(response)}=={'102'}
-        menu.hide();app.processEvents()
-        window.queue_id_context_menu(table.visualItemRect(table.item(0,0)).center())
-        menu=next(m for m in table.findChildren(QMenu,'queueMatchIdContextMenu') if m.isVisible())
-        exports=menu.findChild(QMenu,'queueMatchExportMenu')
-        actions={a.objectName():a for a in exports.actions()}
-        assert not actions['save-players-json'].isEnabled()
-        assert actions['copy-players-json'].isEnabled()
-        menu.hide()
-    finally:
-        window.export=None;server.close()
+    dest=tmp_path/'clicked.csv'
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a,**kw:(str(dest),'CSV (*.csv)'))
+    window.queue_id_context_menu(table.visualItemRect(table.item(1,0)).center())
+    menu=table.findChild(QMenu,'queueMatchIdContextMenu')
+    exports=menu.findChild(QMenu,'queueMatchExportMenu')
+    assert exports is not None
+    actions={a.objectName():a for a in exports.actions()}
+    assert set(actions)=={'save-players-csv','save-teams-csv'}
+    assert all(a.isEnabled() for a in actions.values())
+    table.selectRow(2)
+    actions['save-players-csv'].trigger()
+    with dest.open(encoding='utf-8-sig',newline='') as stream:
+        rows=list(csv.DictReader(stream))
+    assert rows and {r['match_id'] for r in rows}=={'102'}
+    actions['save-teams-csv'].trigger()
+    with dest.open(encoding='utf-8-sig',newline='') as stream:
+        rows=list(csv.DictReader(stream))
+    assert len(rows)==2 and {r['match_id'] for r in rows}=={'102'}
+    menu.hide();app.processEvents()
+    window.queue_id_context_menu(table.visualItemRect(table.item(0,0)).center())
+    menu=next(m for m in table.findChildren(QMenu,'queueMatchIdContextMenu') if m.isVisible())
+    exports=menu.findChild(QMenu,'queueMatchExportMenu')
+    assert not any(a.isEnabled() for a in exports.actions())
+    menu.hide()
+
+
+def test_queue_id_search_filters_view_not_collection(window,app,monkeypatch):
+    from test_parallel_stat_manager import frame
+    db=window.history_store
+    tid=db.save_tournament('Cup')
+    db.record_match(frame(14903870,final=True),tournament_id=tid)
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    assert window.add_match_ids('14903870 14903871 14903999')
+    feed(window,'final_queue',{'matches':[('14903870','saved'),('14903871','waiting'),('14903999','queued')],
+                              'decoders':0,'maximum':0})
+    table=window.queue_table
+    table.selectRow(2)
+    window.queue_search.setText('0387')
+    assert [not table.isRowHidden(i) for i in range(3)]==[True,True,False]
+    assert window._selected_queue_id() is None
+    assert window.queue_progress.maximum()==3 and window.queue_progress.value()==1
+    window.queue_search.setText('14903870')
+    assert window._selected_queue_id()=='14903870'
+    calls=[]
+    monkeypatch.setattr(window,'review_saved_match',lambda mid,**kwargs:calls.append(mid))
+    window.review_queue_match()
+    assert calls==['14903870']
+    window.render_final_queue()
+    assert [not table.isRowHidden(i) for i in range(3)]==[True,False,False]
+    window.queue_search.setText('000000')
+    assert all(table.isRowHidden(i) for i in range(3))
+    window.review_queue_match()
+    assert calls==['14903870']
+    window.queue_search.clear()
+    assert all(not table.isRowHidden(i) for i in range(3))
+    assert window.settings.value('final_match_ids').splitlines()==['14903870','14903871','14903999']

@@ -2322,6 +2322,9 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    'Экспорт CSV': 'Export CSV',
+    'Поиск по Match ID': 'Search Match ID',
+    'Найдено: {count} из {total}': 'Found: {count} of {total}',
     'Править Match ID…': 'Edit Match ID…',
     'ПКМ — править Match ID': 'Right-click to edit Match ID',
     'Текущий Match ID: {match}': 'Current Match ID: {match}',
