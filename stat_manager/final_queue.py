@@ -169,13 +169,18 @@ class FinalMatchQueue:
     """Unlimited queued IDs; bounded metadata traffic and operator-set decoder concurrency."""
     def __init__(self,ids,store,notify,*,season='',tournament_provider=lambda:0,decoders=0,
                  fetch=_match_metadata,profiles=public_names,decode=read_records,add_requests=None,intake_pre_registered=False,
-                 clock=monotonic,wall_clock=time):
+                 clock=monotonic,wall_clock=time,cached_fetch=None):
         self.ids=()
         self.add_requests=add_requests
         self.intake_pre_registered=intake_pre_registered
         self.store,self.notify=store,notify
         self.season,self.tournament_provider=season,tournament_provider
         self.fetch,self.profiles,self.decode=fetch,profiles,decode
+        # The documented archive-only flag avoids consuming scarce Steam
+        # fallback quota just to discover whether a final is already cached.
+        self.cached_fetch=cached_fetch if cached_fetch is not None else (
+            (lambda mid:_match_metadata(mid,disable_steam=True)) if fetch is _match_metadata else None)
+        self.cached_missing=set();self.pending_modes={}
         self.max_decoders=max(0,int(decoders))
         self.pool=ThreadPoolExecutor(max_workers=3,thread_name_prefix='Final metadata')
         self.pending={}; self.due={}; self.attempts={}; self.done=set();self.state={};self.last_checked={}
@@ -208,6 +213,7 @@ class FinalMatchQueue:
         position=self.ids.index(old)
         self.ids=tuple(i for i in self.ids if i!=old)
         future=self.pending.pop(old,None)
+        self.pending_modes.pop(old,None);self.cached_missing.discard(old)
         if future is not None:future.cancel()
         decoder=self.decoders.get(old)
         if decoder:decoder.stop.set()
@@ -219,8 +225,8 @@ class FinalMatchQueue:
             self.add_ids((new,))
             self.ids=(*self.ids[:position],new,*self.ids[position:-1])
 
-    def _fetch(self,ident):
-        document=self.fetch(ident)
+    def _fetch(self,ident,cached_only=False):
+        document=(self.cached_fetch if cached_only else self.fetch)(ident)
         snapshot=official_final(document,ident)
         if snapshot is None:
             state='incomplete' if metadata_completed_result(document,ident) is not None else 'waiting'
@@ -262,6 +268,7 @@ class FinalMatchQueue:
             if self.store.matches(match_id=ident):
                 self.done.add(ident);self.state[ident]='saved'
                 future=self.pending.pop(ident,None)
+                self.pending_modes.pop(ident,None);self.cached_missing.discard(ident)
                 if future is not None:future.cancel()
                 decoder=self.decoders.get(ident)
                 if decoder:decoder.stop.set()
@@ -326,16 +333,20 @@ class FinalMatchQueue:
         for ident,future in list(self.pending.items()):
             if not future.done():continue
             del self.pending[ident]
+            cached_only=self.pending_modes.pop(ident,False)
             try:
                 outcome=future.result()
                 result,state=outcome.snapshot,outcome.state
+                self.cached_missing.discard(ident)
                 if outcome.cooldown is not None:self._pause(outcome.cooldown,now)
             except HTTPError as exc:
                 result=None
                 if exc.code in (429,503):
                     self._pause(exc,now)
                     state='rate_limited' if exc.code==429 else 'api_unavailable'
-                elif exc.code==404:state='not_found'
+                elif exc.code==404:
+                    state='not_found'
+                    if cached_only:self.cached_missing.add(ident)
                 else:state='api_error'
             except (OSError,ValueError,TypeError):
                 result=None;state='network_error'
@@ -356,7 +367,9 @@ class FinalMatchQueue:
                 if decoder:decoder.stop.set()
             else:
                 count=self.attempts.get(ident,0)+1;self.attempts[ident]=count
-                self.due[ident]=now+min(180,30*2**min(3,count-1))
+                delay=min(180,30*2**min(3,count-1))
+                if ident in self.cached_missing:delay=max(120,delay)
+                self.due[ident]=now+delay
                 self.state[ident]=state
         # First give every new ID a turn. Earlier failed games cannot occupy
         # all three slots indefinitely while new games remain unexamined.
@@ -366,8 +379,16 @@ class FinalMatchQueue:
             eligible.sort(key=lambda ident:(ident in self.attempts,self.due.get(ident,0)))
             capacity=1 if self.resume_probe else 3
             for ident in eligible[:max(0,capacity-len(self.pending))]:
+                cached_only=self.cached_fetch is not None
+                if cached_only and ident in self.cached_missing:
+                    # The fallback limit is 3/hour/IP on the public API.
+                    # Reserve before the request; the reservation survives
+                    # restart and is deliberately conservative (21 min).
+                    if self.store.reserve_final_steam_lookup(self.wall_clock()):
+                        cached_only=False
                 self.last_checked[ident]=now
-                self.pending[ident]=self.pool.submit(self._fetch,ident);self.state[ident]='checking'
+                self.pending_modes[ident]=cached_only
+                self.pending[ident]=self.pool.submit(self._fetch,ident,cached_only);self.state[ident]='checking'
         for ident in self.ids:
             if ident in self.done: continue
             if ident in blocked:

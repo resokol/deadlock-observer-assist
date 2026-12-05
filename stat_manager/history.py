@@ -98,6 +98,10 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     retry_at REAL NOT NULL, http_status INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS final_steam_lookup (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    next_at REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS broadcast_match_cursor (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     match_id TEXT NOT NULL, sampled_at INTEGER
@@ -244,6 +248,16 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
             self._db.execute('INSERT INTO final_api_pause VALUES(1,?,?) ON CONFLICT(singleton) DO UPDATE SET retry_at=excluded.retry_at,http_status=excluded.http_status WHERE excluded.retry_at>final_api_pause.retry_at',
                              (retry_at,status))
             return self.final_api_pause()
+
+    def reserve_final_steam_lookup(self,now):
+        """At most one potentially uncached Steam lookup per 21 minutes."""
+        with self._lock,self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            row=self._db.execute('SELECT next_at FROM final_steam_lookup WHERE singleton=1').fetchone()
+            if row and row['next_at']>now:return False
+            self._db.execute('INSERT INTO final_steam_lookup VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET next_at=excluded.next_at',
+                             (now+1260,))
+            return True
 
     def register_match_intake(self, match_ids, tournament_id, season):
         """Freeze the original operator context, independently of final arrival."""

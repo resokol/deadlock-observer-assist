@@ -440,3 +440,44 @@ def test_queue_preserves_completed_match_when_optional_names_rate_limited(tmp_pa
         assert db.matches(match_id='1')
         assert q.done=={'1'} and db.final_api_pause()[1]==429
     finally:q.close();db.close()
+
+
+def test_archive_first_fallback_is_serial_and_persists_budget(tmp_path):
+    from urllib.error import HTTPError
+    from email.message import Message
+    db=HistoryStore(tmp_path/'db')
+    tick=[100.]
+    wall=[1800000000.]
+    archive=[];steam=[]
+    def cache_fetch(mid):
+        archive.append(mid)
+        if mid=='3':return metadata(mid)
+        raise HTTPError('https://example.invalid',404,'Not found',Message(),None)
+    def steam_fetch(mid):
+        steam.append(mid)
+        return metadata(mid)
+    q=FinalMatchQueue(('1','2','3'),db,lambda *_:None,fetch=steam_fetch,cached_fetch=cache_fetch,
+                      profiles=lambda a:{str(x):f'Name {x}' for x in a},
+                      clock=lambda:tick[0],wall_clock=lambda:wall[0])
+    try:
+        q.step()
+        for f in q.pending.values():
+            try:f.result(timeout=2)
+            except HTTPError:pass
+        q.step()
+        assert set(archive)=={'1','2','3'} and not steam
+        assert q.done=={'3'} and q.cached_missing=={'1','2'}
+        tick[0]+=120;wall[0]+=120
+        q.step()
+        for f in q.pending.values():
+            try:f.result(timeout=2)
+            except HTTPError:pass
+        q.step()
+        assert len(steam)==1 and len(q.done)==2
+        assert not db.reserve_final_steam_lookup(wall[0]+1259)
+    finally:q.close();db.close()
+    db=HistoryStore(tmp_path/'db')
+    try:
+        assert not db.reserve_final_steam_lookup(wall[0]+1259)
+        assert db.reserve_final_steam_lookup(wall[0]+1260)
+    finally:db.close()

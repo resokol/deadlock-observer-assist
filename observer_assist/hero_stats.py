@@ -54,12 +54,14 @@ def _api(path, **query):
 
 
 
-def _match_metadata(match_id):
+def _match_metadata(match_id, *, disable_steam=False):
     # Only a previously confirmed match ID is sent, never the tournament name,
     # roster, account IDs or broadcast credentials.
     if not isinstance(match_id, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', match_id):
         raise ValueError('Invalid match ID')
-    request = Request(f'{API}/matches/{match_id}/metadata', headers={
+    endpoint=f'{API}/matches/{match_id}/metadata'
+    if disable_steam:endpoint+='?disable_steam=true'
+    request = Request(endpoint, headers={
         'Accept': 'application/json', 'User-Agent': 'DeadlockHUDManager/0.4',
     })
     with urlopen(request, timeout=8) as response:
