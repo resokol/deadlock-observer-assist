@@ -79,7 +79,27 @@ class OverlayHistoryFeed:
 
 def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, profiles_snapshot=None,
                  history_profile=None, manual_response=None, encoded_snapshot=None, overlay_history=None):
+    # Historical report projections are substantially more expensive than live
+    # snapshot reads. Share a short cache across multiple graphics clients.
+    report_cache=OrderedDict()
+    report_lock=Lock()
+
     def profile_response(identifier, file_format):
+        if identifier.startswith('report-') and history_profile is not None:
+            key=(identifier,file_format)
+            with report_lock:
+                cached=report_cache.get(key)
+                if cached and monotonic()-cached[0]<3:
+                    report_cache.move_to_end(key)
+                    return cached[1]
+                table=history_profile(identifier)
+                if table is None:return None
+                from .export_profiles import csv_text,profile_rows
+                response=(csv_text(*table).encode('utf-8'),'text/csv; charset=utf-8') if file_format=='csv' else (
+                    json.dumps(profile_rows(*table),ensure_ascii=False).encode('utf-8'),'application/json; charset=utf-8')
+                report_cache[key]=(monotonic(),response)
+                while len(report_cache)>32:report_cache.popitem(last=False)
+                return response
         if identifier.startswith('dsm-overlay-'):
             if overlay_history is None or file_format!='json':
                 return None

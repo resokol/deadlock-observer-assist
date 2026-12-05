@@ -182,7 +182,9 @@ def test_actual_manager_narrow_analytics_controls_fit(app, tmp_path):
             assert window.width() == 710
             assert panel.category_selector.isVisible()
             assert panel.minimumSizeHint().width() <= panel.width()
-            for control in (panel.tournament, panel.refresh_button, *panel.export_buttons):
+            assert all(button.isHidden() for button in panel.export_buttons)
+            assert panel.overlay_export_button.isHidden()
+            for control in (panel.tournament, panel.refresh_button):
                 assert panel.control_row.rect().contains(control.geometry())
                 assert control.width() >= control.minimumSizeHint().width()
             for control in (panel.control_row, panel.category_row, panel.tabs):

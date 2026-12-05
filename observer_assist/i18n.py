@@ -2322,6 +2322,8 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    'Предпросмотр JSON': 'JSON preview',
+    'Всего записей: {count}': 'Total records: {count}',
     'Настройки подключения': 'Connection settings',
     'Настройки подключения…': 'Connection settings…',
     'Журнал турнира…': 'Tournament journal…',

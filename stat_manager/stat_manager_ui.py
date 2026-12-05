@@ -519,12 +519,6 @@ class StatManagerWindow(QWidget):
             content_layout = QVBoxLayout(content)
             content_layout.setContentsMargins(8, 8, 8, 8)
             content_layout.addWidget(widget, 1)
-            if key == 'import_gold':
-                scroll = QScrollArea()
-                scroll.setFrameShape(QFrame.Shape.NoFrame)
-                scroll.setWidgetResizable(True)
-                scroll.setWidget(content)
-                content = scroll
             self.database_tab_indexes[key] = self.database_tabs.addTab(content,self.t(DATABASE_TABS[key]))
         setup = self.button('Настройка турниров…', self.configure_tournaments)
         setup.setEnabled(self.history_store is not None)
@@ -1223,6 +1217,8 @@ class StatManagerWindow(QWidget):
         self.broadcast_form=form
         self.broadcast_description=self.dynamic_label();self.broadcast_description.setWordWrap(True)
         form.addRow(self.broadcast_description)
+        self.broadcast_preview=self.button('Предпросмотр JSON',self.preview_broadcast_json)
+        form.addRow(self.broadcast_preview)
         self.broadcast_links, self.broadcast_copy, self.broadcast_save = {}, {}, {}
         for file_format in ('json','csv'):
             row = QHBoxLayout()
@@ -1476,6 +1472,26 @@ class StatManagerWindow(QWidget):
         from .report_exports import report_id
         return report_id(tid,kind,season=season,day=day)
 
+    def preview_broadcast_json(self):
+        identifier=self.tournament_broadcast_identifier()
+        if not identifier:return
+        try:
+            if identifier.startswith('dsm-overlay-'):
+                body=OverlayHistoryFeed(lambda:self.history_store)(identifier)
+                data=json.loads(body) if body else {}
+                tournament=data.get('tournament',{})
+                count=len(tournament.get('matches',()))
+                data={**data,'tournament':{**tournament,'matches':tournament.get('matches',[])[:1]}}
+            else:
+                table=self.published.players if identifier=='live-current' else self.multi_tables.get(identifier) or tournament_table(self.history_store,identifier)
+                if table is None:return
+                data=profile_rows(*table);count=len(data);data=data[:20]
+            dialog=QDialog(self);dialog.setWindowTitle(self.t('Предпросмотр JSON'));dialog.resize(720,540)
+            layout=QVBoxLayout(dialog);layout.addWidget(label(self.t('Всего записей: {count}',count=count)))
+            editor=QPlainTextEdit(json.dumps(data,ensure_ascii=False,indent=2));editor.setReadOnly(True)
+            layout.addWidget(editor,1);layout.addWidget(self.button('Закрыть',dialog.accept));dialog.exec()
+        except (ValueError,TypeError,OSError,SqliteError) as error:self.set_status(str(error))
+
     def save_tournament_broadcast(self, file_format):
         identifier = self.tournament_broadcast_identifier()
         if not identifier:return
@@ -1515,6 +1531,7 @@ class StatManagerWindow(QWidget):
             'hud-history':'Специальный формат для HUD Manager Alt+2/3/7. Не для графстанции.'}
         self.broadcast_description.setText(self.t(description.get(mode,'')))
         identifier = self.tournament_broadcast_identifier()
+        self.broadcast_preview.setEnabled(bool(identifier))
         for fmt, field in self.broadcast_links.items():
             enabled=bool(identifier) and not (mode=='hud-history' and fmt=='csv')
             if enabled and self.export is not None:
@@ -1526,6 +1543,10 @@ class StatManagerWindow(QWidget):
                 field.setText(value);field.setCursorPosition(0)
             self.broadcast_copy[fmt].setEnabled(bool(value))
             self.broadcast_save[fmt].setEnabled(enabled)
+            visible=not (mode=='hud-history' and fmt=='csv')
+            self.broadcast_form.setRowVisible(field,visible)
+            self.broadcast_copy[fmt].setVisible(visible)
+            self.broadcast_save[fmt].setVisible(visible)
 
     def copy_tournament_broadcast(self, file_format):
         self.update_broadcast_links()
