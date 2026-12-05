@@ -76,12 +76,23 @@ def reporting_history(data, local):
     return TournamentHistory(data)
 
 
+def filter_qualified_teams(data, team_ids):
+    """Keep real opponents in match context, but include only chosen teams' samples."""
+    selected=set(team_ids)&{t['id'] for t in data['teams']}
+    matches=[]
+    for match in data['matches']:
+        sides={side for side,field in ((2,'left'),(3,'right')) if match[field] in selected}
+        if sides:
+            matches.append({**match,'players':[p for p in match['players'] if p['side'] in sides]})
+    return {**data,'analyticsTeamIds':sorted(selected),'matches':matches}
+
+
 # Fixed, explicit scopes ensure a HUD never follows an operator's changing
 # tournament selection on the DSM workstation.
 LAN_PREFIX = 'dsm-overlay-'
 
 
-def lan_history_id(tournament_id, *, season=None, day=None):
+def lan_history_id(tournament_id, *, season=None, day=None, qualified=False):
     from datetime import date
     if type(tournament_id) is not int or not 0<tournament_id<10**18:
         raise ValueError('Choose a tournament.')
@@ -98,12 +109,15 @@ def lan_history_id(tournament_id, *, season=None, day=None):
         scope='stage-'+(raw.hex() or 'empty')
     else:
         scope='all'
-    return LAN_PREFIX+str(tournament_id)+'-'+scope
+    return LAN_PREFIX+str(tournament_id)+'-'+scope+('-qualified' if qualified else '')
 
 
-def parse_lan_history_id(identifier):
+def parse_lan_history_scope(identifier):
     import re
     from datetime import date
+    qualified=identifier.endswith('-qualified')
+    if qualified:
+        identifier=identifier[:-len('-qualified')]
     match=re.fullmatch(r'dsm-overlay-([1-9][0-9]{0,17})-(all|stage-(?:empty|(?:[0-9a-f]{2}){1,256})|day-[0-9]{4}-[0-9]{2}-[0-9]{2})',identifier)
     if not match:
         raise ValueError('Invalid DSM statistics link.')
@@ -114,7 +128,11 @@ def parse_lan_history_id(identifier):
         season='' if value=='empty' else bytes.fromhex(value).decode('utf-8')
     elif scope.startswith('day-'):
         day=date.fromisoformat(scope[4:])
-    return int(tournament_id),season,day
+    return int(tournament_id),season,day,qualified
+
+
+def parse_lan_history_id(identifier):
+    return parse_lan_history_scope(identifier)[:3]
 
 
 def validate_lan_history_url(url):
@@ -129,7 +147,7 @@ def validate_lan_history_url(url):
                 not parts.path.startswith(EXPORTS_ROUTE+'/') or not parts.path.endswith('.json')):
             raise ValueError
         identifier=parts.path[len(EXPORTS_ROUTE)+1:-5]
-        parse_lan_history_id(identifier)
+        parse_lan_history_scope(identifier)
         query=parse_qs(parts.query,keep_blank_values=True)
         if set(query)!={'token'} or len(query['token'])!=1 or not query['token'][0] or not query['token'][0].isascii():
             raise ValueError

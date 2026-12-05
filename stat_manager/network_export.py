@@ -47,9 +47,9 @@ class OverlayHistoryFeed:
         self.cache=OrderedDict()
 
     def __call__(self,identifier):
-        from observer_assist.dsm_overlay_history import parse_lan_history_id,encode_history
+        from observer_assist.dsm_overlay_history import parse_lan_history_scope,encode_history
         try:
-            tournament_id,season,day=parse_lan_history_id(identifier)
+            tournament_id,season,day,qualified=parse_lan_history_scope(identifier)
         except (ValueError,UnicodeError):
             return None
         with self.lock:
@@ -67,7 +67,7 @@ class OverlayHistoryFeed:
                 data=store.tournament_analytics_data(tournament_id,match_ids=ids)
                 if not data:
                     return None
-                body=encode_history(data[0],season=season)
+                body=encode_history(store.qualified_overlay_data(tournament_id,data[0]) if qualified else data[0],season=season)
             except (OSError,ValueError,TypeError,SqliteError):
                 return None
             self.cache[identifier]=(self.clock(),body)

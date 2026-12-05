@@ -1604,12 +1604,21 @@ def validate_tournament(data):
             players.add(player['id']); player_teams[player['id']] = chain
     if any(ident not in ids for chain in player_teams.values() for ident in chain):
         raise ValueError('Некорректная история переходов игрока.')
+    selected=None
+    if 'analyticsTeamIds' in data:
+        scope=data['analyticsTeamIds']
+        if (not isinstance(scope,list) or any(not isinstance(i,str) or i not in ids for i in scope)
+                or len(set(scope))!=len(scope)):
+            raise ValueError('Некорректный список команд для аналитики.')
+        selected=set(scope)
     seen = set()
     for match in matches:
         if (not isinstance(match, dict) or not isinstance(match.get('id'), str) or match['id'] in seen or
                 match.get('left') not in ids or match.get('right') not in ids or match['left'] == match['right'] or
                 match.get('winner') not in (2, 3)):
             raise ValueError('Некорректный результат матча.')
+        if selected is not None and not selected.intersection((match['left'],match['right'])):
+            raise ValueError('Матч не принадлежит выбранным командам.')
         seen.add(match['id'])
         if 'recordedAt' in match:
             timestamp = match['recordedAt']
@@ -1634,6 +1643,8 @@ def validate_tournament(data):
                     p['playerId'] in match_players or match['left' if p['side'] == 2 else 'right'] not in player_teams[p['playerId']] or
                     (p.get('hero') is not None and type(p['hero']) not in (str, int))):
                 raise ValueError('Некорректный игрок матча.')
+            if selected is not None and match['left' if p['side']==2 else 'right'] not in selected:
+                raise ValueError('Игрок не принадлежит выбранным командам.')
             match_players.add(p['playerId'])
             extras = confirmed_player_extras(p)
             for key in ('heroName', 'heroHealing', 'selfHealing', 'healing', 'objectiveDamage', 'netWorth',

@@ -14,6 +14,7 @@ from observer_assist.tournament_result_sync import build_request
 
 from .stat_manager import number
 from .database_editor import DatabaseEditor
+from .series_journal import SeriesJournal,SERIES_SCHEMA
 
 
 METRICS = ('kills', 'deaths', 'assists', 'souls', 'hero_damage', 'objective_damage',
@@ -64,7 +65,7 @@ def _duration(snapshot):
     return None
 
 
-class HistoryStore(DatabaseEditor):
+class HistoryStore(DatabaseEditor,SeriesJournal):
     def __init__(self, path, *, timezone=None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -224,6 +225,8 @@ class HistoryStore(DatabaseEditor):
             if 'result_source' not in columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
+            # Additive optional metadata; older builds can still read every map.
+            self._db.executescript(SERIES_SCHEMA)
             self._db.execute('PRAGMA user_version=7')
 
     def register_match_intake(self, match_ids, tournament_id, season):

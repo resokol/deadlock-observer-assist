@@ -64,6 +64,7 @@ def tournament_analytics(data):
             teams[team['id']]['logo'] = validate_team_logo(team.get('logo'))
         except ValueError:
             teams[team['id']]['logo'] = None
+    selected=set(data['analyticsTeamIds']) if 'analyticsTeamIds' in data else None
     people = {p['id']: {'id': p['id'], 'name': p.get('displayName') or p['name'],
                         'teamId': t['id'], 'teamName': t['name']}
               for t in data['teams'] for p in t['players']}
@@ -78,6 +79,8 @@ def tournament_analytics(data):
     lanes = defaultdict(lambda: {'matches': 0, 'firstWins': 0, 'secondWins': 0})
     records = {}
     matches = data['matches']
+    if selected is not None:
+        matches=[m for m in matches if selected.intersection((m['left'],m['right']))]
     report['matches'] = sum(not match.get('provisional') for match in matches)
     provisional_matches=[m for m in matches if m.get('provisional')]
     if provisional_matches:
@@ -96,6 +99,8 @@ def tournament_analytics(data):
             _record(records, 'longestMatch', duration, match_context)
         for side, key in ((2, 'left'), (3, 'right')):
             team = teams[match[key]]
+            if selected is not None and team['id'] not in selected:
+                continue
             if provisional:
                 team['intermediate']=True
             else:
@@ -114,6 +119,8 @@ def tournament_analytics(data):
             team_kills[side] = kills
 
         for p in rows:
+            if selected is not None and match['left' if p['side']==2 else 'right'] not in selected:
+                continue
             person = people[p['playerId']]
             # DSM can display an explicitly corrected local projection
             # without changing the HUD's canonical roster or raw history.
@@ -182,7 +189,7 @@ def tournament_analytics(data):
                     builds[build] += 1
                     build_wins[build] += won
 
-        if provisional:
+        if provisional or selected is not None and not {match['left'],match['right']}<=selected:
             continue
         for lane in (1, 4, 6):
             pairs = [tuple(sorted((p['hero'] for p in by_side[side]
@@ -212,6 +219,8 @@ def tournament_analytics(data):
             team['losses'] = team['matches'] - team['wins']
             team['winRate'] = team['wins'] / team['matches'] if team['matches'] else None
             report['teams'].append(team)
+    if selected is not None:
+        report['analyticsTeamIds']=sorted(selected)
     report['teams'].sort(key=lambda t: (-t['wins'], -(t['winRate'] if t['winRate'] is not None else -1), t['id']))
     for pid, stats in player_stats.items():
         metrics={metric:_summary(stats['metrics'][metric]) for metric in _METRICS}

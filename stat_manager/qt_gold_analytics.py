@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlite3 import Error as SqliteError
 
 from PySide6.QtCore import QIODevice, QSaveFile, Qt
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QInputDialog,
+from PySide6.QtWidgets import (QCheckBox,QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QInputDialog,
                                QPushButton, QSizePolicy, QTabWidget, QVBoxLayout, QWidget)
 
 from observer_assist.hud_export import encode_export, overlay_export
@@ -91,10 +91,11 @@ def _coverage(key, summary):
 
 class GoldAnalyticsPanel(QWidget):
     """Provider returns the unified local/native and imported Gold tournaments."""
-    def __init__(self, provider, translate, parent=None):
+    def __init__(self, provider, translate, parent=None, *, qualified_provider=None):
         super().__init__(parent)
         self.provider = provider
         self.translate = translate
+        self.qualified_provider=qualified_provider
         self.report = None
         self._tournaments = {}
         self._error = ''
@@ -128,6 +129,10 @@ class GoldAnalyticsPanel(QWidget):
             button.clicked.connect(lambda checked=False, f=fmt: self.choose_export(f))
             self.export_buttons.append(button)
         layout.addWidget(self.control_row)
+        self.qualified_only=self._bind(QCheckBox(),('Только прошедшие команды','Qualified teams only'))
+        self.qualified_only.setVisible(qualified_provider is not None)
+        self.qualified_only.toggled.connect(self._update_report)
+        layout.addWidget(self.qualified_only)
         self.notice = label('', subtle=True)
         self.notice.setProperty('i18nUserData', True)
         layout.addWidget(self.notice)
@@ -280,8 +285,10 @@ class GoldAnalyticsPanel(QWidget):
         self._error = self._provider_error
         data = self._tournaments.get(self.tournament.currentData())
         try:
+            if data and self.qualified_provider and self.qualified_only.isChecked():
+                data=self.qualified_provider(self.tournament.currentData(),data)
             self.report = tournament_analytics(data) if data else None
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError, SqliteError) as exc:
             self._error = str(exc)
             self.report = None
         self._render()
@@ -376,6 +383,8 @@ class GoldAnalyticsPanel(QWidget):
         if not path:
             return
         try:
+            if self.qualified_provider and self.qualified_only.isChecked():
+                data=self.qualified_provider(self.tournament.currentData(),data)
             body=encode_history(data,season=season)
             target=QSaveFile(path)
             if not target.open(QIODevice.OpenModeFlag.WriteOnly):

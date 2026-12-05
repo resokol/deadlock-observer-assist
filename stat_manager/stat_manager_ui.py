@@ -535,7 +535,8 @@ class StatManagerWindow(QWidget):
         self.gold_import_panel.imported.connect(self.gold_data_changed)
         from .qt_gold_analytics import GoldAnalyticsPanel
         self.analytics_panel = GoldAnalyticsPanel(
-            lambda: self.history_store.tournament_analytics_data() if self.history_store else [], self.t, self)
+            lambda: self.history_store.tournament_analytics_data() if self.history_store else [], self.t, self,
+            qualified_provider=lambda tid,data:self.history_store.qualified_overlay_data(tid,data))
         for key, widget in (('records', self.database_panel), ('history', self.history_panel),
                             ('import_gold', self.gold_import_panel), ('analytics', self.analytics_panel)):
             content = QWidget()
@@ -783,6 +784,7 @@ class StatManagerWindow(QWidget):
         context_actions.addWidget(self.button('Сохранить сводку для HUD Alt+2/3/7…',self.export_tournament_overlays),1,0,1,2)
         context_actions.addWidget(self.button('Ссылка для HUD · автообновление…',self.copy_hud_history_link),2,0,1,2)
         context_actions.addWidget(self.button('Сводка дня…', self.export_daily_summary,primary=True),3,0,1,2)
+        context_actions.addWidget(self.button('Журнал турнира · серии и команды…',self.open_tournament_journal),4,0,1,2)
         history_form.addRow(context_actions)
         controls.addWidget(history_group)
         controls.addWidget(source_group)
@@ -829,6 +831,17 @@ class StatManagerWindow(QWidget):
         panel.addWidget(self.queue_hint)
         layout.addWidget(self.queue_group)
 
+    def open_tournament_journal(self):
+        if not self.history_store or not self.tournament_context:
+            self.source_error('Сначала выберите турнир для новых матчей.')
+            return
+        from .qt_series_journal import TournamentJournalDialog
+        dialog=TournamentJournalDialog(self,self.history_store,self.tournament_context,self.t,self.season_input.text().strip())
+        dialog.exec()
+        if dialog.changed:
+            self.database_data_changed()
+        dialog.deleteLater()
+
     def open_tournament_analytics(self):
         self.open_section('database',tab='analytics')
         self.analytics_panel.refresh_tournaments()
@@ -854,17 +867,19 @@ class StatManagerWindow(QWidget):
         stages=list(dict.fromkeys(s for s in (self.season_input.text().strip(),
                          *self.history_store.tournament_stages(self.tournament_context)) if s))
         today=datetime.now(self.history_store.timezone).date()
-        scopes=[(self.t('Весь турнир'),None,None),
-                *[(self.t('Этап турнира')+': '+s,s,None) for s in stages],
-                (self.t('Сегодня')+' · '+today.isoformat(),None,today)]
+        scopes=[(self.t('Весь турнир'),None,None,False),
+                *[(self.t('Этап турнира')+': '+s,s,None,False) for s in stages],
+                (self.t('Сегодня')+' · '+today.isoformat(),None,today,False)]
+        scopes += [(caption+' · '+self.t('Только прошедшие команды'),season,day,True)
+                   for caption,season,day,_ in scopes]
         choices=[r[0] for r in scopes]
         selected,ok=QInputDialog.getItem(self,self.t('Ссылка для HUD · автообновление…'),
             self.t('Выберите объём статистики для HUD.'),choices,1 if stages else 0,False)
         if not ok:
             return
-        _,season,day=scopes[choices.index(selected)]
+        _,season,day,qualified=scopes[choices.index(selected)]
         try:
-            url=self.export.profile_url(lan_history_id(self.tournament_context,season=season,day=day))
+            url=self.export.profile_url(lan_history_id(self.tournament_context,season=season,day=day,qualified=qualified))
         except ValueError as error:
             self.source_error(str(error))
             return
