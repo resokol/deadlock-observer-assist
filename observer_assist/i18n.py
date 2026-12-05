@@ -2291,3 +2291,9 @@ CATALOG.update({
     'Команда с таким названием уже есть.': 'A team with this name already exists.',
     'Игрок уже есть в команде.': 'Player is already on the team.',
 })
+
+
+CATALOG.update({
+    'Остановите текущий сбор, чтобы изменить турнир.': 'Stop the current collection to change the tournament.',
+    'Для добавляемых Match ID используется выбранный турнир. Точный контекст HUD имеет приоритет.': 'New Match IDs use the selected tournament. Exact HUD context takes precedence.',
+})

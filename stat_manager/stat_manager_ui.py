@@ -577,9 +577,21 @@ class StatManagerWindow(QWidget):
 
     def _update_capture_mode(self):
         if hasattr(self,'capture_tournament') and hasattr(self,'sync_enabled'):
-            self.capture_tournament.setEnabled(self.history_store is not None and
-                (not self._auto_hud_tournament() or self._parallel_tournament_fallback()) and
-                not (self.worker is not None and not self.parallel_active))
+            # The selection is also the intake context for future Match IDs.
+            # Do not hide it just because automatic HUD sync is configured.
+            locked=self.worker is not None and not self.parallel_active
+            self.capture_tournament.setEnabled(self.history_store is not None and not locked)
+            if self.history_store is None:
+                hint='Локальная база данных недоступна.'
+            elif locked:
+                hint='Остановите текущий сбор, чтобы изменить турнир.'
+            elif self._auto_hud_tournament():
+                hint='Для добавляемых Match ID используется выбранный турнир. Точный контекст HUD имеет приоритет.'
+            else:
+                hint=''
+            self.capture_tournament.setToolTip(self.t(hint) if hint else '')
+            self.capture_tournament_hint.setText(self.t(hint) if hint else '')
+            self.capture_tournament_hint.setVisible(bool(hint))
             self.render_dashboard()
 
     def render_dashboard(self):
@@ -761,6 +773,10 @@ class StatManagerWindow(QWidget):
         self.final_ids_edit.textChanged.connect(self._update_capture_mode)
         self.final_ids_edit.textChanged.connect(self.render_final_queue)
         self.form_row(history_form, 'Турнир для новых матчей', self.capture_tournament)
+        self.capture_tournament_hint=self.dynamic_label()
+        self.capture_tournament_hint.setWordWrap(True)
+        history_form.addRow(self.capture_tournament_hint)
+        self.capture_tournament_hint.hide()
         context_actions=QGridLayout()
         context_actions.addWidget(self.button('Команды и составы…',self.configure_tournaments),0,0)
         context_actions.addWidget(self.button('Аналитика турнира',self.open_tournament_analytics),0,1)
@@ -1253,7 +1269,7 @@ class StatManagerWindow(QWidget):
         self.export_tabs.setTabText(0, self.t('Таблицы оверлеев'))
         self.export_tabs.setTabText(1, self.t('Профили'))
         self.render_status()
-        self.render_dashboard()
+        self._update_capture_mode()
         self.render_final_queue()
 
     def refresh_tournaments(self, *, refresh_history=True):

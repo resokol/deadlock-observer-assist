@@ -839,3 +839,39 @@ def test_selected_database_folder_persists_tournament_on_restart(app,tmp_path):
         assert settings.exists()
     finally:
         window.close()
+
+
+def test_tournament_selector_available_before_collection_with_hud_sync(window,app):
+    from PySide6.QtTest import QTest
+    cup=window.history_store.save_tournament('EMD.ONE CUP 2026')
+    window.refresh_tournaments()
+    window.source_kind.setCurrentIndex(window.source_kind.findData('panorama'))
+    window.inputs['source'].setText('http://127.0.0.1:53557/api/v1/stats')
+    window.sync_enabled.setChecked(True)
+    assert window._auto_hud_tournament()
+    assert window.capture_tournament.isEnabled()
+    window.show()
+    window.open_section('connection')
+    window.capture_tournament.showPopup()
+    QTest.qWait(20)
+    assert window.capture_tournament.view().isVisible()
+    window.capture_tournament.hidePopup()
+    window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(cup))
+    assert window.tournament_context==cup
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    assert window.capture_tournament.isEnabled() and window.capture_tournament.currentData()==cup
+    window.season_input.setText('Qualification')
+    assert window.add_match_ids('148600507')
+    assert window.history_store.match_intake_contexts(('148600507',))=={'148600507':(cup,'Qualification')}
+    # Active parallel/final collection can add later rounds, while a single
+    # source must stop before changing its local context.
+    window.worker=object()
+    window.parallel_active=True
+    window._update_capture_mode()
+    assert window.capture_tournament.isEnabled()
+    window.parallel_active=False
+    window._update_capture_mode()
+    assert not window.capture_tournament.isEnabled()
+    window.worker=None
+    window._update_capture_mode()
+    assert window.capture_tournament.isEnabled()
