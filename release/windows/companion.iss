@@ -1,4 +1,4 @@
-#if Product == "dpm"
+﻿#if Product == "dpm"
   #define Title "Deadlock POV Manager"
   #define Binary "DeadlockPOVManager"
   #define OutputName "Deadlock-POV-Manager"
@@ -18,6 +18,8 @@ AppPublisher={#Title}
 DefaultDirName={localappdata}\Programs\{#Title}
 DefaultGroupName={#Title}
 DisableProgramGroupPage=yes
+DisableDirPage=no
+UsePreviousAppDir=yes
 UninstallDisplayIcon={app}\{#Binary}.exe
 SetupIconFile={#IconFile}
 OutputDir={#OutDir}
@@ -35,6 +37,20 @@ RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+
+#if Product == "dsm"
+  #define DatabaseProduct "DSM"
+  #define DatabaseDefault "{userprofile}\.deadlock-stat-manager"
+[CustomMessages]
+english.DatabaseTitle=Database storage
+english.DatabaseSubtitle=Choose a separate folder for the database.
+english.DatabaseDescription=Choose an empty folder. Existing database files are copied on the next app launch; the originals are kept.
+english.DatabaseFolder=Database folder
+russian.DatabaseTitle=Хранение базы данных
+russian.DatabaseSubtitle=Выберите отдельную папку для базы данных.
+russian.DatabaseDescription=Выберите пустую папку. При первом запуске база будет скопирована, исходные данные сохранятся.
+russian.DatabaseFolder=Папка базы данных
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -56,3 +72,7 @@ Filename: "{app}\{#Binary}.exe"; Flags: nowait skipifnotsilent; Check: RestartAf
 
 [Code]
 #include "update_mode.iss"
+
+#if Product == "dsm"
+#include "database_directory.iss"
+#endif

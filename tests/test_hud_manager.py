@@ -915,3 +915,24 @@ def test_series_follows_team_ids_when_sides_swap(app, settings, tmp_path):
         assert window._series==(3,0,0)
     finally:
         window.close()
+
+
+def test_database_folder_moves_both_hud_databases_on_restart(app, settings, tmp_path):
+    old=tmp_path/'original'
+    hud=old/'HUDs'
+    window=HudManager(settings,hud_directory=hud)
+    tournament=window.tournament_store.create('Cup Storage')
+    window._ensure_match_backup()
+    target=tmp_path/'new database'
+    window.database_storage.request(target)
+    assert window.database_directory==old.resolve()
+    window.close()
+    window=HudManager(settings,hud_directory=hud)
+    try:
+        assert window.database_directory==target.resolve()
+        assert window.tournament_store.get(tournament)['name']=='Cup Storage'
+        assert window._match_backup_path==target/'history.sqlite3'
+        assert (target/'history.sqlite3').exists()
+        assert (old/'tournaments.sqlite3').exists()
+    finally:
+        window.close()

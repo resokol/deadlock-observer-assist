@@ -821,3 +821,21 @@ def test_tournament_operator_queue_displays_all_ids_and_preserves_settings(windo
     assert window.sections.currentIndex()==window.page_indexes['connection']
     window.resize(710,590);app.processEvents()
     assert window.rail.rect().contains(window.more_sections.geometry())
+
+
+def test_selected_database_folder_persists_tournament_on_restart(app,tmp_path):
+    from pathlib import Path
+    settings=tmp_path/'original'/'settings.json'
+    window=ui.StatManagerWindow(settings,start_workers=False)
+    tournament=window.history_store.save_tournament('Cup Storage')
+    target=tmp_path/'new database'
+    window.database_storage.request(target)
+    window.close()
+    window=ui.StatManagerWindow(settings,start_workers=False)
+    try:
+        assert window.history_store.path==target/'history.sqlite3'
+        assert next(t for t in window.history_store.tournaments() if t['id']==tournament)['name']=='Cup Storage'
+        assert (settings.parent/'history.sqlite3').exists()
+        assert settings.exists()
+    finally:
+        window.close()

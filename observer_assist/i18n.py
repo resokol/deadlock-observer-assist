@@ -2274,3 +2274,14 @@ def _rendered_translation(text):
         if match:
             return translated.format(**dict(zip(names, match.groups())))
     return text
+
+
+CATALOG.update({
+    'Папка базы данных': 'Database folder',
+    'Папка БД…': 'Database folder…',
+    'Открыть папку БД': 'Open database folder',
+    'После перезапуска': 'After restart',
+    'Не удалось перенести базу; используется прежняя папка.': 'Database migration failed; the previous folder is still used.',
+    'Закройте все окна этого менеджера и запустите его снова. База и резервные копии будут скопированы в новую папку. Исходные данные останутся на месте.': 'Close all windows of this manager and start it again. The database and backups will be copied to the new folder. The original data will be kept.',
+    'Используется текущая папка.': 'The current folder is in use.',
+})

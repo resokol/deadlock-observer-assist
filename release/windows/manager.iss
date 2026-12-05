@@ -1,3 +1,5 @@
+﻿#define DatabaseProduct "DHM"
+#define DatabaseDefault "{localappdata}\DeadlockHUDManager"
 [Setup]
 #ifdef SetupArchX64
 SetupArchitecture=x64
@@ -9,6 +11,8 @@ AppPublisher=Deadlock HUD Manager
 DefaultDirName={localappdata}\Programs\Deadlock HUD Manager
 DefaultGroupName=Deadlock HUD Manager
 DisableProgramGroupPage=yes
+DisableDirPage=no
+UsePreviousAppDir=yes
 UninstallDisplayIcon={app}\DeadlockHUDManager.exe
 SetupIconFile={#IconFile}
 OutputDir={#OutDir}
@@ -26,6 +30,16 @@ RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[CustomMessages]
+english.DatabaseTitle=Database storage
+english.DatabaseSubtitle=Choose a separate folder for the database.
+english.DatabaseDescription=Choose an empty folder. Existing database files are copied on the next app launch; the originals are kept.
+english.DatabaseFolder=Database folder
+russian.DatabaseTitle=Хранение базы данных
+russian.DatabaseSubtitle=Выберите отдельную папку для базы данных.
+russian.DatabaseDescription=Выберите пустую папку. При первом запуске база будет скопирована, исходные данные сохранятся.
+russian.DatabaseFolder=Папка базы данных
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -48,3 +62,5 @@ Filename: "{app}\DeadlockHUDManager.exe"; Flags: nowait skipifnotsilent; Check: 
 
 [Code]
 #include "update_mode.iss"
+
+#include "database_directory.iss"

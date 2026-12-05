@@ -23,6 +23,7 @@ from .hud_match_history_ui import MatchHistoryDialog
 from .hud_library import HudLibrary
 from .hud_sync_panel import HudSyncPanel
 from .tournaments import TournamentStore
+from .database_directory import DatabaseDirectory, storage_settings, database_directory_controls
 from .tournament_panel import TournamentPanel
 from .hud_packages import HudPackages
 from .i18n_qt import LanguageController, ui_text
@@ -214,6 +215,13 @@ class HudManager(QWidget):
             database_path = Path(settings.fileName()).with_suffix('.tournaments.sqlite3')
         else:
             database_path = Path(data_home) / 'DeadlockHUDManager' / 'tournaments.sqlite3'
+        local_settings = hud_directory is not None or (settings is not None and settings.format() == QSettings.Format.IniFormat)
+        self.database_storage = DatabaseDirectory(self.settings if local_settings else storage_settings('DHM'),
+            database_path.parent, databases=(database_path.name,'history.sqlite3'),
+            folders=(database_path.with_suffix('.recovery').name,'history-backups'))
+        self.database_directory = self.database_storage.prepare()
+        database_path = self.database_directory / database_path.name
+        match_layout.addWidget(database_directory_controls(self,self.database_storage,lambda value:ui_text(self,value)))
         self._match_backup_path = database_path.with_name('history.sqlite3')
         self._backup_timer = QTimer(self, interval=1000)
         self._backup_timer.timeout.connect(self._refresh_backup_status)
@@ -1168,8 +1176,6 @@ def main():
     settings = QSettings('DeadlockHUDManager', 'DeadlockHUDManager')
     release = None
     if getattr(sys, 'frozen', False):
-        from PySide6.QtWidgets import QMessageBox
-
         from .release_ui import activate, release_config
 
         activation = None
@@ -1194,7 +1200,11 @@ def main():
             if expiry is None:
                 return 0
         release = config, expiry, activation
-    window = HudManager(settings, release=release)
+    try:
+        window = HudManager(settings, release=release)
+    except (OSError,SqliteError,ValueError) as error:
+        QMessageBox.critical(None,'Deadlock HUD Manager',str(error))
+        return 1
     try:
         window._start_overlay_server()
     except (OSError, ValueError) as exc:

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from observer_assist.activation_ui import ActivationAccess
+from observer_assist.database_directory import DatabaseDirectory, storage_settings, database_directory_controls
 from observer_assist.companion_update_qt import CompanionUpdates
 from observer_assist.hud_theme import COLORS, hud_palette, hud_stylesheet, theme_icon
 from observer_assist.i18n_qt import LanguageController
@@ -168,8 +169,12 @@ class StatManagerWindow(QWidget):
         self.field_descending = False
         self.history_store = None
         self.tournament_context = self.settings.value('capture_tournament_id',0,type=int)
+        self.database_storage=DatabaseDirectory(self.settings if settings_path is not None else storage_settings('DSM'),
+            self.directory, databases=('history.sqlite3',),folders=('history-backups',),archives=True)
+        self.database_directory=self.database_storage.current
         try:
-            self.history_store = HistoryStore(self.directory / 'history.sqlite3')
+            self.database_directory=self.database_storage.prepare()
+            self.history_store = HistoryStore(self.database_directory / 'history.sqlite3')
         except (OSError, SqliteError, ValueError) as error:
             history_error = str(error)
         else:
@@ -547,6 +552,7 @@ class StatManagerWindow(QWidget):
         setup = self.button('Настройка турниров…', self.configure_tournaments)
         setup.setEnabled(self.history_store is not None)
         self.database_tabs.setCornerWidget(setup, Qt.Corner.TopRightCorner)
+        layout.addWidget(database_directory_controls(self,self.database_storage,self.t))
         layout.addWidget(self.database_tabs,1)
         initial = self.settings.value('database_tab', 'records', type=str)
         self.database_tabs.setCurrentIndex(self.database_tab_indexes.get(initial,0))
@@ -1485,7 +1491,7 @@ class StatManagerWindow(QWidget):
             return
         template = Path(inputs['template']) if inputs['template'] and required else None
         args = Namespace(match_id=match_id, source=inputs['source'], template=template, hidden_king_side=3,
-                         archive=self.directory / 'snapshots.jsonl', archive_limit=DEFAULT_SEGMENT_BYTES,
+                         archive=self.database_directory / 'snapshots.jsonl', archive_limit=DEFAULT_SEGMENT_BYTES,
                          archive_interval=ARCHIVE_INTERVALS.get(self.archive_mode.currentData(),5), archive_compress=True,
                          csv=Path(inputs['csv']) if mode == 'csv' else None,
                          sheet=inputs['sheet'] if mode == 'sheets' else None,
