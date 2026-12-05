@@ -875,3 +875,37 @@ def test_tournament_selector_available_before_collection_with_hud_sync(window,ap
     window.worker=None
     window._update_capture_mode()
     assert window.capture_tournament.isEnabled()
+
+
+def test_copy_hud_history_link_pins_scope(window,monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    from stat_manager.network_export import start_export,OverlayHistoryFeed,snapshot_payload
+    from observer_assist.dsm_overlay_history import parse_lan_history_id,validate_lan_history_url,fetch_lan_history
+    event=window.history_store.save_tournament('Cup LAN')
+    window.refresh_tournaments()
+    window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(event))
+    window.season_input.setText('Qualification')
+    server=start_export('127.0.0.1/8','test-key',lambda:snapshot_payload({},[]),port=0,
+                        overlay_history=OverlayHistoryFeed(lambda:window.history_store))
+    window.export=server
+    copied=[]
+    monkeypatch.setattr(QInputDialog,'getItem',lambda *args,**kw:(args[3][1],True))
+    monkeypatch.setattr(window,'copy',lambda url:copied.append(url) or True)
+    try:
+        window.copy_hud_history_link()
+        assert len(copied)==1
+        assert validate_lan_history_url(copied[0])
+        assert 'stage-' in copied[0]
+        assert fetch_lan_history(copied[0])['name']=='Cup LAN'
+    finally:
+        window.export=None
+        server.close()
+
+
+def test_active_analytics_refreshes_when_new_final_is_saved(window,monkeypatch):
+    window.open_section('database',tab='analytics')
+    refreshed=[]
+    monkeypatch.setattr(window.analytics_panel,'refresh_tournaments',lambda:refreshed.append(True))
+    window.history_dirty=True;window._history_urgent=True
+    window._flush_history_refresh()
+    assert refreshed==[True]

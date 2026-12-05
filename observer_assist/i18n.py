@@ -2297,3 +2297,26 @@ CATALOG.update({
     'Остановите текущий сбор, чтобы изменить турнир.': 'Stop the current collection to change the tournament.',
     'Для добавляемых Match ID используется выбранный турнир. Точный контекст HUD имеет приоритет.': 'New Match IDs use the selected tournament. Exact HUD context takes precedence.',
 })
+
+
+CATALOG.update({
+    'Подключить Stat Manager по LAN…': 'Connect Stat Manager over LAN…',
+    'Ссылка для HUD · автообновление…': 'HUD link · automatic updates…',
+    'Откройте LAN-доступ, затем вернитесь к ссылке для HUD.': 'Open LAN access, then return to the HUD link.',
+    'Выберите объём статистики для HUD.': 'Select the statistics scope for HUD.',
+    'Сегодня': 'Today',
+    'Ссылка HUD скопирована. Вставьте её в HUD Manager → Турниры → Подключить Stat Manager по LAN…': 'HUD link copied. Paste it in HUD Manager → Tournaments → Connect Stat Manager over LAN…',
+    'Скопируйте ссылку целиком.': 'Copy the full link.',
+    'Вставьте полную LAN-ссылку для HUD из Stat Manager.': 'Paste the complete LAN HUD link from Stat Manager.',
+    'Скопируйте полную LAN-ссылку статистики из Stat Manager.': 'Copy the complete statistics LAN link from Stat Manager.',
+    'Stat Manager не вернул сводку. Проверьте LAN-доступ и ссылку.': 'Stat Manager did not return history. Check LAN access and the link.',
+    'Некорректный размер сводки DSM.': 'Invalid DSM history size.',
+    'Неполная сводка DSM.': 'Incomplete DSM history.',
+    'Нет связи со Stat Manager. Последняя сводка сохранена.': 'Stat Manager disconnected. Last history retained.',
+    'Нет связи со Stat Manager.': 'Stat Manager disconnected.',
+    'Подключение к Stat Manager…': 'Connecting to Stat Manager…',
+    'Последняя сводка: {count} матчей': 'Last history: {count} matches',
+    'Выберите тот же турнир в HUD.': 'Select the same tournament in HUD.',
+    '{name} · {count} матчей · автообновление LAN': '{name} · {count} matches · LAN auto-update',
+    '{name} · {count} матчей · только оверлеи': '{name} · {count} matches · overlays only',
+})

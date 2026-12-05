@@ -74,3 +74,88 @@ def reporting_history(data, local):
     # Account-only matching across the tournament works even when different
     # matches have different side order, or local team UIDs are unrelated.
     return TournamentHistory(data)
+
+
+# Fixed, explicit scopes ensure a HUD never follows an operator's changing
+# tournament selection on the DSM workstation.
+LAN_PREFIX = 'dsm-overlay-'
+
+
+def lan_history_id(tournament_id, *, season=None, day=None):
+    from datetime import date
+    if type(tournament_id) is not int or not 0<tournament_id<10**18:
+        raise ValueError('Choose a tournament.')
+    if season is not None and day is not None:
+        raise ValueError('Choose one statistics scope.')
+    if day is not None:
+        if type(day) is not date:
+            raise ValueError('Choose a valid date.')
+        scope='day-'+day.isoformat()
+    elif season is not None:
+        raw=season.encode('utf-8')
+        if len(raw)>256:
+            raise ValueError('Tournament stage name is too long.')
+        scope='stage-'+(raw.hex() or 'empty')
+    else:
+        scope='all'
+    return LAN_PREFIX+str(tournament_id)+'-'+scope
+
+
+def parse_lan_history_id(identifier):
+    import re
+    from datetime import date
+    match=re.fullmatch(r'dsm-overlay-([1-9][0-9]{0,17})-(all|stage-(?:empty|(?:[0-9a-f]{2}){1,256})|day-[0-9]{4}-[0-9]{2}-[0-9]{2})',identifier)
+    if not match:
+        raise ValueError('Invalid DSM statistics link.')
+    tournament_id,scope=match.groups()
+    season=day=None
+    if scope.startswith('stage-'):
+        value=scope[6:]
+        season='' if value=='empty' else bytes.fromhex(value).decode('utf-8')
+    elif scope.startswith('day-'):
+        day=date.fromisoformat(scope[4:])
+    return int(tournament_id),season,day
+
+
+def validate_lan_history_url(url):
+    from ipaddress import IPv4Address
+    from urllib.parse import urlsplit,parse_qs
+    from .match_stats import EXPORTS_ROUTE,is_lan_address
+    try:
+        parts=urlsplit(url.strip())
+        address=IPv4Address(parts.hostname)
+        if (parts.scheme!='http' or parts.username is not None or parts.password is not None or
+                not (address.is_loopback or is_lan_address(address)) or parts.port is None or parts.fragment or
+                not parts.path.startswith(EXPORTS_ROUTE+'/') or not parts.path.endswith('.json')):
+            raise ValueError
+        identifier=parts.path[len(EXPORTS_ROUTE)+1:-5]
+        parse_lan_history_id(identifier)
+        query=parse_qs(parts.query,keep_blank_values=True)
+        if set(query)!={'token'} or len(query['token'])!=1 or not query['token'][0] or not query['token'][0].isascii():
+            raise ValueError
+    except (ValueError,TypeError,UnicodeError):
+        raise ValueError('Скопируйте полную LAN-ссылку статистики из Stat Manager.') from None
+    return parts
+
+
+def fetch_lan_history(url):
+    """Bounded, token-authenticated private HTTP GET; never follow redirects."""
+    from http.client import HTTPConnection,HTTPException
+    parts=validate_lan_history_url(url)
+    connection=HTTPConnection(parts.hostname,parts.port,timeout=4)
+    try:
+        connection.request('GET',parts.path+'?'+parts.query,headers={'Accept':'application/json'})
+        with connection.getresponse() as response:
+            if response.status!=200 or response.headers.get_content_type()!='application/json':
+                raise ValueError('Stat Manager не вернул сводку. Проверьте LAN-доступ и ссылку.')
+            length=response.headers.get('Content-Length')
+            if length is None or not length.isdecimal() or not 0<int(length)<=MAX_BYTES:
+                raise ValueError('Некорректный размер сводки DSM.')
+            body=response.read(MAX_BYTES+1)
+            if len(body)!=int(length):
+                raise ValueError('Неполная сводка DSM.')
+        return decode_history(body)
+    except (OSError,HTTPException):
+        raise ValueError('Нет связи со Stat Manager. Последняя сводка сохранена.') from None
+    finally:
+        connection.close()

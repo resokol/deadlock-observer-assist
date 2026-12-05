@@ -6,6 +6,10 @@ import sys
 from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Interface
 from urllib.parse import urlsplit
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
+from sqlite3 import Error as SqliteError
 
 from observer_assist.match_stats import (LAN_HOST_DENIED, LAN_PEER_DENIED, LAN_TOKEN_DENIED,
                                          StatsLanServer, data_value, is_lan_address)
@@ -34,9 +38,53 @@ def iter_fields(value, pointer='', player=''):
         yield from iter_fields(child, f'{pointer}/{segment}', player)
 
 
+class OverlayHistoryFeed:
+    """Shared short-lived cache for several observers requesting the same scope."""
+    def __init__(self, store_provider, *, clock=monotonic):
+        self.store_provider=store_provider
+        self.clock=clock
+        self.lock=Lock()
+        self.cache=OrderedDict()
+
+    def __call__(self,identifier):
+        from observer_assist.dsm_overlay_history import parse_lan_history_id,encode_history
+        try:
+            tournament_id,season,day=parse_lan_history_id(identifier)
+        except (ValueError,UnicodeError):
+            return None
+        with self.lock:
+            cached=self.cache.get(identifier)
+            if cached and self.clock()-cached[0]<10:
+                self.cache.move_to_end(identifier)
+                return cached[1]
+            store=self.store_provider()
+            if store is None:
+                return None
+            try:
+                ids=None
+                if day is not None:
+                    ids={m['match_id'] for m in store.matches(tournament_id=tournament_id,start=day,end=day)}
+                data=store.tournament_analytics_data(tournament_id,match_ids=ids)
+                if not data:
+                    return None
+                body=encode_history(data[0],season=season)
+            except (OSError,ValueError,TypeError,SqliteError):
+                return None
+            self.cache[identifier]=(self.clock(),body)
+            self.cache.move_to_end(identifier)
+            while len(self.cache)>16:
+                self.cache.popitem(last=False)
+            return body
+
+
 def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, profiles_snapshot=None,
-                 history_profile=None, manual_response=None, encoded_snapshot=None):
+                 history_profile=None, manual_response=None, encoded_snapshot=None, overlay_history=None):
     def profile_response(identifier, file_format):
+        if identifier.startswith('dsm-overlay-'):
+            if overlay_history is None or file_format!='json':
+                return None
+            body=overlay_history(identifier)
+            return (body,'application/json; charset=utf-8') if body is not None else None
         table = profiles_snapshot().get(identifier) if profiles_snapshot is not None else None
         if table is None and history_profile is not None:
             table = history_profile(identifier)
@@ -54,7 +102,7 @@ def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, 
                           port=port, all_snapshot=snapshot, allow_all_trailing_slash=True,
                           allow_routed_lan=True, encoded_all_snapshot=encoded_snapshot,
                           players_snapshot=players_snapshot, manual_response=manual_response,
-                          profile_response=profile_response if profiles_snapshot or history_profile else None)
+                          profile_response=profile_response if profiles_snapshot or history_profile or overlay_history else None)
 
 
 

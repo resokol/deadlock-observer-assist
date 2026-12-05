@@ -39,7 +39,7 @@ from .history import HistoryStore
 from .history_capture import HistoryCapture
 from .snapshot_archive import DEFAULT_SEGMENT_BYTES, ARCHIVE_INTERVALS
 from .network_export import (
-    VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export,
+    VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export, OverlayHistoryFeed,
 )
 from .qt_history import HistoryPanel
 from .qt_database import DatabasePanel
@@ -781,7 +781,8 @@ class StatManagerWindow(QWidget):
         context_actions.addWidget(self.button('Команды и составы…',self.configure_tournaments),0,0)
         context_actions.addWidget(self.button('Аналитика турнира',self.open_tournament_analytics),0,1)
         context_actions.addWidget(self.button('Сохранить сводку для HUD Alt+2/3/7…',self.export_tournament_overlays),1,0,1,2)
-        context_actions.addWidget(self.button('Сводка дня…', self.export_daily_summary,primary=True),2,0,1,2)
+        context_actions.addWidget(self.button('Ссылка для HUD · автообновление…',self.copy_hud_history_link),2,0,1,2)
+        context_actions.addWidget(self.button('Сводка дня…', self.export_daily_summary,primary=True),3,0,1,2)
         history_form.addRow(context_actions)
         controls.addWidget(history_group)
         controls.addWidget(source_group)
@@ -840,6 +841,38 @@ class StatManagerWindow(QWidget):
             self.source_error('Сначала выберите турнир для новых матчей.')
             return
         self.analytics_panel.choose_overlay_history()
+
+    def copy_hud_history_link(self):
+        if not self.history_store or not self.tournament_context:
+            self.source_error('Сначала выберите турнир для новых матчей.')
+            return
+        if self.export is None:
+            self.open_section('exports')
+            self.set_lan_message('Откройте LAN-доступ, затем вернитесь к ссылке для HUD.')
+            return
+        from observer_assist.dsm_overlay_history import lan_history_id
+        stages=list(dict.fromkeys(s for s in (self.season_input.text().strip(),
+                         *self.history_store.tournament_stages(self.tournament_context)) if s))
+        today=datetime.now(self.history_store.timezone).date()
+        scopes=[(self.t('Весь турнир'),None,None),
+                *[(self.t('Этап турнира')+': '+s,s,None) for s in stages],
+                (self.t('Сегодня')+' · '+today.isoformat(),None,today)]
+        choices=[r[0] for r in scopes]
+        selected,ok=QInputDialog.getItem(self,self.t('Ссылка для HUD · автообновление…'),
+            self.t('Выберите объём статистики для HUD.'),choices,1 if stages else 0,False)
+        if not ok:
+            return
+        _,season,day=scopes[choices.index(selected)]
+        try:
+            url=self.export.profile_url(lan_history_id(self.tournament_context,season=season,day=day))
+        except ValueError as error:
+            self.source_error(str(error))
+            return
+        if self.copy(url):
+            self.set_status('Ссылка HUD скопирована. Вставьте её в HUD Manager → Турниры → Подключить Stat Manager по LAN…')
+        else:
+            QInputDialog.getText(self,self.t('Ссылка для HUD · автообновление…'),
+                                 self.t('Скопируйте ссылку целиком.'),text=url)
 
     def export_daily_summary(self):
         if not self.history_store or not self.tournament_context:
@@ -1159,6 +1192,7 @@ class StatManagerWindow(QWidget):
         rows.addRow(self.texts.bind(label('', subtle=True),
                                    'Скопируйте URL целиком. Ссылки дают доступ только к чтению данных; '
                                    'не публикуйте их вне доверенной локальной сети.'))
+        rows.addRow(self.button('Ссылка для HUD · автообновление…',self.copy_hud_history_link))
         page.addWidget(links)
 
         tournament, form = self.group('Итоговая статистика · JSON / CSV')
@@ -1688,6 +1722,7 @@ class StatManagerWindow(QWidget):
             return
         if not self._history_urgent and monotonic()-self._history_refresh_at < .5:
             return
+        final_changed=self._history_urgent
         self.history_dirty = self._history_urgent = False
         self._history_refresh_at = monotonic()
         if self.sections.currentIndex()==self.page_indexes['exports']:
@@ -1700,6 +1735,8 @@ class StatManagerWindow(QWidget):
             self.database_panel.refresh()
         elif index == self.database_tab_indexes['history']:
             self.history_panel.refresh()
+        elif index == self.database_tab_indexes['analytics'] and final_changed:
+            self.analytics_panel.refresh_tournaments()
 
     def _current_native_match(self):
         # Never use a stale UI frame as evidence of current live play.
@@ -2231,7 +2268,8 @@ class StatManagerWindow(QWidget):
                                       players_snapshot=lambda: self.published.default_players(),
                                       profiles_snapshot=lambda: self.published.profiles,
                                       history_profile=lambda key: tournament_table(self.history_store, key),
-                                      manual_response=lambda identifier: self.manual_documents.get(identifier))
+                                      manual_response=lambda identifier: self.manual_documents.get(identifier),
+                                      overlay_history=OverlayHistoryFeed(lambda:self.history_store))
                 verify_export(server, server.broadcast_url(VMIX_PLAYERS))
                 message = ''
             except (ValueError, OSError) as error:

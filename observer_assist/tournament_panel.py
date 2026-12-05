@@ -64,6 +64,7 @@ class TournamentPanel(QWidget):
     remote_result = Signal()
     remote_failure = Signal()
     profile_result = Signal(object)
+    dsm_lan_result = Signal(object)
 
     def __init__(self, store, settings, current_match, parent=None, *, recover_match=None):
         super().__init__(parent)
@@ -80,6 +81,14 @@ class TournamentPanel(QWidget):
         self._profile_latest = None
         self._profile_pending = set()
         self.profile_result.connect(self._apply_profile_name, Qt.ConnectionType.QueuedConnection)
+        self._dsm_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='dsm-history')
+        self._dsm_generation=0
+        self._dsm_pending=False
+        self._dsm_closed=False
+        self._dsm_url=self.settings.value('tournament/dsmHistoryUrl','',type=str)
+        self._dsm_timer=QTimer(self,interval=20_000)
+        self._dsm_timer.timeout.connect(self._poll_dsm_history)
+        self.dsm_lan_result.connect(self._apply_dsm_lan,Qt.ConnectionType.QueuedConnection)
         self.history = TournamentHistory(None)
         self.result_service = TournamentResultService(store, self.remote_result.emit, self.remote_failure.emit)
         self.remote_result.connect(self._remote_result, Qt.ConnectionType.QueuedConnection)
@@ -113,6 +122,9 @@ class TournamentPanel(QWidget):
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         form.addRow(self.summary)
+        self.dsm_lan_connect=QPushButton('Подключить Stat Manager по LAN…')
+        self.dsm_lan_connect.clicked.connect(self._configure_dsm_lan)
+        form.addRow(self.dsm_lan_connect)
         self.dsm_history_load = QPushButton('Загрузить сводку DSM для Alt+2/3/7…')
         self.dsm_history_load.clicked.connect(self._load_dsm_history)
         self.dsm_history_clear = QPushButton('Вернуть локальную историю HUD')
@@ -262,6 +274,10 @@ class TournamentPanel(QWidget):
         self._timer.timeout.connect(self._refresh_match)
         self._timer.start()
         self._refresh_local()
+        if self._dsm_url:
+            self.dsm_history_clear.setEnabled(True)
+            self._dsm_timer.start()
+            QTimer.singleShot(0,self._poll_dsm_history)
 
     @staticmethod
     def _fill(combo, rows, selected, placeholder):
@@ -293,7 +309,9 @@ class TournamentPanel(QWidget):
         self.history = TournamentHistory(data, self.amber.currentData(), self.sapphire.currentData())
         self._sheet_match_probe=None
         if self.dsm_history and data and self.dsm_history['id']!=data['id'] and self.dsm_history['name']!=data['name']:
-            self._clear_dsm_history()
+            self._reset_dsm_history()
+            if self._dsm_url:
+                self.dsm_history_status.setText(ui_text(self,'Выберите тот же турнир в HUD.'))
         self._refresh_winner()
         self._show_players()
         self.matches.clear()
@@ -423,6 +441,81 @@ class TournamentPanel(QWidget):
                 pass
         self._refresh_controls()
 
+    def _configure_dsm_lan(self):
+        url,ok=QInputDialog.getText(self,ui_text(self,'Подключить Stat Manager по LAN…'),
+            ui_text(self,'Вставьте полную LAN-ссылку для HUD из Stat Manager.'),text=self._dsm_url)
+        if not ok:
+            return
+        try:
+            self.set_dsm_history_url(url)
+        except ValueError as error:
+            self.dsm_history_status.setText(ui_text(self,str(error)))
+
+    def set_dsm_history_url(self,url):
+        from .dsm_overlay_history import validate_lan_history_url
+        url=url.strip()
+        validate_lan_history_url(url)
+        if url!=self._dsm_url:
+            self._reset_dsm_history()
+        self._dsm_url=url
+        self._dsm_generation+=1
+        self.settings.setValue('tournament/dsmHistoryUrl',url)
+        self.settings.sync()
+        self.dsm_history_clear.setEnabled(True)
+        self.dsm_history_status.setText(ui_text(self,'Подключение к Stat Manager…'))
+        self._dsm_timer.start()
+        self._poll_dsm_history()
+
+    def _poll_dsm_history(self):
+        if self._dsm_closed or not self._dsm_url or self._dsm_pending:
+            return
+        from .dsm_overlay_history import fetch_lan_history
+        generation,url=self._dsm_generation,self._dsm_url
+        self._dsm_pending=True
+        future=self._dsm_executor.submit(fetch_lan_history,url)
+        def finished(result):
+            try:
+                data,error=result.result(),''
+            except ValueError as exc:
+                data,error=None,str(exc)
+            except Exception:
+                data,error=None,'Нет связи со Stat Manager.'
+            try:
+                self.dsm_lan_result.emit((generation,data,error))
+            except RuntimeError:
+                pass
+        future.add_done_callback(finished)
+
+    def _apply_dsm_lan(self,result):
+        self._dsm_pending=False
+        generation,data,error=result
+        if self._dsm_closed:
+            return
+        if generation!=self._dsm_generation or not self._dsm_url:
+            if self._dsm_url:
+                self._poll_dsm_history()
+            return
+        if error:
+            text=ui_text(self,error)
+            if self.dsm_history:
+                text+=' · '+ui_text(self,'Последняя сводка: {count} матчей',count=len(self.dsm_history['matches']))
+            self.dsm_history_status.setText(text)
+            return
+        if self.history.data and data['name']!=self.history.name and data['id']!=self.history.data['id']:
+            self.dsm_history_status.setText(ui_text(self,'Выберите тот же турнир в HUD.'))
+            return
+        self._accept_dsm_history(data,lan=True)
+
+    def _accept_dsm_history(self,data,*,lan=False):
+        changed=self.dsm_history!=data
+        self.dsm_history=data
+        caption=ui_text(self,'{name} · {count} матчей · автообновление LAN' if lan else
+                        '{name} · {count} матчей · только оверлеи',name=data['name'],count=len(data['matches']))
+        self.dsm_history_status.setText(caption)
+        self.dsm_history_clear.setEnabled(True)
+        if changed:
+            self.dsm_history_changed.emit(data)
+
     def _load_dsm_history(self):
         from .dsm_overlay_history import read_history
         path,_=QFileDialog.getOpenFileName(self,'Сводка DSM для оверлеев','','JSON (*.json)')
@@ -436,16 +529,27 @@ class TournamentPanel(QWidget):
         if self.history.data and data['name']!=self.history.name and data['id']!=self.history.data['id']:
             self.dsm_history_status.setText('Выберите тот же турнир в HUD.')
             return
-        self.dsm_history=data
-        self.dsm_history_status.setText(f"{data['name']} · {len(data['matches'])} матчей · только оверлеи")
-        self.dsm_history_clear.setEnabled(True)
-        self.dsm_history_changed.emit(data)
+        self._disable_dsm_lan()
+        self._accept_dsm_history(data)
 
-    def _clear_dsm_history(self):
+    def _disable_dsm_lan(self):
+        self._dsm_generation+=1
+        self._dsm_url=''
+        self._dsm_timer.stop()
+        self.settings.remove('tournament/dsmHistoryUrl')
+
+    def _reset_dsm_history(self):
+        changed=self.dsm_history is not None
         self.dsm_history=None
         self.dsm_history_status.clear()
-        self.dsm_history_clear.setEnabled(False)
-        self.dsm_history_changed.emit(None)
+        self.dsm_history_clear.setEnabled(bool(self._dsm_url))
+        if changed:
+            self.dsm_history_changed.emit(None)
+
+    def _clear_dsm_history(self):
+        self._disable_dsm_lan()
+        self._reset_dsm_history()
+        self.settings.sync()
 
     def _import_rosters(self):
         if self._slave or not self.tournament.currentData():
@@ -1073,6 +1177,9 @@ class TournamentPanel(QWidget):
 
     def stop(self):
         self._timer.stop()
+        self._dsm_closed=True
+        self._dsm_timer.stop()
+        self._dsm_executor.shutdown(wait=False,cancel_futures=True)
         self._profile_closed = True
         self._profile_executor.shutdown(wait=False, cancel_futures=True)
         self.result_service.set_context(None, None, None, None)
