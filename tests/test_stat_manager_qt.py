@@ -1076,3 +1076,51 @@ def test_right_click_match_id_opens_edit_for_clicked_row(window,app,monkeypatch)
     right_click(1,1)
     assert not any(m.isVisible() for m in table.findChildren(QMenu,'queueMatchIdContextMenu'))
     assert not hasattr(window,'edit_queue_button')
+
+
+def test_queue_context_export_targets_clicked_saved_match(window,app,monkeypatch,tmp_path):
+    from PySide6.QtWidgets import QMenu,QFileDialog
+    from test_parallel_stat_manager import frame
+    from urllib.request import urlopen
+    from stat_manager.network_export import start_export,snapshot_payload
+    from stat_manager.tournament_exports import tournament_table
+    db=window.history_store
+    db.record_match(frame(102,final=True))
+    db.record_match(frame(103,final=True))
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    assert window.add_match_ids('101 102 103')
+    window.show();app.processEvents()
+    table=window.queue_table
+    table.selectRow(2)
+    server=start_export('127.0.0.1/8','test-key',lambda:snapshot_payload({},[]),port=0,
+                        history_profile=lambda key:tournament_table(db,key))
+    window.export=server
+    try:
+        dest=tmp_path/'clicked.json'
+        monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a,**kw:(str(dest),'JSON (*.json)'))
+        window.queue_id_context_menu(table.visualItemRect(table.item(1,0)).center())
+        menu=table.findChild(QMenu,'queueMatchIdContextMenu')
+        exports=menu.findChild(QMenu,'queueMatchExportMenu')
+        assert exports is not None
+        actions={a.objectName():a for a in exports.actions()}
+        assert actions['save-players-json'].isEnabled() and actions['copy-teams-json'].isEnabled()
+        table.selectRow(2)
+        actions['save-players-json'].trigger()
+        rows=json.loads(dest.read_text(encoding='utf-8'))
+        assert rows and {r['match_id'] for r in rows}=={'102'}
+        copied=[]
+        monkeypatch.setattr(window,'copy',lambda url:copied.append(url) or True)
+        actions['copy-teams-json'].trigger()
+        assert copied==[server.profile_url('id-102-final-teams')]
+        with urlopen(copied[0],timeout=2) as response:
+            assert {r['match_id'] for r in json.load(response)}=={'102'}
+        menu.hide();app.processEvents()
+        window.queue_id_context_menu(table.visualItemRect(table.item(0,0)).center())
+        menu=next(m for m in table.findChildren(QMenu,'queueMatchIdContextMenu') if m.isVisible())
+        exports=menu.findChild(QMenu,'queueMatchExportMenu')
+        actions={a.objectName():a for a in exports.actions()}
+        assert not actions['save-players-json'].isEnabled()
+        assert actions['copy-players-json'].isEnabled()
+        menu.hide()
+    finally:
+        window.export=None;server.close()

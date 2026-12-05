@@ -951,8 +951,54 @@ class StatManagerWindow(QWidget):
         action.setEnabled(self.worker is None or self.parallel_active and self._final_add_requests is not None)
         # Freeze the ID so a live queue refresh cannot redirect the edit.
         action.triggered.connect(lambda _checked=False, old=ident:self.edit_selected_queue_id(old))
+        export_menu=menu.addMenu(self.t('Экспорт'))
+        export_menu.setObjectName('queueMatchExportMenu')
+        # A finalized match may have arrived before the queue's next report.
+        # Verify the actual DB row once on opening the context menu.
+        try:
+            saved=bool(self.history_store and self.history_store.matches(match_id=ident))
+        except (OSError,SqliteError,ValueError):
+            saved=False
+        for view,caption in (('players','Игроки'),('teams','Команды')):
+            for fmt in ('json','csv'):
+                save=export_menu.addAction(f'{self.t(caption)} · {fmt.upper()}…')
+                save.setObjectName(f'save-{view}-{fmt}')
+                save.setEnabled(saved)
+                save.triggered.connect(lambda _=False,mid=ident,kind=view,file_format=fmt:
+                                       self.save_queued_match_export(mid,kind,file_format))
+        export_menu.addSeparator()
+        for view,caption in (('players','Игроки'),('teams','Команды')):
+            link=export_menu.addAction(f"{self.t('Копировать URL')} · {self.t(caption)} (JSON)")
+            link.setObjectName(f'copy-{view}-json')
+            link.setEnabled(self.export is not None)
+            # A fixed-ID URL can be prepared even before the final arrives.
+            link.triggered.connect(lambda _=False,mid=ident,kind=view:
+                                   self.copy_queued_match_export(mid,kind))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.queue_table.viewport().mapToGlobal(pos))
+
+    def save_queued_match_export(self, match_id, view, file_format):
+        """Save only the clicked match using the existing compact final schema."""
+        if not self.history_store or view not in ('players','teams') or file_format not in ('json','csv'):
+            return
+        identifier=f'id-{validate_match_id(str(match_id))}-final-{view}'
+        try:
+            if not self.history_store.matches(match_id=match_id):
+                self.set_status('Матч ещё не сохранён или не назначен турниру.')
+                return
+            table=tournament_table(self.history_store,identifier)
+            if table is None:return
+            document=csv_text(*table) if file_format=='csv' else json.dumps(profile_rows(*table),ensure_ascii=False,indent=2)
+        except (OSError,SqliteError,ValueError,TypeError) as error:
+            self.set_status(str(error));return
+        path,_=QFileDialog.getSaveFileName(self,self.t('Сохранить '+file_format.upper()+'…'),
+                                         identifier+'.'+file_format,file_format.upper()+' (*.'+file_format+')')
+        if path:self.save_file(path,document)
+
+    def copy_queued_match_export(self, match_id, view):
+        if self.export is None or view not in ('players','teams'):return
+        identifier=f'id-{validate_match_id(str(match_id))}-final-{view}'
+        self.copy_tournament_url(identifier,'json')
 
     def edit_selected_queue_id(self, old=None):
         old=old or self._selected_queue_id()
