@@ -21,7 +21,7 @@ from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, QSize, QStringL
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
-    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QPlainTextEdit, QSpinBox,
+    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QPlainTextEdit, QSpinBox,
     QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
 )
 
@@ -788,14 +788,12 @@ class StatManagerWindow(QWidget):
         panel.addWidget(self.queue_table,1)
         actions=QGridLayout()
         self.append_ids_button=self.button('Добавить Match ID…',self.append_match_ids,primary=True)
-        actions.addWidget(self.append_ids_button,0,0)
-        self.edit_queue_button=self.button('Править Match ID…',self.edit_selected_queue_id)
-        actions.addWidget(self.edit_queue_button,0,1)
+        actions.addWidget(self.append_ids_button,0,0,1,2)
         actions.addWidget(self.button('Открыть сохранённые матчи',lambda:self.open_section('database',tab='records')),1,1)
         self.review_queue_button=self.button('Подтвердить матч…',lambda:self.review_queue_match())
         actions.addWidget(self.review_queue_button,1,0)
-        self.queue_table.itemSelectionChanged.connect(self._update_queue_edit_button)
-        self.edit_queue_button.setEnabled(False)
+        self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.queue_table.customContextMenuRequested.connect(self.queue_id_context_menu)
         self.queue_table.cellDoubleClicked.connect(lambda *_:self.review_queue_match(force_selected=True))
         panel.addLayout(actions)
         self.queue_hint=self.dynamic_label()
@@ -938,12 +936,26 @@ class StatManagerWindow(QWidget):
         item=self.queue_table.item(row,0) if row>=0 else None
         return item.text() if item else None
 
-    def _update_queue_edit_button(self):
-        self.edit_queue_button.setEnabled(bool(self._selected_queue_id()) and
-                (self.worker is None or self.parallel_active and self._final_add_requests is not None))
+    def queue_id_context_menu(self, pos):
+        # The coordinates belong to the viewport, not the previous selection.
+        index=self.queue_table.indexAt(pos)
+        if not index.isValid() or index.column()!=0:return
+        cell=self.queue_table.item(index.row(),0)
+        if cell is None:return
+        ident=cell.text()
+        self.queue_table.selectRow(index.row())
+        menu=QMenu(self.queue_table)
+        menu.setObjectName('queueMatchIdContextMenu')
+        action=menu.addAction(self.t('Править Match ID…'))
+        action.setObjectName('editQueuedMatchId')
+        action.setEnabled(self.worker is None or self.parallel_active and self._final_add_requests is not None)
+        # Freeze the ID so a live queue refresh cannot redirect the edit.
+        action.triggered.connect(lambda _checked=False, old=ident:self.edit_selected_queue_id(old))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.queue_table.viewport().mapToGlobal(pos))
 
-    def edit_selected_queue_id(self):
-        old=self._selected_queue_id()
+    def edit_selected_queue_id(self, old=None):
+        old=old or self._selected_queue_id()
         if not old:return
         dialog=QDialog(self);dialog.setWindowTitle(self.t('Править Match ID…'));dialog.resize(510,220)
         layout=QVBoxLayout(dialog)
@@ -1077,14 +1089,14 @@ class StatManagerWindow(QWidget):
                 if cell is None:
                     cell=QTableWidgetItem()
                     self.queue_table.setItem(r,c,cell)
-                if cell.text()!=str(value):
-                    cell.setText(str(value));cell.setToolTip(str(value))
+                if cell.text()!=str(value):cell.setText(str(value))
+                tip=str(value)+( '\n'+self.t('ПКМ — править Match ID') if c==0 else '')
+                if cell.toolTip()!=tip:cell.setToolTip(tip)
         if hasattr(self,'append_ids_button'):
             self.append_ids_button.setEnabled(self.worker is None or self.parallel_active)
         if hasattr(self,'review_queue_button'):
             self.review_queue_button.setText(self.t('Подтвердить матч…')+(f' ({review})' if review else ''))
             self.review_queue_button.setEnabled(bool(saved))
-        if hasattr(self,'edit_queue_button'):self._update_queue_edit_button()
 
     def add_write_export_tab(self):
         page = QWidget()

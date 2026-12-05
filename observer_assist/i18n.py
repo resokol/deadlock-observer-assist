@@ -2323,6 +2323,7 @@ CATALOG.update({
 
 CATALOG.update({
     'Править Match ID…': 'Edit Match ID…',
+    'ПКМ — править Match ID': 'Right-click to edit Match ID',
     'Текущий Match ID: {match}': 'Current Match ID: {match}',
     'Правильный Match ID': 'Correct Match ID',
     'Замена или исключение не удаляет сохранённую статистику. Остальные матчи продолжают собираться.': 'Replacing or excluding an ID preserves saved statistics. Other matches keep collecting.',

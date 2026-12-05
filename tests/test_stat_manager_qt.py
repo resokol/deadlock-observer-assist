@@ -1025,7 +1025,7 @@ def test_edit_queue_id_preserves_original_scope_and_saved_stats(window):
     window.worker=object();window.parallel_active=True;window._final_add_requests=control
     try:
         window.queue_table.selectRow(0)
-        assert window.edit_queue_button.isEnabled()
+        assert not hasattr(window,'edit_queue_button')
         assert not window.edit_queued_match('101','102')
         assert not window.edit_queued_match('101','wrong')
         assert window.edit_queued_match('101','00104')
@@ -1042,3 +1042,37 @@ def test_edit_queue_id_preserves_original_scope_and_saved_stats(window):
         assert window.settings.value('final_match_ids')=='104'
     finally:
         window.worker=None;window.parallel_active=False;window._final_add_requests=None
+
+
+def test_right_click_match_id_opens_edit_for_clicked_row(window,app,monkeypatch):
+    from PySide6.QtWidgets import QMenu
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtCore import QCoreApplication
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    assert window.add_match_ids('101 102 103')
+    window.show()
+    app.processEvents()
+    table=window.queue_table
+    table.selectRow(0)
+    assert window.t('ПКМ — править Match ID') in table.item(1,0).toolTip()
+    calls=[]
+    monkeypatch.setattr(window,'edit_selected_queue_id',lambda mid:calls.append(mid))
+    def right_click(row,column):
+        pos=table.visualItemRect(table.item(row,column)).center()
+        event=QContextMenuEvent(QContextMenuEvent.Reason.Mouse,pos,table.viewport().mapToGlobal(pos))
+        QCoreApplication.sendEvent(table.viewport(),event)
+        app.processEvents()
+    right_click(1,0)
+    menu=table.findChild(QMenu,'queueMatchIdContextMenu')
+    assert menu is not None and menu.isVisible()
+    assert table.currentRow()==1
+    assert menu.actions()[0].text()==window.t('Править Match ID…')
+    # A selection change while the context menu is open must not redirect it.
+    table.selectRow(2)
+    menu.actions()[0].trigger()
+    assert calls==['102']
+    menu.hide()
+    app.processEvents()
+    right_click(1,1)
+    assert not any(m.isVisible() for m in table.findChildren(QMenu,'queueMatchIdContextMenu'))
+    assert not hasattr(window,'edit_queue_button')
