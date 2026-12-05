@@ -1172,3 +1172,32 @@ def test_refresh_queue_and_visible_api_pause(window,app):
         assert db.matches(match_id='101')
     finally:
         window.worker=None;window.parallel_active=False;window._final_add_requests=None
+
+
+def test_batch_export_button_uses_local_history_and_folder(window, app, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from test_alt3_qualification_rates import frame
+    output = tmp_path / 'batch'
+    output.mkdir()
+    db = window.history_store
+    tid = db.save_tournament('Cup')
+    db.record_match(frame(21, 1, 2, 600, 6030, 2, 1000), tournament_id=tid)
+    db.record_match(frame(22, 1, 2, 600, 6030, 2, 1000))
+    window.refresh_tournaments()
+    window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(tid))
+    window.open_section('exports')
+    window.open_export_tool('data')
+    window.show()
+    app.processEvents()
+    assert window.batch_csv_button.isVisible()
+    dialogs = []
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: str(output))
+    monkeypatch.setattr(QMessageBox, 'information', lambda *a: dialogs.append(a))
+    window.batch_csv_button.click()
+    assert window.batch_csv_job is not None
+    window.batch_csv_job.join(10)
+    window.refresh()
+    assert window.batch_csv_job is None and window.batch_csv_button.isEnabled()
+    assert len(dialogs) == 1
+    assert len(list(output.glob('21_*.csv'))) == 1
+    assert not list(output.glob('22_*.csv'))

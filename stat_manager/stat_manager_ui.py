@@ -162,6 +162,7 @@ class StatManagerWindow(QWidget):
         self.export = None
         self.manual_documents = MappingProxyType({})
         self.lan_job = None
+        self.batch_csv_job = None
         self.interface_job = None
         self.interfaces_loaded = False
         self.interface_choices = interface_options([])
@@ -914,6 +915,60 @@ class StatManagerWindow(QWidget):
                         count=report['receivedMatchCount'],included=report['includedMatchCount'],
                         review=len(report['unassignedMatches']))
 
+    def export_all_final_csvs(self):
+        if self.batch_csv_job is not None:
+            return
+        if self.history_store is None:
+            QMessageBox.warning(self, self.t('Все финалы отдельными CSV…'), self.t('База данных недоступна.'))
+            return
+        # The tournament selected on the operator page is the default;
+        # an explicitly selected tournament report takes precedence.
+        tid = self.tournament_context or self.broadcast_tournament.currentData()
+        if self.broadcast_tournament.isVisible():
+            tid = self.broadcast_tournament.currentData() or tid
+        tid = tid or None
+        store = self.history_store
+        name = next((t['name'] for t in store.tournaments() if t['id'] == tid),
+                    self.t('Все турниры'))
+        directory = QFileDialog.getExistingDirectory(
+            self, self.t('Папка для CSV всех финалов') + ' · ' + name)
+        if not directory:
+            return
+        self.batch_csv_button.setEnabled(False)
+        self.set_status('Выгрузка финалов в CSV…')
+
+        def export():
+            from .batch_csv import export_final_csvs
+            try:
+                result = export_final_csvs(store, directory, tournament_id=tid)
+            except Exception as error:
+                self.events.put((None, 'batch_csv', (directory, None, str(error))))
+            else:
+                self.events.put((None, 'batch_csv', (directory, result, '')))
+
+        self.batch_csv_job = Thread(target=export, daemon=True)
+        self.batch_csv_job.start()
+
+    def receive_batch_csv(self, directory, result, error):
+        self.batch_csv_job = None
+        self.batch_csv_button.setEnabled(True)
+        if self.closing:
+            return
+        title = self.t('Все финалы отдельными CSV…')
+        if error:
+            QMessageBox.warning(self, title, error)
+            return
+        message = self.t('Создано CSV: {saved} · уже существовали: {skipped} · ошибок: {errors}',
+                         saved=result.saved, skipped=result.skipped, errors=len(result.errors))
+        self.set_status('Создано CSV: {saved} · уже существовали: {skipped} · ошибок: {errors}',
+                        saved=result.saved, skipped=result.skipped, errors=len(result.errors))
+        details = message + '\n' + directory
+        if result.errors:
+            details += '\n\n' + '\n'.join(f'{mid}: {reason}' for mid, reason in result.errors[:10])
+            QMessageBox.warning(self, title, details)
+        else:
+            QMessageBox.information(self, title, details)
+
     def append_match_ids(self):
         text,ok=QInputDialog.getMultiLineText(self,self.t('Добавить Match ID…'),
             self.t('Вставьте Match ID новых матчей (пробел, запятая или новая строка).'))
@@ -1442,6 +1497,8 @@ class StatManagerWindow(QWidget):
         data_layout.addWidget(tournament)
         archive_row=QHBoxLayout()
         archive_row.addWidget(self.button('Архив дня JSON…', self.export_daily_summary))
+        self.batch_csv_button = self.button('Все финалы отдельными CSV…', self.export_all_final_csvs)
+        archive_row.addWidget(self.batch_csv_button)
         archive_row.addStretch(1)
         data_layout.addLayout(archive_row)
         data_layout.addStretch(1)
@@ -2010,6 +2067,8 @@ class StatManagerWindow(QWidget):
                 self.receive_interfaces(*value)
             elif kind == 'lan':
                 self.receive_lan(*value)
+            elif kind == 'batch_csv':
+                self.receive_batch_csv(*value)
             elif generation == self.generation and not self.closing:
                 changed |= self.receive(kind, value)
         if self.worker is not None and not self.worker.is_alive():
@@ -2020,7 +2079,7 @@ class StatManagerWindow(QWidget):
             if self.stop_event.is_set():
                 self.set_status('Сбор остановлен.')
         if self.closing:
-            if self.worker is None and self.lan_job is None and not self.gold_import_panel.busy:
+            if self.worker is None and self.lan_job is None and self.batch_csv_job is None and not self.gold_import_panel.busy:
                 self.close()
             return
         if changed:
@@ -2645,7 +2704,7 @@ class StatManagerWindow(QWidget):
         self.stop_event.set()
         if self.end_prediction():
             self.update_views()
-        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None or self.gold_import_panel.busy:
+        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None or self.batch_csv_job is not None or self.gold_import_panel.busy:
             self.set_status('Остановка…')
             event.ignore()
             return
