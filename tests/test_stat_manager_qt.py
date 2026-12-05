@@ -1160,8 +1160,8 @@ def test_refresh_queue_and_visible_api_pause(window,app):
     try:
         until=time()+3460
         db.remember_final_api_pause(until,429)
-        feed(window,'final_queue',{'matches':[('101','saved'),('102','rate_limited'),('103','queued')],
-                                  'decoders':0,'maximum':0,'pause_until':until,'pause_http':429})
+        window.receive('final_queue',{'matches':[('101','saved'),('102','rate_limited'),('103','queued')],
+                                     'decoders':0,'maximum':0,'pause_until':until,'pause_http':429})
         assert window.queue_progress.value()==1
         assert not window.queue_pause.isHidden() and '429' in window.queue_pause.text()
         assert window.queue_table.item(2,1).text()==window.t('Пауза API')

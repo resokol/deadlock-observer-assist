@@ -408,13 +408,15 @@ def test_queue_checks_new_ids_before_due_retries(tmp_path):
     def fetch(ident):
         called.append(ident)
         return None
-    q=FinalMatchQueue(('1','2','3','4','5','6'),db,lambda *_:None,fetch=fetch,
+    q=FinalMatchQueue(('1','2','3'),db,lambda *_:None,fetch=fetch,
                       clock=lambda:tick[0],profiles=lambda _:{})
     try:
         q.step()
         for f in q.pending.values():f.result(timeout=2)
-        # A sufficiently slow batch made earlier retries due again: never
-        # checked IDs must still get a turn.
+        q.step()
+        assert not q.pending
+        # Earlier failed IDs are due again, but newly added IDs must get a turn.
+        q.add_ids(('4','5','6'))
         tick[0]=200
         q.step()
         for f in q.pending.values():f.result(timeout=2)
