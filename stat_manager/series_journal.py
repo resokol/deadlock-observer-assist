@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import re
+from .stage_results import StageResults, STAGE_SCHEMA
 
 TEAM_STATUSES = ('qualification','qualified','eliminated','main')
 SERIES_SCHEMA = '''
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS tournament_series_maps (
     position INTEGER NOT NULL CHECK(position>0),
     UNIQUE(series_id,position)
 );
-'''
+''' + STAGE_SCHEMA
 
 
 def _pair(row):
@@ -78,7 +79,7 @@ def _series_result(series, rows):
             'status':status,'winner_team_id':winner}
 
 
-class SeriesJournal:
+class SeriesJournal(StageResults):
     def team_statuses(self,tournament_id):
         with self._lock:
             rows=self._db.execute('''SELECT t.id,t.name,COALESCE(s.status,'qualification') AS status

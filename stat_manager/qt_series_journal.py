@@ -1,7 +1,7 @@
 """Template-independent tournament journal; operator confirms series membership."""
 from sqlite3 import Error as SqliteError
 from datetime import datetime
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QComboBox,QDialog,QDialogButtonBox,
     QFormLayout,QHBoxLayout,QLabel,QLineEdit,QListWidget,QListWidgetItem,QMessageBox,QPushButton,
     QSpinBox,QTabWidget,QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget,QHeaderView)
@@ -9,6 +9,21 @@ from .series_journal import TEAM_STATUSES
 
 TEAM_CAPTIONS={'qualification':'Квалификация','qualified':'Прошла квалификацию',
                'eliminated':'Выбыла','main':'Основной этап'}
+OUTCOME_CAPTIONS={'advanced':'Прошла / победитель','eliminated':'Выбыла','pending':'Проверить'}
+RULE_CAPTIONS={'knockout':'Победители · поражение означает вылет',
+               'decisive':'Победители решающих встреч',
+               'top':'Топ-N по победам в сериях',
+               'threshold':'N побед до M поражений'}
+REASON_CAPTIONS={
+    'no_results':'Нет подтверждённых результатов этого этапа.',
+    'multiple_losses':'Есть команды с несколькими поражениями. Выберите другое правило.',
+    'after_loss':'Есть встречи после поражения. Проверьте правило вылета или выберите решающие встречи.',
+    'choose_decisive':'Выберите все решающие встречи, победители которых проходят дальше.',
+    'overlap_decisive':'Команда не должна участвовать в двух решающих встречах.',
+    'top_too_large':'Число проходящих должно быть меньше числа участвующих команд.',
+    'tie':'Равенство побед на границе прохода. Нужны решающие встречи или иное правило.',
+    'pending_teams':'Не для всех команд достигнут порог побед или поражений.',
+    'no_advanced':'Нет ни одной прошедшей команды.'}
 SERIES_CAPTIONS={'planned':'Запланирована','open':'Не завершена','finished':'Завершена',
                  'review':'Проверить','technical':'Техническая победа'}
 
@@ -135,9 +150,16 @@ class TournamentJournalDialog(QDialog):
         self.setWindowTitle(self.t('Журнал турнира'))
         self.resize(1020,690)
         layout=QVBoxLayout(self)
-        label=QLabel(self.t('Карты хранятся независимо от серий. Сопоставляйте только реальные встречи; сетка не требуется.'))
-        label.setWordWrap(True);layout.addWidget(label)
+        stage_row=QHBoxLayout()
+        stage_row.addWidget(QLabel(self.t('Этап турнира')))
+        self.stage_selector=QComboBox()
+        for value in dict.fromkeys((stage,*store.journal_stages(tournament_id))):
+            self.stage_selector.addItem(value or self.t('Без этапа'),value)
+        stage_row.addWidget(self.stage_selector,1)
+        layout.addLayout(stage_row)
         tabs=QTabWidget();layout.addWidget(tabs,1)
+        self.stage_tabs=tabs
+        self.build_stage_results(tabs)
         series=QWidget();sl=QVBoxLayout(series)
         self.series_table=table([self.t(x) for x in ('Серия','Этап','Команды','Формат','Счёт','Статус','Победитель','Match ID карт')])
         sl.addWidget(self.series_table,1)
@@ -158,7 +180,7 @@ class TournamentJournalDialog(QDialog):
         self.team_count=QLabel();tl.addWidget(self.team_count)
         self.search=QLineEdit();self.search.setPlaceholderText(self.t('Поиск команды…'));self.search.textChanged.connect(self.filter_teams)
         tl.addWidget(self.search)
-        self.team_table=table([self.t('Команда'),self.t('Статус')])
+        self.team_table=table([self.t('Команда'),self.t('Статус квалификации'),self.t('Итог этапа')])
         self.team_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         tl.addWidget(self.team_table,1)
         row=QHBoxLayout()
@@ -172,12 +194,138 @@ class TournamentJournalDialog(QDialog):
         refresh=QPushButton(self.t('Обновить'));refresh.clicked.connect(self.refresh)
         close=QPushButton(self.t('Закрыть'));close.clicked.connect(self.accept)
         footer.addWidget(refresh);footer.addStretch(1);footer.addWidget(close);layout.addLayout(footer)
+        self.stage_selector.currentIndexChanged.connect(self.change_stage)
+        self.change_stage()
+
+    def build_stage_results(self,tabs):
+        page=QWidget();layout=QVBoxLayout(page)
+        form=QFormLayout()
+        self.rule=QComboBox()
+        for key,caption in RULE_CAPTIONS.items():self.rule.addItem(self.t(caption),key)
+        form.addRow(self.t('Правило прохода'),self.rule)
+        self.bo1=QCheckBox(self.t('Несгруппированные карты считать отдельными BO1'))
+        self.bo1.setToolTip(self.t('Для BO3 и выше сначала объедините карты в серии.'))
+        form.addRow(self.bo1)
+        self.top=QSpinBox();self.top.setRange(1,999);self.top.setValue(8)
+        form.addRow(self.t('Сколько команд проходит'),self.top)
+        self.wins=QSpinBox();self.wins.setRange(1,99);self.wins.setValue(2)
+        self.losses=QSpinBox();self.losses.setRange(1,99);self.losses.setValue(2)
+        thresholds=QWidget();threshold_row=QHBoxLayout(thresholds);threshold_row.setContentsMargins(0,0,0,0)
+        threshold_row.addWidget(QLabel(self.t('Победы:')));threshold_row.addWidget(self.wins)
+        threshold_row.addWidget(QLabel(self.t('Поражения:')));threshold_row.addWidget(self.losses);threshold_row.addStretch()
+        form.addRow(self.t('Порог'),thresholds)
+        self.thresholds=thresholds
+        self.qualification=QCheckBox(self.t('Обновить список прошедших квалификацию для HUD'))
+        form.addRow(self.qualification)
+        self.result_form=form
+        layout.addLayout(form)
+        self.deciding_label=QLabel(self.t('Выберите все решающие встречи этого этапа:'))
+        layout.addWidget(self.deciding_label)
+        self.deciding=QListWidget()
+        self.deciding.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        self.deciding.setMaximumHeight(135)
+        layout.addWidget(self.deciding)
+        self.stage_table=table([self.t(x) for x in ('Команда','Побед','Поражений','Тех. побед','Тех. поражений','Итог этапа')])
+        self.stage_table.setSortingEnabled(False)
+        layout.addWidget(self.stage_table,1)
+        self.stage_notice=QLabel();self.stage_notice.setWordWrap(True);layout.addWidget(self.stage_notice)
+        self.stage_apply=QPushButton(self.t('Подтвердить итоги этапа'))
+        self.stage_apply.setObjectName('primary')
+        self.stage_apply.clicked.connect(self.confirm_stage);layout.addWidget(self.stage_apply)
+        tabs.addTab(page,self.t('Итоги этапа'))
+        self.preview=None;self._deciding_selection=None
+        self.rule.currentIndexChanged.connect(self.rule_changed)
+        self.bo1.toggled.connect(self.update_stage_preview)
+        self.qualification.toggled.connect(self.update_stage_preview)
+        for spin in (self.top,self.wins,self.losses):spin.valueChanged.connect(self.update_stage_preview)
+        self.deciding.itemSelectionChanged.connect(self.deciding_changed)
+
+    def change_stage(self,*_):
+        self.stage=self.stage_selector.currentData() or ''
+        self.saved=self.store.saved_stage_result(self.tid,self.stage)
+        defaults=self.saved['settings'] if self.saved else {}
+        qual='квалиф' in self.stage.casefold() or 'qualif' in self.stage.casefold()
+        with QSignalBlocker(self.rule),QSignalBlocker(self.bo1),QSignalBlocker(self.top),QSignalBlocker(self.wins),QSignalBlocker(self.losses),QSignalBlocker(self.qualification):
+            self.rule.setCurrentIndex(self.rule.findData(defaults.get('rule','knockout')))
+            self.bo1.setChecked(defaults.get('bo1',qual))
+            self.top.setValue(defaults.get('top',8))
+            self.wins.setValue(defaults.get('wins',2))
+            self.losses.setValue(defaults.get('losses',2))
+            self.qualification.setChecked(defaults.get('qualification',qual))
+        self._deciding_selection=defaults.get('decisive')
+        self.refresh()
+
+    def rule_changed(self,*_):
+        self._deciding_selection=None
+        self.update_stage_preview()
+
+    def deciding_changed(self):
+        self._deciding_selection=[item.data(Qt.ItemDataRole.UserRole) for item in self.deciding.selectedItems()]
+        self.update_stage_preview()
+
+    def update_stage_preview(self,*_):
+        rule=self.rule.currentData()
+        self.result_form.setRowVisible(self.top,rule=='top')
+        self.result_form.setRowVisible(self.thresholds,rule=='threshold')
+        self.deciding_label.setVisible(rule=='decisive')
+        self.deciding.setVisible(rule=='decisive')
+        try:
+            p=self.store.stage_result_preview(self.tid,self.stage,rule=rule,bo1=self.bo1.isChecked(),
+                top=self.top.value(),wins=self.wins.value(),losses=self.losses.value(),
+                decisive=self._deciding_selection,qualification=self.qualification.isChecked())
+        except (ValueError,SqliteError) as error:
+            self.preview=None;self.stage_apply.setEnabled(False);self.stage_notice.setText(str(error));return
+        self.preview=p
+        if rule=='decisive':
+            selected=p['settings']['decisive']
+            with QSignalBlocker(self.deciding):
+                self.deciding.clear()
+                for e in p['encounters']:
+                    a,b,w=(self.teams[i]['name'] for i in (e['a'],e['b'],e['winner']))
+                    text=f"{a} — {b} · {w}"
+                    if e['technical']:text+=' · '+self.t('Техническая победа')
+                    else:text+=' · '+e['key'][2:]
+                    item=QListWidgetItem(text);item.setData(Qt.ItemDataRole.UserRole,e['key'])
+                    self.deciding.addItem(item);item.setSelected(e['key'] in selected)
+        fill(self.stage_table,[(r['team_id'],(r['name'],r['wins'],r['losses'],r['tech_wins'],
+            r['tech_losses'],self.t(OUTCOME_CAPTIONS[r['outcome']]))) for r in p['rows']])
+        advanced=sum(r['outcome']=='advanced' for r in p['rows'])
+        eliminated=sum(r['outcome']=='eliminated' for r in p['rows'])
+        lines=[self.t('Проходят: {advanced} · выбывают: {eliminated} · встреч: {games}').format(
+            advanced=advanced,eliminated=eliminated,games=len(p['encounters']))]
+        if p['unplayed'] and self.qualification.isChecked():
+            lines.append(self.t('Без встреч в этом этапе: {count} · их статусы не изменятся.').format(count=p['unplayed']))
+        by_kind={'match':[],'series':[],'ungrouped':[]}
+        for kind,key in p['blockers']:by_kind[kind].append(key)
+        for kind,caption in (
+            ('match','Проверьте незавершённые/несопоставленные матчи: {ids}'),
+            ('series','Проверьте незавершённые/спорные серии: {ids}'),
+            ('ungrouped','Несгруппированные карты: {ids}')):
+            ids=by_kind[kind]
+            if ids:lines.append(self.t(caption).format(ids=', '.join(ids[:8])+('…' if len(ids)>8 else '')))
+        lines.extend(self.t(REASON_CAPTIONS[r]) for r in p['reasons'])
+        if self.saved:
+            lines.append(self.t('Итоги этапа сохранены.') if p==self.saved else self.t('Данные или правило изменились после сохранения; проверьте новый итог.'))
+        self.stage_notice.setText('\n'.join(lines))
+        self.stage_apply.setEnabled(not p['blockers'] and not p['reasons'] and p!=self.saved)
+
+    def confirm_stage(self):
+        if not self.preview:return
+        try:self.saved=self.store.confirm_stage_result(self.tid,self.preview)
+        except (ValueError,SqliteError) as error:
+            self.update_stage_preview();self.stage_notice.setText(str(error)+'\n'+self.stage_notice.text());return
+        self.changed=True
         self.refresh()
 
     def refresh(self):
+        # A newly saved series may introduce another stage.
+        with QSignalBlocker(self.stage_selector):
+            for value in self.store.journal_stages(self.tid):
+                if self.stage_selector.findData(value)<0:
+                    self.stage_selector.addItem(value or self.t('Без этапа'),value)
         self.teams={r['id']:r for r in self.store.team_statuses(self.tid)}
-        self.series=self.store.tournament_series(self.tid)
-        self.groups=self.store.series_suggestions(self.tid)
+        self.series=[r for r in self.store.tournament_series(self.tid) if r['season']==self.stage]
+        self.groups=[r for r in self.store.series_suggestions(self.tid) if r['season']==self.stage]
         names=lambda r:' — '.join(self.teams.get(r[k],{}).get('name','—') for k in ('team_a_id','team_b_id'))
         fill(self.series_table,[(r['id'],(r['title'] or f"#{r['id']}",r['season'],names(r),
                  'BO'+str(r['best_of']) if r['best_of'] else '—',f"{r['score_a']}:{r['score_b']}",
@@ -185,11 +333,15 @@ class TournamentJournalDialog(QDialog):
         fill(self.suggestions,[(i,(r['season'],names(r),len(r['match_ids']),' '.join(r['match_ids']))) for i,r in enumerate(self.groups)])
         count=sum(r['status'] in ('qualified','main') for r in self.teams.values())
         self.team_count.setText(self.t('Прошедших команд: {count} из {total}').format(count=count,total=len(self.teams)))
+        self.saved=self.store.saved_stage_result(self.tid,self.stage)
         self.filter_teams()
+        self.update_stage_preview()
 
     def filter_teams(self,*_):
         query=self.search.text().casefold()
-        fill(self.team_table,[(t['id'],(t['name'],self.t(TEAM_CAPTIONS[t['status']]))) for t in self.teams.values()
+        stage_outcomes={r['team_id']:r['outcome'] for r in self.saved['rows']} if self.saved else {}
+        fill(self.team_table,[(t['id'],(t['name'],self.t(TEAM_CAPTIONS[t['status']]),
+                              self.t(OUTCOME_CAPTIONS[stage_outcomes[t['id']]]) if t['id'] in stage_outcomes else '—')) for t in self.teams.values()
                               if query in t['name'].casefold()])
 
     @staticmethod
