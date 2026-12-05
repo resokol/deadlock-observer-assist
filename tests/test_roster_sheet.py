@@ -356,3 +356,34 @@ def test_review_exact_match_new_nick_and_missing_account_atomic(tmp_path):
         assert len(after['players'])==12
         assert len(db.matches(tournament_id=cup))==2
     finally:db.close()
+
+
+def test_review_dialog_rebuild_detaches_old_grid_before_modal_loop(tmp_path):
+    from PySide6.QtWidgets import QApplication,QWidget
+    from stat_manager.qt_tournaments import RosterReviewDialog
+    app=QApplication.instance() or QApplication([])
+    db=HistoryStore(tmp_path/'dsm.db')
+    try:
+        cup=db.save_tournament('Cup')
+        db.import_rosters(cup,entries())
+        db.record_match(game('100'),tournament_id=cup)
+        db.record_match(game('101'),tournament_id=cup)
+        dlg=RosterReviewDialog(None,db,cup,match_id='100')
+        dlg.show();app.processEvents()
+        old=dlg.scroll.widget()
+        assert old.isVisible() and dlg.grid.count()==39
+        dlg.left.setCurrentIndex(0)
+        assert dlg.scroll.widget() is not old
+        # Before deferred deletes run, the obsolete grid must already be
+        # hidden and detached, never painted over the new one.
+        assert not old.isVisible() and old.parent() is None
+        assert dlg.grid.count()==39
+        second=dlg.scroll.widget()
+        dlg.match.setCurrentIndex(dlg.match.findData('101'))
+        assert dlg.scroll.widget() is not second
+        assert not second.isVisible() and second.parent() is None
+        assert dlg.grid.count()==39 and len(dlg.mapping)==12
+        assert all(dlg.grid.itemAt(i).widget().parentWidget()==dlg.scroll.widget() for i in range(dlg.grid.count()))
+        app.processEvents()
+        dlg.close()
+    finally:db.close()

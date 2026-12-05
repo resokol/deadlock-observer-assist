@@ -206,20 +206,19 @@ class RosterReviewDialog(QDialog):
             combo.setMinimumContentsLength(15)
         form.addRow('Match ID',self.match);form.addRow('Amber · сторона 2',self.left);form.addRow('Sapphire · сторона 3',self.right)
         layout.addLayout(form)
-        scroll=QScrollArea();scroll.setWidgetResizable(True)
-        content=QWidget();self.grid=QGridLayout(content);scroll.setWidget(content)
-        layout.addWidget(scroll,1)
+        self.scroll=QScrollArea();self.scroll.setWidgetResizable(True)
+        layout.addWidget(self.scroll,1)
         self.notice=QLabel();self.notice.setWordWrap(True);layout.addWidget(self.notice)
         buttons=QDialogButtonBox()
         self.save=buttons.addButton('Подтвердить состав матча',QDialogButtonBox.ButtonRole.AcceptRole)
         self.save.setObjectName('primary')
         buttons.addButton('Отмена',QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(self._save);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
+        index=self.match.findData(str(match_id)) if match_id is not None else (1 if self.match.count()>1 else 0)
+        self.match.setCurrentIndex(max(0,index))
         self.match.currentIndexChanged.connect(self._select)
         self.left.currentIndexChanged.connect(self._refresh)
         self.right.currentIndexChanged.connect(self._refresh)
-        index=self.match.findData(str(match_id)) if match_id is not None else (1 if self.match.count()>1 else 0)
-        self.match.setCurrentIndex(max(0,index))
         self._select()
 
     def _select(self,*_):
@@ -236,9 +235,22 @@ class RosterReviewDialog(QDialog):
         for p,combo in self.mapping:
             self._drafts[p['identity']]=(combo.property('rosterTeam'),combo.currentText(),
                 self.account_fields[p['identity']].text())
-        while self.grid.count():
-            item=self.grid.takeAt(0)
-            if item.widget():item.widget().deleteLater()
+        # A modal exec() starts a nested event loop. Deferred deletion of
+        # widgets created before exec() can wait until the modal closes.
+        # Detach the entire old content synchronously so ghost fields cannot
+        # appear on top of the new grid, even during rapid team changes.
+        old=self.scroll.takeWidget()
+        if old is not None:
+            old.hide();old.setParent(None);old.deleteLater()
+        content=QWidget()
+        self.grid=QGridLayout(content)
+        self.grid.setContentsMargins(8,8,8,8)
+        self.grid.setHorizontalSpacing(8)
+        self.grid.setVerticalSpacing(5)
+        for col,width,stretch in ((0,180,2),(1,155,1),(2,235,3)):
+            self.grid.setColumnMinimumWidth(col,width)
+            self.grid.setColumnStretch(col,stretch)
+        self.scroll.setWidget(content)
         self.mapping=[];self.account_fields={}
         m=self.matches.get(self.match.currentData())
         self.notice.clear()
@@ -246,12 +258,15 @@ class RosterReviewDialog(QDialog):
         valid=bool(self.left.currentData() and self.right.currentData() and self.left.currentData()!=self.right.currentData())
         self.save.setEnabled(valid)
         for col,caption in enumerate(('Игрок в матче','Steam Account ID / SteamID64','Турнирный ник (можно ввести новый)')):
-            self.grid.addWidget(QLabel(caption),0,col)
-        self.grid.setColumnStretch(2,1)
+            heading=QLabel(caption);heading.setWordWrap(True)
+            heading.setTextFormat(Qt.TextFormat.PlainText)
+            self.grid.addWidget(heading,0,col)
         for i,p in enumerate(m['players'],1):
             side=p['side']; team=self.teams.get((self.left if side==2 else self.right).currentData())
             combo=choice();combo.addItem('— оставить игровой ник —',None)
             combo.setEditable(True);combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(18)
             combo.setProperty('rosterTeam',team['id'] if team else None)
             possible=[]
             account=int(p['account_id']) if p['account_id'] else None
@@ -278,6 +293,8 @@ class RosterReviewDialog(QDialog):
             combo.currentIndexChanged.connect(use_registered)
             raw=QLabel(f"{'Amber' if side==2 else 'Sapphire'} · {p['name']}")
             raw.setTextFormat(Qt.TextFormat.PlainText)
+            raw.setWordWrap(True)
+            raw.setToolTip(raw.text())
             combo.setEnabled(bool(team))
             self.grid.addWidget(raw,i,0);self.grid.addWidget(id_edit,i,1);self.grid.addWidget(combo,i,2)
             self.mapping.append((p,combo))
