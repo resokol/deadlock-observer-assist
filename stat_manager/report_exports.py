@@ -5,6 +5,7 @@ from math import isfinite
 import re
 from observer_assist.dsm_overlay_history import lan_history_id,parse_lan_history_scope
 from .history import METRICS
+from .export_profiles import export_side
 from .table_layout import global_cell
 
 REPORT_KINDS=('matches','players','teams','heroes','records','series')
@@ -60,7 +61,8 @@ def _report_table(store,identifier):
               if season is None or r['season']==season))
     matches=store.matches(**filters)
     if kind=='matches':
-        return _table(MATCH_FIELDS,({**m,'played_at':datetime.fromtimestamp(m['played_at'],store.timezone).isoformat(timespec='seconds')} for m in matches))
+        return _table(MATCH_FIELDS,({**m,'winning_side':export_side(m['winning_side']),
+                                     'played_at':datetime.fromtimestamp(m['played_at'],store.timezone).isoformat(timespec='seconds')} for m in matches))
     if kind=='teams':
         by_team=defaultdict(list)
         for m in matches:
@@ -133,7 +135,7 @@ def _encode_day_archive(store,tid,day):
     performances=[]
     for m in matches:
         for p in m['players']:
-            performances.append({'match_id':m['match_id'],**{k:_rounded(p.get(k)) for k in ('identity','account_id','name','side','hero_id',*METRICS)}})
+            performances.append({'match_id':m['match_id'],**{k:_rounded(p.get(k)) for k in ('identity','account_id','name','hero_id',*METRICS)},'side':export_side(p['side'])})
     tables={kind:profile_rows(*report_table(store,report_id(tid,kind,day=day))) for kind in REPORT_KINDS if kind!='series'}
     return json.dumps({'schema':'deadlock-day-archive','version':2,'tournament':event['name'],'day':day.isoformat(),
                        'receivedMatchCount':len(match_ids),'includedMatchCount':len(match_ids)-len(unmatched),

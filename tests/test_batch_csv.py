@@ -33,6 +33,8 @@ def test_batch_csv_final_only_dates_scope_and_no_overwrite(tmp_path):
         assert {r['match_id'] for r in rows} == {'10'}
         assert {r['team_name'] for r in rows} == {'A', 'B'}
         assert {r['hero_damage'] for r in rows} == {'6030'}
+        assert {r['side'] for r in rows} == {'1', '2'}
+        assert {r['winning_side'] for r in rows} == {'1'}
         target.write_text('operator edit', encoding='utf-8')
         second = export_final_csvs(db, output, tournament_id=cup)
         assert (second.saved, second.skipped, second.errors) == (0, 2, ())

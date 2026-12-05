@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from sqlite3 import Error as SqliteError
 
-from .export_profiles import csv_text
+from .export_profiles import csv_text, export_side
 from .tournament_exports import compact_final_match_table
 
 
@@ -35,7 +35,14 @@ def export_final_csvs(store, directory, *, tournament_id=None):
             table = compact_final_match_table(store, mid, 'players', stable=True)
             if not table or not table[1]:
                 raise ValueError('No final player data')
-            body = csv_text(*table).encode('utf-8-sig')
+            headers, rows = table
+            side_index = headers.index('side')
+            winner = export_side(match['winning_side'])
+            headers = (*headers[:side_index], 'winning_side', *headers[side_index:])
+            body = csv_text(headers, [
+                [*row[:side_index], winner, export_side(row[side_index]), *row[side_index+1:]]
+                for row in rows
+            ]).encode('utf-8-sig')
             # Exclusive creation also protects against another export writing
             # the same filename between the existence check and this open.
             try:

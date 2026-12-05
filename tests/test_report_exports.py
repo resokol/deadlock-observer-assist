@@ -27,6 +27,7 @@ def test_purpose_specific_reports_and_archive(tmp_path):
         rows=data('matches',season='Qualification')
         assert {r['match_id'] for r in rows}=={'10','11'}
         assert all('identity' not in r for r in rows)
+        assert {r['match_id']:r['winning_side'] for r in rows}=={'10':1,'11':2}
         players=data('players',day=day)
         assert len(players)==2 and len({r['identity'] for r in players})==2
         p=next(r for r in players if r['account_id']=='1')
@@ -43,6 +44,7 @@ def test_purpose_specific_reports_and_archive(tmp_path):
         archive=json.loads(encode_day_archive(db,cup,day))
         assert archive['receivedMatchCount']==2 and len(archive['matches'])==2
         assert len(archive['matchPlayers'])==4
+        assert {r['side'] for r in archive['matchPlayers']}=={1,2}
         assert len({(r['match_id'],r['identity']) for r in archive['matchPlayers']})==4
         assert len(archive['players'])==2
         server=start_export('127.0.0.1/8','test-key',lambda:snapshot_payload({},[]),port=0,

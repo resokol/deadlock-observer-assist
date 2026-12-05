@@ -104,6 +104,11 @@ def render_export(snapshots, profile, player_data, match_id, ordinary_rows):
                                       for value in slot_values.get((side, slot), empty)))]
 
 
+def export_side(side):
+    """Operator-facing numbering: Amber=1, Sapphire=2; unknown is blank."""
+    return {2: 1, 3: 2}.get(side)
+
+
 def csv_text(headers, rows):
     output = io.StringIO(newline='')
     writer = csv.writer(output)
