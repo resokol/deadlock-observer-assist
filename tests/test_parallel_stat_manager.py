@@ -287,3 +287,67 @@ def test_intake_context_persists_across_tournament_switch_and_restart(tmp_path):
     finally:
         queue.close()
         db.close()
+
+
+def test_edit_queue_discards_inflight_final_and_keeps_other_matches(tmp_path):
+    from stat_manager.final_queue import FinalQueueRequests,QueueEdit
+    db=HistoryStore(tmp_path/'db')
+    cup=db.save_tournament('Cup');later=db.save_tournament('Later')
+    db.register_match_intake(('1','2','3'),cup,'Qualification')
+    control=FinalQueueRequests()
+    old_started=Event();release_old=Event()
+    called=[]
+    def fetch(ident):
+        called.append(ident)
+        if ident=='1':
+            old_started.set()
+            assert release_old.wait(5)
+        return metadata(ident)
+    queue=FinalMatchQueue(('1','2','3'),db,lambda *_:None,season='Main',tournament_provider=lambda:later,
+                          fetch=fetch,profiles=lambda a:{str(x):f'Name {x}' for x in a},
+                          add_requests=control,intake_pre_registered=True)
+    try:
+        queue.step()
+        assert old_started.wait(2)
+        # GUI persists the scope before notifying the coordinator.
+        with control.lock:
+            db.revise_match_intake('1','4',later,'Main')
+            control.put(QueueEdit('1','4'))
+        release_old.set()
+        end=time.monotonic()+5
+        while queue.done!={'2','3','4'} and time.monotonic()<end:
+            queue.step();time.sleep(.02)
+        assert queue.ids==('4','2','3') and queue.done=={'2','3','4'}
+        assert '1' not in queue.pending and '1' not in queue.state
+        assert {m['match_id'] for m in db.matches(tournament_id=cup,season='Qualification')}=={'2','3','4'}
+        assert not db.matches(match_id='1') and not db.final_matches('1')
+        assert db.match_intake_contexts(['1','4'])=={'4':(cup,'Qualification')}
+        # Excluding an already saved game removes it only from the queue.
+        with control.lock:
+            db.revise_match_intake('2',None,later,'Main');control.put(QueueEdit('2'))
+        queue.step()
+        assert queue.ids==('4','3') and db.matches(match_id='2')
+        assert db.match_intake_contexts(['2'])=={'2':(cup,'Qualification')}
+        assert called.count('4')==1
+    finally:
+        release_old.set();queue.close();db.close()
+
+
+def test_queue_edit_stops_only_removed_decoder(tmp_path):
+    from stat_manager.final_queue import FinalQueueRequests,QueueEdit,Decoder
+    from threading import Thread
+    db=HistoryStore(tmp_path/'db')
+    db.register_match_intake(('1','2'),0,'Qualification')
+    control=FinalQueueRequests()
+    q=FinalMatchQueue(('1','2'),db,lambda *_:None,fetch=lambda _:None,profiles=lambda _: {},
+                      add_requests=control,intake_pre_registered=True)
+    stops=[Event(),Event()]
+    for ident,stop in zip(('1','2'),stops):
+        worker=Thread(target=stop.wait,daemon=True);worker.start()
+        q.decoders[ident]=Decoder(stop,worker)
+    try:
+        control.put(QueueEdit('1'))
+        q.step()
+        assert stops[0].is_set() and not stops[1].is_set()
+        assert q.ids==('2',)
+    finally:q.close();db.close()

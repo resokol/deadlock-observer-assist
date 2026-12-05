@@ -1,8 +1,9 @@
 """Collect exact completed games by ID, without running or needing a game HUD."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from threading import Event, Thread, Lock
-from queue import Empty
+from threading import Event, Thread, Lock, RLock
+from queue import Empty, SimpleQueue
+from contextlib import nullcontext
 from time import monotonic, time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -115,12 +116,32 @@ class Decoder:
     worker:Thread
 
 
+@dataclass(frozen=True)
+class QueueEdit:
+    old: str
+    new: str | None = None
+
+
+class FinalQueueRequests:
+    """Serialize operator edits with collector commits, never with network IO."""
+    def __init__(self):
+        self.lock=RLock()
+        self.queue=SimpleQueue()
+
+    def put(self,request):
+        with self.lock:self.queue.put(request)
+
+    def get_nowait(self):
+        return self.queue.get_nowait()
+
+
 class FinalMatchQueue:
     """Unlimited queued IDs; bounded metadata traffic and operator-set decoder concurrency."""
     def __init__(self,ids,store,notify,*,season='',tournament_provider=lambda:0,decoders=0,
-                 fetch=_match_metadata,profiles=public_names,decode=read_records,add_requests=None):
+                 fetch=_match_metadata,profiles=public_names,decode=read_records,add_requests=None,intake_pre_registered=False):
         self.ids=()
         self.add_requests=add_requests
+        self.intake_pre_registered=intake_pre_registered
         self.store,self.notify=store,notify
         self.season,self.tournament_provider=season,tournament_provider
         self.fetch,self.profiles,self.decode=fetch,profiles,decode
@@ -136,11 +157,30 @@ class FinalMatchQueue:
         """Coordinator-thread only; add rounds without interrupting active work."""
         known=set(self.ids)
         new=tuple(dict.fromkeys(i for i in ids if i not in known))
-        self.store.register_match_intake(new,self.tournament_provider(),self.season)
+        if not self.intake_pre_registered:
+            self.store.register_match_intake(new,self.tournament_provider(),self.season)
         self.ids+=new
         for ident in new:
             if self.store.matches(match_id=ident):
                 self.done.add(ident);self.state[ident]='saved'
+
+    def edit_ids(self,edit):
+        """Cancel pending work for one ID; existing durable finals stay intact."""
+        old,new=edit.old,edit.new
+        if old not in self.ids or new==old:return
+        position=self.ids.index(old)
+        self.ids=tuple(i for i in self.ids if i!=old)
+        future=self.pending.pop(old,None)
+        if future is not None:future.cancel()
+        decoder=self.decoders.get(old)
+        if decoder:decoder.stop.set()
+        self.done.discard(old)
+        for mapping in (self.state,self.due,self.attempts,self.decoder_due,self.blocked_check):
+            mapping.pop(old,None)
+        with self.lock:self.rosters.pop(old,None)
+        if new and new not in self.ids:
+            self.add_ids((new,))
+            self.ids=(*self.ids[:position],new,*self.ids[position:-1])
 
     def _fetch(self,ident):
         document=self.fetch(ident)
@@ -170,13 +210,20 @@ class FinalMatchQueue:
                 if account and p.get('team') in (2,3) and p.get('heroId') and isinstance(name,str) and name.strip():
                     names[(str(account),p['team'],str(p['heroId']))]=name
             with self.lock:
-                self.rosters.setdefault(ident,{}).update(names)
+                if not stop.is_set():self.rosters.setdefault(ident,{}).update(names)
         try:
             self.decode(ident,receive,stop)
         except (OSError,ValueError):
             pass
 
     def step(self,now=None,*,blocked=()):
+        # A GUI edit that has returned cannot race a subsequent final commit.
+        # External API fetches remain in the pool, outside this gate.
+        gate=getattr(self.add_requests,'lock',None)
+        with gate if gate is not None else nullcontext():
+            self._step(now,blocked=blocked)
+
+    def _step(self,now=None,*,blocked=()):
         now=monotonic() if now is None else now
         blocked=set(blocked)
         if self.add_requests is not None:
@@ -186,12 +233,17 @@ class FinalMatchQueue:
                     additional=self.add_requests.get_nowait()
                 except Empty:
                     break
-                self.add_ids(additional)
+                if isinstance(additional,QueueEdit):self.edit_ids(additional)
+                else:self.add_ids(additional)
+            else:
+                # Don't commit a result while a later queued edit may cancel it.
+                return
         for ident,decoder in list(self.decoders.items()):
-            if ident in blocked or ident in self.done:
+            if ident not in self.ids or ident in blocked or ident in self.done:
                 decoder.stop.set()
             if not decoder.worker.is_alive():
-                self.decoders.pop(ident); self.decoder_due[ident]=now+90
+                self.decoders.pop(ident)
+                if ident in self.ids:self.decoder_due[ident]=now+90
         for ident,future in list(self.pending.items()):
             if not future.done():continue
             del self.pending[ident]

@@ -49,7 +49,8 @@ from .qt_tournaments import TournamentSetupDialog, RosterReviewDialog, needs_ros
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
 from .source_tv import validate_match_id
 from .multi_hud import hud_urls, run_parallel
-from .final_queue import match_ids, FinalMatchQueue
+from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEdit
+from contextlib import nullcontext
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
 from .tournament_exports import tournament_table, export_id, season_export_id
@@ -788,9 +789,13 @@ class StatManagerWindow(QWidget):
         actions=QGridLayout()
         self.append_ids_button=self.button('Добавить Match ID…',self.append_match_ids,primary=True)
         actions.addWidget(self.append_ids_button,0,0)
-        actions.addWidget(self.button('Открыть сохранённые матчи',lambda:self.open_section('database',tab='records')),0,1)
+        self.edit_queue_button=self.button('Править Match ID…',self.edit_selected_queue_id)
+        actions.addWidget(self.edit_queue_button,0,1)
+        actions.addWidget(self.button('Открыть сохранённые матчи',lambda:self.open_section('database',tab='records')),1,1)
         self.review_queue_button=self.button('Подтвердить матч…',lambda:self.review_queue_match())
-        actions.addWidget(self.review_queue_button,1,0,1,2)
+        actions.addWidget(self.review_queue_button,1,0)
+        self.queue_table.itemSelectionChanged.connect(self._update_queue_edit_button)
+        self.edit_queue_button.setEnabled(False)
         self.queue_table.cellDoubleClicked.connect(lambda *_:self.review_queue_match(force_selected=True))
         panel.addLayout(actions)
         self.queue_hint=self.dynamic_label()
@@ -928,6 +933,85 @@ class StatManagerWindow(QWidget):
         self.render_final_queue()
         return True
 
+    def _selected_queue_id(self):
+        row=self.queue_table.currentRow()
+        item=self.queue_table.item(row,0) if row>=0 else None
+        return item.text() if item else None
+
+    def _update_queue_edit_button(self):
+        self.edit_queue_button.setEnabled(bool(self._selected_queue_id()) and
+                (self.worker is None or self.parallel_active and self._final_add_requests is not None))
+
+    def edit_selected_queue_id(self):
+        old=self._selected_queue_id()
+        if not old:return
+        dialog=QDialog(self);dialog.setWindowTitle(self.t('Править Match ID…'));dialog.resize(510,220)
+        layout=QVBoxLayout(dialog)
+        layout.addWidget(label(self.t('Текущий Match ID: {match}',match=old)))
+        field=QLineEdit(old)
+        field.setPlaceholderText(self.t('Правильный Match ID'))
+        layout.addWidget(field)
+        note=label(self.t('Замена или исключение не удаляет сохранённую статистику. Остальные матчи продолжают собираться.'),subtle=True)
+        layout.addWidget(note)
+        error=label('',subtle=True);layout.addWidget(error)
+        buttons=QHBoxLayout()
+        def apply(new):
+            if self.edit_queued_match(old,new):
+                dialog.accept()
+            else:
+                message,values=self.source_message
+                error.setText(self.t(message,**values))
+        replace=self.button('Заменить',lambda:apply(field.text()),primary=True)
+        remove=self.button('Исключить из очереди',lambda:apply(None))
+        buttons.addWidget(replace);buttons.addWidget(remove)
+        buttons.addWidget(self.button('Отмена',dialog.reject))
+        layout.addLayout(buttons)
+        field.selectAll();field.setFocus()
+        dialog.exec();dialog.deleteLater()
+
+    def edit_queued_match(self,old,new=None):
+        """Change one member of the queue; don't mutate stored match results."""
+        if self.worker is not None and (not self.parallel_active or self._final_add_requests is None):
+            self.source_error('Правка очереди недоступна для этого источника.')
+            return False
+        try:
+            old=validate_match_id(str(old))
+            ids=match_ids(self.final_ids_edit.toPlainText())
+            if old not in ids:raise ValueError('Матч больше не находится в очереди.')
+            if new is not None:
+                new=validate_match_id(str(new).strip())
+                if new==old:
+                    self.source_error('')
+                    return True
+                if new in ids:raise ValueError('Этот Match ID уже есть в очереди.')
+        except ValueError as error:
+            self.source_error(str(error));return False
+        control=self._final_add_requests if self.worker is not None else None
+        gate=getattr(control,'lock',None)
+        prior=self.final_ids_edit.toPlainText()
+        revised=[new if ident==old else ident for ident in ids if ident!=old or new is not None]
+        with gate if gate is not None else nullcontext():
+            saved=bool(self.history_store and self.history_store.matches(match_id=old))
+            self.final_ids_edit.setPlainText('\n'.join(revised))
+            if not self.save_settings():
+                self.final_ids_edit.setPlainText(prior)
+                return False
+            try:
+                if self.history_store:self.history_store.revise_match_intake(old,new,self.tournament_context,self.season_input.text())
+            except (SqliteError,OSError,ValueError) as error:
+                self.final_ids_edit.setPlainText(prior);self.save_settings();self.source_error(str(error));return False
+            if control is not None:control.put(QueueEdit(old,new))
+        self._queue_details.pop(old,None)
+        if new:self._queue_details.pop(new,None)
+        self._queue_report={**self._queue_report,'matches':[(ident,state) for ident,state in self._queue_report.get('matches',()) if ident!=old and ident!=new]}
+        self.source_error('')
+        self.render_final_queue()
+        if new is not None:
+            self.queue_table.selectRow(revised.index(new))
+        elif revised:self.queue_table.selectRow(min(ids.index(old),len(revised)-1))
+        self.set_status('Очередь изменена. Старый финал сохранён в базе.' if saved else 'Очередь изменена. Остальные матчи продолжают собираться.')
+        return True
+
     def render_final_queue(self,*_):
         if not hasattr(self,'queue_table'):
             return
@@ -1000,6 +1084,7 @@ class StatManagerWindow(QWidget):
         if hasattr(self,'review_queue_button'):
             self.review_queue_button.setText(self.t('Подтвердить матч…')+(f' ({review})' if review else ''))
             self.review_queue_button.setEnabled(bool(saved))
+        if hasattr(self,'edit_queue_button'):self._update_queue_edit_button()
 
     def add_write_export_tab(self):
         page = QWidget()
@@ -1671,7 +1756,7 @@ class StatManagerWindow(QWidget):
                          hud_sources=sources,final_ids=ids,parallel=parallel,decoder_limit=self.decoder_limit.value(),
                          season=inputs['season'])
         self.parallel_active=parallel
-        self._final_add_requests=SimpleQueue() if parallel else None
+        self._final_add_requests=FinalQueueRequests() if parallel else None
         args.final_add_requests=self._final_add_requests
         self._queue_report={'matches':[(ident,'queued') for ident in ids],'decoders':0,'maximum':self.decoder_limit.value()}
         self._queue_details={}
@@ -1755,7 +1840,7 @@ class StatManagerWindow(QWidget):
                 provider=lambda: self.tournament_context
                 queue=FinalMatchQueue(args.final_ids,self.history_store,observe,season=args.season,
                                       tournament_provider=provider,decoders=args.decoder_limit,
-                                      add_requests=getattr(args,'final_add_requests',None))
+                                      add_requests=getattr(args,'final_add_requests',None),intake_pre_registered=True)
                 run_parallel(args,self.history_store,stop,observe,selection=lambda:self.multi_selected_slot,
                              tournament_provider=provider,season=args.season,final_queue=queue)
             else:

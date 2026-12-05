@@ -241,6 +241,22 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     int(tournament_id or 0),str(season or '').strip())
                 self._db.execute('INSERT OR IGNORE INTO match_intake_context VALUES(?,?,?)',(ident,*context))
 
+    def revise_match_intake(self, old, new, tournament_id, season):
+        """Replace a queued ID using its frozen intake scope. Never delete a match."""
+        old=str(old)
+        with self._lock,self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            prior=self._db.execute('SELECT tournament_id,season FROM match_intake_context WHERE match_id=?',(old,)).fetchone()
+            context=(prior['tournament_id'],prior['season']) if prior else (int(tournament_id or 0),str(season or '').strip())
+            if new:
+                new=str(new)
+                existing=self._db.execute("""SELECT m.season,tm.tournament_id FROM matches m
+                    LEFT JOIN tournament_matches tm USING(match_id) WHERE m.match_id=? AND m.final=1""",(new,)).fetchone()
+                target=(existing['tournament_id'] or 0,existing['season']) if existing else context
+                self._db.execute('INSERT OR IGNORE INTO match_intake_context VALUES(?,?,?)',(new,*target))
+            # Forget a mistaken, unused registration; a saved match's context remains immutable.
+            self._db.execute('DELETE FROM match_intake_context WHERE match_id=? AND NOT EXISTS(SELECT 1 FROM matches WHERE match_id=?)',(old,old))
+
     def tournament_stages(self, tournament_id):
         with self._lock:
             return [row[0] for row in self._db.execute(

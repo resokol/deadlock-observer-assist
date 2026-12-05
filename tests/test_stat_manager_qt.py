@@ -1006,3 +1006,39 @@ def test_queue_review_opens_specific_unconfirmed_match_and_column_filters(window
     assert proxy.rowCount()==1
     proxy.clear_column_filters()
     assert proxy.rowCount()==2
+
+
+def test_edit_queue_id_preserves_original_scope_and_saved_stats(window):
+    from stat_manager.final_queue import FinalQueueRequests,QueueEdit
+    from test_parallel_stat_manager import frame
+    db=window.history_store
+    cup=db.save_tournament('Cup');other=db.save_tournament('Other')
+    window.refresh_tournaments()
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(cup))
+    window.season_input.setText('Qualification')
+    assert window.add_match_ids('101 102 103')
+    db.record_match(frame(102,final=True),tournament_id=cup,season='Qualification')
+    window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(other))
+    window.season_input.setText('Main')
+    control=FinalQueueRequests()
+    window.worker=object();window.parallel_active=True;window._final_add_requests=control
+    try:
+        window.queue_table.selectRow(0)
+        assert window.edit_queue_button.isEnabled()
+        assert not window.edit_queued_match('101','102')
+        assert not window.edit_queued_match('101','wrong')
+        assert window.edit_queued_match('101','00104')
+        assert control.get_nowait()==QueueEdit('101','104')
+        assert window.settings.value('final_match_ids').splitlines()==['104','102','103']
+        assert db.match_intake_contexts(['101','104'])=={'104':(cup,'Qualification')}
+        assert window.queue_table.item(0,0).text()=='104'
+        assert window.edit_queued_match('102',None)
+        assert control.get_nowait()==QueueEdit('102')
+        assert db.matches(match_id='102')
+        assert window.settings.value('final_match_ids').splitlines()==['104','103']
+        assert window.edit_queued_match('103',None)
+        assert not db.match_intake_contexts(['103'])
+        assert window.settings.value('final_match_ids')=='104'
+    finally:
+        window.worker=None;window.parallel_active=False;window._final_add_requests=None

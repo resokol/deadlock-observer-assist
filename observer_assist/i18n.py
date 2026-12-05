@@ -2322,6 +2322,17 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    'Править Match ID…': 'Edit Match ID…',
+    'Текущий Match ID: {match}': 'Current Match ID: {match}',
+    'Правильный Match ID': 'Correct Match ID',
+    'Замена или исключение не удаляет сохранённую статистику. Остальные матчи продолжают собираться.': 'Replacing or excluding an ID preserves saved statistics. Other matches keep collecting.',
+    'Заменить': 'Replace',
+    'Исключить из очереди': 'Remove from queue',
+    'Правка очереди недоступна для этого источника.': 'Queue editing is unavailable for this source.',
+    'Матч больше не находится в очереди.': 'Match is no longer queued.',
+    'Этот Match ID уже есть в очереди.': 'This Match ID is already queued.',
+    'Очередь изменена. Старый финал сохранён в базе.': 'Queue updated. The existing final remains in the database.',
+    'Очередь изменена. Остальные матчи продолжают собираться.': 'Queue updated. Other matches continue collecting.',
     'Предпросмотр JSON': 'JSON preview',
     'Всего записей: {count}': 'Total records: {count}',
     'Настройки подключения': 'Connection settings',
