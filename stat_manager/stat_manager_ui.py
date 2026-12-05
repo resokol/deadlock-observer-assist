@@ -157,7 +157,7 @@ class StatManagerWindow(QWidget):
         self.display_match = ('Матч не получен', {})
         self.status_message = ('Укажите источник и нажмите «Подключить».', {})
         self.source_message = ('', {})
-        self.lan_message = 'Для другого ПК выберите интерфейс локальной сети. Для этого ПК подойдёт Loopback.'
+        self.lan_message = 'LAN-доступ отключён. Выберите IPv4 локальной сети.'
         self.export = None
         self.manual_documents = MappingProxyType({})
         self.lan_job = None
@@ -779,7 +779,9 @@ class StatManagerWindow(QWidget):
         self.queue_table.setAlternatingRowColors(True)
         self.queue_table.verticalHeader().hide()
         self.queue_table.verticalHeader().setDefaultSectionSize(25)
-        self.queue_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.queue_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        for i,width in ((0,104),(1,125),(3,68),(4,130),(5,154)):
+            self.queue_table.setColumnWidth(i,width)
         self.queue_table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
         self.queue_table.setMinimumHeight(120)
         panel.addWidget(self.queue_table,1)
@@ -792,7 +794,7 @@ class StatManagerWindow(QWidget):
         self.queue_table.cellDoubleClicked.connect(lambda *_:self.review_queue_match(force_selected=True))
         panel.addLayout(actions)
         self.queue_hint=self.dynamic_label()
-        panel.addWidget(self.queue_hint)
+        self.queue_hint.setParent(self.queue_group);self.queue_hint.hide()
         layout.addWidget(self.queue_group,1)
 
     def review_saved_match(self, match_id=None, *, only_pending=False):
@@ -857,13 +859,14 @@ class StatManagerWindow(QWidget):
         self.export_tournament_overlays()
 
     def export_daily_summary(self):
-        tid=self.broadcast_tournament.currentData() or self.tournament_context
+        tid=self.tournament_context or self.broadcast_tournament.currentData()
         if not self.history_store or not tid:
             self.source_error('Сначала выберите турнир для новых матчей.')
             return
         today=datetime.now(self.history_store.timezone).date().isoformat()
+        name=next((t['name'] for t in self.history_store.tournaments() if t['id']==tid),'—')
         value,ok=QInputDialog.getText(self,self.t('Сводка дня…'),
-                                      self.t('Дата начала матчей (ГГГГ-ММ-ДД, местное время)'),text=today)
+                                      name+' · '+self.t('Дата начала матчей (ГГГГ-ММ-ДД, местное время)'),text=today)
         if not ok:
             return
         try:
@@ -979,6 +982,7 @@ class StatManagerWindow(QWidget):
             summary+=' · '+self.t('Проверить: {count}',count=review)
         self.queue_summary.setText(summary)
         self.queue_hint.setText(self.t(hint)+' · '+self.t('Декодеры: {count}',count=self.decoder_limit.value()))
+        self.queue_summary.setToolTip(self.queue_hint.text())
         self.queue_progress.setRange(0,max(1,len(ids)))
         self.queue_progress.setValue(saved)
         self.queue_table.setHorizontalHeaderLabels([self.t(x) for x in ('Match ID','Состояние','Команды','Игроков','Победитель','Турнир и этап')])
@@ -990,7 +994,7 @@ class StatManagerWindow(QWidget):
                     cell=QTableWidgetItem()
                     self.queue_table.setItem(r,c,cell)
                 if cell.text()!=str(value):
-                    cell.setText(str(value))
+                    cell.setText(str(value));cell.setToolTip(str(value))
         if hasattr(self,'append_ids_button'):
             self.append_ids_button.setEnabled(self.worker is None or self.parallel_active)
         if hasattr(self,'review_queue_button'):
@@ -1137,15 +1141,13 @@ class StatManagerWindow(QWidget):
         self.lan_button = self.button('', self.toggle_export, primary=True)
         network_controls.addWidget(self.lan_button)
         network_form.addRow(network_controls)
-        network_form.addRow(self.texts.bind(label('', subtle=True),
-            'Для графстанции выберите IPv4 локальной сети. Скопируйте полный URL.'))
+        self.network_selector.setToolTip(self.t('Для графстанции выберите IPv4 локальной сети. Скопируйте полный URL.'))
         link_controls = QHBoxLayout()
         link_controls.addStretch(1)
         self.export_links_update = self.button('Обновить ссылки доступа', self.rotate_export_token)
         self.texts.bind(self.export_links_update,
                         'Прежние URL перестанут работать. Сначала закройте LAN-доступ.', 'setToolTip')
         link_controls.addWidget(self.export_links_update)
-        network_form.addRow(link_controls)
         self.lan_notice = self.dynamic_label()
         network_form.addRow(self.lan_notice)
         page.addWidget(network)
@@ -1191,6 +1193,7 @@ class StatManagerWindow(QWidget):
                                    'Скопируйте URL целиком. Ссылки дают доступ только к чтению данных; '
                                    'не публикуйте их вне доверенной локальной сети.'))
         compatibility_layout.addWidget(links)
+        compatibility_layout.addLayout(link_controls)
         compatibility_layout.addStretch(1)
 
         tournament, form = self.group('Выберите набор данных')
@@ -1219,7 +1222,7 @@ class StatManagerWindow(QWidget):
         form.addRow(self.broadcast_description)
         self.broadcast_preview=self.button('Предпросмотр JSON',self.preview_broadcast_json)
         form.addRow(self.broadcast_preview)
-        self.broadcast_links, self.broadcast_copy, self.broadcast_save = {}, {}, {}
+        self.broadcast_links, self.broadcast_copy, self.broadcast_save, self.broadcast_rows = {}, {}, {}, {}
         for file_format in ('json','csv'):
             row = QHBoxLayout()
             field = QLineEdit()
@@ -1229,14 +1232,16 @@ class StatManagerWindow(QWidget):
             field.setAccessibleName('LAN URL '+file_format.upper())
             self.texts.bind(field, 'Откройте LAN-доступ для получения URL', 'setPlaceholderText')
             self.texts.bind(field, 'Ссылка доступна для выделения и копирования вручную.', 'setToolTip')
-            form.addRow('LAN URL '+file_format.upper(),field)
-            save = self.button('Сохранить '+file_format.upper()+'…',
+            row.addWidget(field,1)
+            save = self.button('Сохранить…',
                                lambda _=False, fmt=file_format:self.save_tournament_broadcast(fmt))
-            copy = self.button('Копировать LAN URL '+file_format.upper(),
+            copy = self.button('Копировать URL',
                                lambda _=False, fmt=file_format:self.copy_tournament_broadcast(fmt))
-            row.addWidget(save)
             row.addWidget(copy)
-            form.addRow(row)
+            row.addWidget(save)
+            row_widget=QWidget();row.setContentsMargins(0,0,0,0);row_widget.setLayout(row)
+            form.addRow(file_format.upper(),row_widget)
+            self.broadcast_rows[file_format]=row_widget
             self.broadcast_links[file_format] = field
             self.broadcast_copy[file_format] = copy
             self.broadcast_save[file_format] = save
@@ -1544,7 +1549,7 @@ class StatManagerWindow(QWidget):
             self.broadcast_copy[fmt].setEnabled(bool(value))
             self.broadcast_save[fmt].setEnabled(enabled)
             visible=not (mode=='hud-history' and fmt=='csv')
-            self.broadcast_form.setRowVisible(field,visible)
+            self.broadcast_form.setRowVisible(self.broadcast_rows[fmt],visible)
             self.broadcast_copy[fmt].setVisible(visible)
             self.broadcast_save[fmt].setVisible(visible)
 
