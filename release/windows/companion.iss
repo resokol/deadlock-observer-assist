@@ -40,7 +40,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 #if Product == "dsm"
   #define DatabaseProduct "DSM"
-  #define DatabaseDefault "{userprofile}\.deadlock-stat-manager"
+  #define DatabaseDefault "{%USERPROFILE}\.deadlock-stat-manager"
 [CustomMessages]
 english.DatabaseTitle=Database storage
 english.DatabaseSubtitle=Choose a separate folder for the database.
