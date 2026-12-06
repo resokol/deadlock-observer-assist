@@ -20,6 +20,8 @@ if ($Product -ne 'dsm') {
     $PovArchive = (Resolve-Path $PovArchive).Path
 }
 if ($Product -ne 'dpm') {
+    & $Python -c "from google.auth.transport.requests import AuthorizedSession; from google.oauth2.service_account import Credentials"
+    if ($LASTEXITCODE -ne 0) { throw 'Install Google Sheets dependencies before freezing Stat Manager: google-auth[requests].' }
     if (!$Node) { throw 'A Windows Node.js 22+ executable is required for Stat Manager SourceTV.' }
     $Node = (Resolve-Path $Node).Path
     $nodeLicense = Join-Path (Split-Path -Parent $Node) 'LICENSE'

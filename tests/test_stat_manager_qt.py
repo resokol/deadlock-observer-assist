@@ -1360,3 +1360,66 @@ def test_export_categories_and_automatic_real_preview(window,app):
     assert model.rows[0][0]=='101'
     assert window.broadcast_save['json'].isVisible()
     assert 'HUD' in window.broadcast_preview_count.text()
+
+
+def test_cloud_sync_dialog_pins_selected_scope_and_tools_menu(window,app,monkeypatch,tmp_path):
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+    from stat_manager.qt_cloud_sync import CloudSyncDialog
+    from stat_manager.cloud_sync import CloudSyncEngine
+    from test_cloud_sync import keyfile
+    from test_alt3_qualification_rates import frame
+    db=window.history_store
+    cup=db.save_tournament('Cup')
+    a=db.save_team(cup,'A',['1']);db.save_team(cup,'B',['2'])
+    db.record_match(frame(101,1,2,600,6030,2,1000),tournament_id=cup,season='Qualification')
+    window.refresh_tournaments()
+    window.open_section('exports')
+    window.open_export_tool('data')
+    window.select_broadcast_mode('team-results')
+    window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
+    identifier=window.tournament_broadcast_identifier()
+    window.show();app.processEvents()
+    assert not window.export_tabs.tabBar().isVisible()
+    assert window.export_tools_button.isVisible() and window.cloud_button.isVisible()
+    assert window.export_tools_button.menu().actions()
+    window.open_export_tool('manual')
+    assert window.export_tools.currentIndex()==window.export_page_indexes['manual']
+    window.open_export_tool('data')
+    assert window.export_tabs.currentIndex()==0
+    dialog=CloudSyncDialog(window,window.t,dataset=identifier,title='Team results',
+        bindings=window.cloud_bindings,defaults={},persist=window.persist_cloud_bindings,statuses=lambda:window.cloud_statuses)
+    dialog.link.setText('https://docs.google.com/spreadsheets/d/test-sheet/edit')
+    dialog.tab.setText('Results')
+    dialog.credentials.setText(str(keyfile(tmp_path)))
+    monkeypatch.setattr(QMessageBox,'question',lambda *args:QMessageBox.StandardButton.Yes)
+    dialog.add_binding()
+    assert len(window.cloud_bindings)==1 and window.cloud_bindings[0].dataset==identifier
+    assert window.settings.value('cloud_bindings')[0]['credentials']==str(tmp_path/'service.json')
+    assert 'private_key' not in str(window.settings.value('cloud_bindings'))
+    # Select a different dataset. The existing sync must not follow it.
+    window.select_broadcast_mode('players-total')
+    assert identifier!=window.tournament_broadcast_identifier()
+    writes=[];now=[100.]
+    class Writer:
+        def __init__(self,b):self.b=b
+        def write(self,headers,rows):writes.append((self.b.dataset,headers,rows))
+        def close(self):pass
+    window.cloud_engine=CloudSyncEngine(Writer,clock=lambda:now[0])
+    window.cloud_sync_tick()
+    for _ in range(100):
+        if window.cloud_job is None:break
+        QTest.qWait(20)
+    assert writes and writes[0][0]==identifier and writes[0][1][0]=='team_name'
+    db.record_match(frame(102,1,2,600,7000,2,1000),tournament_id=cup,season='Qualification')
+    now[0]+=15;window.cloud_sync_tick()
+    for _ in range(100):
+        if window.cloud_job is None:break
+        QTest.qWait(20)
+    assert len(writes)==2
+    assert writes[1][2][0][2]==2 # played_matches updated, no duplicate rows
+    dialog.table.item(0,0).setCheckState(ui.Qt.CheckState.Unchecked)
+    assert not window.cloud_bindings[0].enabled
+    dialog.table.selectRow(0);dialog.remove_binding()
+    assert not window.cloud_bindings and window.settings.value('cloud_bindings')==[]
+    dialog.close()

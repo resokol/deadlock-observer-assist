@@ -34,6 +34,7 @@ from observer_assist.i18n_qt import LanguageController
 from observer_assist.windows_paste import install_windows_paste
 
 from .clipboard import copy_text
+from .cloud_sync import CloudSyncEngine, load_bindings, supported_dataset
 from .export_profiles import DEFAULT_PROFILE, csv_text, profile_rows, render_export
 from .field_view import FIELD_CAPTIONS, SOURCE_CAPTIONS, field_records, visible_fields
 from .history import HistoryStore
@@ -182,6 +183,11 @@ class StatManagerWindow(QWidget):
         self.lan_job = None
         self.batch_csv_job = None
         self.export_preview_job = None
+        self.cloud_bindings=load_bindings(self.settings.value('cloud_bindings',[],type=list))
+        self.cloud_engine=CloudSyncEngine()
+        self.cloud_job=None
+        self.cloud_statuses={}
+        self.cloud_dialog=None
         self._export_preview_serial = 0
         self._export_preview_request = None
         self._export_preview_key = object()
@@ -278,6 +284,9 @@ class StatManagerWindow(QWidget):
         self.timer = QTimer(self, interval=100)
         self.timer.timeout.connect(self.refresh)
         self.timer.start()
+        self.cloud_timer=QTimer(self,interval=2500)
+        self.cloud_timer.timeout.connect(self.cloud_sync_tick)
+        if self.start_workers:self.cloud_timer.start()
 
     @property
     def active_profile(self):
@@ -1412,6 +1421,20 @@ class StatManagerWindow(QWidget):
         from .qt_manual_json import OverlayTablesPanel
 
         page = self.add_page('exports')
+        heading=page.takeAt(0).widget()
+        heading_row=QHBoxLayout();heading_row.addWidget(heading,1)
+        self.export_tools_button=self.button('Инструменты',lambda:None)
+        tools_menu=QMenu(self.export_tools_button)
+        self.export_tools_button.setMenu(tools_menu)
+        for key,caption in (
+            ('data','К выгрузкам'),('profiles','Профили выгрузки'),('write','Запись Live-профиля'),
+            ('overlays','CSV оверлеев'),('manual','Ручной JSON'),('compatibility','Старые ссылки'),
+            ('diagnostics','Диагностика')):
+            action=tools_menu.addAction('')
+            self.texts.bind(action,caption)
+            action.triggered.connect(lambda _=False,k=key:self.open_export_tool(k))
+        heading_row.addWidget(self.export_tools_button)
+        page.addLayout(heading_row)
         network, network_form = self.group('LAN-выдача')
         network_controls = QHBoxLayout()
         self.network_selector = QComboBox()
@@ -1433,16 +1456,22 @@ class StatManagerWindow(QWidget):
         network_form.addRow(self.lan_notice)
         page.addWidget(network)
         self.export_tabs=QTabWidget()
+        self.export_tabs.tabBar().hide()
         self.export_page_indexes={}
         page.addWidget(self.export_tabs,1)
         data_page=QWidget();data_layout=QVBoxLayout(data_page)
         data_layout.setContentsMargins(9,8,9,8);data_layout.setSpacing(6)
         self.export_page_indexes['data']=self.export_tabs.addTab(data_page,self.t('Данные'))
         tools_page=QWidget();tools_layout=QVBoxLayout(tools_page)
-        self.export_tool_selector=QComboBox()
+        self.export_tool_selector=QComboBox(tools_page)
         self.export_tool_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.export_tool_selector.setMinimumContentsLength(15)
-        tools_layout.addWidget(self.export_tool_selector)
+        self.export_tool_selector.hide()
+        tool_heading=QHBoxLayout()
+        tool_heading.addWidget(self.button('← К выгрузкам',lambda:self.open_export_tool('data')))
+        self.export_tool_heading=self.dynamic_label()
+        tool_heading.addWidget(self.export_tool_heading,1)
+        tools_layout.addLayout(tool_heading)
         self.export_tools=QStackedWidget();tools_layout.addWidget(self.export_tools,1)
         self.export_advanced_tab=self.export_tabs.addTab(tools_page,self.t('Дополнительно'))
         compatibility_page=QWidget();compatibility_layout=QVBoxLayout(compatibility_page)
@@ -1541,6 +1570,9 @@ class StatManagerWindow(QWidget):
                              primary=file_format=='csv')
             self.broadcast_save[file_format]=save
             save_row.addWidget(save,1)
+        self.cloud_button=self.button('',self.open_cloud_sync)
+        self.update_cloud_button()
+        save_row.addWidget(self.cloud_button,1)
         output_form.addRow(save_row)
         for file_format in ('csv','json'):
             row=QHBoxLayout()
@@ -1618,7 +1650,7 @@ class StatManagerWindow(QWidget):
 
     def _refresh_export_tools(self):
         options(self.export_tool_selector,[(key,self.t(caption)) for key,caption in (
-             ('compatibility','Старые ссылки'),('profiles','Профили'),('write','Запись в файл'),
+             ('compatibility','Старые ссылки'),('profiles','Профили выгрузки'),('write','Запись Live-профиля'),
              ('overlays','CSV оверлеев'),('manual','Ручной JSON'),('diagnostics','Диагностика'))],
              self.export_tool_selector.currentData() or 'compatibility')
         self._select_export_tool()
@@ -1635,6 +1667,7 @@ class StatManagerWindow(QWidget):
         key=self.export_tool_selector.currentData()
         if key not in self.export_page_indexes:return
         self.export_tools.setCurrentIndex(self.export_page_indexes[key])
+        self.export_tool_heading.setText(self.export_tool_selector.currentText())
         self._export_tab_changed(self.export_tabs.currentIndex())
 
     def _export_tab_changed(self,index):
@@ -1673,6 +1706,7 @@ class StatManagerWindow(QWidget):
         self.export_tabs.setTabText(0,self.t('Данные'))
         self.export_tabs.setTabText(self.export_advanced_tab,self.t('Дополнительно'))
         self._refresh_export_tools()
+        self.update_cloud_button()
         self.render_status()
         self._update_capture_mode()
         self.render_final_queue()
@@ -1843,6 +1877,71 @@ class StatManagerWindow(QWidget):
         if not kind or kind in ('series','teamresults') and day is not None:return None
         from .report_exports import report_id
         return report_id(tid,kind,season=season,day=day,**selection)
+
+    def update_cloud_button(self):
+        count=sum(b.enabled for b in self.cloud_bindings)
+        self.cloud_button.setText(self.t('Автообновление… ({count})',count=count) if count else self.t('Автообновление…'))
+        self.cloud_button.setToolTip(self.t('Автоматически обновлять выбранные наборы в Google Sheets.'))
+
+    def open_cloud_sync(self):
+        from .qt_cloud_sync import CloudSyncDialog
+        identifier=self.tournament_broadcast_identifier()
+        mode=self.broadcast_mode.currentData()
+        parts=[self.broadcast_mode.currentText()]
+        if mode in ('match','match-teams','hud-live'):
+            parts.append(self.broadcast_match.currentText())
+        else:
+            parts.extend((self.broadcast_tournament.currentText(),self.broadcast_season.currentText(),self.broadcast_cohort.currentText()))
+        title=' · '.join(p for p in parts if p)
+        defaults={'spreadsheet':self.settings.value('cloud_last_spreadsheet',self.inputs['sheet'].text(),type=str),
+                  'credentials':self.settings.value('cloud_last_credentials',self.inputs['credentials'].text(),type=str),
+                  'tab':('DSM - '+self.broadcast_mode.currentText())[:100]}
+        dialog=CloudSyncDialog(self,self.t,dataset=identifier,title=title,bindings=self.cloud_bindings,
+            defaults=defaults,persist=self.persist_cloud_bindings,statuses=lambda:self.cloud_statuses)
+        self.cloud_dialog=dialog
+        dialog.exec()
+        self.cloud_dialog=None
+        dialog.deleteLater()
+
+    def persist_cloud_bindings(self,bindings,defaults=None):
+        # Persist only explicit operator-approved bindings. Private key contents
+        # are never copied into settings; only the selected local file path.
+        values={'cloud_bindings':[b.to_dict() for b in bindings]}
+        if defaults:
+            values.update({'cloud_last_spreadsheet':defaults['spreadsheet'],'cloud_last_credentials':defaults['credentials']})
+        old={k:self.settings.value(k) for k in values}
+        for k,v in values.items():self.settings.setValue(k,v)
+        try:self.settings.sync()
+        except OSError:
+            for k,v in old.items():
+                if v is None:self.settings.remove(k)
+                else:self.settings.setValue(k,v)
+            return False
+        self.cloud_bindings=tuple(bindings)
+        self.update_cloud_button()
+        if self.start_workers:self.cloud_sync_tick()
+        return True
+
+    def cloud_sync_tick(self):
+        if self.closing or self.cloud_job is not None:return
+        if not self.cloud_bindings and not self.cloud_statuses:return
+        bindings=self.cloud_bindings
+        store=self.history_store
+        tables=dict(self.multi_tables)
+        if hasattr(self,'published'):tables['live-current']=self.published.players
+        def provide(identifier):
+            return tables.get(identifier) if identifier in tables else tournament_table(store,identifier)
+        def sync():
+            try:result=self.cloud_engine.step(bindings,provide)
+            except Exception:result={}
+            self.events.put((None,'cloud_sync',result))
+        self.cloud_job=Thread(target=sync,daemon=True)
+        self.cloud_job.start()
+
+    def receive_cloud_sync(self,statuses):
+        self.cloud_job=None
+        self.cloud_statuses=statuses
+        if self.cloud_dialog is not None:self.cloud_dialog.refresh_status()
 
     def export_preview_visible(self):
         return (hasattr(self,'export_tabs') and self.sections.currentIndex()==self.page_indexes.get('exports')
@@ -2254,6 +2353,8 @@ class StatManagerWindow(QWidget):
                 self.receive_batch_csv(*value)
             elif kind == 'export_preview':
                 self.receive_export_preview(*value)
+            elif kind == 'cloud_sync':
+                self.receive_cloud_sync(value)
             elif generation == self.generation and not self.closing:
                 changed |= self.receive(kind, value)
         if self.worker is not None and not self.worker.is_alive():
@@ -2264,7 +2365,7 @@ class StatManagerWindow(QWidget):
             if self.stop_event.is_set():
                 self.set_status('Сбор остановлен.')
         if self.closing:
-            if self.worker is None and self.lan_job is None and self.batch_csv_job is None and self.export_preview_job is None and not self.gold_import_panel.busy:
+            if self.worker is None and self.lan_job is None and self.batch_csv_job is None and self.export_preview_job is None and self.cloud_job is None and not self.gold_import_panel.busy:
                 self.close()
             return
         if changed:
@@ -2890,14 +2991,16 @@ class StatManagerWindow(QWidget):
     def closeEvent(self, event):
         self.closing = True
         self.broadcast_preview_timer.stop()
+        self.cloud_timer.stop()
         self.stop_event.set()
         if self.end_prediction():
             self.update_views()
-        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None or self.batch_csv_job is not None or self.export_preview_job is not None or self.gold_import_panel.busy:
+        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None or self.batch_csv_job is not None or self.export_preview_job is not None or self.cloud_job is not None or self.gold_import_panel.busy:
             self.set_status('Остановка…')
             event.ignore()
             return
         self.timer.stop()
+        self.cloud_engine.close()
         self.manual_panel.finish()
         self.save_settings()
         if self.export is not None:

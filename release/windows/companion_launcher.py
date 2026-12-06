@@ -14,6 +14,8 @@ def main():
             # without launching it. A valid update key alone is insufficient.
             from manager_entry import main as launch
             from stat_manager import hud_import, qt_gold_analytics
+            from google.auth.transport.requests import AuthorizedSession
+            from google.oauth2.service_account import Credentials
         return 0
     from manager_entry import main as launch
 
