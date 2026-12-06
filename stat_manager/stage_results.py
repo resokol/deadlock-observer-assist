@@ -30,6 +30,17 @@ class StageResults:
                                    (tournament_id,season)).fetchone()
             return json.loads(row[0]) if row else None
 
+    def forget_uncollected_intake(self, tournament_id, season, match_id):
+        """Remove only an exact, uncollected registration in this stage."""
+        with self._lock,self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            removed=self._db.execute("""DELETE FROM match_intake_context
+                WHERE tournament_id=? AND season=? AND match_id=?
+                AND NOT EXISTS(SELECT 1 FROM matches WHERE match_id=?)""",
+                (tournament_id,season,str(match_id),str(match_id))).rowcount
+            if not removed:
+                raise ValueError('Match ID is no longer an uncollected registration in this stage.')
+
     def stage_result_preview(self, tournament_id, season, *, rule='knockout', bo1=False,
                              top=8, wins=2, losses=2, decisive=None, qualification=False):
         """Count each confirmed series once; unlinked maps only by explicit BO1 rule.
@@ -80,13 +91,13 @@ class StageResults:
                     else:
                         blockers.append(('ungrouped',mid))
             # Queued IDs without a final are not necessarily represented in matches().
-            for row in self._db.execute("""SELECT i.match_id FROM match_intake_context i
+            for row in self._db.execute("""SELECT i.match_id,m.match_id AS saved_match FROM match_intake_context i
                 LEFT JOIN matches m USING(match_id)
                 WHERE i.tournament_id=? AND i.season=? AND (m.match_id IS NULL OR m.final=0)
                 AND NOT EXISTS(SELECT 1 FROM history_local_changes c WHERE c.match_id=i.match_id AND c.action='hidden')
                 AND NOT EXISTS(SELECT 1 FROM history_cleared_matches c WHERE c.match_id=i.match_id)
                 ORDER BY i.match_id""",(tournament_id,season)):
-                blockers.append(('match',row[0]))
+                blockers.append(('queue' if row['saved_match'] is None else 'match',row['match_id']))
             blockers=list(dict.fromkeys(blockers))
             encounters.sort(key=lambda e:(e['played_at'] is None,e['played_at'] or 0,e['key']))
             counts={i:Counter() for i in participants if i in teams}

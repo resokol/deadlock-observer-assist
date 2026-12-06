@@ -67,7 +67,7 @@ def test_stage_rules_refuse_ambiguity_and_stale_preview(tmp_path):
         db.register_match_intake(['999'],tid,'Qualification')
         with pytest.raises(ValueError):db.confirm_stage_result(tid,chosen)
         newer=db.stage_result_preview(tid,'Qualification',bo1=True,rule='decisive',decisive=['m:2'])
-        assert ['match','999'] in newer['blockers']
+        assert ['queue','999'] in newer['blockers']
         assert db.saved_stage_result(tid,'Qualification') is None
         db.revise_match_intake('999',None,tid,'Qualification')
         db.confirm_stage_result(tid,chosen)
@@ -99,3 +99,58 @@ def test_stage_dialog_switch_and_apply(tmp_path):
         assert db.qualified_team_ids(tid)=={t[1],t[3]}
         assert db.saved_stage_result(tid,'Final')['rows'][0]['team_id']==t[3]
         dlg.close()
+
+
+def test_remove_orphan_registration_not_real_match(tmp_path):
+    with closing(HistoryStore(tmp_path/'db')) as db:
+        tid,t=populate(db)
+        db.register_match_intake(['14903870','149038702'],tid,'Qualification')
+        row=frame(149038702,1,2,600,10000,1,1000)
+        db.record_match(row,tournament_id=tid,season='Qualification')
+        p=db.stage_result_preview(tid,'Qualification',bo1=True)
+        assert p['blockers']==[['queue','14903870']]
+        with pytest.raises(ValueError):
+            db.forget_uncollected_intake(tid,'Main','14903870')
+        with pytest.raises(ValueError):
+            db.forget_uncollected_intake(tid,'Qualification','149038702')
+        db.forget_uncollected_intake(tid,'Qualification','14903870')
+        assert db.match_intake_contexts(['14903870','149038702'])=={'149038702':(tid,'Qualification')}
+        p=db.stage_result_preview(tid,'Qualification',bo1=True)
+        assert not p['blockers']
+        assert len(p['encounters'])==1
+        assert db.matches(match_id='149038702')[0]['final']
+        db.confirm_stage_result(tid,p)
+
+
+def test_stage_dialog_removes_orphan_and_active_queue_id(tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QApplication,QMessageBox
+    from stat_manager.stat_manager_ui import StatManagerWindow
+    from stat_manager.qt_series_journal import TournamentJournalDialog
+    app=QApplication.instance() or QApplication([])
+    window=StatManagerWindow(tmp_path/'settings.json',start_workers=False)
+    try:
+        db=window.history_store
+        tid,t=populate(db)
+        game(db,tid,15,1,2,1)
+        db.register_match_intake(['14903870','999'],tid,'Qualification')
+        window.final_ids_edit.setPlainText('999')
+        assert window.save_settings()
+        dlg=TournamentJournalDialog(window,db,tid,lambda x:x,'Qualification',
+                                     exclude_queue_id=window.exclude_stage_queue_id)
+        dlg.show();app.processEvents()
+        assert dlg.forget_id.isVisible() and not dlg.stage_apply.isEnabled()
+        from PySide6.QtWidgets import QInputDialog
+        monkeypatch.setattr(QInputDialog,'getItem',lambda *a:('14903870',True))
+        monkeypatch.setattr(QMessageBox,'question',lambda *a:QMessageBox.StandardButton.Yes)
+        dlg.forget_id.click()
+        assert not db.match_intake_contexts(['14903870'])
+        assert window.final_ids_edit.toPlainText()=='999'
+        assert dlg.preview['blockers']==[['queue','999']]
+        dlg.forget_id.click()
+        assert not db.match_intake_contexts(['999'])
+        assert not window.final_ids_edit.toPlainText()
+        assert dlg.stage_apply.isEnabled() and not dlg.forget_id.isVisible()
+        assert db.matches(match_id='15')[0]['final']
+        dlg.close()
+    finally:
+        window.close()

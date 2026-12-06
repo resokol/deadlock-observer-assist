@@ -863,11 +863,24 @@ class StatManagerWindow(QWidget):
             self.source_error('Сначала выберите турнир для новых матчей.')
             return
         from .qt_series_journal import TournamentJournalDialog
-        dialog=TournamentJournalDialog(self,self.history_store,self.tournament_context,self.t,self.season_input.text().strip())
+        dialog=TournamentJournalDialog(self,self.history_store,self.tournament_context,self.t,self.season_input.text().strip(),
+                                       exclude_queue_id=self.exclude_stage_queue_id)
         dialog.exec()
         if dialog.changed:
             self.database_data_changed()
         dialog.deleteLater()
+
+    def exclude_stage_queue_id(self,tournament_id,stage,ident):
+        # The journal can reveal stale registrations not visible in the current
+        # queue. Remove only the exact registration; never guess another ID.
+        if self.history_store.match_intake_contexts([ident]).get(ident)!=(tournament_id,stage):
+            raise ValueError('Match ID is no longer registered in this stage.')
+        if ident in match_ids(self.final_ids_edit.toPlainText()):
+            if not self.edit_queued_match(ident,None):
+                message,values=self.source_message
+                raise ValueError(self.t(message,**values))
+        else:
+            self.history_store.forget_uncollected_intake(tournament_id,stage,ident)
 
     def open_tournament_analytics(self):
         self.open_section('database',tab='analytics')
