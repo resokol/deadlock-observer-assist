@@ -1,0 +1,56 @@
+"""Read-only preview of the exact selected export, without changing its schema."""
+from dataclasses import dataclass
+import json
+
+from .network_export import OverlayHistoryFeed
+from .tournament_exports import tournament_table
+
+PREVIEW_ROWS = 5
+PREVIEW_LABELS = {
+    'match_id':'Match ID','played_at':'Дата матча','season':'Этап','stage':'Этап',
+    'team_name':'Команда','team_names':'Команды','name':'Ник / название',
+    'team_id':'ID команды','identity':'ID игрока','account_id':'Steam ID',
+    'hero_id':'ID героя','hero_name':'Герой','amber_team':'Amber','sapphire_team':'Sapphire',
+    'winner_team':'Победитель','winning_side':'Сторона победителя','duration_seconds':'Длительность, с',
+    'matches':'Матчи','played_matches':'Матчи','wins':'Победы','losses':'Поражения',
+    'technical_wins':'Тех. побед','technical_losses':'Тех. поражений','series_wins':'Побед в сериях',
+    'series_losses':'Поражений в сериях','stage_outcome':'Итог этапа','result_status':'Статус',
+    'win_rate':'Винрейт, %','kills':'Убийства','deaths':'Смерти','assists':'Ассисты',
+    'souls':'Души','hero_damage':'Урон по героям','objective_damage':'Урон по объектам',
+    'healing':'Лечение','avg_dps':'Средний DPS','avg_hero_damage':'Средний урон',
+    'avg_healing':'Среднее лечение','picks':'Пики','metric':'Показатель','value':'Значение',
+    'players':'Игроки','team_a':'Команда A','team_b':'Команда B','score_a':'Счёт A',
+    'score_b':'Счёт B','best_of':'Формат','status':'Статус',
+}
+
+
+@dataclass(frozen=True)
+class ExportPreview:
+    headers: tuple = ()
+    rows: tuple = ()
+    total: int = 0
+    history: bool = False
+
+
+def build_export_preview(store, identifier, live_table=None):
+    if not identifier:
+        return ExportPreview()
+    if identifier.startswith('dsm-overlay-'):
+        body=OverlayHistoryFeed(lambda:store)(identifier)
+        if not body:
+            return ExportPreview(history=True)
+        data=json.loads(body)['tournament']
+        names={t['id']:t['name'] for t in data['teams']}
+        matches=data['matches']
+        rows=[]
+        for m in matches[:PREVIEW_ROWS]:
+            left,right=names.get(m['left'],''),names.get(m['right'],'')
+            winner=left if m['winner']==2 else right if m['winner']==3 else ''
+            rows.append((m['id'],left,right,winner,m.get('durationSeconds',''),len(m['players'])))
+        return ExportPreview(('match_id','amber_team','sapphire_team','winner_team','duration_seconds','players'),
+                             tuple(rows),len(matches),True)
+    table=live_table if live_table is not None else tournament_table(store,identifier)
+    if table is None:
+        return ExportPreview()
+    headers,rows=table
+    return ExportPreview(tuple(headers),tuple(tuple(row) for row in rows[:PREVIEW_ROWS]),len(rows))

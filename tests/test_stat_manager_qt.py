@@ -677,7 +677,7 @@ def test_unified_tournament_links_are_selectable_and_report_copy_failure(window,
     window.history_store.record_match(frame('12',100,200),tournament_id=event)
     window.refresh_tournaments()
     window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(event))
-    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('tournament'))
+    window.select_broadcast_mode('tournament')
     assert not window.broadcast_copy['json'].isEnabled()
     window.toggle_export()
     for _ in range(80):
@@ -737,7 +737,7 @@ def test_permanent_final_json_csv_links_keep_identity_between_matches(window, mo
     from stat_manager.history_capture import HistoryCapture
     real_start=ui.start_export
     monkeypatch.setattr(ui,'start_export',lambda *args,**kwargs:real_start(*args,port=0,**kwargs))
-    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('match'))
+    window.select_broadcast_mode('match')
     assert window.broadcast_match.currentData()=='current'
     window.toggle_export()
     for _ in range(80):
@@ -762,7 +762,7 @@ def test_permanent_final_json_csv_links_keep_identity_between_matches(window, mo
     assert data()==[]
     capture.observe('match',{**frame('2',300,400),'sampledAt':3000})
     assert {r['match_id'] for r in data()}=={'2'}
-    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('match-teams'))
+    window.select_broadcast_mode('match-teams')
     assert 'match-current-final-teams.json?' in window.broadcast_links['json'].text()
     window.toggle_export()
 
@@ -788,7 +788,7 @@ def test_parallel_hud_and_final_queue_configuration_and_links(window):
     assert window.match_id=='2'
     assert 'hud-1-live-players' in window.published.profiles
     window.refresh_broadcast_choices()
-    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('match'))
+    window.select_broadcast_mode('match')
     window.broadcast_match.setCurrentIndex(window.broadcast_match.findData('hud-1'))
     assert window.tournament_broadcast_identifier()=='hud-1-final-players'
     window.broadcast_match.setCurrentIndex(window.broadcast_match.findData('id-101'))
@@ -1231,7 +1231,7 @@ def test_qualified_team_filter_in_standard_csv_export(window,app,monkeypatch,tmp
     window.open_section('exports')
     window.open_export_tool('data')
     window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
-    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('players-total'))
+    window.select_broadcast_mode('players-total')
     window.show();app.processEvents()
     assert window.broadcast_cohort.isVisible()
     window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('qualified'))
@@ -1262,7 +1262,7 @@ def test_export_stage_cohort_independent_of_stats_period(window,app,monkeypatch,
     window.open_section('exports')
     window.open_export_tool('data')
     window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
-    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('players-total'))
+    window.select_broadcast_mode('players-total')
     window.broadcast_season.setCurrentIndex(window.broadcast_season.findData(season_export_id('Qualification')))
     window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('advanced:Main'))
     window.show();app.processEvents()
@@ -1294,7 +1294,7 @@ def test_team_results_export_is_separate_and_only_advanced_rows(window,app,monke
     window.open_section('exports')
     window.open_export_tool('data')
     window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
-    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('team-results'))
+    window.select_broadcast_mode('team-results')
     window.broadcast_season.setCurrentIndex(window.broadcast_season.findData(season_export_id('Qualification')))
     window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('advanced:Qualification'))
     window.show();app.processEvents()
@@ -1307,3 +1307,50 @@ def test_team_results_export_is_separate_and_only_advanced_rows(window,app,monke
     assert rows['A']['wins']=='1' and rows['A']['losses']=='0'
     assert rows['C']['technical_wins']=='1' and rows['C']['played_matches']=='0'
     assert 'avg_hero_damage' not in rows['A']
+
+
+def test_export_categories_and_automatic_real_preview(window,app):
+    from PySide6.QtTest import QTest
+    from test_alt3_qualification_rates import frame
+    from stat_manager.tournament_exports import season_export_id
+    from stat_manager.report_exports import TEAM_RESULT_FIELDS
+    db=window.history_store
+    cup=db.save_tournament('Cup')
+    a=db.save_team(cup,'First Blood',['1'])
+    b=db.save_team(cup,'Other',['2'])
+    db.record_match(frame(101,1,2,600,6030,2,1000),tournament_id=cup,season='Qualification')
+    db.confirm_stage_result(cup,db.stage_result_preview(cup,'Qualification',bo1=True,rule='undefeated',qualification=True))
+    window.refresh_tournaments()
+    window.open_section('exports')
+    window.open_export_tool('data')
+    window.show()
+    app.processEvents()
+    groups={'results':{'team-results','tournament','series'},
+            'analytics':{'players-total','teams-total','heroes','records'},
+            'match':{'match','match-teams'},'broadcast':{'hud-live','hud-history'}}
+    assert window.broadcast_category.count()==4
+    for category,modes in groups.items():
+        window.broadcast_category.setCurrentIndex(window.broadcast_category.findData(category))
+        assert {window.broadcast_mode.itemData(i) for i in range(window.broadcast_mode.count())}==modes
+    window.select_broadcast_mode('team-results')
+    window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
+    window.broadcast_season.setCurrentIndex(window.broadcast_season.findData(season_export_id('Qualification')))
+    window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('advanced:Qualification'))
+    model=window.broadcast_preview_table.model()
+    for _ in range(100):
+        if model.rows and model.export_headers==TEAM_RESULT_FIELDS:break
+        QTest.qWait(30)
+    assert len(model.rows)==1 and model.rows[0][0]=='First Blood'
+    assert model.export_headers==TEAM_RESULT_FIELDS
+    assert window.broadcast_preview_count.text()==window.t('Показано {shown} из {total} строк · {columns} столбцов',shown=1,total=1,columns=len(TEAM_RESULT_FIELDS))
+    assert window.broadcast_save['csv'].isVisible() and window.broadcast_save['json'].isVisible()
+    assert not window.broadcast_rows['csv'].isVisible() and not window.broadcast_rows['json'].isVisible()
+    window.select_broadcast_mode('hud-history')
+    assert not model.rows # never display the previous report under the new dataset
+    assert not window.broadcast_save['csv'].isVisible()
+    for _ in range(100):
+        if model.rows and model.export_headers[0]=='match_id':break
+        QTest.qWait(30)
+    assert model.rows[0][0]=='101'
+    assert window.broadcast_save['json'].isVisible()
+    assert 'HUD' in window.broadcast_preview_count.text()
