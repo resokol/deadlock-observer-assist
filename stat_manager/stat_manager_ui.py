@@ -1734,7 +1734,7 @@ class StatManagerWindow(QWidget):
               'heroes':'heroes','records':'records','series':'series'}.get(mode)
         if not kind or kind=='series' and day is not None:return None
         from .report_exports import report_id
-        return report_id(tid,kind,season=season,day=day)
+        return report_id(tid,kind,season=season,day=day,qualified=self.broadcast_qualified.isChecked())
 
     def preview_broadcast_json(self):
         identifier=self.tournament_broadcast_identifier()
@@ -1781,7 +1781,7 @@ class StatManagerWindow(QWidget):
         tournament=mode not in ('match','match-teams','hud-live')
         for combo,visible in ((self.broadcast_tournament,tournament),(self.broadcast_match,not tournament),(self.broadcast_season,tournament)):
             self.broadcast_form.setRowVisible(combo,visible)
-        self.broadcast_qualified.setVisible(mode=='hud-history')
+        self.broadcast_qualified.setVisible(tournament)
         description={
             'match':'Одна строка на игрока завершённого матча. K, D, A отдельно.',
             'match-teams':'Две строки: итоговые показатели каждой стороны матча.',

@@ -19,9 +19,9 @@ RECORD_FIELDS=('metric','value','match_id','identity','name','team_name','hero_i
 SERIES_FIELDS=('series_id','title','season','team_a','team_b','best_of','score_a','score_b','status','winner_team','match_ids')
 
 
-def report_id(tid,kind,*,season=None,day=None):
+def report_id(tid,kind,*,season=None,day=None,qualified=False):
     if kind not in REPORT_KINDS:raise ValueError('Unknown report.')
-    return lan_history_id(tid,season=season,day=day).replace(f'dsm-overlay-{tid}-',f'report-{tid}-{kind}-',1)
+    return lan_history_id(tid,season=season,day=day,qualified=qualified).replace(f'dsm-overlay-{tid}-',f'report-{tid}-{kind}-',1)
 
 
 def _rounded(value):
@@ -48,9 +48,15 @@ def _report_table(store,identifier):
     if not m or m[2] not in REPORT_KINDS:return None
     try:tid,season,day,qualified=parse_lan_history_scope(f'dsm-overlay-{m[1]}-{m[3]}')
     except (ValueError,UnicodeError):return None
-    if qualified or not any(t['id']==tid for t in store.tournaments()):return None
+    if not any(t['id']==tid for t in store.tournaments()):return None
+    selected=store.qualified_team_ids(tid) if qualified else None
     filters={'tournament_id':tid,'season':season,'start':day,'end':day}
     kind=m[2]
+    def in_scope(series):
+        return (season is None or series['season']==season) and (selected is None or
+                bool(selected.intersection((series['team_a_id'],series['team_b_id']))))
+    def own_player(match,player):
+        return selected is None or match['amber_team_id' if player['side']==2 else 'sapphire_team_id'] in selected
     if kind=='series':
         # A technical win has no game start date; do not invent one.
         if day is not None:return None
@@ -58,8 +64,14 @@ def _report_table(store,identifier):
         return _table(SERIES_FIELDS,({**r,'series_id':r['id'],'team_a':names.get(r['team_a_id']),
               'team_b':names.get(r['team_b_id']),'winner_team':names.get(r['winner_team_id']),
               'match_ids':' / '.join(r['match_ids'])} for r in store.tournament_series(tid)
-              if season is None or r['season']==season))
+              if in_scope(r)))
     matches=store.matches(**filters)
+    if selected is not None:
+        # Match reports retain real opponents, player metrics only selected
+        # teams' sides. Exclude unconfirmed assignments just as HUD history does.
+        matches=[m for m in matches if m['amber_team_id'] and m['sapphire_team_id']
+                 and m['amber_team_id']!=m['sapphire_team_id'] and m['winning_side'] in (2,3)
+                 and selected.intersection((m['amber_team_id'],m['sapphire_team_id']))]
     if kind=='matches':
         return _table(MATCH_FIELDS,({**m,'winning_side':export_side(m['winning_side']),
                                      'played_at':datetime.fromtimestamp(m['played_at'],store.timezone).isoformat(timespec='seconds')} for m in matches))
@@ -70,17 +82,31 @@ def _report_table(store,identifier):
                 group=[p for p in m['players'] if p['side']==side]
                 if m[prefix+'_team_id'] and group:
                     by_team[m[prefix+'_team_id']].append({k:sum(p[k] for p in group) if all(p.get(k) is not None for p in group) else None for k in METRICS})
-        return _table(TEAM_FIELDS,({**r,**_totals(by_team[r['team_id']])} for r in store._team_rows(matches)))
+        rows=[{**r,**_totals(by_team[r['team_id']])} for r in store._team_rows(matches)
+              if selected is None or r['team_id'] in selected]
+        if selected is not None and day is None:
+            # A team may advance solely on a technical result. List it
+            # without inventing a played map or player statistics.
+            technical={i for r in store.tournament_series(tid) if in_scope(r) and r['status']=='technical'
+                       for i in (r['team_a_id'],r['team_b_id'])}
+            missing=(selected & technical)-{r['team_id'] for r in rows}
+            rows.extend({'team_id':r['id'],'name':r['name'],'matches':0,'wins':0,'losses':0,'result_samples':0}
+                        for r in store.team_statuses(tid) if r['id'] in missing)
+            rows.sort(key=lambda r:(r['name'].casefold(),r['team_id']))
+        return _table(TEAM_FIELDS,rows)
     if kind=='players':
         groups=defaultdict(list)
         for match in matches:
-            for p in match['players']:groups[p['identity']].append(p)
+            for p in match['players']:
+                if own_player(match,p):groups[p['identity']].append(p)
+        summary_filters=filters if selected is None else {**filters,'team_ids':sorted(selected),'require_assigned':True}
         return _table(PLAYER_FIELDS,({**r,**_totals(groups[r['identity']]),'name':groups[r['identity']][-1]['name'],
                                     'kda_x100':r['kda']*100 if r['kda'] is not None else None,
-                                    'team_names':' / '.join(r['team_names'])} for r in store.summary(**filters)))
+                                    'team_names':' / '.join(r['team_names'])} for r in store.summary(**summary_filters)))
     performances=[]
     for match in matches:
         for p in match['players']:
+            if not own_player(match,p):continue
             row={**p,'match_id':match['match_id'],
                  'won':int(p['side']==match['winning_side']) if match['winning_side'] in (2,3) else None}
             duration=match.get('duration_seconds')

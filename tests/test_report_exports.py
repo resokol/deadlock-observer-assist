@@ -56,3 +56,55 @@ def test_purpose_specific_reports_and_archive(tmp_path):
             with urlopen(server.profile_url(f'tournament-{cup}-broadcast')) as response:
                 assert isinstance(json.load(response),list)
         finally:server.close()
+
+
+def test_qualified_reports_include_only_selected_team_performances(tmp_path):
+    import csv
+    from io import StringIO
+    with closing(HistoryStore(tmp_path/'db',timezone='Europe/Moscow')) as db:
+        cup=db.save_tournament('Cup')
+        a,b,c,d=[db.save_team(cup,name,[str(i)]) for i,name in enumerate(('A','B','C','D'),1)]
+        for mid,stage,left,right,damage in [(10,'Qualification',1,2,1000),
+                                             (11,'Qualification',2,1,2000),
+                                             (12,'Qualification',2,3,90000),
+                                             (13,'Main',1,3,3000)]:
+            row=frame(mid,left,right,600,damage,2,1000)
+            row['startedAt']=int(datetime(2026,12,5,10,tzinfo=timezone.utc).timestamp())
+            db.record_match(row,tournament_id=cup,season=stage)
+        db.save_series(cup,a,b,'Qualification',1,['10'])
+        db.save_series(cup,d,c,'Qualification',1,technical_winner_id=d)
+        db.save_series(cup,b,c,'Qualification',1,['12'])
+        db.set_team_status(cup,[a,d],'qualified')
+        def data(kind,**scope):
+            return profile_rows(*report_table(db,report_id(cup,kind,qualified=True,**scope)))
+        rows=data('matches',season='Qualification')
+        assert {r['match_id'] for r in rows}=={'10','11'}
+        assert {r['amber_team'] for r in rows}=={'A','B'}
+        players=data('players',season='Qualification')
+        assert len(players)==1 and players[0]['account_id']=='1'
+        assert players[0]['matches']==2 and players[0]['total_hero_damage']==3000
+        assert players[0]['avg_hero_damage']==1500 and players[0]['wins']==2
+        teams={r['name']:r for r in data('teams',season='Qualification')}
+        assert set(teams)=={'A','D'}
+        assert teams['A']['matches']==2 and teams['D']['matches']==0
+        assert teams['D']['avg_hero_damage']==''
+        heroes=data('heroes',season='Qualification')
+        assert sum(r['picks'] for r in heroes)==2
+        assert sum(r['wins'] for r in heroes)==2
+        assert max(r['value'] for r in data('records',season='Qualification') if r['metric']=='hero_damage')==2000
+        assert {r['team_a'] for r in data('series',season='Qualification')}=={'A','D'}
+        assert data('players',season='Main')[0]['total_hero_damage']==3000
+        assert len(data('players',day=date(2026,12,5)))==1
+        assert len(data('players'))==1
+        assert len(profile_rows(*report_table(db,report_id(cup,'players',season='Qualification'))))==3
+        server=start_export('127.0.0.1/8','test-key',lambda:snapshot_payload({},[]),port=0,
+                            history_profile=lambda key:tournament_table(db,key))
+        try:
+            url=server.profile_url(report_id(cup,'players',season='Qualification',qualified=True),'csv')
+            with urlopen(url) as response:
+                csvrows=list(csv.DictReader(StringIO(response.read().decode('utf-8-sig'))))
+            assert len(csvrows)==1 and csvrows[0]['account_id']=='1'
+            assert csvrows[0]['total_hero_damage']=='3000'
+        finally:server.close()
+        db.set_team_status(cup,[a,d],'eliminated')
+        assert data('players')==[] and data('matches')==[] and data('teams')==[]

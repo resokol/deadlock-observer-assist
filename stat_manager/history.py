@@ -1275,7 +1275,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
 
     def _filter(self, *, start=None, end=None, season=None, account_id=None, hero_id=None,
                 include_incomplete=False, tournament_id=None, team_id=None, opponent_id=None, own_team_only=False,
-                include_hidden=False, match_id=None):
+                include_hidden=False, match_id=None, team_ids=None, require_assigned=False):
         clauses, values = [], []
         if match_id is not None:
             clauses.append('m.match_id=?')
@@ -1300,6 +1300,17 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
             else:
                 clauses.append('(tm.amber_team_id=? OR tm.sapphire_team_id=?)')
                 values.extend((team_id, team_id))
+        if team_ids is not None:
+            ids=tuple(dict.fromkeys(team_ids))
+            if ids:
+                placeholders=','.join('?' for _ in ids)
+                clauses.append(f'(CASE r.side WHEN 2 THEN tm.amber_team_id ELSE tm.sapphire_team_id END) IN ({placeholders})')
+                values.extend(ids)
+            else:
+                clauses.append('0')
+        if require_assigned:
+            clauses.append('tm.amber_team_id IS NOT NULL AND tm.sapphire_team_id IS NOT NULL '
+                           'AND tm.amber_team_id<>tm.sapphire_team_id AND m.winning_side IN (2,3)')
         start_date = date.fromisoformat(start) if isinstance(start, str) else start
         end_date = date.fromisoformat(end) if isinstance(end, str) else end
         if start_date and end_date and start_date > end_date:

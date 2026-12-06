@@ -1217,3 +1217,29 @@ def test_edit_queue_to_existing_id_merges_and_keeps_final(window):
     assert window.settings.value('final_match_ids').splitlines()==['149038702','333']
     assert db.match_intake_contexts(['14903870','149038702'])=={'149038702':(cup,'Qualification')}
     assert db.matches(match_id='149038702')
+
+
+def test_qualified_team_filter_in_standard_csv_export(window,app,monkeypatch,tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+    from test_alt3_qualification_rates import frame
+    db=window.history_store
+    cup=db.save_tournament('Cup')
+    a=db.save_team(cup,'A',['1']);db.save_team(cup,'B',['2'])
+    db.record_match(frame(101,1,2,600,6030,2,1000),tournament_id=cup,season='Qualification')
+    db.set_team_status(cup,[a],'qualified')
+    window.refresh_tournaments()
+    window.open_section('exports')
+    window.open_export_tool('data')
+    window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
+    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('players-total'))
+    window.show();app.processEvents()
+    assert window.broadcast_qualified.isVisible()
+    window.broadcast_qualified.setChecked(True)
+    assert window.tournament_broadcast_identifier().endswith('-qualified')
+    assert window.broadcast_save['csv'].isEnabled()
+    dest=tmp_path/'qualified.csv'
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a,**kw:(str(dest),'CSV (*.csv)'))
+    window.broadcast_save['csv'].click()
+    with dest.open(encoding='utf-8-sig',newline='') as f:
+        rows=list(csv.DictReader(f))
+    assert len(rows)==1 and rows[0]['account_id']=='1'
