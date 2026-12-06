@@ -1344,6 +1344,12 @@ def test_export_categories_and_automatic_real_preview(window,app):
     assert model.export_headers==TEAM_RESULT_FIELDS
     assert window.broadcast_preview_count.text()==window.t('Показано {shown} из {total} строк · {columns} столбцов',shown=1,total=1,columns=len(TEAM_RESULT_FIELDS))
     assert window.broadcast_save['csv'].isVisible() and window.broadcast_save['json'].isVisible()
+    for width in (1120,710):
+        window.resize(width,760);app.processEvents()
+        assert window.width()==width
+        assert all(combo.height()>=27 for combo in (window.broadcast_category,window.broadcast_mode,
+                                                     window.broadcast_tournament,window.broadcast_season,window.broadcast_cohort))
+        assert window.broadcast_preview_table.height()>=88
     assert not window.broadcast_rows['csv'].isVisible() and not window.broadcast_rows['json'].isVisible()
     window.select_broadcast_mode('hud-history')
     assert not model.rows # never display the previous report under the new dataset
