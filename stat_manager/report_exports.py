@@ -1,5 +1,5 @@
 """Purpose-specific tournament tables. Legacy mixed exports remain compatible."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date,datetime
 from math import isfinite
 import re
@@ -8,7 +8,9 @@ from .history import METRICS
 from .export_profiles import export_side
 from .table_layout import global_cell
 
-REPORT_KINDS=('matches','players','teams','heroes','records','series')
+REPORT_KINDS=('matches','teamresults','players','teams','heroes','records','series')
+TEAM_RESULT_FIELDS=('team_name','stage','played_matches','wins','losses','technical_wins','technical_losses',
+                    'series_wins','series_losses','stage_outcome','result_status','team_id')
 MATCH_FIELDS=('match_id','played_at','season','amber_team','sapphire_team','winner_team','winning_side','duration_seconds')
 AVERAGES=tuple('avg_'+m for m in METRICS)
 TOTALS=tuple('total_'+m for m in METRICS if m!='souls_per_minute')
@@ -43,6 +45,59 @@ def _totals(rows):
             for metric in METRICS if metric!='souls_per_minute'}
 
 
+def _team_results(store,tid,season,selected):
+    """One team per row: series decisions including technical wins, not averages.
+
+    Current facts are counted using the confirmed stage's explicit grouping
+    rule. A corrected result is marked for review until the stage is reconfirmed.
+    Ungrouped maps in a BO3 stage never become extra series victories.
+    """
+    stages=store.journal_stages(tid) if season is None else [season]
+    names={r['id']:r['name'] for r in store.team_statuses(tid)}
+    counts=defaultdict(Counter)
+    outcomes={}
+    status=defaultdict(set)
+    for stage in stages:
+        saved=store.saved_stage_result(tid,stage)
+        qual='квалиф' in stage.casefold() or 'qualif' in stage.casefold()
+        settings=saved['settings'] if saved else {'rule':'undefeated' if qual else 'knockout','bo1':qual}
+        preview=store.stage_result_preview(tid,stage,**settings)
+        confirmed=saved is not None and preview==saved
+        for row in preview['rows']:
+            ident=row['team_id']
+            if selected is not None and ident not in selected:continue
+            c=counts[ident]
+            for key in ('wins','losses','tech_wins','tech_losses'):c[key]+=row[key]
+            status[ident].add('confirmed' if confirmed else 'review')
+            if season is not None:
+                outcomes[ident]=row['outcome'] if confirmed else 'pending'
+    for match in store.matches(tournament_id=tid,season=season):
+        a,b=match['amber_team_id'],match['sapphire_team_id']
+        winner=match['winning_side']
+        if not a or not b or a==b or winner not in (2,3):continue
+        for side,ident in ((2,a),(3,b)):
+            if ident not in names or selected is not None and ident not in selected:continue
+            c=counts[ident]
+            c['played_maps']+=1
+            c['map_wins' if winner==side else 'map_losses']+=1
+    # A cohort may contain a team invited to a later stage without playing
+    # this period. Keep its name and zero played matches, without inventing wins.
+    if selected is not None:
+        for ident in selected & names.keys():counts.setdefault(ident,Counter())
+    rows=[]
+    for ident,c in counts.items():
+        if ident not in names:continue
+        rows.append({'team_id':ident,'team_name':names[ident],'stage':season,
+                     'played_matches':c['played_maps'],'wins':c['map_wins'],'losses':c['map_losses'],
+                     'technical_wins':c['tech_wins'],'technical_losses':c['tech_losses'],
+                     'series_wins':c['wins'],'series_losses':c['losses'],
+                     'stage_outcome':outcomes.get(ident),
+                     'result_status':'review' if 'review' in status[ident] else
+                                     'confirmed' if status[ident] else 'no_result'})
+    rows.sort(key=lambda r:(-r['series_wins'],r['series_losses'],r['team_name'].casefold(),r['team_id']))
+    return _table(TEAM_RESULT_FIELDS,rows)
+
+
 def _report_table(store,identifier):
     m=re.fullmatch(r'report-([1-9][0-9]{0,17})-([a-z]+)-(.+)',identifier)
     if not m or m[2] not in REPORT_KINDS:return None
@@ -63,6 +118,11 @@ def _report_table(store,identifier):
                 bool(selected.intersection((series['team_a_id'],series['team_b_id']))))
     def own_player(match,player):
         return selected is None or match['amber_team_id' if player['side']==2 else 'sapphire_team_id'] in selected
+    if kind=='teamresults':
+        # Technical results don't have a match start timestamp.
+        if day is not None:return None
+        if period_missing:return TEAM_RESULT_FIELDS,[]
+        return _team_results(store,tid,season,selected)
     if kind=='series':
         # A technical win has no game start date; do not invent one.
         if day is not None:return None
@@ -168,7 +228,7 @@ def _encode_day_archive(store,tid,day):
     for m in matches:
         for p in m['players']:
             performances.append({'match_id':m['match_id'],**{k:_rounded(p.get(k)) for k in ('identity','account_id','name','hero_id',*METRICS)},'side':export_side(p['side'])})
-    tables={kind:profile_rows(*report_table(store,report_id(tid,kind,day=day))) for kind in REPORT_KINDS if kind!='series'}
+    tables={kind:profile_rows(*report_table(store,report_id(tid,kind,day=day))) for kind in REPORT_KINDS if kind not in ('series','teamresults')}
     return json.dumps({'schema':'deadlock-day-archive','version':2,'tournament':event['name'],'day':day.isoformat(),
                        'receivedMatchCount':len(match_ids),'includedMatchCount':len(match_ids)-len(unmatched),
                        'unassignedMatches':unmatched,'matchPlayers':performances,**tables},ensure_ascii=False,allow_nan=False,

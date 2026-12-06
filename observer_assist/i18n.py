@@ -2391,6 +2391,8 @@ CATALOG.update({
     'Без поражений · повторные попытки разрешены': 'Undefeated · repeat attempts allowed',
     'Прошли квалификацию ({count})': 'Qualified ({count})',
     'Прошли этап: {stage} ({count})': 'Advanced from {stage} ({count})',
+    'Турнир · результаты команд': 'Tournament · team results',
+    'Одна строка на команду: победы, поражения, техвины и итог этапа. Выберите турнир или этап, не день.': 'One row per team: wins, losses, technical wins and stage outcome. Choose tournament or stage, not a day.',
     'Победители · поражение означает вылет': 'Winners · elimination on first loss',
     'Победители решающих встреч': 'Winners of deciding series',
     'Топ-N по победам в сериях': 'Top N by series wins',

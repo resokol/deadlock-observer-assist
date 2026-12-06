@@ -164,3 +164,42 @@ def test_stage_cohorts_are_independent_of_report_period_and_global_status(tmp_pa
                 rows=list(csv.DictReader(StringIO(response.read().decode('utf-8-sig'))))
             assert len(rows)==1 and rows[0]['account_id']=='3'
         finally:server.close()
+
+
+def test_team_results_are_one_row_per_advanced_team_with_actual_match_counts(tmp_path):
+    with closing(HistoryStore(tmp_path/'db')) as db:
+        cup=db.save_tournament('Cup')
+        a,b,c,d,e,f=[db.save_team(cup,name,[str(i)]) for i,name in enumerate('ABCDEF',1)]
+        def match(mid,stage,left,right,win):
+            row=frame(mid,left,right,600,1000,2,1000)
+            row['winningSide']=win
+            row['startedAt']=1796460000+1000*mid
+            db.record_match(row,tournament_id=cup,season=stage)
+        match(10,'Qualification',1,2,2)
+        match(11,'Qualification',2,1,3)
+        match(12,'Qualification',3,4,2)
+        match(13,'Qualification',3,4,2)
+        db.save_series(cup,e,f,'Qualification',1,technical_winner_id=e)
+        # Confirm 3 undefeated teams, including a team that only had a tech win.
+        db.confirm_stage_result(cup,db.stage_result_preview(cup,'Qualification',bo1=True,rule='undefeated',qualification=True))
+        match(20,'Main',1,3,3)
+        match(21,'Main',3,1,2)
+        db.save_series(cup,a,c,'Main',3,['20','21'])
+        db.confirm_stage_result(cup,db.stage_result_preview(cup,'Main',rule='knockout'))
+        def report(stage,cohort):
+            table=report_table(db,report_id(cup,'teamresults',season=stage,advanced_stage=cohort))
+            return profile_rows(*table)
+        qual={r['team_name']:r for r in report('Qualification','Qualification')}
+        assert set(qual)=={'A','C','E'}
+        assert qual['A']['played_matches']==2 and qual['A']['wins']==2 and qual['A']['losses']==0
+        assert qual['E']['wins']==0 and qual['E']['technical_wins']==1 and qual['E']['series_wins']==1
+        assert all(r['stage_outcome']=='advanced' and r['result_status']=='confirmed' for r in qual.values())
+        later=report('Qualification','Main')
+        assert len(later)==1 and later[0]['team_name']=='C' and later[0]['wins']==2
+        main=report('Main','Main')
+        assert len(main)==1 and main[0]['played_matches']==2 and main[0]['wins']==2
+        assert main[0]['series_wins']==1 and main[0]['series_losses']==0
+        assert not any('avg_' in k for k in main[0])
+        # No fake day for a technical win.
+        assert report_table(db,report_id(cup,'teamresults',day=date(2026,12,5))) is None
+        assert 'teamresults' not in json.loads(encode_day_archive(db,cup,date(2026,12,5)))

@@ -1278,3 +1278,32 @@ def test_export_stage_cohort_independent_of_stats_period(window,app,monkeypatch,
     with dest.open(encoding='utf-8-sig',newline='') as f:
         rows=list(csv.DictReader(f))
     assert len(rows)==1 and rows[0]['account_id']=='3'
+
+
+def test_team_results_export_is_separate_and_only_advanced_rows(window,app,monkeypatch,tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+    from test_alt3_qualification_rates import frame
+    from stat_manager.tournament_exports import season_export_id
+    db=window.history_store
+    cup=db.save_tournament('Cup')
+    a,b,c,d=[db.save_team(cup,name,[str(i)]) for i,name in enumerate('ABCD',1)]
+    db.record_match(frame(101,1,2,600,6030,2,1000),tournament_id=cup,season='Qualification')
+    db.save_series(cup,c,d,'Qualification',1,technical_winner_id=c)
+    db.confirm_stage_result(cup,db.stage_result_preview(cup,'Qualification',bo1=True,rule='undefeated',qualification=True))
+    window.refresh_tournaments()
+    window.open_section('exports')
+    window.open_export_tool('data')
+    window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
+    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('team-results'))
+    window.broadcast_season.setCurrentIndex(window.broadcast_season.findData(season_export_id('Qualification')))
+    window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('advanced:Qualification'))
+    window.show();app.processEvents()
+    dest=tmp_path/'advanced-team-results.csv'
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a,**kw:(str(dest),'CSV (*.csv)'))
+    window.broadcast_save['csv'].click()
+    with dest.open(encoding='utf-8-sig',newline='') as f:
+        rows={r['team_name']:r for r in csv.DictReader(f)}
+    assert set(rows)=={'A','C'}
+    assert rows['A']['wins']=='1' and rows['A']['losses']=='0'
+    assert rows['C']['technical_wins']=='1' and rows['C']['played_matches']=='0'
+    assert 'avg_hero_damage' not in rows['A']

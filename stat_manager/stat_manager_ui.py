@@ -1458,6 +1458,7 @@ class StatManagerWindow(QWidget):
         self.broadcast_mode = QComboBox()
         self.broadcast_modes = [('match','Финал матча · игроки'),('match-teams','Финал матча · команды'),
             ('hud-live','Live · игроки'),('tournament','Турнир · результаты матчей'),
+            ('team-results','Турнир · результаты команд'),
             ('players-total','Турнир · средние игроков'),('teams-total','Турнир · средние команд'),
             ('heroes','Турнир · герои'),('records','Турнир · рекорды'),('series','Турнир · серии'),
             ('hud-history','HUD Alt+2/3/7 · история турнира')]
@@ -1746,9 +1747,9 @@ class StatManagerWindow(QWidget):
         if mode=='hud-history':
             from observer_assist.dsm_overlay_history import lan_history_id
             return lan_history_id(tid,season=season,day=day,**selection)
-        kind={'tournament':'matches','players-total':'players','teams-total':'teams',
+        kind={'tournament':'matches','team-results':'teamresults','players-total':'players','teams-total':'teams',
               'heroes':'heroes','records':'records','series':'series'}.get(mode)
-        if not kind or kind=='series' and day is not None:return None
+        if not kind or kind in ('series','teamresults') and day is not None:return None
         from .report_exports import report_id
         return report_id(tid,kind,season=season,day=day,**selection)
 
@@ -1809,6 +1810,7 @@ class StatManagerWindow(QWidget):
             'match-teams':'Две строки: итоговые показатели каждой стороны матча.',
             'hud-live':'Текущие игроки выбранного HUD. Для прямого эфира.',
             'tournament':'Одна строка на Match ID. Дата, этап, команды, победитель и длительность.',
+            'team-results':'Одна строка на команду: победы, поражения, техвины и итог этапа. Выберите турнир или этап, не день.',
             'players-total':'Одна строка на игрока за выбранный период: результаты и средние показатели.',
             'teams-total':'Одна строка на команду: победы, поражения и средние командные показатели.',
             'heroes':'Одна строка на героя: пики, винрейт и средние показатели.',
