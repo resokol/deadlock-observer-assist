@@ -108,3 +108,59 @@ def test_qualified_reports_include_only_selected_team_performances(tmp_path):
         finally:server.close()
         db.set_team_status(cup,[a,d],'eliminated')
         assert data('players')==[] and data('matches')==[] and data('teams')==[]
+
+
+def test_stage_cohorts_are_independent_of_report_period_and_global_status(tmp_path):
+    from observer_assist.dsm_overlay_history import (
+        lan_history_id,parse_lan_history_scope,parse_lan_history_selection,
+        stage_scope_key,fetch_lan_history)
+    from stat_manager.network_export import OverlayHistoryFeed
+    from observer_assist.tournament_analytics import tournament_analytics
+    with closing(HistoryStore(tmp_path/'db',timezone='Europe/Moscow')) as db:
+        cup=db.save_tournament('Cup')
+        a,b,c,d=[db.save_team(cup,name,[str(i)]) for i,name in enumerate(('A','B','C','D'),1)]
+        for mid,stage,left,right,win,day in [
+                (10,'Квалификация',1,2,2,5),(11,'Квалификация',3,4,2,5),
+                (12,'Основной этап',1,3,3,6)]:
+            row=frame(mid,left,right,600,1000*mid,2,1000)
+            row['winningSide']=win
+            row['startedAt']=int(datetime(2026,12,day,10,tzinfo=timezone.utc).timestamp())
+            db.record_match(row,tournament_id=cup,season=stage)
+        for stage,qual in [('Квалификация',True),('Основной этап',False)]:
+            preview=db.stage_result_preview(cup,stage,bo1=True,rule='undefeated',qualification=qual)
+            db.confirm_stage_result(cup,preview)
+        assert db.advanced_team_ids(cup,stage_scope_key('Квалификация'))=={a,c}
+        assert db.advanced_team_ids(cup,stage_scope_key('Основной этап'))=={c}
+        assert db.qualified_team_ids(cup)=={a,c}
+        # Later status changes must not rewrite the confirmed historical cohort.
+        db.set_team_status(cup,[a],'eliminated')
+        def data(kind,stage,**scope):
+            return profile_rows(*report_table(db,report_id(cup,kind,advanced_stage=stage,**scope)))
+        previous=data('players','Основной этап',season='Квалификация')
+        assert len(previous)==1 and previous[0]['account_id']=='3'
+        assert previous[0]['matches']==1 and previous[0]['total_hero_damage']==11000
+        assert len(data('players','Основной этап'))==1
+        assert data('players','Основной этап')[0]['matches']==2
+        assert {r['name'] for r in data('teams','Квалификация')}=={'A','C'}
+        assert {r['match_id'] for r in data('matches','Основной этап',day=date(2026,12,5))}=={'11'}
+        assert data('players','Основной этап',season='No matches yet')==[]
+        assert data('teams','Unconfirmed stage')==[]
+        key=lan_history_id(cup,season='Квалификация',advanced_stage='Основной этап')
+        # Same stage-shaped grammar used by already installed HUD versions.
+        assert parse_lan_history_scope(key)[0]==cup
+        assert parse_lan_history_selection(key)==(cup,None,None,False,stage_scope_key('Основной этап'),stage_scope_key('Квалификация'))
+        long_key=lan_history_id(cup,season='Д'*120,advanced_stage='Э'*120)
+        assert parse_lan_history_scope(long_key)[0]==cup
+        server=start_export('127.0.0.1/8','test-key',lambda:snapshot_payload({},[]),port=0,
+                            history_profile=lambda key:tournament_table(db,key),
+                            overlay_history=OverlayHistoryFeed(lambda:db))
+        try:
+            history=fetch_lan_history(server.profile_url(key))
+            assert {m['id'] for m in history['matches']}=={'11'}
+            assert {r['name'] for r in tournament_analytics(history)['teams']}=={'C'}
+            with urlopen(server.profile_url(report_id(cup,'players',advanced_stage='Основной этап',season='Квалификация'),'csv')) as response:
+                import csv
+                from io import StringIO
+                rows=list(csv.DictReader(StringIO(response.read().decode('utf-8-sig'))))
+            assert len(rows)==1 and rows[0]['account_id']=='3'
+        finally:server.close()

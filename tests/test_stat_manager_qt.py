@@ -1233,8 +1233,8 @@ def test_qualified_team_filter_in_standard_csv_export(window,app,monkeypatch,tmp
     window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
     window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('players-total'))
     window.show();app.processEvents()
-    assert window.broadcast_qualified.isVisible()
-    window.broadcast_qualified.setChecked(True)
+    assert window.broadcast_cohort.isVisible()
+    window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('qualified'))
     assert window.tournament_broadcast_identifier().endswith('-qualified')
     assert window.broadcast_save['csv'].isEnabled()
     dest=tmp_path/'qualified.csv'
@@ -1243,3 +1243,38 @@ def test_qualified_team_filter_in_standard_csv_export(window,app,monkeypatch,tmp
     with dest.open(encoding='utf-8-sig',newline='') as f:
         rows=list(csv.DictReader(f))
     assert len(rows)==1 and rows[0]['account_id']=='1'
+
+
+def test_export_stage_cohort_independent_of_stats_period(window,app,monkeypatch,tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+    from test_alt3_qualification_rates import frame
+    from stat_manager.tournament_exports import season_export_id
+    db=window.history_store
+    cup=db.save_tournament('Cup')
+    a,b,c,d=[db.save_team(cup,name,[str(i)]) for i,name in enumerate(('A','B','C','D'),1)]
+    for mid,stage,left,right,win in [(100,'Qualification',1,2,2),(101,'Qualification',3,4,2),(102,'Main',1,3,3)]:
+        row=frame(mid,left,right,600,6030,2,1000)
+        row['winningSide']=win
+        db.record_match(row,tournament_id=cup,season=stage)
+    for stage,qual in [('Qualification',True),('Main',False)]:
+        db.confirm_stage_result(cup,db.stage_result_preview(cup,stage,bo1=True,qualification=qual))
+    window.refresh_tournaments()
+    window.open_section('exports')
+    window.open_export_tool('data')
+    window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
+    window.broadcast_mode.setCurrentIndex(window.broadcast_mode.findData('players-total'))
+    window.broadcast_season.setCurrentIndex(window.broadcast_season.findData(season_export_id('Qualification')))
+    window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('advanced:Main'))
+    window.show();app.processEvents()
+    assert window.broadcast_cohort.isVisible() and window.broadcast_cohort.count()==3
+    assert window.broadcast_cohort.currentData()=='advanced:Main'
+    assert window.broadcast_season.currentData()==season_export_id('Qualification')
+    dest=tmp_path/'passed-main.csv'
+    def file_dialog(*args,**kwargs):
+        assert len(args[2])<255 and 'Main' in args[2]
+        return str(dest),'CSV (*.csv)'
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',file_dialog)
+    window.broadcast_save['csv'].click()
+    with dest.open(encoding='utf-8-sig',newline='') as f:
+        rows=list(csv.DictReader(f))
+    assert len(rows)==1 and rows[0]['account_id']=='3'

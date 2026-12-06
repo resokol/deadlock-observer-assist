@@ -103,11 +103,11 @@ class SeriesJournal(StageResults):
     def qualified_team_ids(self,tournament_id):
         return {r['id'] for r in self.team_statuses(tournament_id) if r['status'] in ('qualified','main')}
 
-    def qualified_overlay_data(self,tournament_id,data):
+    def qualified_overlay_data(self,tournament_id,data,*,team_ids=None):
         """Map local stable team IDs to the reporting projection's Gold/DSM IDs."""
         from observer_assist.dsm_overlay_history import filter_qualified_teams
         with self._lock:
-            ids=self.qualified_team_ids(tournament_id)
+            ids=self.qualified_team_ids(tournament_id) if team_ids is None else set(team_ids)
             mapping={r['local_id']:r['source_id'] for r in self._db.execute(
                 '''SELECT g.local_id,g.source_id FROM hud_gold_teams g
                    JOIN hud_gold_tournaments t ON g.tournament_id=t.source_id WHERE t.local_id=?''',(tournament_id,))}

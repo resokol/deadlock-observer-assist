@@ -47,9 +47,9 @@ class OverlayHistoryFeed:
         self.cache=OrderedDict()
 
     def __call__(self,identifier):
-        from observer_assist.dsm_overlay_history import parse_lan_history_scope,encode_history
+        from observer_assist.dsm_overlay_history import parse_lan_history_selection,encode_history
         try:
-            tournament_id,season,day,qualified=parse_lan_history_scope(identifier)
+            tournament_id,season,day,qualified,cohort_key,period_key=parse_lan_history_selection(identifier)
         except (ValueError,UnicodeError):
             return None
         with self.lock:
@@ -62,12 +62,21 @@ class OverlayHistoryFeed:
                 return None
             try:
                 ids=None
+                if period_key is not None:
+                    season=store.stage_scope_name(tournament_id,period_key)
+                    if season is None:ids=set()
                 if day is not None:
                     ids={m['match_id'] for m in store.matches(tournament_id=tournament_id,start=day,end=day)}
                 data=store.tournament_analytics_data(tournament_id,match_ids=ids)
                 if not data:
                     return None
-                body=encode_history(store.qualified_overlay_data(tournament_id,data[0]) if qualified else data[0],season=season)
+                projection=data[0]
+                if cohort_key is not None:
+                    projection=store.qualified_overlay_data(tournament_id,projection,
+                        team_ids=store.advanced_team_ids(tournament_id,cohort_key))
+                elif qualified:
+                    projection=store.qualified_overlay_data(tournament_id,projection)
+                body=encode_history(projection,season=season)
             except (OSError,ValueError,TypeError,SqliteError):
                 return None
             self.cache[identifier]=(self.clock(),body)

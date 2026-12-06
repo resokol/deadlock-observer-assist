@@ -90,14 +90,31 @@ def filter_qualified_teams(data, team_ids):
 # Fixed, explicit scopes ensure a HUD never follows an operator's changing
 # tournament selection on the DSM workstation.
 LAN_PREFIX = 'dsm-overlay-'
+# A reserved stage-shaped scope keeps older HUD clients' URL validators
+# compatible. Older clients only validate the URL and consume the JSON.
+ADVANCED_SCOPE = '\x00dsm-advanced-v1:'
 
 
-def lan_history_id(tournament_id, *, season=None, day=None, qualified=False):
+def stage_scope_key(stage):
+    from hashlib import sha256
+    return sha256(stage.encode('utf-8')).hexdigest()
+
+
+def lan_history_id(tournament_id, *, season=None, day=None, qualified=False, advanced_stage=None):
     from datetime import date
     if type(tournament_id) is not int or not 0<tournament_id<10**18:
         raise ValueError('Choose a tournament.')
     if season is not None and day is not None:
         raise ValueError('Choose one statistics scope.')
+    if advanced_stage is not None:
+        if qualified or not isinstance(advanced_stage,str):
+            raise ValueError('Choose one team selection.')
+        if day is not None and type(day) is not date:
+            raise ValueError('Choose a valid date.')
+        period=('day-'+day.isoformat() if day is not None else
+                'stage-'+stage_scope_key(season) if season is not None else 'all')
+        compound=ADVANCED_SCOPE+period+':'+stage_scope_key(advanced_stage)
+        return LAN_PREFIX+str(tournament_id)+'-stage-'+compound.encode('utf-8').hex()
     if day is not None:
         if type(day) is not date:
             raise ValueError('Choose a valid date.')
@@ -131,6 +148,27 @@ def parse_lan_history_scope(identifier):
     return int(tournament_id),season,day,qualified
 
 
+def parse_lan_history_selection(identifier):
+    """Return ordinary period, legacy qualification filter and stage keys.
+
+    Stage keys are stable across database backup/restore and don't put long
+    or non-ASCII names into the URL. The two stage choices are independent.
+    """
+    import re
+    from datetime import date
+    tid,season,day,qualified=parse_lan_history_scope(identifier)
+    if season is None or not season.startswith(ADVANCED_SCOPE):
+        return tid,season,day,qualified,None,None
+    match=re.fullmatch(r'(all|day-[0-9]{4}-[0-9]{2}-[0-9]{2}|stage-[0-9a-f]{64}):([0-9a-f]{64})',
+                       season[len(ADVANCED_SCOPE):])
+    if not match or qualified:
+        raise ValueError('Invalid DSM team selection.')
+    period,cohort_key=match.groups()
+    period_key=period[6:] if period.startswith('stage-') else None
+    day=date.fromisoformat(period[4:]) if period.startswith('day-') else None
+    return tid,None,day,False,cohort_key,period_key
+
+
 def parse_lan_history_id(identifier):
     return parse_lan_history_scope(identifier)[:3]
 
@@ -147,7 +185,7 @@ def validate_lan_history_url(url):
                 not parts.path.startswith(EXPORTS_ROUTE+'/') or not parts.path.endswith('.json')):
             raise ValueError
         identifier=parts.path[len(EXPORTS_ROUTE)+1:-5]
-        parse_lan_history_scope(identifier)
+        parse_lan_history_selection(identifier)
         query=parse_qs(parts.query,keep_blank_values=True)
         if set(query)!={'token'} or len(query['token'])!=1 or not query['token'][0] or not query['token'][0].isascii():
             raise ValueError

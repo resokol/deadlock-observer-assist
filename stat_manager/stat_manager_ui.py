@@ -1,6 +1,7 @@
 """Qt controls and data preview for the standalone Stat Manager."""
 
 import json
+import re
 import sys
 from argparse import Namespace
 from dataclasses import dataclass, replace
@@ -1471,9 +1472,11 @@ class StatManagerWindow(QWidget):
         self.form_row(form, 'Турнир', self.broadcast_tournament)
         self.form_row(form, 'Матч', self.broadcast_match)
         self.form_row(form, 'Период / этап', self.broadcast_season)
-        self.broadcast_qualified=self.texts.bind(QCheckBox(),'Только прошедшие команды')
-        form.addRow(self.broadcast_qualified)
-        self.broadcast_qualified.toggled.connect(self.update_broadcast_links)
+        self.broadcast_cohort=QComboBox()
+        self.broadcast_cohort.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.broadcast_cohort.setMinimumContentsLength(12)
+        self.form_row(form,'Команды',self.broadcast_cohort)
+        self.broadcast_cohort.currentIndexChanged.connect(self.update_broadcast_links)
         self.broadcast_form=form
         self.broadcast_description=self.dynamic_label();self.broadcast_description.setWordWrap(True)
         form.addRow(self.broadcast_description)
@@ -1697,7 +1700,7 @@ class StatManagerWindow(QWidget):
     def refresh_broadcast_scopes(self,*_):
         tid=self.broadcast_tournament.currentData()
         matches=self.history_store.matches(tournament_id=tid) if self.history_store and tid else []
-        stages=list(dict.fromkeys([*(self.history_store.tournament_stages(tid) if self.history_store and tid else []),
+        stages=list(dict.fromkeys([*(self.history_store.journal_stages(tid) if self.history_store and tid else []),
                 *(m['season'] for m in matches), *([self.season_input.text().strip()] if tid==self.tournament_context and self.season_input.text().strip() else [])]))
         choices=[('season-all',self.t('Весь турнир'))]+[(season_export_id(s),s or self.t('Без сезона')) for s in stages]
         zone=self.history_store.timezone if self.history_store else None
@@ -1705,6 +1708,16 @@ class StatManagerWindow(QWidget):
         choices += [('day-'+d.isoformat(),d.isoformat()) for d in days]
         old=self.broadcast_season.currentData()
         options(self.broadcast_season,choices,old if any(v==old for v,_ in choices) else 'season-all')
+        cohorts=[('all',self.t('Все команды'))]
+        if self.history_store and tid:
+            confirmed=self.history_store.confirmed_stage_cohorts(tid)
+            if not any(r['qualification'] for r in confirmed):
+                count=len(self.history_store.qualified_team_ids(tid))
+                cohorts.append(('qualified',self.t('Прошли квалификацию ({count})',count=count)))
+            cohorts.extend(('advanced:'+r['season'], self.t('Прошли этап: {stage} ({count})',
+                stage=r['season'] or self.t('Без этапа'),count=len(r['team_ids']))) for r in confirmed)
+        old_cohort=self.broadcast_cohort.currentData()
+        options(self.broadcast_cohort,cohorts,old_cohort if any(v==old_cohort for v,_ in cohorts) else 'all')
         self.update_broadcast_links()
 
     def _export_scope(self):
@@ -1727,14 +1740,17 @@ class StatManagerWindow(QWidget):
         tid=self.broadcast_tournament.currentData()
         if not tid:return None
         season,day=self._export_scope()
+        cohort=self.broadcast_cohort.currentData() or 'all'
+        selection={'qualified':cohort=='qualified',
+                   'advanced_stage':cohort[len('advanced:'):] if cohort.startswith('advanced:') else None}
         if mode=='hud-history':
             from observer_assist.dsm_overlay_history import lan_history_id
-            return lan_history_id(tid,season=season,day=day,qualified=self.broadcast_qualified.isChecked())
+            return lan_history_id(tid,season=season,day=day,**selection)
         kind={'tournament':'matches','players-total':'players','teams-total':'teams',
               'heroes':'heroes','records':'records','series':'series'}.get(mode)
         if not kind or kind=='series' and day is not None:return None
         from .report_exports import report_id
-        return report_id(tid,kind,season=season,day=day,qualified=self.broadcast_qualified.isChecked())
+        return report_id(tid,kind,season=season,day=day,**selection)
 
     def preview_broadcast_json(self):
         identifier=self.tournament_broadcast_identifier()
@@ -1772,8 +1788,14 @@ class StatManagerWindow(QWidget):
                 self.set_status('Выберите источник итоговой статистики.')
                 return
             document = csv_text(*table) if file_format == 'csv' else json.dumps(profile_rows(*table), ensure_ascii=False, indent=2)
+        filename=identifier
+        if (self.broadcast_cohort.currentData() or '').startswith('advanced:') and self.broadcast_mode.currentData() not in ('match','match-teams','hud-live'):
+            # Compact, readable Windows-safe filename; LAN scope IDs may be long.
+            filename=' - '.join((self.broadcast_mode.currentText(),self.broadcast_tournament.currentText(),
+                                 self.broadcast_season.currentText(),self.broadcast_cohort.currentText()))
+            filename=re.sub(r'[<>:"/\\|?*\x00-\x1f]', '-', filename)[:140].rstrip(' .')
         name, _ = QFileDialog.getSaveFileName(self, self.t('Сохранить '+file_format.upper()+'…'),
-                                             identifier+'.'+file_format, file_format.upper()+' (*.'+file_format+')')
+                                             filename+'.'+file_format, file_format.upper()+' (*.'+file_format+')')
         if name:self.save_file(name, document)
 
     def update_broadcast_links(self, *_):
@@ -1781,7 +1803,7 @@ class StatManagerWindow(QWidget):
         tournament=mode not in ('match','match-teams','hud-live')
         for combo,visible in ((self.broadcast_tournament,tournament),(self.broadcast_match,not tournament),(self.broadcast_season,tournament)):
             self.broadcast_form.setRowVisible(combo,visible)
-        self.broadcast_qualified.setVisible(tournament)
+        self.broadcast_form.setRowVisible(self.broadcast_cohort,tournament)
         description={
             'match':'Одна строка на игрока завершённого матча. K, D, A отдельно.',
             'match-teams':'Две строки: итоговые показатели каждой стороны матча.',

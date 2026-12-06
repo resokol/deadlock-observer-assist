@@ -2389,6 +2389,8 @@ CATALOG.update({
     'Журнал турнира': 'Tournament journal',
     'Прошла / победитель': 'Advanced / winner',
     'Без поражений · повторные попытки разрешены': 'Undefeated · repeat attempts allowed',
+    'Прошли квалификацию ({count})': 'Qualified ({count})',
+    'Прошли этап: {stage} ({count})': 'Advanced from {stage} ({count})',
     'Победители · поражение означает вылет': 'Winners · elimination on first loss',
     'Победители решающих встреч': 'Winners of deciding series',
     'Топ-N по победам в сериях': 'Top N by series wins',

@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import date,datetime
 from math import isfinite
 import re
-from observer_assist.dsm_overlay_history import lan_history_id,parse_lan_history_scope
+from observer_assist.dsm_overlay_history import lan_history_id,parse_lan_history_selection
 from .history import METRICS
 from .export_profiles import export_side
 from .table_layout import global_cell
@@ -19,9 +19,9 @@ RECORD_FIELDS=('metric','value','match_id','identity','name','team_name','hero_i
 SERIES_FIELDS=('series_id','title','season','team_a','team_b','best_of','score_a','score_b','status','winner_team','match_ids')
 
 
-def report_id(tid,kind,*,season=None,day=None,qualified=False):
+def report_id(tid,kind,*,season=None,day=None,qualified=False,advanced_stage=None):
     if kind not in REPORT_KINDS:raise ValueError('Unknown report.')
-    return lan_history_id(tid,season=season,day=day,qualified=qualified).replace(f'dsm-overlay-{tid}-',f'report-{tid}-{kind}-',1)
+    return lan_history_id(tid,season=season,day=day,qualified=qualified,advanced_stage=advanced_stage).replace(f'dsm-overlay-{tid}-',f'report-{tid}-{kind}-',1)
 
 
 def _rounded(value):
@@ -46,14 +46,20 @@ def _totals(rows):
 def _report_table(store,identifier):
     m=re.fullmatch(r'report-([1-9][0-9]{0,17})-([a-z]+)-(.+)',identifier)
     if not m or m[2] not in REPORT_KINDS:return None
-    try:tid,season,day,qualified=parse_lan_history_scope(f'dsm-overlay-{m[1]}-{m[3]}')
+    try:tid,season,day,qualified,cohort_key,period_key=parse_lan_history_selection(f'dsm-overlay-{m[1]}-{m[3]}')
     except (ValueError,UnicodeError):return None
     if not any(t['id']==tid for t in store.tournaments()):return None
-    selected=store.qualified_team_ids(tid) if qualified else None
+    period_missing=False
+    if period_key is not None:
+        season=store.stage_scope_name(tid,period_key)
+        period_missing=season is None
+    selected=(store.advanced_team_ids(tid,cohort_key) if cohort_key is not None else
+              store.qualified_team_ids(tid) if qualified else None)
+    if period_missing:selected=set()
     filters={'tournament_id':tid,'season':season,'start':day,'end':day}
     kind=m[2]
     def in_scope(series):
-        return (season is None or series['season']==season) and (selected is None or
+        return not period_missing and (season is None or series['season']==season) and (selected is None or
                 bool(selected.intersection((series['team_a_id'],series['team_b_id']))))
     def own_player(match,player):
         return selected is None or match['amber_team_id' if player['side']==2 else 'sapphire_team_id'] in selected

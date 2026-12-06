@@ -30,6 +30,28 @@ class StageResults:
                                    (tournament_id,season)).fetchone()
             return json.loads(row[0]) if row else None
 
+    def confirmed_stage_cohorts(self,tournament_id):
+        """Historical advancement is per confirmed stage, not current status."""
+        with self._lock:
+            valid={r['id'] for r in self.team_statuses(tournament_id)}
+            rows=[]
+            for raw in self._db.execute('SELECT season,payload FROM tournament_stage_results WHERE tournament_id=? ORDER BY season',(tournament_id,)):
+                result=json.loads(raw['payload'])
+                ids={r['team_id'] for r in result['rows'] if r['outcome']=='advanced'} & valid
+                rows.append({'season':raw['season'],'team_ids':ids,
+                             'qualification':bool(result['settings'].get('qualification'))})
+            return rows
+
+    def advanced_team_ids(self,tournament_id,stage_key):
+        from observer_assist.dsm_overlay_history import stage_scope_key
+        return next((r['team_ids'] for r in self.confirmed_stage_cohorts(tournament_id)
+                     if stage_scope_key(r['season'])==stage_key),set())
+
+    def stage_scope_name(self,tournament_id,stage_key):
+        from observer_assist.dsm_overlay_history import stage_scope_key
+        return next((stage for stage in self.journal_stages(tournament_id)
+                     if stage_scope_key(stage)==stage_key),None)
+
     def stage_result_preview(self, tournament_id, season, *, rule='knockout', bo1=False,
                              top=8, wins=2, losses=2, decisive=None, qualification=False):
         """Count each confirmed series once; unlinked maps only by explicit BO1 rule.
