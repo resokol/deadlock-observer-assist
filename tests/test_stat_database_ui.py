@@ -409,16 +409,17 @@ def test_terminal_history_only_event_refreshes_visible_records_without_next_fram
         window.close()
 
 
-def test_auto_hud_context_default_disables_manual_tournament_but_explicit_off_restores_it(tmp_path, app):
+def test_auto_hud_context_keeps_manual_intake_tournament_available(tmp_path, app):
     from stat_manager.stat_manager_ui import StatManagerWindow
     window=StatManagerWindow(tmp_path/'settings.json',start_workers=False)
     try:
         assert window.sync_enabled.isChecked()
-        assert not window.capture_tournament.isEnabled()
+        assert window._auto_hud_tournament()
+        assert window.capture_tournament.isEnabled()
         window.sync_enabled.setChecked(False)
         assert window.capture_tournament.isEnabled()
         window.sync_enabled.setChecked(True)
-        assert not window.capture_tournament.isEnabled()
+        assert window.capture_tournament.isEnabled()
         window.source_kind.setCurrentIndex(window.source_kind.findData('source_tv'))
         assert window.capture_tournament.isEnabled()
     finally:
