@@ -1026,7 +1026,6 @@ def test_edit_queue_id_preserves_original_scope_and_saved_stats(window):
     try:
         window.queue_table.selectRow(0)
         assert not hasattr(window,'edit_queue_button')
-        assert not window.edit_queued_match('101','102')
         assert not window.edit_queued_match('101','wrong')
         assert window.edit_queued_match('101','00104')
         assert control.get_nowait()==QueueEdit('101','104')
@@ -1201,3 +1200,20 @@ def test_batch_export_button_uses_local_history_and_folder(window, app, monkeypa
     assert len(dialogs) == 1
     assert len(list(output.glob('21_*.csv'))) == 1
     assert not list(output.glob('22_*.csv'))
+
+
+
+def test_edit_queue_to_existing_id_merges_and_keeps_final(window):
+    from test_parallel_stat_manager import frame
+    db=window.history_store
+    cup=db.save_tournament('Cup')
+    window.refresh_tournaments()
+    window.source_kind.setCurrentIndex(window.source_kind.findData('final_ids'))
+    window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(cup))
+    window.season_input.setText('Qualification')
+    assert window.add_match_ids('14903870 149038702 333')
+    db.record_match(frame(149038702,final=True),tournament_id=cup,season='Qualification')
+    assert window.edit_queued_match('14903870','149038702')
+    assert window.settings.value('final_match_ids').splitlines()==['149038702','333']
+    assert db.match_intake_contexts(['14903870','149038702'])=={'149038702':(cup,'Qualification')}
+    assert db.matches(match_id='149038702')

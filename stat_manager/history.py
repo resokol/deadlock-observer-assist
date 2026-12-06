@@ -271,7 +271,27 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     int(tournament_id or 0),str(season or '').strip())
                 self._db.execute('INSERT OR IGNORE INTO match_intake_context VALUES(?,?,?)',(ident,*context))
 
-    def revise_match_intake(self, old, new, tournament_id, season):
+    def _reconcile_match_intake(self, active_ids):
+        """Queue ownership is represented by the persisted global list.
+
+        Keep registrations with any stored match or HUD archive evidence.
+        Discard only unused registrations absent from the authoritative list.
+        """
+        active=set(map(str,active_ids))
+        unused=self._db.execute("""SELECT i.match_id FROM match_intake_context i
+            WHERE NOT EXISTS(SELECT 1 FROM matches m WHERE m.match_id=i.match_id)
+            AND NOT EXISTS(SELECT 1 FROM hud_final_matches f WHERE f.match_id=i.match_id)
+            AND NOT EXISTS(SELECT 1 FROM hud_intermediate_matches p WHERE p.match_id=i.match_id)""").fetchall()
+        stale=[(r['match_id'],) for r in unused if r['match_id'] not in active]
+        self._db.executemany('DELETE FROM match_intake_context WHERE match_id=?',stale)
+        return len(stale)
+
+    def reconcile_match_intake(self, active_ids):
+        with self._lock,self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            return self._reconcile_match_intake(active_ids)
+
+    def revise_match_intake(self, old, new, tournament_id, season, *, active_ids=None):
         """Replace a queued ID using its frozen intake scope. Never delete a match."""
         old=str(old)
         with self._lock,self._db:
@@ -285,7 +305,12 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 target=(existing['tournament_id'] or 0,existing['season']) if existing else context
                 self._db.execute('INSERT OR IGNORE INTO match_intake_context VALUES(?,?,?)',(new,*target))
             # Forget a mistaken, unused registration; a saved match's context remains immutable.
-            self._db.execute('DELETE FROM match_intake_context WHERE match_id=? AND NOT EXISTS(SELECT 1 FROM matches WHERE match_id=?)',(old,old))
+            self._db.execute('''DELETE FROM match_intake_context WHERE match_id=?
+                AND NOT EXISTS(SELECT 1 FROM matches WHERE match_id=?)
+                AND NOT EXISTS(SELECT 1 FROM hud_final_matches WHERE match_id=?)
+                AND NOT EXISTS(SELECT 1 FROM hud_intermediate_matches WHERE match_id=?)''',(old,old,old,old))
+            if active_ids is not None:
+                self._reconcile_match_intake(active_ids)
 
     def tournament_stages(self, tournament_id):
         with self._lock:

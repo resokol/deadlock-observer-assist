@@ -30,17 +30,6 @@ class StageResults:
                                    (tournament_id,season)).fetchone()
             return json.loads(row[0]) if row else None
 
-    def forget_uncollected_intake(self, tournament_id, season, match_id):
-        """Remove only an exact, uncollected registration in this stage."""
-        with self._lock,self._db:
-            self._db.execute('BEGIN IMMEDIATE')
-            removed=self._db.execute("""DELETE FROM match_intake_context
-                WHERE tournament_id=? AND season=? AND match_id=?
-                AND NOT EXISTS(SELECT 1 FROM matches WHERE match_id=?)""",
-                (tournament_id,season,str(match_id),str(match_id))).rowcount
-            if not removed:
-                raise ValueError('Match ID is no longer an uncollected registration in this stage.')
-
     def stage_result_preview(self, tournament_id, season, *, rule='knockout', bo1=False,
                              top=8, wins=2, losses=2, decisive=None, qualification=False):
         """Count each confirmed series once; unlinked maps only by explicit BO1 rule.

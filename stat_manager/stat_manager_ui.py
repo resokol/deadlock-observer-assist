@@ -177,6 +177,14 @@ class StatManagerWindow(QWidget):
         try:
             self.database_directory=self.database_storage.prepare()
             self.history_store = HistoryStore(self.database_directory / 'history.sqlite3')
+            saved_ids=self.settings.value('final_match_ids',None,type=str)
+            if saved_ids is not None:
+                try:
+                    active_ids=match_ids(saved_ids)
+                except ValueError:
+                    pass
+                else:
+                    self.history_store.reconcile_match_intake(active_ids)
         except (OSError, SqliteError, ValueError) as error:
             history_error = str(error)
         else:
@@ -863,24 +871,13 @@ class StatManagerWindow(QWidget):
             self.source_error('Сначала выберите турнир для новых матчей.')
             return
         from .qt_series_journal import TournamentJournalDialog
-        dialog=TournamentJournalDialog(self,self.history_store,self.tournament_context,self.t,self.season_input.text().strip(),
-                                       exclude_queue_id=self.exclude_stage_queue_id)
+        if not self.save_settings():
+            return
+        dialog=TournamentJournalDialog(self,self.history_store,self.tournament_context,self.t,self.season_input.text().strip())
         dialog.exec()
         if dialog.changed:
             self.database_data_changed()
         dialog.deleteLater()
-
-    def exclude_stage_queue_id(self,tournament_id,stage,ident):
-        # The journal can reveal stale registrations not visible in the current
-        # queue. Remove only the exact registration; never guess another ID.
-        if self.history_store.match_intake_contexts([ident]).get(ident)!=(tournament_id,stage):
-            raise ValueError('Match ID is no longer registered in this stage.')
-        if ident in match_ids(self.final_ids_edit.toPlainText()):
-            if not self.edit_queued_match(ident,None):
-                message,values=self.source_message
-                raise ValueError(self.t(message,**values))
-        else:
-            self.history_store.forget_uncollected_intake(tournament_id,stage,ident)
 
     def open_tournament_analytics(self):
         self.open_section('database',tab='analytics')
@@ -1130,23 +1127,25 @@ class StatManagerWindow(QWidget):
                 if new==old:
                     self.source_error('')
                     return True
-                if new in ids:raise ValueError('Этот Match ID уже есть в очереди.')
         except ValueError as error:
             self.source_error(str(error));return False
         control=self._final_add_requests if self.worker is not None else None
         gate=getattr(control,'lock',None)
         prior=self.final_ids_edit.toPlainText()
-        revised=[new if ident==old else ident for ident in ids if ident!=old or new is not None]
+        # An already queued correct ID is a merge, not a rejected correction.
+        # Keep the established queue position and saved context of that ID.
+        revised=[new if ident==old else ident for ident in ids
+                 if ident!=old or new is not None and new not in ids]
         with gate if gate is not None else nullcontext():
             saved=bool(self.history_store and self.history_store.matches(match_id=old))
             self.final_ids_edit.setPlainText('\n'.join(revised))
-            if not self.save_settings():
+            if not self.save_settings(reconcile_queue=False):
                 self.final_ids_edit.setPlainText(prior)
                 return False
             try:
-                if self.history_store:self.history_store.revise_match_intake(old,new,self.tournament_context,self.season_input.text())
+                if self.history_store:self.history_store.revise_match_intake(old,new,self.tournament_context,self.season_input.text(),active_ids=revised)
             except (SqliteError,OSError,ValueError) as error:
-                self.final_ids_edit.setPlainText(prior);self.save_settings();self.source_error(str(error));return False
+                self.final_ids_edit.setPlainText(prior);self.save_settings(reconcile_queue=False);self.source_error(str(error));return False
             if control is not None:control.put(QueueEdit(old,new))
         self._queue_details.pop(old,None)
         if new:self._queue_details.pop(new,None)
@@ -1853,7 +1852,7 @@ class StatManagerWindow(QWidget):
         if selected:
             field.setText(selected)
 
-    def save_settings(self):
+    def save_settings(self, *, reconcile_queue=True):
         self.settings.setValue('source_kind', self.source_kind.currentData())
         self.settings.setValue('mode', self.destination_mode.currentData())
         self.settings.setValue('archive_mode', self.archive_mode.currentData() or 'broadcast')
@@ -1870,6 +1869,18 @@ class StatManagerWindow(QWidget):
         except OSError:
             self.source_error('Не удалось сохранить настройки. Проверьте права на папку настроек DSM.')
             return False
+        if reconcile_queue and self.history_store is not None:
+            try:
+                ids=match_ids(self.final_ids_edit.toPlainText())
+            except ValueError:
+                # Do not prune anything on an invalid or half-entered list.
+                pass
+            else:
+                try:
+                    self.history_store.reconcile_match_intake(ids)
+                except (SqliteError,OSError) as error:
+                    self.source_error('Не удалось синхронизировать очередь с БД: {error}',error=error)
+                    return False
         return True
 
     def start(self):

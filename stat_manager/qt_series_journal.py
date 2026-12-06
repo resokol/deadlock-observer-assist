@@ -3,7 +3,7 @@ from sqlite3 import Error as SqliteError
 from datetime import datetime
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QComboBox,QDialog,QDialogButtonBox,
-    QFormLayout,QHBoxLayout,QInputDialog,QLabel,QLineEdit,QListWidget,QListWidgetItem,QMessageBox,QPushButton,
+    QFormLayout,QHBoxLayout,QLabel,QLineEdit,QListWidget,QListWidgetItem,QMessageBox,QPushButton,
     QSpinBox,QTabWidget,QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget,QHeaderView)
 from .series_journal import TEAM_STATUSES
 
@@ -143,11 +143,10 @@ class SeriesEditor(QDialog):
 
 
 class TournamentJournalDialog(QDialog):
-    def __init__(self,parent,store,tournament_id,translate,stage='', *, exclude_queue_id=None):
+    def __init__(self,parent,store,tournament_id,translate,stage=''):
         super().__init__(parent)
         self.store,self.tid,self.t,self.stage=store,tournament_id,translate,stage
         self.changed=False
-        self.exclude_queue_id=exclude_queue_id
         self.setWindowTitle(self.t('Журнал турнира'))
         self.resize(1020,690)
         layout=QVBoxLayout(self)
@@ -230,10 +229,6 @@ class TournamentJournalDialog(QDialog):
         self.stage_table.setSortingEnabled(False)
         layout.addWidget(self.stage_table,1)
         self.stage_notice=QLabel();self.stage_notice.setWordWrap(True);layout.addWidget(self.stage_notice)
-        self.forget_id=QPushButton(self.t('Исключить ошибочный Match ID…'))
-        self.forget_id.clicked.connect(self.forget_pending_id)
-        self.forget_id.hide()
-        layout.addWidget(self.forget_id)
         self.stage_apply=QPushButton(self.t('Подтвердить итоги этапа'))
         self.stage_apply.setObjectName('primary')
         self.stage_apply.clicked.connect(self.confirm_stage);layout.addWidget(self.stage_apply)
@@ -279,7 +274,7 @@ class TournamentJournalDialog(QDialog):
                 top=self.top.value(),wins=self.wins.value(),losses=self.losses.value(),
                 decisive=self._deciding_selection,qualification=self.qualification.isChecked())
         except (ValueError,SqliteError) as error:
-            self.preview=None;self.stage_apply.setEnabled(False);self.forget_id.hide();self.stage_notice.setText(str(error));return
+            self.preview=None;self.stage_apply.setEnabled(False);self.stage_notice.setText(str(error));return
         self.preview=p
         if rule=='decisive':
             selected=p['settings']['decisive']
@@ -309,36 +304,11 @@ class TournamentJournalDialog(QDialog):
             ('ungrouped','Несгруппированные карты: {ids}')):
             ids=by_kind[kind]
             if ids:lines.append(self.t(caption).format(ids=', '.join(ids[:8])+('…' if len(ids)>8 else '')))
-        self.forget_id.setVisible(bool(by_kind['queue']))
         lines.extend(self.t(REASON_CAPTIONS[r]) for r in p['reasons'])
         if self.saved:
             lines.append(self.t('Итоги этапа сохранены.') if p==self.saved else self.t('Данные или правило изменились после сохранения; проверьте новый итог.'))
         self.stage_notice.setText('\n'.join(lines))
         self.stage_apply.setEnabled(not p['blockers'] and not p['reasons'] and p!=self.saved)
-
-    def forget_pending_id(self):
-        ids=[key for kind,key in self.preview['blockers'] if kind=='queue'] if self.preview else []
-        if not ids:return
-        title=self.t('Исключить ошибочный Match ID…')
-        if len(ids)==1:
-            ident=ids[0]
-        else:
-            ident,ok=QInputDialog.getItem(self,title,self.t('Выберите ошибочно введённый ID'),ids,0,False)
-            if not ok:return
-        if QMessageBox.question(self,title,self.t(
-                'Исключить {match} из ожидающих данных? Сохранённые матчи и статистика останутся без изменений.'
-                ).format(match=ident),QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
-        try:
-            if self.exclude_queue_id is not None:
-                self.exclude_queue_id(self.tid,self.stage,ident)
-            else:
-                self.store.forget_uncollected_intake(self.tid,self.stage,ident)
-        except (ValueError,OSError,SqliteError) as error:
-            self.update_stage_preview()
-            self.stage_notice.setText(str(error)+'\n'+self.stage_notice.text());return
-        self.changed=True
-        self.refresh()
 
     def confirm_stage(self):
         if not self.preview:return

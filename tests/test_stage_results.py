@@ -101,20 +101,20 @@ def test_stage_dialog_switch_and_apply(tmp_path):
         dlg.close()
 
 
-def test_remove_orphan_registration_not_real_match(tmp_path):
+def test_reconcile_queue_automatically_preserves_actual_matches(tmp_path):
     with closing(HistoryStore(tmp_path/'db')) as db:
         tid,t=populate(db)
-        db.register_match_intake(['14903870','149038702'],tid,'Qualification')
+        other=db.save_tournament('Other')
+        db.register_match_intake(['14903870','149038702','999'],tid,'Qualification')
+        db.register_match_intake(['333'],other,'Main')
         row=frame(149038702,1,2,600,10000,1,1000)
         db.record_match(row,tournament_id=tid,season='Qualification')
+        assert db.reconcile_match_intake(['999','333'])==1
+        assert db.match_intake_contexts(['14903870','149038702','999','333'])=={
+            '149038702':(tid,'Qualification'),'999':(tid,'Qualification'),'333':(other,'Main')}
         p=db.stage_result_preview(tid,'Qualification',bo1=True)
-        assert p['blockers']==[['queue','14903870']]
-        with pytest.raises(ValueError):
-            db.forget_uncollected_intake(tid,'Main','14903870')
-        with pytest.raises(ValueError):
-            db.forget_uncollected_intake(tid,'Qualification','149038702')
-        db.forget_uncollected_intake(tid,'Qualification','14903870')
-        assert db.match_intake_contexts(['14903870','149038702'])=={'149038702':(tid,'Qualification')}
+        assert p['blockers']==[['queue','999']]
+        db.reconcile_match_intake(['333'])
         p=db.stage_result_preview(tid,'Qualification',bo1=True)
         assert not p['blockers']
         assert len(p['encounters'])==1
@@ -122,35 +122,44 @@ def test_remove_orphan_registration_not_real_match(tmp_path):
         db.confirm_stage_result(tid,p)
 
 
-def test_stage_dialog_removes_orphan_and_active_queue_id(tmp_path,monkeypatch):
-    from PySide6.QtWidgets import QApplication,QMessageBox
+def test_startup_reconciles_old_wrong_ids_and_no_extra_button(tmp_path):
+    from PySide6.QtWidgets import QApplication
     from stat_manager.stat_manager_ui import StatManagerWindow
     from stat_manager.qt_series_journal import TournamentJournalDialog
     app=QApplication.instance() or QApplication([])
-    window=StatManagerWindow(tmp_path/'settings.json',start_workers=False)
+    settings=tmp_path/'settings.json'
+    window=StatManagerWindow(settings,start_workers=False)
+    db=window.history_store
+    tid,t=populate(db)
+    dbpath=db.path
+    db.register_match_intake(['149038702','999'],tid,'Qualification')
+    db.record_match(frame(149038702,1,2,600,10000,1,1000),tournament_id=tid,season='Qualification')
+    window.final_ids_edit.setPlainText('149038702\n999')
+    assert window.save_settings()
+    window.close()
+    # Simulate a stale legacy registration left by an older release.
+    with closing(HistoryStore(dbpath)) as db:
+        db.register_match_intake(['14903870'],tid,'Qualification')
+    window=StatManagerWindow(settings,start_workers=False)
     try:
         db=window.history_store
-        tid,t=populate(db)
-        game(db,tid,15,1,2,1)
-        db.register_match_intake(['14903870','999'],tid,'Qualification')
-        window.final_ids_edit.setPlainText('999')
-        assert window.save_settings()
-        dlg=TournamentJournalDialog(window,db,tid,lambda x:x,'Qualification',
-                                     exclude_queue_id=window.exclude_stage_queue_id)
-        dlg.show();app.processEvents()
-        assert dlg.forget_id.isVisible() and not dlg.stage_apply.isEnabled()
-        from PySide6.QtWidgets import QInputDialog
-        monkeypatch.setattr(QInputDialog,'getItem',lambda *a:('14903870',True))
-        monkeypatch.setattr(QMessageBox,'question',lambda *a:QMessageBox.StandardButton.Yes)
-        dlg.forget_id.click()
         assert not db.match_intake_contexts(['14903870'])
-        assert window.final_ids_edit.toPlainText()=='999'
+        assert db.matches(match_id='149038702')[0]['final']
+        assert db.match_intake_contexts(['999'])
+        dlg=TournamentJournalDialog(window,db,tid,lambda x:x,'Qualification')
+        dlg.show();app.processEvents()
+        assert not hasattr(dlg,'forget_id')
         assert dlg.preview['blockers']==[['queue','999']]
-        dlg.forget_id.click()
+        # Bad list syntax must never remove a real waiting registration.
+        window.final_ids_edit.setPlainText('invalid')
+        assert window.save_settings()
+        assert db.match_intake_contexts(['999'])
+        # A valid edited list is authoritative without operator cleanup.
+        window.final_ids_edit.setPlainText('149038702')
+        assert window.save_settings()
+        dlg.refresh()
+        assert dlg.stage_apply.isEnabled()
         assert not db.match_intake_contexts(['999'])
-        assert not window.final_ids_edit.toPlainText()
-        assert dlg.stage_apply.isEnabled() and not dlg.forget_id.isVisible()
-        assert db.matches(match_id='15')[0]['final']
         dlg.close()
     finally:
         window.close()
