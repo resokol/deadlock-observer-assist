@@ -10,7 +10,8 @@ from .series_journal import TEAM_STATUSES
 TEAM_CAPTIONS={'qualification':'Квалификация','qualified':'Прошла квалификацию',
                'eliminated':'Выбыла','main':'Основной этап'}
 OUTCOME_CAPTIONS={'advanced':'Прошла / победитель','eliminated':'Выбыла','pending':'Проверить'}
-RULE_CAPTIONS={'knockout':'Победители · поражение означает вылет',
+RULE_CAPTIONS={'undefeated':'Без поражений · повторные попытки разрешены',
+               'knockout':'Победители · поражение означает вылет',
                'decisive':'Победители решающих встреч',
                'top':'Топ-N по победам в сериях',
                'threshold':'N побед до M поражений'}
@@ -246,7 +247,7 @@ class TournamentJournalDialog(QDialog):
         defaults=self.saved['settings'] if self.saved else {}
         qual='квалиф' in self.stage.casefold() or 'qualif' in self.stage.casefold()
         with QSignalBlocker(self.rule),QSignalBlocker(self.bo1),QSignalBlocker(self.top),QSignalBlocker(self.wins),QSignalBlocker(self.losses),QSignalBlocker(self.qualification):
-            self.rule.setCurrentIndex(self.rule.findData(defaults.get('rule','knockout')))
+            self.rule.setCurrentIndex(self.rule.findData(defaults.get('rule','undefeated' if qual else 'knockout')))
             self.bo1.setChecked(defaults.get('bo1',qual))
             self.top.setValue(defaults.get('top',8))
             self.wins.setValue(defaults.get('wins',2))

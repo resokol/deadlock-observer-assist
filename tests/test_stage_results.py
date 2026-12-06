@@ -163,3 +163,34 @@ def test_startup_reconciles_old_wrong_ids_and_no_extra_button(tmp_path):
         dlg.close()
     finally:
         window.close()
+
+
+def test_undefeated_qualification_allows_repeated_attempts_and_technical_results(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from stat_manager.qt_series_journal import TournamentJournalDialog
+    app=QApplication.instance() or QApplication([])
+    with closing(HistoryStore(tmp_path/'db')) as db:
+        tid,t=populate(db)
+        # Team 1 can play after losing, yet never qualifies. Team 2 remains
+        # undefeated, team 4 advances through a technical victory, and
+        # team 6 has a technical loss even though it wins a real match.
+        for mid,a,b,winner in [(1,1,2,2),(2,1,3,1),(3,1,2,2),
+                               (4,1,3,1),(5,6,3,6)]:
+            game(db,tid,mid,a,b,winner)
+        db.save_series(tid,t[4],t[5],'Qualification',1,technical_winner_id=t[4])
+        db.save_series(tid,t[2],t[6],'Qualification',1,technical_winner_id=t[2])
+        knockout=db.stage_result_preview(tid,'Qualification',bo1=True,rule='knockout')
+        assert {'multiple_losses','after_loss'} <= set(knockout['reasons'])
+        preview=db.stage_result_preview(tid,'Qualification',bo1=True,rule='undefeated',qualification=True)
+        assert not preview['reasons'] and not preview['blockers']
+        assert {r['team_id'] for r in preview['rows'] if r['outcome']=='advanced'}=={t[2],t[4]}
+        assert next(r for r in preview['rows'] if r['team_id']==t[6])['tech_losses']==1
+        dialog=TournamentJournalDialog(None,db,tid,lambda x:x,'Qualification')
+        dialog.show();app.processEvents()
+        assert dialog.rule.currentData()=='undefeated'
+        assert dialog.stage_apply.isEnabled()
+        dialog.stage_apply.click()
+        assert db.qualified_team_ids(tid)=={t[2],t[4]}
+        assert db.saved_stage_result(tid,'Qualification')==preview
+        assert len(db.matches(tournament_id=tid))==5
+        dialog.close()

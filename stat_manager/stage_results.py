@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS tournament_stage_results (
     PRIMARY KEY(tournament_id,season)
 );
 """
-RULES = ('knockout','decisive','top','threshold')
+RULES = ('undefeated','knockout','decisive','top','threshold')
 
 
 class StageResults:
@@ -100,6 +100,12 @@ class StageResults:
             selected=[]
             if not encounters:
                 reasons.append('no_results')
+            elif rule=='undefeated':
+                # Some events allow repeat attempts even after a defeat. A
+                # qualifying team must have at least one win and zero losses
+                # across the selected stage, including technical results.
+                for i,c in counts.items():
+                    outcomes[i]='eliminated' if c['losses'] else 'advanced' if c['wins'] else 'pending'
             elif rule=='knockout':
                 # A team may win several rounds then lose; a previous win is not advancement.
                 if any(c['losses']>1 for c in counts.values()):

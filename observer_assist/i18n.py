@@ -2388,6 +2388,7 @@ CATALOG.update({
     'Нет сохранённых матчей для подтверждения.': 'No saved matches to confirm.',
     'Журнал турнира': 'Tournament journal',
     'Прошла / победитель': 'Advanced / winner',
+    'Без поражений · повторные попытки разрешены': 'Undefeated · repeat attempts allowed',
     'Победители · поражение означает вылет': 'Winners · elimination on first loss',
     'Победители решающих встреч': 'Winners of deciding series',
     'Топ-N по победам в сериях': 'Top N by series wins',
