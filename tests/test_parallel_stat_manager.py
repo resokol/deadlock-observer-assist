@@ -481,3 +481,47 @@ def test_archive_first_fallback_is_serial_and_persists_budget(tmp_path):
         assert not db.reserve_final_steam_lookup(wall[0]+1259)
         assert db.reserve_final_steam_lookup(wall[0]+1260)
     finally:db.close()
+
+
+def test_independent_source_tournaments_and_frozen_match_context(tmp_path):
+    from stat_manager.multi_hud import source_key
+    store=HistoryStore(tmp_path/'db')
+    cup_a=store.save_tournament('A')
+    cup_b=store.save_tournament('B')
+    links=urls(2)
+    assignments={source_key(links[0]):(cup_a,'Qual'),source_key(links[1]):(cup_b,'')}
+    store.register_match_intake(['13'],cup_b,'Final')
+    state=MultiState(links,store,source_contexts=assignments)
+    state.observe(1,frame(11),0)
+    state.observe(2,frame(12),0)
+    state.reconcile(0)
+    assert store.capture_context('11',(0,''))==(cup_a,'Qual')
+    assert store.capture_context('12',(0,''))==(cup_b,'')
+    state.observe(1,None,7)
+    state.observe(2,frame(11,20,2000),7)
+    state.reconcile(7)
+    assert store.capture_context('11',(0,''))==(cup_a,'Qual')
+    assert state.publication(7)['sources'][1]['context_conflict']
+    state.observe(1,frame(13,30,3000,True),8)
+    state.reconcile(8)
+    assert store.capture_context('13',(0,''))==(cup_b,'Final')
+    assert len(store.matches(include_incomplete=True))==3
+    store.close()
+
+
+def test_shared_context_changes_apply_only_to_new_matches(tmp_path):
+    store=HistoryStore(tmp_path/'db')
+    a=store.save_tournament('A')
+    b=store.save_tournament('B')
+    current=[a,'Qualification']
+    state=MultiState(urls(1),store,tournament_provider=lambda:current[0],season_provider=lambda:current[1])
+    state.observe(1,frame(11),0)
+    state.reconcile(0)
+    current[:]=[b,'Main']
+    state.observe(1,frame(11,30,3000,True),3)
+    state.reconcile(3)
+    state.observe(1,frame(12),4)
+    state.reconcile(4)
+    assert store.capture_context('11',(0,''))==(a,'Qualification')
+    assert store.capture_context('12',(0,''))==(b,'Main')
+    store.close()

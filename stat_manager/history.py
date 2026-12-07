@@ -266,7 +266,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
             for ident in ids:
                 existing=self._db.execute('''SELECT m.season,tm.tournament_id FROM matches m
                     LEFT JOIN tournament_matches tm USING(match_id)
-                    WHERE m.match_id=? AND m.final=1''',(ident,)).fetchone()
+                    WHERE m.match_id=?''',(ident,)).fetchone()
                 context=(existing['tournament_id'] or 0,existing['season']) if existing else (
                     int(tournament_id or 0),str(season or '').strip())
                 self._db.execute('INSERT OR IGNORE INTO match_intake_context VALUES(?,?,?)',(ident,*context))
@@ -301,7 +301,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
             if new:
                 new=str(new)
                 existing=self._db.execute("""SELECT m.season,tm.tournament_id FROM matches m
-                    LEFT JOIN tournament_matches tm USING(match_id) WHERE m.match_id=? AND m.final=1""",(new,)).fetchone()
+                    LEFT JOIN tournament_matches tm USING(match_id) WHERE m.match_id=?""",(new,)).fetchone()
                 target=(existing['tournament_id'] or 0,existing['season']) if existing else context
                 self._db.execute('INSERT OR IGNORE INTO match_intake_context VALUES(?,?,?)',(new,*target))
             # Forget a mistaken, unused registration; a saved match's context remains immutable.
@@ -317,6 +317,17 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
             return [row[0] for row in self._db.execute(
                 """SELECT DISTINCT m.season FROM matches m JOIN tournament_matches tm USING(match_id)
                    WHERE tm.tournament_id=? AND m.season<>'' ORDER BY m.season""", (tournament_id,))]
+
+    def capture_context(self, match_id, fallback):
+        """Resolve scope once per exact match; never transfer an existing match."""
+        with self._lock:
+            row = self._db.execute("""SELECT COALESCE(tm.tournament_id,0), m.season
+                FROM matches m LEFT JOIN tournament_matches tm USING(match_id)
+                WHERE m.match_id=?""", (str(match_id),)).fetchone()
+            if row is None:
+                row = self._db.execute("SELECT tournament_id,season FROM match_intake_context WHERE match_id=?",
+                                       (str(match_id),)).fetchone()
+            return tuple(row) if row is not None else fallback
 
     def match_intake_contexts(self, match_ids):
         with self._lock:

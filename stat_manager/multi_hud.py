@@ -1,6 +1,7 @@
 """Bounded, independent LAN observation. One elected collector per Match ID."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from hashlib import sha256
 from time import monotonic
 from urllib.parse import urlsplit
 from threading import Event, Thread
@@ -43,6 +44,17 @@ def hud_urls(primary, additional):
         seen.add(key)
         result.append(url)
     return tuple(result)
+
+
+def source_key(url):
+    # Same endpoint identity as hud_urls. Token rotation must not redirect
+    # tournament assignments or duplicate credential material in settings.
+    try:
+        address=urlsplit(url.strip())
+        identity=(address.scheme,address.hostname,address.port)
+    except ValueError:
+        identity=('',None,None)
+    return sha256(repr(identity).encode()).hexdigest()
 
 
 def lan_json(url):
@@ -185,6 +197,7 @@ class Source:
 class Match:
     capture:HistoryCapture
     owner:int|None=None
+    context:tuple|None=None
     raw:dict|None=None
     snapshots:dict=field(default_factory=dict)
     last_archive:float=float('-inf')
@@ -195,11 +208,13 @@ class Match:
 
 
 class MultiState:
-    def __init__(self, urls, store, *, season='', tournament_provider=lambda:0):
+    def __init__(self, urls, store, *, season='', tournament_provider=lambda:0, source_contexts=None, season_provider=None):
         self.sources={i:Source(i,url) for i,url in enumerate(urls,1)}
         self.store=store
         self.season=season
+        self.season_provider=season_provider or (lambda: self.season)
         self.tournament_provider=tournament_provider
+        self.source_contexts=source_contexts or {}
         self.matches={}
         self.archive_owner={}
         self.slot_ids={}
@@ -217,6 +232,9 @@ class MultiState:
                 self.store.observe_broadcast_source(slot,source.mid)
                 self.changed=True
         # Role changes are rendered at the bounded heartbeat below.
+
+    def source_context(self, source):
+        return tuple(self.source_contexts.get(source_key(source.url), (self.tournament_provider(),self.season_provider())))
 
     def reconcile(self,now):
         groups={}
@@ -244,6 +262,11 @@ class MultiState:
                 owner=next((s for s in sorted(live,key=lambda s:s.number) if eligible(s)),None)
             if owner is None:
                 continue
+            if match.context is None:
+                match.context = self.store.capture_context(mid,self.source_context(owner))
+                tournament, stage = match.context
+                match.capture.tournament_provider = lambda tid=tournament: tid
+                match.capture.season = stage
             if match.owner!=owner.number:
                 match.handoff=match.owner is not None
                 match.owner=owner.number
@@ -354,6 +377,8 @@ class MultiState:
             conflict=bool(match and match.raw and source.frame and lead!=slot and fresh and mismatch(match.raw,source.frame))
             rows.append({'slot':slot,'matchId':source.mid,'role':state,'primary':lead,
                          'clock':(source.frame or {}).get('gameClock'),'conflict':conflict,
+                         'context':match.context if match else self.source_context(source),
+                         'context_conflict':bool(match and match.context is not None and source_key(source.url) in self.source_contexts and self.source_context(source)!=match.context),
                          'final':bool(match and match.capture.state.final)})
             if match and match.capture.state.players:
                 if source.mid not in rendered:
@@ -387,7 +412,9 @@ class MultiState:
 
 def run_parallel(args,store,stop,observe,*,selection,tournament_provider,season,final_queue=None,fetch=lan_json):
     """All network I/O is bounded; coordinator alone mutates capture/archives."""
-    state=MultiState(args.hud_sources,store,season=season,tournament_provider=tournament_provider)
+    state=MultiState(args.hud_sources,store,season=season,tournament_provider=tournament_provider,
+                     source_contexts=getattr(args,"source_contexts",None),
+                     season_provider=getattr(args,"season_provider",None))
     urls={slot:panorama_endpoints(source.url) for slot,source in state.sources.items()}
     probe_pool=ThreadPoolExecutor(max_workers=min(8,max(1,len(urls))),thread_name_prefix='HUD probe')
     aux_pool=ThreadPoolExecutor(max_workers=4,thread_name_prefix='HUD details')
@@ -408,6 +435,16 @@ def run_parallel(args,store,stop,observe,*,selection,tournament_provider,season,
         while not stop.is_set():
             now=monotonic()
             for key,future in list(pending.items()):
+                if key[0] != 'match' or not future.done():
+                    continue
+                del pending[key]
+                try: value=future.result()
+                except Exception: value=None
+                state.observe(key[1],value,now)
+            state.reconcile(now)
+            for key,future in list(pending.items()):
+                if key[0] == 'match':
+                    continue
                 if not future.done(): continue
                 del pending[key]
                 kind,slot,mid=key

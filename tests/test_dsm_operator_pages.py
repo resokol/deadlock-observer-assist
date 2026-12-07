@@ -163,3 +163,36 @@ def test_legacy_navigation_migrates_and_database_actions_are_contextual(tmp_path
         assert window.export_tool_selector.currentData()=='write'
     finally:
         window.close()
+
+
+def test_portable_restore_switches_database_and_queue_on_restart(tmp_path):
+    from stat_manager.portable_backup import create_backup,restore_backup,schedule_restore
+    from stat_manager.history import HistoryStore
+    app=QApplication.instance() or QApplication([])
+    old=tmp_path/'old'
+    source=HistoryStore(tmp_path/'source'/'history.sqlite3')
+    cup=source.save_tournament('Portable cup')
+    source.register_match_intake(['123456'],cup,'Main')
+    archive=tmp_path/'archive.zip'
+    create_backup(source.path,archive,['123456'])
+    source.close()
+    target=restore_backup(archive,tmp_path/'restored')
+    path=old/'settings.json'
+    window=StatManagerWindow(path,start_workers=False)
+    try:
+        window.history_store.save_tournament('Original cup')
+        schedule_restore(window.settings,target)
+        assert window.history_store.path.parent==old
+    finally:
+        window.close()
+    restored=StatManagerWindow(path,start_workers=False)
+    try:
+        assert restored.history_store.path.parent==target
+        assert restored.final_ids_edit.toPlainText()=='123456'
+        assert [r['name'] for r in restored.history_store.tournaments()]==['Portable cup']
+        assert restored.history_store.match_intake_contexts(['123456'])=={'123456':(cup,'Main')}
+    finally:
+        restored.close()
+    original=HistoryStore(old/'history.sqlite3')
+    assert [r['name'] for r in original.tournaments()]==['Original cup']
+    original.close()

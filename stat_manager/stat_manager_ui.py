@@ -50,7 +50,8 @@ from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
 from .qt_tournaments import TournamentSetupDialog, RosterReviewDialog, needs_roster_review, choice, identity_choices
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
 from .source_tv import validate_match_id
-from .multi_hud import hud_urls, run_parallel
+from .multi_hud import hud_urls, run_parallel, source_key
+from .portable_backup import create_backup, restore_backup, schedule_restore, apply_restore, PENDING_RESTORE
 from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEdit, QueueRefresh
 from contextlib import nullcontext
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
@@ -182,6 +183,7 @@ class StatManagerWindow(QWidget):
         self.manual_documents = MappingProxyType({})
         self.lan_job = None
         self.batch_csv_job = None
+        self.backup_job = None
         self.export_preview_job = None
         self.cloud_bindings=load_bindings(self.settings.value('cloud_bindings',[],type=list))
         self.cloud_engine=CloudSyncEngine()
@@ -205,7 +207,18 @@ class StatManagerWindow(QWidget):
             self.directory, databases=('history.sqlite3',),folders=('history-backups',),archives=True)
         self.database_directory=self.database_storage.current
         try:
+            restore_error=''
+            if self.settings.value(PENDING_RESTORE,'',type=str):
+                try:
+                    apply_restore(self.settings,self.database_storage)
+                except (OSError,SqliteError,ValueError) as error:
+                    restore_error=str(error)
+                else:
+                    self.tournament_context=0
+                    self.cloud_bindings=()
             self.database_directory=self.database_storage.prepare()
+            if restore_error:
+                self.database_storage.error='Восстановление: '+restore_error
             self.history_store = HistoryStore(self.database_directory / 'history.sqlite3')
             saved_ids=self.settings.value('final_match_ids',None,type=str)
             if saved_ids is not None:
@@ -566,11 +579,101 @@ class StatManagerWindow(QWidget):
         setup = self.button('Настройка турниров…', self.configure_tournaments)
         setup.setEnabled(self.history_store is not None)
         self.database_tabs.setCornerWidget(setup, Qt.Corner.TopRightCorner)
-        layout.addWidget(database_directory_controls(self,self.database_storage,self.t))
+        storage_controls=database_directory_controls(self,self.database_storage,self.t)
+        backup_button=self.button('Резервная копия…',lambda:None)
+        backup_button.setObjectName('portableBackup')
+        backup_menu=QMenu(backup_button)
+        create_action=backup_menu.addAction(self.t('Создать архив БД…'),self.create_portable_backup)
+        create_action.setEnabled(self.history_store is not None)
+        backup_menu.addAction(self.t('Восстановить из архива…'),self.restore_portable_backup)
+        cancel_restore=backup_menu.addAction(self.t('Отменить ожидающее восстановление'),self.cancel_portable_restore)
+        backup_menu.aboutToShow.connect(lambda:cancel_restore.setVisible(bool(self.settings.value(PENDING_RESTORE,'',type=str))))
+        backup_button.setMenu(backup_menu)
+        self.backup_button=backup_button
+        storage_controls.layout().itemAt(1).layout().addWidget(backup_button)
+        layout.addWidget(storage_controls)
         layout.addWidget(self.database_tabs,1)
         initial = self.settings.value('database_tab', 'records', type=str)
         self.database_tabs.setCurrentIndex(self.database_tab_indexes.get(initial,0))
         self.database_tabs.currentChanged.connect(self.database_tab_changed)
+
+    def create_portable_backup(self):
+        if self.backup_job is not None or not self.history_store:
+            return
+        try:
+            queue=match_ids(self.final_ids_edit.toPlainText())
+            if not self.save_settings():
+                return
+            self.history_store.register_match_intake(queue,self.tournament_context,self.season_input.text())
+        except (ValueError,OSError,SqliteError) as error:
+            QMessageBox.warning(self,self.t('Резервная копия'),str(error))
+            return
+        filename,_=QFileDialog.getSaveFileName(self,self.t('Создать архив БД'),
+            str(Path.home()/('DSM-'+datetime.now().strftime('%Y-%m-%d_%H-%M-%S')+'.zip')),'ZIP (*.zip)')
+        if not filename:
+            return
+        path=Path(filename)
+        if path.suffix.lower()!='.zip':
+            path=path.with_suffix('.zip')
+        self._portable_job('backup',lambda:create_backup(self.database_directory/'history.sqlite3',path,queue))
+
+    def restore_portable_backup(self):
+        if self.backup_job is not None:
+            return
+        archive,_=QFileDialog.getOpenFileName(self,self.t('Восстановить из архива'),'','ZIP (*.zip)')
+        if not archive:
+            return
+        folder=QFileDialog.getExistingDirectory(self,self.t('Выберите отдельную пустую папку для восстановления'))
+        if not folder:
+            return
+        try:
+            target=self.database_storage.validate_target(folder)
+            if target==self.database_storage.current or self.database_storage.current in target.parents:
+                raise ValueError('Выберите отдельную пустую папку вне текущей базы.')
+        except (OSError,ValueError) as error:
+            QMessageBox.warning(self,self.t('Резервная копия'),str(error))
+            return
+        if QMessageBox.question(self,self.t('Восстановление БД'),
+            self.t('После перезапуска будет подключена восстановленная база и её очередь Match ID. Текущая база останется нетронутой. Настройки источников и облачных выгрузок потребуется привязать заново. Продолжить?'))!=QMessageBox.StandardButton.Yes:
+            return
+        self._portable_job('restore',lambda:restore_backup(archive,target))
+
+    def cancel_portable_restore(self):
+        pending=self.settings.value(PENDING_RESTORE,'',type=str)
+        self.settings.remove(PENDING_RESTORE)
+        try:
+            self.settings.sync()
+        except OSError as error:
+            self.settings.setValue(PENDING_RESTORE,pending)
+            QMessageBox.warning(self,self.t('Резервная копия'),str(error))
+            return
+        self.set_status('Восстановление отменено. Файлы сохранены.')
+
+    def _portable_job(self,kind,action):
+        self.backup_button.setEnabled(False)
+        self.set_status('Обработка архива БД…')
+        def work():
+            try: result,error=action(),None
+            except Exception as exc: result,error=None,str(exc)
+            self.events.put((None,'portable_backup',(kind,result,error)))
+        self.backup_job=Thread(target=work,daemon=True)
+        self.backup_job.start()
+
+    def receive_portable_backup(self,kind,result,error):
+        self.backup_job=None
+        self.backup_button.setEnabled(True)
+        if error is None and kind=='restore':
+            try: schedule_restore(self.settings,result)
+            except OSError as exc: error=str(exc)
+        if error:
+            self.set_status('Ошибка архива БД')
+            QMessageBox.warning(self,self.t('Резервная копия'),error)
+        elif kind=='restore':
+            self.set_status('База восстановлена. Перезапустите DSM.')
+            QMessageBox.information(self,self.t('Резервная копия'),self.t('Архив восстановлен. Закройте и снова запустите DSM. Исходная база не изменена.')+'\n'+str(result))
+        else:
+            self.set_status('Архив БД сохранён.')
+            QMessageBox.information(self,self.t('Резервная копия'),str(result))
 
     def sync_preference_changed(self, checked):
         self.settings.setValue('tournament_sync', checked)
@@ -582,7 +685,10 @@ class StatManagerWindow(QWidget):
         self._update_capture_mode()
 
     def _auto_hud_tournament(self):
+        contexts=self.settings.value('hud_source_contexts',{},type=dict)
+        configured=[self.inputs['source'].text(),*self.additional_sources.toPlainText().splitlines()]
         return (self.source_kind.currentData() == 'panorama' and self.sync_enabled.isChecked()
+                and not any(source_key(url) in contexts for url in configured if url.strip())
                 and tournament_sync_endpoint(self.inputs['source'].text().strip()) is not None)
 
     def _parallel_tournament_fallback(self):
@@ -733,6 +839,7 @@ class StatManagerWindow(QWidget):
                 self.additional_sources.setMaximumHeight(100)
                 self.texts.bind(self.additional_sources,'По одному LAN URL на строку','setPlaceholderText')
                 self.form_row(form,'Дополнительные HUD Manager',self.additional_sources)
+                form.addRow(self.button('Турниры источников…',self.configure_source_contexts))
             self.source_stack.addWidget(panel)
         final_panel=QWidget()
         final_layout=QVBoxLayout(final_panel)
@@ -760,6 +867,8 @@ class StatManagerWindow(QWidget):
         history_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.season_input = QLineEdit(self.settings.value('season','',type=str))
         self.season_input.setObjectName('season')
+        self.stage_context=self.season_input.text().strip()
+        self.season_input.textChanged.connect(lambda value:setattr(self,'stage_context',value.strip()))
         self.inputs['season']=self.season_input
         self.stage_model=QStringListModel(self)
         self.stage_completer = QCompleter(self.stage_model,self)
@@ -803,6 +912,70 @@ class StatManagerWindow(QWidget):
         controls.addWidget(self.button('Закрыть',self.connection_dialog.accept))
         self.source_kind.currentIndexChanged.connect(self.show_connection_options)
         self.source_kind.currentIndexChanged.connect(lambda *_: self.render_dashboard())
+
+    def configure_source_contexts(self):
+        if self.worker is not None or not self.history_store:
+            return
+        try:
+            urls=hud_urls(self.inputs['source'].text(),self.additional_sources.toPlainText())
+            if not urls:
+                raise ValueError('Добавьте URL HUD Manager.')
+        except ValueError as error:
+            QMessageBox.warning(self,self.t('Турниры источников'),str(error))
+            return
+        from urllib.parse import urlsplit
+        dialog=QDialog(self)
+        dialog.setWindowTitle(self.t('Турниры источников'))
+        dialog.resize(720, min(580,180+len(urls)*44))
+        layout=QVBoxLayout(dialog)
+        hint=QLabel(self.t('Назначьте отдельный турнир и необязательный этап для каждого HUD. Без назначения используется общий выбор. При отдельных назначениях автоматический импорт турнирного контекста HUD отключён.'))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        table=QTableWidget(len(urls),3,dialog)
+        table.setHorizontalHeaderLabels([self.t('Источник'),self.t('Турнир'),self.t('Этап')])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(table,1)
+        prior=self.settings.value('hud_source_contexts',{},type=dict)
+        events=self.history_store.tournaments()
+        rows=[]
+        for row,url in enumerate(urls):
+            key=source_key(url)
+            address=urlsplit(url)
+            item=QTableWidgetItem(f'HUD {row+1} · {address.hostname}:{address.port or 80}')
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            table.setItem(row,0,item)
+            tournament=QComboBox()
+            tournament.addItem(self.t('Общий выбор'),None)
+            tournament.addItem(self.t('Обычные матчи'),0)
+            for event in events:
+                tournament.addItem(event['name'],event['id'])
+            saved=prior.get(key)
+            stage=QLineEdit()
+            stage.setPlaceholderText(self.t('Необязательно'))
+            if isinstance(saved,list) and len(saved)==2:
+                index=tournament.findData(saved[0])
+                tournament.setCurrentIndex(max(0,index))
+                stage.setText(str(saved[1]))
+            stage.setEnabled(tournament.currentIndex()!=0)
+            tournament.currentIndexChanged.connect(lambda i,field=stage:field.setEnabled(i!=0))
+            table.setCellWidget(row,1,tournament)
+            table.setCellWidget(row,2,stage)
+            rows.append((key,tournament,stage))
+        buttons=QHBoxLayout()
+        buttons.addStretch()
+        save=QPushButton(self.t('Сохранить'))
+        save.clicked.connect(dialog.accept)
+        cancel=QPushButton(self.t('Отмена'))
+        cancel.clicked.connect(dialog.reject)
+        buttons.addWidget(save)
+        buttons.addWidget(cancel)
+        layout.addLayout(buttons)
+        if dialog.exec():
+            values={key:[tournament.currentData(),stage.text().strip()]
+                    for key,tournament,stage in rows if tournament.currentIndex()!=0}
+            self.settings.setValue('hud_source_contexts',values)
+            self.save_settings()
+            self._update_capture_mode()
 
     def build_queue_workspace(self, layout):
         self.queue_group=QGroupBox()
@@ -2156,6 +2329,7 @@ class StatManagerWindow(QWidget):
         sources=()
         ids=()
         parallel=False
+        source_contexts={}
         try:
             source_kind=self.source_kind.currentData()
             if source_kind=='source_tv':
@@ -2166,11 +2340,21 @@ class StatManagerWindow(QWidget):
                     if not ids:
                         raise ValueError('Укажите хотя бы один Match ID.')
                     parallel=True
-                elif self.additional_sources.toPlainText().strip() or ids:
+                elif self.additional_sources.toPlainText().strip() or ids or source_key(inputs['source']) in self.settings.value('hud_source_contexts',{},type=dict):
                     sources=hud_urls(inputs['source'],self.additional_sources.toPlainText())
                     if not sources:
                         raise ValueError('Вставьте URL JSON из HUD Manager.')
                     parallel=True
+                    assignments=self.settings.value('hud_source_contexts',{},type=dict)
+                    allowed={0,*(t['id'] for t in self.history_store.tournaments())} if self.history_store else {0}
+                    for url in sources:
+                        key=source_key(url)
+                        if key not in assignments:
+                            continue
+                        binding=assignments[key]
+                        if not isinstance(binding,list) or len(binding)!=2 or type(binding[0]) is not int or binding[0] not in allowed or not isinstance(binding[1],str):
+                            raise ValueError('Проверьте назначения в «Турниры источников».')
+                        source_contexts[key]=tuple(binding)
                 else:
                     panorama_endpoints(inputs['source'])
                 if parallel and self.history_store is None:
@@ -2196,9 +2380,9 @@ class StatManagerWindow(QWidget):
                          sheet=inputs['sheet'] if mode == 'sheets' else None,
                          tab=inputs['tab'], credentials=inputs['credentials'],
                          profile_provider=lambda: self._active_profile,
-                         tournament_sync=self.sync_enabled.isChecked(),
-                         hud_sources=sources,final_ids=ids,parallel=parallel,decoder_limit=self.decoder_limit.value(),
-                         season=inputs['season'])
+                         tournament_sync=self.sync_enabled.isChecked() and not source_contexts,
+                         source_contexts=source_contexts,hud_sources=sources,final_ids=ids,parallel=parallel,decoder_limit=self.decoder_limit.value(),
+                         season=inputs['season'],season_provider=lambda:self.stage_context)
         self.parallel_active=parallel
         self._final_add_requests=FinalQueueRequests() if parallel else None
         args.final_add_requests=self._final_add_requests
@@ -2306,7 +2490,7 @@ class StatManagerWindow(QWidget):
         self.source_group.setEnabled(not collecting)
         self.destination_group.setEnabled(not collecting)
         self.archive_mode.setEnabled(not collecting)
-        self.season_input.setEnabled(not collecting or self.source_kind.currentData()=='final_ids')
+        self.season_input.setEnabled(not collecting or self.parallel_active)
         self.stage_button.setEnabled(self.season_input.isEnabled())
         self.start_button.setVisible(not collecting)
         self.stop_button.setVisible(collecting)
@@ -2355,6 +2539,8 @@ class StatManagerWindow(QWidget):
                 self.receive_export_preview(*value)
             elif kind == 'cloud_sync':
                 self.receive_cloud_sync(value)
+            elif kind == 'portable_backup':
+                self.receive_portable_backup(*value)
             elif generation == self.generation and not self.closing:
                 changed |= self.receive(kind, value)
         if self.worker is not None and not self.worker.is_alive():
@@ -2365,7 +2551,7 @@ class StatManagerWindow(QWidget):
             if self.stop_event.is_set():
                 self.set_status('Сбор остановлен.')
         if self.closing:
-            if self.worker is None and self.lan_job is None and self.batch_csv_job is None and self.export_preview_job is None and self.cloud_job is None and not self.gold_import_panel.busy:
+            if self.worker is None and self.lan_job is None and self.batch_csv_job is None and self.export_preview_job is None and self.cloud_job is None and self.backup_job is None and not self.gold_import_panel.busy:
                 self.close()
             return
         if changed:
@@ -2417,8 +2603,17 @@ class StatManagerWindow(QWidget):
     def refresh_parallel_sources(self):
         roles={'waiting':'Ожидание','offline':'Нет сигнала','primary':'Основной','standby':'Резервный'}
         choices=[]
+        tournaments={t['id']:t['name'] for t in self.history_store.tournaments()} if self.history_store else {}
         for row in self.multi_sources:
             label=f"HUD {row['slot']} · {row.get('matchId') or '—'} · {self.t(roles.get(row.get('role'),'Ожидание'))}"
+            context=row.get('context')
+            if context is not None:
+                tid,stage=context
+                label+=' · '+(tournaments.get(tid,str(tid)) if tid else self.t('Обычные матчи'))
+                if stage:
+                    label+=' / '+stage
+            if row.get('context_conflict'):
+                label+=' · '+self.t('Другой турнир/этап у сохранённого матча')
             if row.get('conflict'):
                 label+=' · '+self.t('Различие данных')
             if row.get('final'):
@@ -2995,7 +3190,7 @@ class StatManagerWindow(QWidget):
         self.stop_event.set()
         if self.end_prediction():
             self.update_views()
-        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None or self.batch_csv_job is not None or self.export_preview_job is not None or self.cloud_job is not None or self.gold_import_panel.busy:
+        if (self.worker is not None and self.worker.is_alive()) or self.lan_job is not None or self.batch_csv_job is not None or self.export_preview_job is not None or self.cloud_job is not None or self.backup_job is not None or self.gold_import_panel.busy:
             self.set_status('Остановка…')
             event.ignore()
             return
