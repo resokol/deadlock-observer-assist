@@ -16,6 +16,7 @@ MINIMAP_MARKER = '[DOA-MINIMAP-LOCAL] '
 DIRECTOR_MAP_MARKER = '[DOA-DIRECTOR-MAP] '
 HOST_MARKER = '[HostStateManager] Host activate:'
 MATCH_MARKER = '[DOA-MATCH-ID]'
+SAMPLER_MARKER = '[DOA-PANORAMA] '
 MINIMAP_LIFETIME_MS = 600
 RIFT_LIFETIME = 1.5
 MID_BOSS_LIFETIME = 1.5
@@ -471,6 +472,7 @@ class PanoramaHealthLog:
         self._offset = None
         self._file = None
         self._pending = b''
+        self.sampler_error = None
         self._last = None
         self._time = None
         self.broadcast_url = None
@@ -535,6 +537,7 @@ class PanoramaHealthLog:
             if self._offset is None or stat.st_ino != self._file or stat.st_size < self._offset:
                 self._offset, self._file = 0, stat.st_ino
                 self._pending = b''
+                self.sampler_error = None
                 self.broadcast_url = None
                 self._native_match = None
                 self._minimap = None
@@ -590,6 +593,12 @@ class PanoramaHealthLog:
                                 self._minimap = frame
                     elif not include_telemetry:
                         continue
+                    elif SAMPLER_MARKER in text:
+                        diagnostic = text.partition(SAMPLER_MARKER)[2].strip()
+                        if diagnostic == 'sampler loaded':
+                            self.sampler_error = None
+                        elif diagnostic.startswith('sampler diagnostic: '):
+                            self.sampler_error = diagnostic.removeprefix('sampler diagnostic: ')[:240]
                     elif MARKER in text:
                         sample = parse_health_line(text)
                         if sample is not None:
@@ -713,6 +722,32 @@ class PanoramaHealthLog:
         if objectives:
             return {**(snapshot or {'version': 1, 'teams': [], 'selected': {}}), **objectives}
         return snapshot
+
+    def pov_telemetry(self):
+        """Fresh native spectator roster, independent of health and game clock.
+
+        The POV input mapping needs the 12 actual positions, not a complete
+        statistics sample. Do not substitute a roster from a different map.
+        """
+        roster = self._roster
+        match = self.match_id
+        now = time.monotonic()
+        if (not match or not roster or self._roster_time is None
+                or now - self._roster_time > NATIVE_ROSTER_GRACE
+                or roster.get('matchEnded') is not False
+                or roster.get('nativeMatchLive') is not True):
+            return None
+        bound = (self._lifecycle_ids.get(self._active_lifecycle) if self._active_lifecycle
+                 else self._legacy_live_match)
+        if bound != match:
+            return None
+        selected = {}
+        if (self._frame and self._frame_time is not None
+                and now - self._frame_time <= NATIVE_FRAME_GRACE
+                and self._camera_switch_since is None):
+            selected = self._frame.get('selected') or {}
+        return {'teams': roster.get('teams'), 'selected': selected, 'matchId': match}
+
 
     def _current_telemetry(self):
         now = time.monotonic()

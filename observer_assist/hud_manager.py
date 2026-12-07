@@ -5,6 +5,9 @@ from sqlite3 import Error as SqliteError
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import mkdtemp
+from threading import Event, Thread
+from queue import Empty, SimpleQueue
+from time import monotonic
 
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
 from PySide6.QtGui import QIcon
@@ -37,7 +40,7 @@ from .numeric_input import install_numeric_wheel_filter
 from .minimap_local import LocalMinimapOverlay
 from .native_hud_config import NATIVE_HUD_ELEMENTS, normalize_native_hud_options
 from .panorama_health import PanoramaHealthLog
-from .panorama_mount import PanoramaConflict
+from .panorama_mount import PanoramaConflict, prepare_external_telemetry
 from .panorama_hud_mode import PanoramaTelemetryServer
 from .source_tv_panel import SourceTvPanel
 from .win32 import set_dpi_awareness
@@ -53,6 +56,14 @@ class HudManager(QWidget):
         self.observer_panel = None
         self._restore_after_capture = False
         self._health_log = None
+        self._json_only = False
+        self._json_prepare_cancel = Event()
+        self._json_prepare_results = SimpleQueue()
+        self._json_prepare_worker = None
+        self._json_prepare_next = 0.
+        self._json_prepare_timer = QTimer(self)
+        self._json_prepare_timer.setInterval(500)
+        self._json_prepare_timer.timeout.connect(self._check_external_panorama)
         self._telemetry = None
         self._match_backup = None
         self._broadcast_kda = BroadcastKda(self)
@@ -470,6 +481,60 @@ class HudManager(QWidget):
             self._close_desktop_hud()
         else:
             overlay.setChecked(self.settings.value('desktopHudEnabled', False, type=bool))
+        self._sync_external_panorama()
+
+    def _sync_external_panorama(self):
+        # Starting HUD Manager itself in JSON mode prepares native telemetry
+        # for the next ordinary Steam/Mod Manager launch. No game restart.
+        enabled = self._json_only and self.panorama_enabled.isChecked() and sys.platform == 'win32'
+        self._json_prepare_cancel.set()
+        self._json_prepare_timer.stop()
+        self.external_panorama_status.setVisible(enabled)
+        if not enabled:
+            return
+        self._json_prepare_cancel = Event()
+        self._json_prepare_next = 0.
+        self.external_panorama_status.setText(ui_text(self,'Проверяю пакет Panorama для внешнего запуска…'))
+        self._json_prepare_timer.start()
+        self._check_external_panorama()
+
+    def _check_external_panorama(self):
+        # Never scan filesystem / tasklist from the high-frequency telemetry
+        # poll or the GUI thread. At most one preparation worker is active.
+        try:
+            token, ready, error = self._json_prepare_results.get_nowait()
+        except Empty:
+            pass
+        else:
+            self._json_prepare_worker = None
+            if token is self._json_prepare_cancel and not token.is_set():
+                if error:
+                    self.external_panorama_status.setText(ui_text(self,
+                        'Внешний запуск · пакет Panorama не подготовлен: {error}',error=error))
+                    self._json_prepare_timer.stop()
+                    return
+                if ready:
+                    self.external_panorama_status.setText(ui_text(self,
+                        'Panorama подготовлена для запуска через Steam или Mod Manager.'))
+                    self._json_prepare_timer.stop()
+                    return
+                self.external_panorama_status.setText(ui_text(self,
+                    'Игра запущена. Пакет Panorama будет проверен после её закрытия.'))
+                self._json_prepare_next = monotonic() + 3.
+        if (self._json_prepare_worker is not None or self._json_prepare_cancel.is_set()
+                or monotonic() < self._json_prepare_next):
+            return
+        token = self._json_prepare_cancel
+        def work():
+            try:
+                ready = prepare_external_telemetry(steam.find_deadlock_citadel(),
+                                                   cancelled=token.is_set)
+                error = None
+            except Exception as exc:
+                ready,error = False,str(exc)
+            self._json_prepare_results.put((token,ready,error))
+        self._json_prepare_worker = Thread(target=work,daemon=True,name='JSON Panorama setup')
+        self._json_prepare_worker.start()
 
     def _statistics_panel(self):
         sources = QGroupBox('Данные матча')
@@ -482,6 +547,11 @@ class HudManager(QWidget):
         self.panorama_status.setWordWrap(True)
         self.panorama_status.hide()
         source_layout.addWidget(self.panorama_status)
+        self.external_panorama_status = QLabel()
+        self.external_panorama_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.external_panorama_status.setWordWrap(True)
+        self.external_panorama_status.hide()
+        source_layout.addWidget(self.external_panorama_status)
 
         self.source_tv = SourceTvPanel(self)
         self.source_tv.connection_requested.connect(self.source_tv.setVisible)
@@ -1043,6 +1113,7 @@ class HudManager(QWidget):
                 self._telemetry.set_minimap_state(None)
                 self._telemetry.telemetry = None
         self._start_panorama_log()
+        self._sync_external_panorama()
 
     def _start_panorama_log(self):
         enabled = self.panorama_enabled.isChecked()
@@ -1066,13 +1137,16 @@ class HudManager(QWidget):
         number_mode = self.minimap_numbers.currentData()
         sample = self._health_log.poll(include_telemetry=enabled, include_minimap=number_mode != 'off' or self.director.enabled.isChecked())
         match_id = self._health_log.match_id
-        telemetry = None
+        telemetry = pov_native = None
         if enabled:
             broadcast = self._health_log.broadcast_url
             native = self._health_log.telemetry()
             if native and match_id and not native.get('matchId'):
                 native = {**native, 'matchId': str(match_id)}
             telemetry = self._broadcast_kda.update(broadcast or match_id, native)
+            raw_pov = getattr(self._health_log,'pov_telemetry',lambda:None)()
+            if isinstance(raw_pov,dict):
+                pov_native = raw_pov
             if hasattr(self,'director'):
                 # Score from original Panorama rows, not display aliases or
                 # delayed KDA overlays. Canonical selection fixes only actual
@@ -1095,7 +1169,7 @@ class HudManager(QWidget):
                             self._telemetry.archive_match_final(final)
                 self._telemetry.objective_status = self._broadcast_kda.objective_status
                 self._telemetry.set_minimap_state(self._health_log.minimap_state())
-                self._telemetry.publish(telemetry, broadcast, match_id=match_id)
+                self._telemetry.publish(telemetry, broadcast, match_id=match_id,pov_value=pov_native)
         self._refresh_local_minimap()
         self._observed_match_id=str(match_id) if match_id else None
         self.copy_match_id.setEnabled(bool(self._observed_match_id))
@@ -1105,7 +1179,20 @@ class HudManager(QWidget):
         if not enabled:
             return
         if sample is None:
-            self.panorama_status.setText(ui_text(self, 'Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.'))
+            displayed=telemetry or pov_native or {}
+            players=sum(len(t['players']) for t in displayed.get('teams') or ()
+                        if isinstance(t,dict) and isinstance(t.get('players'),list))
+            if players:
+                description=ui_text(self,'Panorama · игроков: {count}',count=players)
+                if displayed.get('gameClock'):
+                    description += f' · {displayed["gameClock"]}'
+                self.panorama_status.setText(description)
+            else:
+                diagnostic=getattr(self._health_log,'sampler_error',None)
+                if isinstance(diagnostic,str) and diagnostic:
+                    self.panorama_status.setText(ui_text(self,'Ошибка Panorama: {error}',error=diagnostic))
+                else:
+                    self.panorama_status.setText(ui_text(self, 'Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.'))
             return
         player, hp, maximum = sample
         description = f'Panorama · {player} · {hp} / {maximum} HP'
@@ -1152,6 +1239,8 @@ class HudManager(QWidget):
         self.tournaments.stop()
         self.tournament_store.close()
         self._health_timer.stop()
+        self._json_prepare_timer.stop()
+        self._json_prepare_cancel.set()
         self._backup_timer.stop()
         self._broadcast_kda.close()
         if self._telemetry:

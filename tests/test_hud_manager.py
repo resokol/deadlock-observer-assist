@@ -936,3 +936,70 @@ def test_database_folder_moves_both_hud_databases_on_restart(app, settings, tmp_
         assert (old/'tournaments.sqlite3').exists()
     finally:
         window.close()
+
+
+def test_json_external_launch_prepares_current_package_without_launch_or_watcher(monkeypatch, tmp_path):
+    root=tmp_path/'bundles'; current=root/'0.4.66'; previous=root/'0.4.65'
+    for folder in (current,previous):
+        folder.mkdir(parents=True)
+    normal=current/'normal.vpk'
+    normal.write_bytes(b'new normal')
+    (previous/'normal.vpk').write_bytes(b'old normal')
+    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path))
+    monkeypatch.setattr(panorama_mount,'packs',lambda:(normal,current/'minimap.vpk'))
+    monkeypatch.setattr(panorama_mount,'_release_directory',lambda:root)
+    process=Mock()
+    monkeypatch.setattr(panorama_mount.subprocess,'Popen',process)
+    citadel=tmp_path/'game'/'citadel'
+    installed=citadel/'addons'/'pak88_dir.vpk'
+    running=lambda:False
+    assert panorama_mount.prepare_external_telemetry(citadel,game_running=running)
+    assert installed.read_bytes()==b'new normal'
+    installed.write_bytes(b'old normal')
+    # An active match is never interrupted or changed.
+    assert not panorama_mount.prepare_external_telemetry(citadel,game_running=lambda:True)
+    assert installed.read_bytes()==b'old normal'
+    assert panorama_mount.prepare_external_telemetry(citadel,game_running=running)
+    assert installed.read_bytes()==b'new normal'
+    process.assert_not_called()
+    installed.write_bytes(b'other mod')
+    with pytest.raises(panorama_mount.PanoramaConflict):
+        panorama_mount.prepare_external_telemetry(citadel,game_running=running)
+    assert installed.read_bytes()==b'other mod'
+
+
+def test_json_external_launch_rechecks_game_before_replacing_package(monkeypatch,tmp_path):
+    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path))
+    pack=tmp_path/'normal.vpk'
+    pack.write_bytes(b'new')
+    monkeypatch.setattr(panorama_mount,'packs',lambda:(pack,tmp_path/'minimap.vpk'))
+    running=Mock(side_effect=[False,True])
+    assert not panorama_mount.prepare_external_telemetry(tmp_path/'citadel',game_running=running)
+    assert not (tmp_path/'citadel'/'addons'/'pak88_dir.vpk').exists()
+
+
+def test_json_mode_preparation_runs_without_launching_game(app,settings,monkeypatch,tmp_path):
+    from observer_assist import hud_manager
+    window=HudManager(settings,hud_directory=tmp_path/'huds')
+    try:
+        # Simulate Windows here, leaving actual OS and all live services alone.
+        monkeypatch.setattr(hud_manager,'sys',SimpleNamespace(platform='win32'))
+        monkeypatch.setattr(window,'_start_panorama_log',Mock())
+        monkeypatch.setattr(steam,'find_deadlock_citadel',lambda:tmp_path)
+        launch=Mock()
+        monkeypatch.setattr(steam,'launch_deadlock',launch)
+        prepare=Mock(return_value=True)
+        monkeypatch.setattr(hud_manager,'prepare_external_telemetry',prepare)
+        window.panorama_enabled.setChecked(True)
+        assert not prepare.called
+        window.json_mode.click()
+        for _ in range(50):
+            QTest.qWait(30)
+            if not window._json_prepare_timer.isActive():
+                break
+        assert prepare.call_count==1
+        assert 'Mod Manager' in window.external_panorama_status.text()
+        assert not window._json_prepare_timer.isActive()
+        launch.assert_not_called()
+    finally:
+        window.close()

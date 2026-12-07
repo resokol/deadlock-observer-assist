@@ -38,6 +38,10 @@ Game&nbsp;&nbsp; core
 <p>Выберите в шапке режим <b>«HUD и JSON»</b>. В разделе <b>«Статистика»</b>
 включите <b>«Читать данные из Deadlock (Panorama)»</b>. В разделе <b>«HUD»</b> выберите активный HUD
 и включите <b>«Оверлей на рабочем столе»</b>.</p>
+<p>Для выдачи позиций в POV Manager без графики выберите «Только JSON» и включите
+чтение Panorama. При закрытой игре менеджер подготовит свой обычный пакет Panorama.
+После сообщения о готовности можно запускать Deadlock из Steam или Deadlock Mod Manager
+с параметром <code>-condebug</code>. Чужие пакеты не заменяются.</p>
 <h3>4. Откройте матч</h3>
 <p>Запустите Deadlock через HUD Manager. В настройках игры выберите оконный режим
 без рамки, войдите в наблюдение за матчем и выберите героя. Для появления данных
@@ -79,6 +83,10 @@ Game updates may reset these paths.</p>
 <h3>3. Set up HUD Manager</h3>
 <p>Select <b>HUD and JSON</b>. Open <b>Statistics</b> and enable reading Deadlock
 data from Panorama. In <b>HUD</b>, select the active package and enable the desktop overlay.</p>
+<p>For POV Manager without graphics, select «JSON only» and enable Panorama.
+With the game closed, the manager prepares its normal Panorama package.
+Once ready, launch Deadlock from Steam or Deadlock Mod Manager with
+<code>-condebug</code>. External packages are not overwritten.</p>
 <h3>4. Open a match</h3>
 <p>Launch Deadlock from the manager, select borderless windowed mode, spectate a match,
 and select a hero. Data can take a few seconds to arrive.</p>

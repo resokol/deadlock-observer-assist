@@ -166,6 +166,47 @@ def restore(installed, mounted=None):
         _replace(installed, normal)
 
 
+def prepare_external_telemetry(citadel, *, game_running=None, cancelled=lambda: False):
+    """Keep the current normal telemetry pack available for external launches.
+
+    Unlike mount(), this never launches or watches the game. Only our own
+    known packages (or an empty slot) may be prepared, with Deadlock closed.
+    An externally managed/unknown package is left untouched.
+    """
+    if game_running is None:
+        from .steam import is_deadlock_running
+        game_running = is_deadlock_running
+    if cancelled() or game_running():
+        return False
+    normal, minimap = packs()
+    if not normal.is_file():
+        raise RuntimeError('Пакет Panorama не установлен. Переустановите HUD Manager.')
+    installed = Path(citadel) / 'addons' / 'pak88_dir.vpk'
+    target_digest = _digest(normal)
+    if installed.is_symlink() or installed.parent.is_symlink():
+        raise PanoramaConflict(installed)
+    previous = _digest(installed) if installed.is_file() else None
+    if previous == target_digest:
+        return True
+    if installed.exists() and (previous is None or not any(
+            path.is_file() and _digest(path) == previous
+            for path in _known_packs((normal, minimap)))):
+        raise PanoramaConflict(installed)
+    # Check again immediately before changing any installed file. A game or
+    # external mod manager may have started while we inspected old packages.
+    if cancelled() or game_running():
+        return False
+    if previous is None:
+        _seed(installed, normal)
+        if not installed.is_file() or _digest(installed) != target_digest:
+            raise PanoramaConflict(installed)
+    else:
+        if not installed.is_file() or installed.is_symlink() or _digest(installed) != previous:
+            raise PanoramaConflict(installed)
+        _replace(installed, normal)
+    return True
+
+
 def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
     normal, minimap = packs()
     if numbers not in ('off', *NUMBER_MODES):

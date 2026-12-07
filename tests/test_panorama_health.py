@@ -736,3 +736,17 @@ def test_objective_bars_use_fast_frame_over_roster_and_explicit_empty(tmp_path):
     assert state['objectiveBars']==[new]
     state=accept('frame',selected=selected,selection=1,objectiveBars=[],objectiveSelection=1)
     assert state['objectiveBars']==[]
+
+
+def test_sampler_error_exposed_until_new_sampler_loads(tmp_path):
+    path=tmp_path/'console.log'
+    path.touch()
+    reader=PanoramaHealthLog(path)
+    with path.open('a') as log:
+        log.write('[DOA-PANORAMA] sampler diagnostic: TypeError: bad panel\n')
+    reader.poll()
+    assert reader.sampler_error=='TypeError: bad panel'
+    with path.open('a') as log:
+        log.write('[DOA-PANORAMA] sampler loaded\n')
+    reader.poll()
+    assert reader.sampler_error is None

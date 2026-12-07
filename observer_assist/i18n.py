@@ -231,6 +231,12 @@ XQuery скопирован. Вставьте его в источник XML/JSO
 Ссылка скопирована. Добавьте её в OBS как источник «Браузер».	URL copied. Add it to OBS as a Browser source.
 Чтение данных установленного Deadlock доступно в Windows.	Reading data from an installed Deadlock is available on Windows.
 Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.	Waiting for Panorama. Open a match in spectator mode and select a player.
+Проверяю пакет Panorama для внешнего запуска…	Checking the Panorama package for external launch…
+Panorama подготовлена для запуска через Steam или Mod Manager.	Panorama is ready for launch from Steam or Mod Manager.
+Игра запущена. Пакет Panorama будет проверен после её закрытия.	The game is running. The Panorama package will be checked after it closes.
+Внешний запуск · пакет Panorama не подготовлен: {error}	External launch · Panorama package not prepared: {error}
+Panorama · игроков: {count}	Panorama · players: {count}
+Ошибка Panorama: {error}	Panorama error: {error}
 Запуск передан Steam. Фильтр Panorama ждёт миникарту в режиме наблюдателя.	Launch requested through Steam. The Panorama filter is waiting for the spectator minimap.
 Команда обычного запуска отправлена в Steam.	Normal launch requested through Steam.
 Язык	Language

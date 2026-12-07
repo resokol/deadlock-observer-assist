@@ -161,6 +161,7 @@ class PanoramaTelemetryServer:
         self._player_aliases = {}
         self._player_card_fields = tuple(PLAYER_CARD_FIELDS)
         self._hero_source = None
+        self._pov_source = None
         self._hero_statistics = HeroStatistics()
         self._tournament_history = None
         self._overlay_checkpoints = {}
@@ -283,13 +284,17 @@ class PanoramaTelemetryServer:
     def telemetry(self, value):
         self.publish(value)
 
-    def publish(self, value, broadcast_url=None, *, hud_value=_FOLLOW_RAW_TELEMETRY, match_id=None):
+    def publish(self, value, broadcast_url=None, *, hud_value=_FOLLOW_RAW_TELEMETRY, match_id=None, pov_value=None):
         value = _player_status(value)
         public = public_telemetry(value)
         graphic = public if hud_value is _FOLLOW_RAW_TELEMETRY else public_telemetry(_player_status(hud_value))
         if match_id is None and broadcast_url:
             match_id = broadcast_url.rsplit('/', 1)[-1].partition('_')[0]
         with self._updates:
+            # Optional native roster is scoped to the exact same match and
+            # never mixed into stats/graphics or saved as a final.
+            self._pov_source = (pov_value if isinstance(pov_value,dict) and match_id
+                                and str(pov_value.get('matchId'))==str(match_id) else None)
             changed_match_data = value != self._hero_source or match_id != self._fight_match
             now = monotonic()
             previous_prediction = self._prediction
@@ -814,7 +819,10 @@ class PanoramaTelemetryServer:
 
     def pov_match(self):
         with self._updates:
-            return make_pov_snapshot(self._hero_source, self._fight_match, None)
+            result = make_pov_snapshot(self._hero_source, self._fight_match, None)
+            if result['status'] != 'live' and self._pov_source is not None:
+                result = make_pov_snapshot(self._pov_source, self._fight_match, None)
+            return result
 
     def broadcast_stats(self, table):
         with self._updates:

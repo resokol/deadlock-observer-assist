@@ -147,17 +147,35 @@ def players_by_portrait(teams):
     if len(teams) != 2 or any(len(team['players']) != TEAM_SIZE for team in teams):
         return {}
     portraits = []
+    native_slots = {}
+    sides = set()
     for team in teams:
+        side = team.get('side')
+        if type(side) is not int or side not in (2,3) or side in sides:
+            return {}
+        sides.add(side)
         for player in team['players']:
             x = player.get('portraitX')
             name = player.get('name')
-            if type(x) not in (int, float) or not isfinite(x) or not name:
+            if not isinstance(name,str) or not name.strip():
                 return {}
-            portraits.append((x, name))
+            if type(x) in (int, float) and isfinite(x):
+                portraits.append((x, name))
+            # The current sampler emits these only for verified native
+            # spectator card containers. They are not guessed from team order.
+            slot = player.get('cameraSlot')
+            if type(slot) is int and ((side == 2 and 1 <= slot <= 6) or
+                                      (side == 3 and 7 <= slot <= 12)):
+                if slot not in native_slots:
+                    native_slots[slot] = name
     portraits.sort()
-    if any(right[0] - left[0] < 4 for left, right in zip(portraits, portraits[1:])):
-        return {}
-    return {str(slot): name for slot, (_, name) in enumerate(portraits, 1)}
+    if len(portraits) == 12 and all(right[0]-left[0] >= 4 for left,right in zip(portraits,portraits[1:])):
+        return {str(slot):name for slot,(_,name) in enumerate(portraits,1)}
+    # Alternate HUD layouts sometimes omit window coordinates. Use only all
+    # twelve explicitly confirmed native spectator slots, never partial data.
+    if set(native_slots) == set(range(1,13)):
+        return {str(slot):native_slots[slot] for slot in range(1,13)}
+    return {}
 
 
 
