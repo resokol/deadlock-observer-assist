@@ -9,7 +9,7 @@ def patch_file_nicknames(package, replace_once):
     # its header. Do not silently truncate the sheet at column H.
     replace_once(tournament, 'for col, team in enumerate(rows[0][:8]):',
                  'for col, team in enumerate(rows[0]):')
-    replace_once(tournament, 'В строках 2-7 столбцов A-H нет игроков.',
+    replace_once(tournament, 'В строках 2–7 столбцов A–H нет игроков.',
                  'В строках 2–7 столбцов команд нет игроков.')
 
     replace_once(tournament,
