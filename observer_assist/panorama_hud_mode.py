@@ -162,6 +162,7 @@ class PanoramaTelemetryServer:
         self._player_card_fields = tuple(PLAYER_CARD_FIELDS)
         self._hero_source = None
         self._pov_source = None
+        self._pov_match_id = None
         self._hero_statistics = HeroStatistics()
         self._tournament_history = None
         self._overlay_checkpoints = {}
@@ -284,6 +285,16 @@ class PanoramaTelemetryServer:
     def telemetry(self, value):
         self.publish(value)
 
+    def _set_pov(self, value, match_id):
+        self._pov_match_id = match_id
+        self._pov_source = (value if isinstance(value,dict) and match_id
+                            and str(value.get('matchId'))==str(match_id) else None)
+
+    def publish_pov(self, value, match_id):
+        """Publish the position-only feed before any statistics processing."""
+        with self._updates:
+            self._set_pov(value,match_id)
+
     def publish(self, value, broadcast_url=None, *, hud_value=_FOLLOW_RAW_TELEMETRY, match_id=None, pov_value=None):
         value = _player_status(value)
         public = public_telemetry(value)
@@ -293,8 +304,7 @@ class PanoramaTelemetryServer:
         with self._updates:
             # Optional native roster is scoped to the exact same match and
             # never mixed into stats/graphics or saved as a final.
-            self._pov_source = (pov_value if isinstance(pov_value,dict) and match_id
-                                and str(pov_value.get('matchId'))==str(match_id) else None)
+            self._set_pov(pov_value,match_id)
             changed_match_data = value != self._hero_source or match_id != self._fight_match
             now = monotonic()
             previous_prediction = self._prediction
@@ -819,10 +829,20 @@ class PanoramaTelemetryServer:
 
     def pov_match(self):
         with self._updates:
-            result = make_pov_snapshot(self._hero_source, self._fight_match, None)
-            if result['status'] != 'live' and self._pov_source is not None:
-                result = make_pov_snapshot(self._pov_source, self._fight_match, None)
-            return result
+            mid = self._pov_match_id
+            # Never show the previous statistics match if the independent
+            # native source has already observed a host transition.
+            full = make_pov_snapshot(self._hero_source if mid==self._fight_match else None, mid, None)
+            if self._pov_source is None:
+                return full
+            positions = make_pov_snapshot(self._pov_source, mid, None)
+            if positions['status']!='live':
+                return full
+            # Retain complete Steam metadata only if the two sources describe
+            # the exact same native order. It is optional for POV.
+            if full.get('panorama_slots')==positions['panorama_slots'] and full.get('panorama_roster'):
+                positions['panorama_roster']=full['panorama_roster']
+            return positions
 
     def broadcast_stats(self, table):
         with self._updates:

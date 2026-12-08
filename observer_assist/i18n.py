@@ -237,6 +237,14 @@ Panorama подготовлена для запуска через Steam или 
 Внешний запуск · пакет Panorama не подготовлен: {error}	External launch · Panorama package not prepared: {error}
 Panorama · игроков: {count}	Panorama · players: {count}
 Ошибка Panorama: {error}	Panorama error: {error}
+Panorama POV: ожидаю режим наблюдателя.	Panorama POV: waiting for spectator mode.
+Panorama POV: матч завершён.	Panorama POV: match ended.
+Panorama POV: ожидаю Match ID.	Panorama POV: waiting for Match ID.
+Panorama POV: ожидаю верхнюю панель игроков.	Panorama POV: waiting for the player top bar.
+Panorama POV: получено игроков {count}/12.	Panorama POV: received {count}/12 players.
+Panorama POV: подтверждаю 12 позиций.	Panorama POV: confirming 12 positions.
+Panorama POV: ошибка чтения игровых панелей.	Panorama POV: game panel read error.
+Panorama POV: позиции обнаружены, ожидаю данные.	Panorama POV: positions found, awaiting data.
 Запуск передан Steam. Фильтр Panorama ждёт миникарту в режиме наблюдателя.	Launch requested through Steam. The Panorama filter is waiting for the spectator minimap.
 Команда обычного запуска отправлена в Steam.	Normal launch requested through Steam.
 Язык	Language

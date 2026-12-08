@@ -1143,10 +1143,12 @@ class HudManager(QWidget):
             native = self._health_log.telemetry()
             if native and match_id and not native.get('matchId'):
                 native = {**native, 'matchId': str(match_id)}
-            telemetry = self._broadcast_kda.update(broadcast or match_id, native)
             raw_pov = getattr(self._health_log,'pov_telemetry',lambda:None)()
             if isinstance(raw_pov,dict):
                 pov_native = raw_pov
+            if self._telemetry:
+                self._telemetry.publish_pov(pov_native,match_id)
+            telemetry = self._broadcast_kda.update(broadcast or match_id, native)
             if hasattr(self,'director'):
                 # Score from original Panorama rows, not display aliases or
                 # delayed KDA overlays. Canonical selection fixes only actual
@@ -1188,8 +1190,21 @@ class HudManager(QWidget):
                     description += f' · {displayed["gameClock"]}'
                 self.panorama_status.setText(description)
             else:
+                pov_status=getattr(self._health_log,'pov_diagnostic',lambda:None)()
+                messages={
+                    'not_spectator':'Panorama POV: ожидаю режим наблюдателя.',
+                    'match_ended':'Panorama POV: матч завершён.',
+                    'waiting_match_id':'Panorama POV: ожидаю Match ID.',
+                    'waiting_topbar':'Panorama POV: ожидаю верхнюю панель игроков.',
+                    'incomplete_roster':'Panorama POV: получено игроков {count}/12.',
+                    'confirming_roster':'Panorama POV: подтверждаю 12 позиций.',
+                    'sampler_error':'Panorama POV: ошибка чтения игровых панелей.',
+                    'live':'Panorama POV: позиции обнаружены, ожидаю данные.'}
+                reason=pov_status.get('reason') if isinstance(pov_status,dict) else None
                 diagnostic=getattr(self._health_log,'sampler_error',None)
-                if isinstance(diagnostic,str) and diagnostic:
+                if reason in messages:
+                    self.panorama_status.setText(ui_text(self,messages[reason],count=pov_status.get('players',0)))
+                elif isinstance(diagnostic,str) and diagnostic:
                     self.panorama_status.setText(ui_text(self,'Ошибка Panorama: {error}',error=diagnostic))
                 else:
                     self.panorama_status.setText(ui_text(self, 'Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.'))

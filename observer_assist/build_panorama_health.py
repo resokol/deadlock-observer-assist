@@ -144,7 +144,7 @@ def _layout_resource(resource, xml):
 def compose_sampler(minimap_only, numbers):
     directory = Path(__file__).parent / 'panorama'
     script = b'\n'.join((directory / name).read_bytes() for name in (
-        'spectator_slots.js', 'native_hud_elements.js', 'native_objectives.js', 'health_sampler.js',
+        'spectator_slots.js', 'pov_roster.js', 'native_hud_elements.js', 'native_objectives.js', 'health_sampler.js',
     ))
     default_mode = b'const wantsMinimapOnly = false;'
     if script.count(default_mode) != 1:

@@ -17,6 +17,8 @@ DIRECTOR_MAP_MARKER = '[DOA-DIRECTOR-MAP] '
 HOST_MARKER = '[HostStateManager] Host activate:'
 MATCH_MARKER = '[DOA-MATCH-ID]'
 SAMPLER_MARKER = '[DOA-PANORAMA] '
+POV_PART_MARKER = '[DOA-POV-ROSTER-PART] '
+POV_STATUS_MARKER = '[DOA-POV-STATUS] '
 MINIMAP_LIFETIME_MS = 600
 RIFT_LIFETIME = 1.5
 MID_BOSS_LIFETIME = 1.5
@@ -473,6 +475,9 @@ class PanoramaHealthLog:
         self._file = None
         self._pending = b''
         self.sampler_error = None
+        self._pov_roster = self._pov_time = None
+        self._pov_status = self._pov_status_time = None
+        self._pov_fragments = {}
         self._last = None
         self._time = None
         self.broadcast_url = None
@@ -519,6 +524,10 @@ class PanoramaHealthLog:
 
     def _recent_native_data(self, now):
         minimap = self.minimap_state()
+        if (self._pov_roster and self._pov_time is not None
+                and now-self._pov_time<=NATIVE_ROSTER_GRACE
+                and self._pov_roster.get('matchId')==self._native_match):
+            return True
         return self._stream is not None and (
             self._frame_time is not None and now - self._frame_time <= NATIVE_FRAME_GRACE or
             self._roster_time is not None and now - self._roster_time <= NATIVE_ROSTER_GRACE or
@@ -593,6 +602,27 @@ class PanoramaHealthLog:
                                 self._minimap = frame
                     elif not include_telemetry:
                         continue
+                    elif POV_PART_MARKER in text:
+                        packet = self._read_part(text, marker=POV_PART_MARKER, fragments=self._pov_fragments)
+                        if packet is not None:
+                            self._accept_pov(packet, now)
+                    elif POV_STATUS_MARKER in text:
+                        try:
+                            diagnostic = json.loads(text.partition(POV_STATUS_MARKER)[2])
+                            if (isinstance(diagnostic,dict) and diagnostic.get('version')==1
+                                    and diagnostic.get('reason') in ('not_spectator','match_ended','waiting_match_id',
+                                        'waiting_topbar','incomplete_roster','confirming_roster','sampler_error','live')
+                                    and isinstance(diagnostic.get('stream'),str) and 0<len(diagnostic['stream'])<=64
+                                    and type(diagnostic.get('sampledAt')) is int
+                                    and -500<=time.time_ns()//1_000_000-diagnostic['sampledAt']<=3000
+                                    and type(diagnostic.get('players')) is int and 0<=diagnostic['players']<=24):
+                                self._pov_status,self._pov_status_time=diagnostic,now
+                                if (diagnostic['reason'] in ('not_spectator','match_ended','waiting_match_id')
+                                        and self._pov_roster and self._pov_roster.get('stream')==diagnostic['stream']
+                                        and diagnostic['sampledAt']>=self._pov_roster['sampledAt']):
+                                    self._pov_roster=self._pov_time=None
+                        except (ValueError,TypeError):
+                            pass
                     elif SAMPLER_MARKER in text:
                         diagnostic = text.partition(SAMPLER_MARKER)[2].strip()
                         if diagnostic == 'sampler loaded':
@@ -723,6 +753,34 @@ class PanoramaHealthLog:
             return {**(snapshot or {'version': 1, 'teams': [], 'selected': {}}), **objectives}
         return snapshot
 
+    def _accept_pov(self, packet, now):
+        # Exact current native match and short wall-clock freshness are required.
+        # No previous-map or relay roster may stand in for this positions feed.
+        from .pov_match_data import make_pov_snapshot
+        mid=packet.get('matchId')
+        stamp=packet.get('sampledAt')
+        if (not isinstance(mid,str) or not re.fullmatch(r'[1-9][0-9]{7,19}',mid)
+                or not isinstance(packet.get('stream'),str) or not 0<len(packet['stream'])<=64
+                or type(stamp) is not int or not -500 <= time.time_ns()//1_000_000-stamp <= 3000
+                or self.match_id and self.match_id != mid):
+            return
+        try:
+            parsed=make_pov_snapshot(packet,mid,None)
+        except (TypeError,ValueError,KeyError):
+            return
+        if parsed.get('status')!='live':
+            return
+        if self._pov_roster and self._pov_roster.get('matchId')==mid and stamp<self._pov_roster['sampledAt']:
+            return
+        if not self.match_id:
+            self._native_match=mid
+            self._native_match_missing=False
+        self._pov_roster,self._pov_time=packet,now
+
+    def pov_diagnostic(self):
+        return (self._pov_status if self._pov_status_time is not None and
+                time.monotonic()-self._pov_status_time<=5 else None)
+
     def pov_telemetry(self):
         """Fresh native spectator roster, independent of health and game clock.
 
@@ -732,6 +790,11 @@ class PanoramaHealthLog:
         roster = self._roster
         match = self.match_id
         now = time.monotonic()
+        independent=self._pov_roster
+        if (independent and match and independent.get('matchId')==match
+                and self._pov_time is not None and now-self._pov_time<=NATIVE_ROSTER_GRACE
+                and 0<=time.time_ns()//1_000_000-independent['sampledAt']<=3000):
+            return independent
         if (not match or not roster or self._roster_time is None
                 or now - self._roster_time > NATIVE_ROSTER_GRACE
                 or roster.get('matchEnded') is not False
@@ -774,6 +837,9 @@ class PanoramaHealthLog:
         self._active_lifecycle = None
         self._legacy_live_match = None
         self._fragments.clear()
+        self._pov_fragments.clear()
+        self._pov_roster=self._pov_time=None
+        self._pov_status=self._pov_status_time=None
         self._respawns = _RespawnCountdowns()
         self._soul_readings = _SoulReadings()
 
@@ -1033,8 +1099,9 @@ class PanoramaHealthLog:
         }
         self._telemetry_time = self._frame_time
 
-    def _read_part(self, line):
-        _, _, payload = line.partition(PART_MARKER)
+    def _read_part(self, line, *, marker=PART_MARKER, fragments=None):
+        fragments=self._fragments if fragments is None else fragments
+        _, _, payload = line.partition(marker)
         try:
             data = json.loads(payload)
             session, sequence = data['session'], data['sequence']
@@ -1046,13 +1113,13 @@ class PanoramaHealthLog:
                 or not isinstance(part, str) or len(part) > 650):
             return None
         key = session, sequence
-        if len(self._fragments) >= 4 and key not in self._fragments:
-            del self._fragments[next(iter(self._fragments))]
-        expected, parts = self._fragments.setdefault(key, (total, {}))
+        if len(fragments) >= 4 and key not in fragments:
+            del fragments[next(iter(fragments))]
+        expected, parts = fragments.setdefault(key, (total, {}))
         if expected != total:
             return None
         parts[index] = part
         if len(parts) != total:
             return None
-        del self._fragments[key]
+        del fragments[key]
         return parse_telemetry_line(TELEMETRY_MARKER + ''.join(parts[i] for i in range(total)))

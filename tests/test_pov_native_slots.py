@@ -60,3 +60,61 @@ def test_pov_roster_from_external_game_log_without_hp_or_clock(tmp_path,monkeypa
         assert bridge.pov_match()['status']=='waiting'
     finally:
         bridge.close()
+
+
+def test_independent_pov_fragments_without_full_panorama_and_without_tournament_nicks(tmp_path, monkeypatch):
+    import json
+    from observer_assist.panorama_health import PanoramaHealthLog
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    from observer_assist.hud_packages import HudPackages
+
+    wall=[1_800_000_000_000]
+    mono=[100.0]
+    monkeypatch.setattr('observer_assist.panorama_health.time.time_ns',lambda:wall[0]*1_000_000)
+    monkeypatch.setattr('observer_assist.panorama_health.time.monotonic',lambda:mono[0])
+    path=tmp_path/'console.log'
+    path.touch()
+    reader=PanoramaHealthLog(path)
+    def append(text):
+        with path.open('a',encoding='utf8') as stream:
+            stream.write(text+'\n')
+    def send(mid,stamp=None,seq=1,rows=None):
+        value={'version':1,'stream':'pov','matchId':mid,'sampledAt':wall[0] if stamp is None else stamp,
+               'teams':teams() if rows is None else rows,'selected':{'player':'Player 7'}}
+        payload=json.dumps(value,ensure_ascii=True)
+        parts=[payload[i:i+500] for i in range(0,len(payload),500)]
+        for i,part in enumerate(parts):
+            append('[DOA-POV-ROSTER-PART] '+json.dumps(dict(session='pov',sequence=seq,index=i,total=len(parts),part=part)))
+        reader.poll()
+    append('[DOA-MATCH-ID] 150779937')
+    send('150779937')
+    assert reader.telemetry() is None
+    pov=reader.pov_telemetry()
+    assert pov['matchId']=='150779937'
+    bridge=PanoramaTelemetryServer(port=0,packages=HudPackages(tmp_path/'huds'))
+    try:
+        # The positions are available even if full statistics publication
+        # has not yet happened (or its independent pipeline fails).
+        bridge.publish_pov(pov,reader.match_id)
+        expected=bridge.pov_match()
+        assert expected['status']=='live' and expected['panorama_observed_slot']==7
+        assert expected['panorama_slots']['7']=='Player 7'
+        # Alias data can be absent, populated, or changed without affecting raw slots.
+        bridge.set_player_aliases({'Player 7':'Tournament nickname'})
+        assert bridge.pov_match()==expected
+        assert bridge.telemetry is None
+        send('150779938',seq=2)
+        assert reader.pov_telemetry()['matchId']=='150779937'
+        wall[0]+=4000;mono[0]+=4
+        assert reader.pov_telemetry() is None
+        send('150779937',stamp=wall[0]-4000,seq=3)
+        assert reader.pov_telemetry() is None
+        append('[DOA-MATCH-ID] 150779938')
+        reader.poll()
+        send('150779938',seq=4)
+        assert reader.pov_telemetry()['matchId']=='150779938'
+        append('[DOA-POV-STATUS] '+json.dumps(dict(version=1,stream='pov',sampledAt=wall[0],reason='match_ended',players=0)))
+        reader.poll()
+        assert reader.pov_telemetry() is None
+    finally:
+        bridge.close()
