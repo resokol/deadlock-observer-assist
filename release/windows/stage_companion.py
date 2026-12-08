@@ -98,6 +98,11 @@ def stage(product, destination, key, channel, license_key, activation, pov_archi
 
         copy2(ROOT / 'observer_assist/hud_theme.py', package)
         patch_pov_desk(package, replace_once)
+        from release.windows.pov_file_nicknames import patch_file_nicknames, adapt_original_tests
+
+        patch_file_nicknames(package, replace_once)
+        adapt_original_tests(destination / 'tests', replace_once)
+        copy2(Path(__file__).with_name('pov_tests') / 'test_pov_file_nicknames.py', destination / 'tests')
     else:
         entry = 'stat_manager.stat_manager_ui'
         package.mkdir()
