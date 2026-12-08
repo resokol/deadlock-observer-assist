@@ -91,3 +91,40 @@ def test_file_mode_waits_for_hud_positions_then_applies_tournament_aliases(desk,
     assert preset.text[guid(27)]=='Tournament Star'
     assert desk.names==tuple(names)
     assert desk.payload['hud_slots']['1']==names[0]
+
+
+def test_switching_nickname_source_preserves_identical_live_hud_connection(desk,fake_api,tmp_path):
+    import json
+    from urllib.parse import urlsplit
+    from PySide6.QtTest import QTest
+
+    preset=TournamentPreset()
+    names=tuple(f'Game nickname {i}' for i in range(1,13))
+    packet={'version':1,'status':'live','panorama_match_id':'150779937',
+            'panorama_slots':dict(zip(map(str,range(1,13)),names)),
+            'panorama_observed_slot':7}
+    observed=[]
+    def answer(path):
+        if urlsplit(path).path=='/api/v1/pov/match':
+            observed.append(path)
+            return 200,{},json.dumps(packet).encode()
+        return preset.answer(path)
+    fake_api.answer=answer
+    desk.tournament.mode.setCurrentIndex(desk.tournament.mode.findData('match'))
+    desk.source.setCurrentIndex(desk.source.findData('remote'))
+    desk.address.setText(f'http://127.0.0.1:{fake_api.server_port}/api/v1/pov/match?token=test')
+    desk.connect_button.click()
+    wait_for(lambda:desk.names==names and desk.apply.isEnabled())
+    baseline=desk.connected_to
+    path=tmp_path/'different-nicknames.txt'
+    path.write_text('\n'.join(f'Tournament nickname {i}' for i in range(1,13)),encoding='utf8')
+    for mode in ('file','match','file'):
+        desk.tournament.source.setText(str(path))
+        desk.tournament.mode.setCurrentIndex(desk.tournament.mode.findData(mode))
+        count=len(observed)
+        wait_for(lambda:len(observed)>count)
+        QTest.qWait(100)
+        assert desk.connected_to==baseline
+        assert desk.match_id=='150779937'
+        assert desk.names==names and desk.apply.isEnabled()
+        assert not preset.writes
