@@ -56,3 +56,38 @@ def test_cancelled_mapping_never_writes_to_vmix(desk,fake_api,tmp_path,monkeypat
     wait_for(lambda:desk.job is None)
     assert not preset.writes
     assert not desk.tournament.aliases(str(path))
+
+
+def test_file_mode_waits_for_hud_positions_then_applies_tournament_aliases(desk,fake_api,tmp_path,monkeypatch):
+    import json
+    from urllib.parse import urlsplit
+
+    preset=TournamentPreset()
+    names=['Live Steam nick', *(f'Player{i}' for i in range(2,13))]
+    packet={'version':1,'status':'waiting','panorama_match_id':'150779937','reason':'no_recent_sample'}
+    def answer(path):
+        if urlsplit(path).path=='/api/v1/pov/match':
+            return 200,{},json.dumps(packet).encode()
+        return preset.answer(path)
+    fake_api.answer=answer
+    desk.source.setCurrentIndex(desk.source.findData('remote'))
+    desk.address.setText(f'http://127.0.0.1:{fake_api.server_port}/api/v1/pov/match?token=test')
+    desk.connect_button.click()
+    wait_for(lambda:desk.match_id=='150779937')
+    path=tmp_path/'tournament.txt'
+    path.write_text('\n'.join(['Tournament Star', *names[1:]]),encoding='utf8')
+    set_tournament_file(desk,path)
+    assert not desk.names and not desk.apply.isEnabled()
+    packet.update(status='live',panorama_slots=dict(zip(map(str,range(1,13)),names)),
+                  panorama_observed_slot=1)
+    packet.pop('reason')
+    wait_for(lambda:desk.names==tuple(names) and desk.apply.isEnabled())
+    def select(dialog):
+        dialog.findChildren(QComboBox)[0].setCurrentText('Tournament Star')
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(QDialog,'exec',select)
+    desk.apply.click()
+    wait_for(lambda:desk.job is None)
+    assert preset.text[guid(27)]=='Tournament Star'
+    assert desk.names==tuple(names)
+    assert desk.payload['hud_slots']['1']==names[0]
