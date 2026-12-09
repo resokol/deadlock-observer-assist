@@ -563,6 +563,59 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=(
     return {**snapshot, **(combat or {}), 'teams':teams, 'selected':selected}
 
 
+def _cumulative_backfill(snapshot, history, current):
+    """Independently fill missing counters from an identified earlier relay frame.
+
+    Do not use delayed relay health, positions, events or other transient state.
+    A complete native roster is not required to identify an individual player.
+    """
+    match_id = snapshot.get('matchId')
+    if not match_id:
+        return snapshot
+    source = next((row for row in reversed(history)
+                   if str(row.get('matchId')) == str(match_id)
+                   and 0 <= current - row['gameSeconds'] <= 60), None)
+    if source is None:
+        return snapshot
+    native_players = [p for t in snapshot['teams'] for p in t['players']]
+    native_zero = bool(native_players) and all(
+        all(p.get(field) in (None, 0) for field in STATS) for p in native_players)
+    teams, changed = [], False
+    for team in snapshot['teams']:
+        players = []
+        for player in team['players']:
+            name = _name(player.get('name'))
+            account = player.get('_accountId', player.get('accountId'))
+            candidates = [p for p in source['players']
+                          if p.get('team') == team['side'] and
+                          ((type(account) is int and account > 0 and p.get('accountId') == account) or
+                           (not account and name and _name(p.get('name')) == name))]
+            if len(candidates) != 1:
+                players.append(player)
+                continue
+            replay = candidates[0]
+            fields = {}
+            for field in (*STATS, 'heroDamage', 'heroHealing', 'selfHealing', 'objectiveDamage'):
+                value = replay.get(field)
+                native = player.get(field)
+                if type(value) is int and value >= 0 and (number(native) is None or
+                        field in STATS and native_zero and native == 0 and value > 0):
+                    fields[field] = value
+            if fields:
+                changed = True
+                players.append({**player, **fields,
+                                'statisticsSources': {**player.get('statisticsSources', {}),
+                                                      **dict.fromkeys(fields, 'sourcetv')},
+                                'sourceTvAgeSeconds': round(current - source['gameSeconds'], 2)})
+            else:
+                players.append(player)
+        kills = [p.get('kills') for p in players]
+        team = {**team, 'players': players}
+        if len(kills) in (4, 6) and all(type(v) is int for v in kills):
+            team['kills'] = sum(kills)
+        teams.append(team)
+    return {**snapshot, 'teams': teams, 'kdaSource': 'panorama+sourcetv'} if changed else snapshot
+
 def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None, clock_anchor_ms=None, interpolate_clock=True):
     current = _clock(snapshot.get('gameClock'))
     if current is None:
@@ -575,9 +628,9 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             0 <= stamp-clock_anchor_ms < 1000):
         current += (stamp-clock_anchor_ms)/1000
     source = next((row for row in reversed(history) if 0 <= current - row['gameSeconds'] <= 7
-                   and (not snapshot.get('matchId') or not row.get('matchId') or str(snapshot['matchId'])==str(row['matchId']))), None)
+                   and (not snapshot.get('matchId') or str(snapshot['matchId'])==str(row.get('matchId')))), None)
     if source is None:
-        return _native_feed(snapshot, feed_memory)
+        return _native_feed(_cumulative_backfill(snapshot, history, current), feed_memory)
     if clock_anchor_ms is None:
         clock_anchor_ms = history[-1].get('_receivedMs')
     identities = {}
@@ -585,11 +638,11 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
         name = _name(player.get('name'))
         key = player.get('team'), name
         if not name or key in identities or any(type(player.get(field)) is not int for field in STATS):
-            return _partial_roster_combat(_native_feed(snapshot, feed_memory), source, current, clock_anchor_ms, history)
+            return _partial_roster_combat(_native_feed(_cumulative_backfill(snapshot, history, current), feed_memory), source, current, clock_anchor_ms, history)
         identities[key] = player
     native = [(team['side'], _name(player.get('name'))) for team in snapshot['teams'] for player in team['players']]
     if len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities):
-        return _partial_roster_combat(_native_feed(snapshot, feed_memory), source, current, clock_anchor_ms, history)
+        return _partial_roster_combat(_native_feed(_cumulative_backfill(snapshot, history, current), feed_memory), source, current, clock_anchor_ms, history)
 
     age = current - source['gameSeconds']
     world_fresh = age <= 2 and snapshot.get('matchEnded') is not True
@@ -603,7 +656,14 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
         players = []
         for player in team['players']:
             replay = identities[team['side'], _name(player.get('name'))]
-            stats = {field: max(player.get(field) or 0, replay[field]) for field in STATS}
+            # Confirmed native counters win, including a genuine zero once
+            # there is evidence that the native scoreboard is populated.
+            native_populated = any(
+                p.get(field) not in (None, 0)
+                for t in snapshot['teams'] for p in t['players'] for field in STATS)
+            stats = {field: (player[field] if type(player.get(field)) is int and
+                             (native_populated or player[field] > 0) else replay[field])
+                     for field in STATS}
             changed |= any(player.get(field) != stats[field] for field in STATS)
             merged = {**player, **stats}
             profile = {key: replay[key] for key, minimum in PROFILE_STATS.items()
@@ -611,8 +671,9 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             # SourceTV net worth is the same player total shown by the native
             # souls label. Supplement a missing/incomplete label only from the
             # roster- and clock-validated replay sample above.
-            if number(player.get('heroDamage')) is not None:
-                profile.pop('heroDamage', None)
+            for metric in ('heroDamage', 'heroHealing', 'selfHealing', 'objectiveDamage'):
+                if number(player.get(metric)) is not None:
+                    profile.pop(metric, None)
             if number(player.get('souls')) is None and 'netWorth' in profile:
                 profile['souls'] = profile['netWorth']
             if world_fresh and isinstance(replay.get('bridgeBuffs'), list):

@@ -13,7 +13,7 @@ from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTi
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QLabel, QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import steam
@@ -341,12 +341,22 @@ class HudManager(QWidget):
         observer_advanced_layout.addWidget(self.spectator_camera)
         observer_advanced_layout.addWidget(self.observer_enabled)
         observer_advanced_layout.addWidget(legacy_hint)
-        self._match_section = self._add_section('Матч', overview)
-        self._tournaments_section = self._add_section('Турниры', self.tournaments)
+        self._match_section = self._add_section('Эфир', overview)
+        self._tournaments_section = self._add_section('Турнир', self.tournaments)
         self._hud_section = self._add_section('HUD', self.hud_library)
-        self._statistics_section = self._add_section('Оверлеи и JSON', statistics)
+        self._statistics_section = self._add_section('Данные', statistics)
         self._sync_section = self._add_section('Синхронизация LAN', self.hud_sync)
         self._observer_section = self._add_section('Наблюдатель', modules)
+        self._primary_sections = (self._tournaments_section, self._match_section, self._statistics_section)
+        self._advanced_button = QPushButton('Настройки')
+        self._advanced_button.setObjectName('section')
+        menu = QMenu(self._advanced_button)
+        for index in (self._hud_section, self._sync_section, self._observer_section):
+            existing = self._sections.button(index)
+            action = menu.addAction(existing.text())
+            action.triggered.connect(lambda checked=False, i=index: self.sections.setCurrentIndex(i))
+            existing.hide()
+        self._advanced_button.setMenu(menu)
 
         self.status = QLabel()
         self.status.setObjectName('subtle')
@@ -361,6 +371,10 @@ class HudManager(QWidget):
         if not self.panorama_enabled.isChecked():
             self._start_panorama_log()
         self._set_work_mode(self.settings.value('hudWorkMode') == 'json')
+        if not self._json_only and not self.settings.contains('workspaceOpenedV2'):
+            self.sections.setCurrentIndex(self._tournaments_section)
+            self._sections.button(self._tournaments_section).setChecked(True)
+            self.settings.setValue('workspaceOpenedV2', True)
         self.language = LanguageController(self, self.settings)
         self._header_actions.insertWidget(1, self.language.selector)
         self.language.languageChanged.connect(self._set_language)
@@ -855,7 +869,9 @@ class HudManager(QWidget):
                 self._navigation.removeWidget(button)
             for col in range(3):
                 self._navigation.setColumnStretch(col,int(col<columns))
-            for i,button in enumerate(self._nav_buttons):
+            self._navigation.removeWidget(self._advanced_button)
+            visible = [self._sections.button(index) for index in self._primary_sections]
+            for i,button in enumerate([*visible, self._advanced_button]):
                 self._navigation.addWidget(button,i//columns,i%columns)
         self._overview.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1000 else QBoxLayout.Direction.TopToBottom)
         self._statistics.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1070
@@ -1171,7 +1187,7 @@ class HudManager(QWidget):
                             self._telemetry.archive_match_final(final)
                 self._telemetry.objective_status = self._broadcast_kda.objective_status
                 self._telemetry.set_minimap_state(self._health_log.minimap_state())
-                self._telemetry.publish(telemetry, broadcast, match_id=match_id,pov_value=pov_native)
+                self._telemetry.publish(telemetry, broadcast, match_id=match_id,pov_value=pov_native,native_value=native)
         self._refresh_local_minimap()
         self._observed_match_id=str(match_id) if match_id else None
         self.copy_match_id.setEnabled(bool(self._observed_match_id))

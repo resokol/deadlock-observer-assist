@@ -593,3 +593,18 @@ def test_selected_structure_uses_exact_handle_and_rejects_other_camera_or_stale_
     for change in ({'selected':{'player':'2-1'}},{'cameraSwitching':True},{'paused':True},
                    {'gameClock':'3:54'},{'matchId':'2'},{'matchEnded':True}):
         assert 'structureEngagement' not in fill_kda({**state,**change},[source])
+
+def test_partial_delayed_relay_fills_only_missing_cumulative_data_for_exact_match():
+    native = {'matchId':'151268430','gameClock':'13:22','teams':[
+        {'side':2,'players':[{'name':'Alice','kills':2,'deaths':0,'assists':None,'heroHealing':17},
+                             {'name':'Bob','kills':0,'deaths':0,'assists':0}]}]}
+    relay = {'matchId':'151268430','gameSeconds':780,'players':[
+        {'team':2,'name':'Alice','kills':4,'deaths':2,'assists':5,'heroDamage':1000,'heroHealing':80,'objectiveDamage':24}]}
+    result=fill_kda(native,[relay])
+    first,second=result['teams'][0]['players']
+    assert (first['kills'],first['deaths'],first['assists'])==(2,0,5)
+    assert (first['heroDamage'],first['heroHealing'],first['objectiveDamage'])==(1000,17,24)
+    assert first['sourceTvAgeSeconds']==22
+    assert second==native['teams'][0]['players'][1]
+    assert fill_kda(native,[{**relay,'matchId':'151268431'}]) is native
+    assert fill_kda(native,[{**relay,'gameSeconds':803}]) is native

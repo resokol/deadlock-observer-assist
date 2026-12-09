@@ -146,6 +146,9 @@ def test_panorama_update_during_apply(desk, fake_api, lineup_changes):
 
 
 def test_new_panorama_map_waits_for_apply_and_keeps_the_standard_guid_pairs(desk, fake_api):
+    assert desk.prepare_step.isChecked()
+    desk.match_step.click()
+    assert desk.match_step.isChecked()
     preset = CameraPreset()
     initial = tuple(f'Player {slot}' for slot in range(1, 13))
     next_map = initial[6:] + initial[:6]

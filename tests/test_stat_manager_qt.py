@@ -1423,3 +1423,20 @@ def test_cloud_sync_dialog_pins_selected_scope_and_tools_menu(window,app,monkeyp
     dialog.table.selectRow(0);dialog.remove_binding()
     assert not window.cloud_bindings and window.settings.value('cloud_bindings')==[]
     dialog.close()
+
+def test_live_match_table_is_independent_of_export_profile(window):
+    frame={'matchId':'151268430','gameClock':'10:00','teams':[
+        {'side':2,'name':'Team A','players':[{'name':'Alice','hero':'Haze','souls':6000,'kills':2,'deaths':0,
+        'assists':3,'heroDamage':5000,'heroHealing':0,'objectiveDamage':None}]}]}
+    window.snapshots['match']=frame
+    window.render_live_workspace()
+    model=window.live_table.model()
+    assert model.rowCount()==1
+    assert model.data(model.index(0,3))=='2/0/3'
+    assert model.data(model.index(0,5))=='600'
+    assert model.data(model.index(0,6))=='500'
+    assert model.data(model.index(0,7))=='0'
+    assert model.data(model.index(0,8))=='-'
+    window.snapshots['overlays']={'overview':{'teams':frame['teams']}}
+    window.live_overlay.setCurrentIndex(window.live_overlay.findData('overview'))
+    assert window.live_overlay_table.model().rowCount()>0

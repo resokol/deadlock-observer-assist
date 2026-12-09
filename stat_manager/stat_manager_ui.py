@@ -521,6 +521,66 @@ class StatManagerWindow(QWidget):
             widget.setParent(card);widget.hide()
         layout.addWidget(card)
 
+    def build_live_workspace(self, layout):
+        self.live_heading = self.texts.bind(label(''), '\u0422\u0435\u043a\u0443\u0449\u0438\u0435 \u0438\u0433\u0440\u043e\u043a\u0438')
+        self.live_heading.setObjectName('workspaceHeading')
+        layout.addWidget(self.live_heading)
+        self.live_table = table_view(self)
+        self.live_table.setObjectName('liveMatchPlayers')
+        self.live_table.setMinimumHeight(322)
+        self.live_table.verticalHeader().setDefaultSectionSize(25)
+        self.live_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.live_table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.live_table, 2)
+        row = QHBoxLayout()
+        row.addWidget(self.texts.bind(label(''), '\u0414\u0430\u043d\u043d\u044b\u0435 \u043e\u0432\u0435\u0440\u043b\u0435\u0435\u0432 HUD'))
+        self.live_overlay = QComboBox()
+        self.live_overlay.addItem('\u041d\u0435 \u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u0442\u044c', '')
+        for i, key in enumerate(('stats','hero-stats','player-card','fight-recap','purchases','overview','tournament-analytics'), 1):
+            self.live_overlay.addItem(f'Alt+{i}  /  {key}', key)
+        row.addWidget(self.live_overlay, 1)
+        layout.addLayout(row)
+        self.live_overlay_table = table_view(self)
+        self.live_overlay_table.setMinimumHeight(180)
+        self.live_overlay_table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.live_overlay_table, 1)
+        self.live_overlay_table.hide()
+        self.live_overlay.currentIndexChanged.connect(lambda *_: self.render_live_workspace())
+
+    def render_live_workspace(self):
+        from observer_assist.match_analytics import number
+        from .qt_manual_json import overlay_data
+        from .network_export import iter_fields, snapshot_payload
+        if not hasattr(self, 'live_table'):
+            return
+        frame = self.snapshots.get('match') or {}
+        if not frame.get('teams'):
+            hud = self.snapshots.get('hud') or {}
+            frame = hud.get('match') or hud.get('telemetry') or frame
+        clock = str(frame.get('gameClock') or '').split(':')
+        seconds = int(clock[0])*60+int(clock[1]) if len(clock)==2 and all(x.isdecimal() for x in clock) else 0
+        def value(v):
+            return '-' if v is None else str(v)
+        def rate(v):
+            n = number(v)
+            return round(n*60/seconds) if n is not None and seconds > 0 else None
+        rows = []
+        for team in frame.get('teams') or []:
+            for player in team.get('players') or []:
+                souls = player.get('souls', player.get('netWorth'))
+                rows.append((value(team.get('name') or team.get('side')), value(player.get('displayName') or player.get('name')),
+                             value(player.get('hero')), '/'.join(value(player.get(k)) for k in ('kills','deaths','assists')),
+                             value(souls), value(rate(souls)), value(rate(player.get('heroDamage'))),
+                             value(player.get('heroHealing')), value(player.get('objectiveDamage'))))
+        headers = ('\u041a\u043e\u043c\u0430\u043d\u0434\u0430','\u0418\u0433\u0440\u043e\u043a','\u0413\u0435\u0440\u043e\u0439','K/D/A','\u0414\u0443\u0448\u0438','\u0414\u0443\u0448\u0438/\u043c\u0438\u043d','\u0423\u0440\u043e\u043d/\u043c\u0438\u043d','\u041b\u0435\u0447\u0435\u043d\u0438\u0435','\u041e\u0431\u044a\u0435\u043a\u0442\u044b')
+        self.live_table.model().replace(headers, rows)
+        selected = self.live_overlay.currentData()
+        self.live_overlay_table.setVisible(bool(selected))
+        if selected:
+            data = overlay_data(snapshot_payload(self.snapshots, []))
+            fields = list(iter_fields(data[selected])) if selected in data else []
+            self.live_overlay_table.model().replace(('\u041f\u043e\u043b\u0435','\u0418\u0433\u0440\u043e\u043a','\u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435'), fields)
+
     def build_sync_group(self, layout):
         group, form = self.group('Синхронизация турнира')
         self.sync_group = group
@@ -801,6 +861,7 @@ class StatManagerWindow(QWidget):
         # Daily workflow first: context and source on the left; a scrollable
         # full queue on the right. Stack them on smaller windows.
         self.build_session_overview(layout)
+        self.build_live_workspace(layout)
         self.connection_dialog=QDialog(self)
         self.connection_dialog.setWindowTitle(self.t('Настройки подключения'))
         self.connection_dialog.resize(760,580)
@@ -901,7 +962,16 @@ class StatManagerWindow(QWidget):
         context_actions.addWidget(self.button('Настройки подключения…',self.connection_dialog.exec))
         history_form.addRow(context_actions)
         layout.addWidget(history_group)
-        self.build_queue_workspace(queue_layout)
+        self.queue_toggle = self.button('\u041e\u0447\u0435\u0440\u0435\u0434\u044c \u043c\u0430\u0442\u0447\u0435\u0439', lambda: None)
+        self.queue_toggle.setCheckable(True)
+        self.queue_panel = QWidget()
+        queue_body = QVBoxLayout(self.queue_panel)
+        queue_body.setContentsMargins(0, 0, 0, 0)
+        self.build_queue_workspace(queue_body)
+        layout.addWidget(self.queue_toggle)
+        layout.addWidget(self.queue_panel)
+        self.queue_panel.hide()
+        self.queue_toggle.toggled.connect(self.queue_panel.setVisible)
         controls.addWidget(source_group)
         self.advanced_connection=self.texts.bind(QCheckBox(),'Расширенные настройки подключения')
         self.advanced_connection.setChecked(self.settings.value('advanced_connection',False,type=bool))
@@ -2777,6 +2847,7 @@ class StatManagerWindow(QWidget):
         if self.sections.currentIndex()==self.page_indexes['exports'] and self.export_tabs.currentIndex()==self.export_advanced_tab and self.export_tool_selector.currentData()=='diagnostics':
             self.refresh_incoming(payload)
         self.render_players()
+        self.render_live_workspace()
         self.render_dashboard()
 
     def refresh_incoming(self, payload):

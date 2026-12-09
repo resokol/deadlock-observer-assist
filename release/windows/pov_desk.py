@@ -162,7 +162,21 @@ def patch_publisher(package, replace_once):
 
 
 def patch_desk(package, replace_once):
+    remote = package / 'pov_remote.py'
+    replace_once(remote, '    changed = Signal(object)', '    prepared = Signal(object)\n    changed = Signal(object)')
+    replace_once(remote, '        self._set_snapshot(snapshot)', '''        roster = data.get('preparedRoster') if isinstance(data, dict) else None
+        self.prepared.emit(roster if isinstance(roster, list) else [])
+        self._set_snapshot(snapshot)''')
+    replace_once(remote, '            self._set_snapshot(None)', '            self.prepared.emit([])\n            self._set_snapshot(None)')
+    replace_once(remote, '    def stop(self):', '    def stop(self):\n        self.prepared.emit([])')
     desk = package / 'pop_roster_desk.py'
+    replace_once(desk, '        self.remote.changed.connect(self._read)', '''        self.prepared_roster = QLabel()
+        self.prepared_roster.setTextFormat(Qt.TextFormat.PlainText)
+        self.prepared_roster.setWordWrap(True)
+        room_layout.insertWidget(0, self.prepared_roster)
+        self.remote.prepared.connect(self._show_prepared)
+        self._show_prepared([])
+        self.remote.changed.connect(self._read)''')
     replace_once(desk, 'QApplication, QComboBox, QDialog, QFormLayout, QGroupBox, QHBoxLayout,',
                  'QApplication, QBoxLayout, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout,')
     replace_once(desk, 'from .camera_vdo_publish import VdoVmixPublisher',
@@ -218,7 +232,22 @@ from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
     replace_once(desk, '''        layout.addWidget(self.source)
         row = QHBoxLayout()
 ''', '''        source_panel, source_layout = self._desk_panel('Источник состава')
+        stage_row = QHBoxLayout()
+        self.prepare_step = QPushButton('1. Подготовка камер')
+        self.match_step = QPushButton('2. Текущий матч')
+        for button in (self.prepare_step, self.match_step):
+            button.setCheckable(True)
+            stage_row.addWidget(button)
+        stage_row.addStretch()
+        layout.addLayout(stage_row)
+        self.match_workspace = QWidget()
+        match_layout = QVBoxLayout(self.match_workspace)
+        match_layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(source_panel)
+        layout.addWidget(self.match_workspace, 1)
+        self.room_window.setParent(self)
+        self.room_window.setWindowFlags(Qt.WindowType.Widget)
+        layout.addWidget(self.room_window, 1)
         row = QHBoxLayout()
         row.addWidget(self.source)
 ''')
@@ -232,7 +261,7 @@ from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
         source_layout.addWidget(self.source_tv.status)
         dashboard = QHBoxLayout()
         dashboard.setSpacing(12)
-        layout.addLayout(dashboard, 1)
+        match_layout.addLayout(dashboard, 1)
         roster, roster_layout = self._desk_panel('Состав матча')
         dashboard.addWidget(roster, 1)
         self.order_info = QLabel()
@@ -332,6 +361,22 @@ from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
     def _source_changed''', '''        self._source_changed()
         self._start_api()
         self._camera_source_changed()
+        self.prepare_step.clicked.connect(lambda: self._set_work_step(False))
+        self.match_step.clicked.connect(lambda: self._set_work_step(True))
+        self._set_work_step(False)
+
+    def _show_prepared(self, roster):
+        names = {}
+        for row in roster:
+            if isinstance(row, dict) and isinstance(row.get('name'), str):
+                names.setdefault(str(row.get('team') or ''), []).append(row['name'])
+        self.prepared_roster.setText('\u0421\u043e\u0441\u0442\u0430\u0432 \u0438\u0437 HUD: ' + (' | '.join(team + ': ' + ', '.join(players) for team, players in names.items()) if names else '\u043e\u0436\u0438\u0434\u0430\u0435\u043c \u0442\u0443\u0440\u043d\u0438\u0440'))
+
+    def _set_work_step(self, match):
+        self.prepare_step.setChecked(not match)
+        self.match_step.setChecked(match)
+        self.room_window.setVisible(not match)
+        self.match_workspace.setVisible(match)
 
     @staticmethod
     def _desk_panel(title):

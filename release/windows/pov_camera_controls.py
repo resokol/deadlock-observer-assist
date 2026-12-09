@@ -181,7 +181,10 @@ class PovCameraControls:
     def _open_camera_sources(self):
         if self.capture_mode:
             self.picker.fetch()
-        self.room_window.show()
+        if hasattr(self, '_set_work_step'):
+            self._set_work_step(False)
+        else:
+            self.room_window.show()
 
     def _picker_changed(self):
         if self.capture_mode:

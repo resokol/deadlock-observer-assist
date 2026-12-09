@@ -535,7 +535,8 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
 def test_theme_and_statistics_navigation(app, settings, tmp_path):
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
-        assert [button.text() for button in window._sections.buttons()] == ['Матч', 'Турниры', 'HUD', 'Оверлеи и JSON', 'Синхронизация LAN', 'Наблюдатель']
+        assert [window._sections.button(i).text() for i in window._primary_sections] == ['Турнир', 'Эфир', 'Данные']
+        assert len(window._advanced_button.menu().actions()) == 3
         assert not window.sections.currentWidget().isAncestorOf(window.source_tv.connection)
         assert window.dark_theme.isChecked()
         assert all(not button.text() and not button.icon().isNull() and button.accessibleName()
@@ -886,7 +887,7 @@ def test_operator_workspace_has_quick_links_and_collapsible_settings(app, settin
         window._open_section(window._sync_section)
         assert window.sections.currentWidget().isAncestorOf(window.hud_sync)
         window.resize(710,590);app.processEvents()
-        assert all(window._rail.rect().contains(b.geometry()) for b in window._nav_buttons)
+        assert all(window._rail.rect().contains(b.geometry()) for b in [*(window._sections.button(i) for i in window._primary_sections), window._advanced_button])
     finally:
         window.close()
 

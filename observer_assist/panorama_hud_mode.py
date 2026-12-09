@@ -295,7 +295,7 @@ class PanoramaTelemetryServer:
         with self._updates:
             self._set_pov(value,match_id)
 
-    def publish(self, value, broadcast_url=None, *, hud_value=_FOLLOW_RAW_TELEMETRY, match_id=None, pov_value=None):
+    def publish(self, value, broadcast_url=None, *, hud_value=_FOLLOW_RAW_TELEMETRY, match_id=None, pov_value=None, native_value=None):
         value = _player_status(value)
         public = public_telemetry(value)
         graphic = public if hud_value is _FOLLOW_RAW_TELEMETRY else public_telemetry(_player_status(hud_value))
@@ -304,6 +304,7 @@ class PanoramaTelemetryServer:
         with self._updates:
             # Optional native roster is scoped to the exact same match and
             # never mixed into stats/graphics or saved as a final.
+            self._native_panorama = deepcopy(native_value)
             self._set_pov(pov_value,match_id)
             changed_match_data = value != self._hero_source or match_id != self._fight_match
             now = monotonic()
@@ -787,7 +788,7 @@ class PanoramaTelemetryServer:
         with self._updates:
             match_id = self._fight_match
             if scope in ('all', 'match', 'tournament'):
-                current = {**self.all_stats(), 'rawTelemetry': self._hero_source,
+                current = {**self.all_stats(), 'rawTelemetry': self._hero_source, 'nativePanorama': getattr(self, '_native_panorama', None),
                            'hudTelemetry': self._hud_telemetry,
                            'tournamentMatch': self._tournament_match,
                            'overlays': {scope: self._overlay_export_data(scope) for scope in (
@@ -833,6 +834,18 @@ class PanoramaTelemetryServer:
             # Never show the previous statistics match if the independent
             # native source has already observed a host transition.
             full = make_pov_snapshot(self._hero_source if mid==self._fight_match else None, mid, None)
+            prepared = []
+            if self._tournament_history:
+                for side in (2, 3):
+                    team = self._tournament_history._side_team(side)
+                    if team:
+                        for player in team.get('players', ()):
+                            if not player.get('archived'):
+                                prepared.append({'side': side, 'team': team['name'],
+                                                 'name': player.get('displayName') or player['name'],
+                                                 'accountId': player.get('accountId')})
+            if prepared:
+                full['preparedRoster'] = prepared
             if self._pov_source is None:
                 return full
             positions = make_pov_snapshot(self._pov_source, mid, None)
@@ -842,6 +855,8 @@ class PanoramaTelemetryServer:
             # the exact same native order. It is optional for POV.
             if full.get('panorama_slots')==positions['panorama_slots'] and full.get('panorama_roster'):
                 positions['panorama_roster']=full['panorama_roster']
+            if prepared:
+                positions['preparedRoster'] = prepared
             return positions
 
     def broadcast_stats(self, table):
