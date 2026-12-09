@@ -371,3 +371,112 @@ def test_language_switch_updates_active_verification_without_resetting_progress(
         parent.close()
         parent.deleteLater()
         app.processEvents()
+
+
+def test_update_tls_contexts_require_certificates_and_hostname():
+    import ssl
+
+    for native in (True, False):
+        context = release_update._tls_context(native=native)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname is True
+    assert release_update._tls_context(native=False).cert_store_stats()['x509_ca'] > 0
+
+
+def test_windows_update_retries_only_certificate_failure_with_verified_context(monkeypatch):
+    import ssl
+    from urllib.error import URLError
+
+    calls = []
+    monkeypatch.setattr(release_update.sys, 'platform', 'win32')
+    native, public = object(), object()
+    monkeypatch.setattr(release_update, '_tls_context', lambda *, native=True: contexts[native])
+    contexts = {True: native, False: public}
+    monkeypatch.setattr(release_update, 'HTTPSHandler', lambda *, context: context)
+
+    class Opener:
+        def __init__(self, context):
+            self.context = context
+
+        def open(self, request, timeout):
+            calls.append(self.context)
+            assert request.full_url.startswith('https://')
+            assert timeout == 12
+            if self.context is native:
+                raise URLError(ssl.SSLCertVerificationError('unable to get local issuer certificate'))
+            return BytesIO(b'verified')
+
+    monkeypatch.setattr(release_update, 'build_opener', lambda context, redirect: Opener(context))
+    assert release_update._open('https://updates.example.com/channel.txt').read() == b'verified'
+    assert calls == [native, public]
+
+
+def test_update_does_not_retry_network_error_or_accept_failed_public_verification(monkeypatch):
+    import ssl
+    from urllib.error import URLError
+
+    calls = []
+    monkeypatch.setattr(release_update.sys, 'platform', 'win32')
+    monkeypatch.setattr(release_update, '_tls_context', lambda *, native=True: native)
+    monkeypatch.setattr(release_update, 'HTTPSHandler', lambda *, context: context)
+    failures = [URLError(TimeoutError('network timeout'))]
+
+    class Opener:
+        def __init__(self, context):
+            self.context = context
+
+        def open(self, request, timeout):
+            calls.append(self.context)
+            raise failures[0]
+
+    monkeypatch.setattr(release_update, 'build_opener', lambda context, redirect: Opener(context))
+    with pytest.raises(URLError):
+        release_update._open('https://updates.example.com/channel.txt')
+    assert calls == [True]
+    calls.clear()
+    failures[:] = [URLError(ssl.SSLCertVerificationError('untrusted certificate'))]
+    with pytest.raises(URLError):
+        release_update._open('https://updates.example.com/channel.txt')
+    assert calls == [True, False]
+
+
+def test_update_tls_rejects_untrusted_local_certificate(tmp_path, monkeypatch):
+    import ssl
+    from datetime import datetime, timedelta, timezone
+    from http.server import HTTPServer, BaseHTTPRequestHandler
+    from threading import Thread
+    from urllib.error import URLError
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'localhost')])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName('localhost')]), critical=False)
+            .sign(key, hashes.SHA256()))
+    cert_file, key_file = tmp_path / 'cert.pem', tmp_path / 'key.pem'
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                         serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    server = HTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_file, key_file)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        monkeypatch.setenv('NO_PROXY', 'localhost,127.0.0.1')
+        with pytest.raises((URLError, ssl.SSLCertVerificationError)) as error:
+            release_update._open(f'https://localhost:{server.server_port}/channel.txt')
+        reason = error.value.reason if isinstance(error.value, URLError) else error.value
+        assert isinstance(reason, ssl.SSLCertVerificationError)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

@@ -6,12 +6,17 @@ from http.client import HTTPException
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
 from tempfile import mkdtemp
 from time import time_ns
+from urllib.error import URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
+
+import certifi
+import truststore
 
 from .release_security import UPDATE, verified_record
 
@@ -44,10 +49,38 @@ class _HTTPSRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _tls_context(*, native=True):
+    """Use Windows chain building, with a packaged public CA bundle as backup."""
+    if native and sys.platform == 'win32':
+        # The native verifier also retrieves missing intermediates using the
+        # operating system chain engine. Python's OpenSSL alone cannot do so.
+        context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    else:
+        # The bundle is packaged with the app. Keep ordinary TLS validation
+        # independent of an outdated or incomplete Windows root certificate set.
+        context = ssl.create_default_context(cafile=certifi.where())
+        if sys.platform != 'win32':
+            context.load_default_certs()
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
+    return context
+
+
 def _open(url):
     request = Request(https_url(url), headers={'User-Agent': 'Deadlock-HUD-Manager', 'Accept-Encoding': 'identity'})
-    return build_opener(HTTPSHandler(), _HTTPSRedirects()).open(request, timeout=12)
 
+    def open_with(context):
+        return build_opener(HTTPSHandler(context=context), _HTTPSRedirects()).open(request, timeout=12)
+
+    try:
+        return open_with(_tls_context())
+    except (URLError, ssl.SSLCertVerificationError) as exc:
+        reason = exc.reason if isinstance(exc, URLError) else exc
+        if sys.platform != 'win32' or not isinstance(reason, ssl.SSLCertVerificationError):
+            raise
+        # A second, independently verified HTTPS connection is allowed.
+        # Never disable hostname checks or accept an untrusted certificate.
+        return open_with(_tls_context(native=False))
 
 @dataclass(frozen=True)
 class Update:
