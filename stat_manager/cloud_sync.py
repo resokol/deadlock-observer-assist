@@ -1,5 +1,5 @@
 """Pinned, opt-in Google Sheets bindings for existing tabular export datasets."""
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
@@ -45,6 +45,15 @@ def supported_dataset(identifier):
         r'hud-[0-9]+-(?:live-players|final-(?:players|teams))|live-current)',identifier))
 
 
+DEFAULT_INTERVAL = 10
+MIN_INTERVAL = 5
+MAX_INTERVAL = 3600
+
+
+def valid_interval(value):
+    return type(value) is int and MIN_INTERVAL <= value <= MAX_INTERVAL
+
+
 @dataclass(frozen=True)
 class CloudBinding:
     id: str
@@ -54,13 +63,15 @@ class CloudBinding:
     tab: str
     credentials: str
     enabled: bool = True
+    interval_seconds: int = DEFAULT_INTERVAL
 
     @property
     def target(self):
         return spreadsheet_id(self.spreadsheet),self.tab.casefold()
 
     @classmethod
-    def create(cls,dataset,title,link,tab,credentials):
+    def create(cls,dataset,title,link,tab,credentials,interval_seconds=DEFAULT_INTERVAL):
+        if not valid_interval(interval_seconds):raise ValueError("Invalid update interval (5-3600 seconds).")
         if not supported_dataset(dataset):raise ValueError('Выберите табличный набор данных.')
         ident=spreadsheet_id(link)
         tab=tab.strip()
@@ -68,12 +79,14 @@ class CloudBinding:
             raise ValueError('Укажите корректное название вкладки (до 100 символов).')
         service_account_email(credentials)
         return cls(uuid4().hex,dataset,title,f'https://docs.google.com/spreadsheets/d/{ident}/edit',
-                   tab,str(Path(credentials).resolve()),True)
+                   tab,str(Path(credentials).resolve()),True,interval_seconds)
 
     @classmethod
     def from_dict(cls,value):
         try:
             binding=cls(**value)
+            if not valid_interval(binding.interval_seconds):
+                binding=replace(binding,interval_seconds=DEFAULT_INTERVAL)
             if (not re.fullmatch(r'[0-9a-f]{32}',binding.id) or not supported_dataset(binding.dataset)
                     or not isinstance(binding.title,str) or not isinstance(binding.tab,str)
                     or not binding.tab.strip() or len(binding.tab)>100 or any(ord(c)<32 for c in binding.tab)
@@ -205,6 +218,8 @@ class CloudSyncEngine:
         self.clock,self.wall_clock=clock,wall_clock
         self.digests={}
         self.due={}
+        self.last_check={}
+        self.intervals={}
         self.failures={}
         self.writers={}
         self.status={}
@@ -216,7 +231,7 @@ class CloudSyncEngine:
         if entry:
             try:entry[1].close()
             except Exception:pass
-        for d in (self.digests,self.due,self.failures,self.status):
+        for d in (self.digests,self.due,self.failures,self.status,self.last_check,self.intervals):
             d.pop(ident,None)
 
     def close(self):
@@ -227,8 +242,13 @@ class CloudSyncEngine:
         for ident in set(self.status)|set(self.writers)|set(self.due):
             if ident not in current or not current[ident].enabled:
                 self._forget(ident)
-            elif ident in self.writers and self.writers[ident][0]!=current[ident]:
+            elif ident in self.writers and replace(self.writers[ident][0],interval_seconds=current[ident].interval_seconds)!=current[ident]:
                 self._forget(ident)
+            elif self.intervals.get(ident)!=current[ident].interval_seconds and ident in self.last_check:
+                interval=current[ident].interval_seconds
+                due=self.last_check[ident]+interval
+                self.due[ident]=max(self.due.get(ident,0),due) if ident in self.failures else due
+                self.intervals[ident]=interval
         active=[b for b in bindings if b.enabled]
         now=self.clock()
         if not active or now<self.global_due:return dict(self.status)
@@ -240,7 +260,9 @@ class CloudSyncEngine:
         ident=binding.id
         previous=self.status.get(ident,SyncStatus())
         self.global_due=now+2
-        self.due[ident]=now+10
+        self.last_check[ident]=now
+        self.intervals[ident]=binding.interval_seconds
+        self.due[ident]=now+binding.interval_seconds
         try:
             table=table_provider(binding.dataset)
             if table is None or not table[0]:
@@ -263,7 +285,7 @@ class CloudSyncEngine:
             self.failures[ident]=count
             message=str(error) if isinstance(error,CloudSyncError) else type(error).__name__
             retry_after=getattr(error,'retry_after',0)
-            self.due[ident]=self.clock()+max(min(300,15*2**min(count-1,5)),retry_after)
+            self.due[ident]=self.clock()+max(binding.interval_seconds,min(300,15*2**min(count-1,5)),retry_after)
             if retry_after:self.global_due=max(self.global_due,self.clock()+retry_after)
             self.status[ident]=SyncStatus('error',previous.last_sync,message)
         return dict(self.status)

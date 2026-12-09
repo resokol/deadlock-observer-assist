@@ -105,3 +105,41 @@ def test_invalid_key_uri_and_unsupported_hud_json(tmp_path):
     with pytest.raises(ValueError):service_account_email(path)
     assert not supported_dataset('dsm-overlay-1-all')
     with pytest.raises(ValueError):spreadsheet_id('https://example.invalid/spreadsheets/d/x/edit')
+
+
+def test_independent_binding_intervals_and_legacy_settings(tmp_path):
+    first=replace(binding(tmp_path),interval_seconds=5)
+    second=replace(binding(tmp_path,'Players','live-current'),interval_seconds=60)
+    legacy=first.to_dict();legacy.pop('interval_seconds')
+    assert load_bindings([legacy])[0].interval_seconds==10
+    assert load_bindings([first.to_dict(),second.to_dict()])==(first,second)
+    assert load_bindings([{**legacy,'interval_seconds':-1}])[0].interval_seconds==10
+    now=[100.]
+    seen=[];writes=[]
+    class Writer:
+        def __init__(self,b):self.b=b
+        def write(self,h,r):writes.append(self.b.id)
+        def close(self):pass
+    engine=CloudSyncEngine(Writer,clock=lambda:now[0])
+    def table(dataset):
+        seen.append((dataset,now[0]))
+        return ('name',),[(str(now[0]),)]
+    def step(at,bindings=(first,second)):
+        now[0]=at
+        return engine.step(bindings,table)
+    step(100);step(103);step(105);step(110);step(115)
+    assert seen==[(first.dataset,100),(second.dataset,103),(first.dataset,105),(first.dataset,110),(first.dataset,115)]
+    # Editing a period changes only that target's schedule; no writer reset.
+    writer=engine.writers[first.id][1]
+    changed=replace(first,interval_seconds=30)
+    step(120,(changed,second))
+    assert engine.writers[first.id][1] is writer
+    assert engine.due[first.id]==145
+    step(145,(changed,second));step(163,(changed,second))
+    assert seen[-2:]==[(first.dataset,145),(second.dataset,163)]
+    # A quota pause remains effective even when the interval is shortened.
+    engine.failures[first.id]=1
+    engine.due[first.id]=230
+    step(170,(replace(first,interval_seconds=5),second))
+    assert engine.due[first.id]==230
+    engine.close()

@@ -2442,6 +2442,7 @@ CATALOG.update({
     'Включите Google Sheets API и предоставьте сервисному аккаунту доступ редактора. DSM будет полностью обновлять только указанную вкладку.': 'Enable Google Sheets API and grant the service account editor access. DSM will replace values only in the specified tab.',
     'Подключить автообновление': 'Connect auto-sync',
     'Подключённые выгрузки': 'Connected datasets',
+    'Интервал, с': 'Interval, s',
     'Вкл.': 'On',
     'Обновлено': 'Updated',
     'Удалить привязку': 'Remove binding',

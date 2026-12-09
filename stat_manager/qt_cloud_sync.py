@@ -3,8 +3,8 @@ from dataclasses import replace
 from datetime import datetime
 from PySide6.QtCore import Qt,QSignalBlocker
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QHBoxLayout,QLabel,QLineEdit,
-    QPushButton,QFileDialog,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QMessageBox)
-from .cloud_sync import CloudBinding, service_account_email, supported_dataset, SyncStatus
+    QPushButton,QFileDialog,QSpinBox,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QMessageBox)
+from .cloud_sync import CloudBinding, service_account_email, supported_dataset, SyncStatus, DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL
 
 
 class CloudSyncDialog(QDialog):
@@ -32,6 +32,8 @@ class CloudSyncDialog(QDialog):
         key_row=QHBoxLayout();key_row.addWidget(self.credentials,1)
         browse=QPushButton(self.t('Выбрать…'));browse.clicked.connect(self.browse_key);key_row.addWidget(browse)
         form.addRow(self.t('Сервисный аккаунт'),key_row)
+        self.interval=self.interval_box(DEFAULT_INTERVAL)
+        form.addRow(self.t("Интервал, с"),self.interval)
         self.email=QLabel();self.email.setWordWrap(True)
         form.addRow(self.email)
         self.credentials.textChanged.connect(self.update_email)
@@ -44,8 +46,9 @@ class CloudSyncDialog(QDialog):
         self.connect_button.setEnabled(supported_dataset(dataset))
         self.connect_button.clicked.connect(self.add_binding);layout.addWidget(self.connect_button)
         layout.addWidget(QLabel(self.t('Подключённые выгрузки')))
-        self.table=QTableWidget(0,5)
+        self.table=QTableWidget(0,6)
         self.table.setHorizontalHeaderLabels([self.t(k) for k in ('Вкл.','Набор данных','Вкладка','Статус','Обновлено')])
+        self.table.setHorizontalHeaderItem(5,QTableWidgetItem(self.t('Интервал, с')))
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -54,7 +57,7 @@ class CloudSyncDialog(QDialog):
         header=self.table.horizontalHeader()
         header.setSectionResizeMode(0,QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch)
-        for col in (2,3,4):header.setSectionResizeMode(col,QHeaderView.ResizeMode.ResizeToContents)
+        for col in (2,3,4,5):header.setSectionResizeMode(col,QHeaderView.ResizeMode.ResizeToContents)
         self.table.itemChanged.connect(self.change_enabled)
         layout.addWidget(self.table,1)
         self.notice=QLabel();self.notice.setWordWrap(True);layout.addWidget(self.notice)
@@ -78,7 +81,7 @@ class CloudSyncDialog(QDialog):
 
     def add_binding(self):
         try:
-            binding=CloudBinding.create(self.dataset,self.title,self.link.text(),self.tab.text(),self.credentials.text())
+            binding=CloudBinding.create(self.dataset,self.title,self.link.text(),self.tab.text(),self.credentials.text(),self.interval.value())
             if any(b.target==binding.target for b in self.bindings):
                 raise ValueError('Эта вкладка уже подключена. Используйте или удалите прежнюю привязку.')
         except ValueError as error:
@@ -107,7 +110,28 @@ class CloudSyncDialog(QDialog):
                     item=QTableWidgetItem(value)
                     self.table.setItem(row,col,item)
                     if col==1:item.setToolTip(b.title)
+                interval=self.interval_box(b.interval_seconds)
+                interval.editingFinished.connect(lambda ident=b.id,box=interval:self.change_interval(ident,box))
+                self.table.setCellWidget(row,5,interval)
             self.refresh_status()
+
+    def interval_box(self,value):
+        box=QSpinBox()
+        box.setRange(MIN_INTERVAL,MAX_INTERVAL)
+        box.setValue(value)
+        box.setKeyboardTracking(False)
+        box.setAccessibleName(self.t('Интервал, с'))
+        return box
+
+    def change_interval(self,ident,box):
+        original=next((b for b in self.bindings if b.id==ident),None)
+        if original is None or box.value()==original.interval_seconds:return
+        changed=tuple(replace(b,interval_seconds=box.value()) if b.id==ident else b for b in self.bindings)
+        if self.persist(changed):
+            self.bindings=changed
+        else:
+            with QSignalBlocker(box):box.setValue(original.interval_seconds)
+            self.notice.setText(self.t('Не удалось сохранить настройки.'))
 
     def refresh_status(self):
         statuses=self.statuses()

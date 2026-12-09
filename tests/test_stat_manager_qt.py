@@ -1426,6 +1426,36 @@ def test_cloud_sync_dialog_pins_selected_scope_and_tools_menu(window,app,monkeyp
     assert not window.cloud_bindings and window.settings.value('cloud_bindings')==[]
     dialog.close()
 
+def test_cloud_interval_can_edit_each_existing_binding(window,tmp_path):
+    from stat_manager.qt_cloud_sync import CloudSyncDialog
+    from PySide6.QtGui import QFontDatabase
+    font=Path('C:/Windows/Fonts/segoeui.ttf')
+    if font.is_file(): QFontDatabase.addApplicationFont(str(font))
+    from stat_manager.cloud_sync import CloudBinding,load_bindings
+    from test_cloud_sync import keyfile
+    key=keyfile(tmp_path)
+    b1=CloudBinding.create('live-current','Live','https://docs.google.com/spreadsheets/d/test-sheet/edit','Live',key)
+    b2=CloudBinding.create('report-1-teamresults-all','Results','https://docs.google.com/spreadsheets/d/test-sheet/edit','Results',key,60)
+    assert window.persist_cloud_bindings((b1,b2))
+    dialog=CloudSyncDialog(window,window.t,dataset='live-current',title='Live',bindings=window.cloud_bindings,
+        defaults={},persist=window.persist_cloud_bindings,statuses=lambda:window.cloud_statuses)
+    try:
+        assert dialog.interval.value()==10
+        assert dialog.table.cellWidget(0,5).value()==10
+        assert dialog.table.cellWidget(1,5).value()==60
+        box=dialog.table.cellWidget(0,5)
+        box.setValue(20);box.editingFinished.emit()
+        assert [b.interval_seconds for b in window.cloud_bindings]==[20,60]
+        assert load_bindings(window.settings.value('cloud_bindings'))==window.cloud_bindings
+        dialog.refresh_status()
+        assert dialog.table.cellWidget(0,5).value()==20
+        assert [b.id for b in window.cloud_bindings]==[b1.id,b2.id]
+        dialog.show()
+        QApplication.processEvents()
+        assert dialog.grab().save(str(tmp_path/'interval-dialog.png'))
+    finally:
+        dialog.close()
+
 def test_live_match_table_is_independent_of_export_profile(window):
     frame={'matchId':'151268430','gameClock':'10:00','teams':[
         {'side':2,'name':'Team A','players':[{'name':'Alice','hero':'Haze','souls':6000,'kills':2,'deaths':0,
