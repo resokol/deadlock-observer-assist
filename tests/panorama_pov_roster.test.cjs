@@ -6,7 +6,7 @@ const {test} = require('node:test');
 const script = ['spectator_slots.js','pov_roster.js'].map(name =>
     fs.readFileSync(path.join(__dirname,'../observer_assist/panorama',name),'utf8')).join('\n');
 
-function fixture() {
+function fixture({intermediateIdentity=false, staleTop=false, duplicateLabels=false} = {}) {
     let matchId='150779937', spectator=true, finished=false;
     let clock=1_800_000_000_000, next;
     const messages=[];
@@ -14,15 +14,31 @@ function fixture() {
         id,visible:true,IsValid:()=>true,GetParent:()=>parent,
         FindChildTraverse:name=>children[name]||null,
     });
-    const root=panel('Hud',null);
+    const outer=panel('Outer',null);
+    const common=panel('Common',outer);
+    const root=panel('Hud',common);
+    if (intermediateIdentity) common.GetAttributeString=()=>matchId;
     root.BHasClass=c=>c==='TeamSpectator'&&spectator;
     const cards=[[],[]];
     const top=panel('TopBar',root);
+    const minimap=panel('minimap_persp',root);
+    const obsolete=panel('TopBar',root);
+    if (staleTop) {
+        root.GetChildCount=()=>2;
+        root.GetChild=i=>[minimap,top][i];
+    }
     for (let team=0;team<2;team++) {
         for (let index=0;index<6;index++) {
             const card=panel('TopBarPlayer'+index,top);
             card.paneltype='CitadelHudTopBarPlayer';
             card.FindChildrenWithClassTraverse=c=>c==='PlayerName'?[{text:'Игрок '+(team*6+index+1)}]:[];
+            if (duplicateLabels) {
+                const original=card.FindChildrenWithClassTraverse;
+                card.FindChildrenWithClassTraverse=c=>{
+                    const labels=original(c);
+                    return labels.length ? [...labels,{text:labels[0].text}] : labels;
+                };
+            }
             card.BHasClass=c=>c==='SpectatorTarget'&&team===1&&index===2;
             // A mod may hide coordinates. The verified native card slot is enough.
             card.GetPositionWithinWindow=()=>({x:0});
@@ -34,8 +50,8 @@ function fixture() {
         id==='TeamEnemy'?{FindChildTraverse:()=>containers[1]}:null;
     const end=panel('MatchEnd',root);
     end.BHasClass=c=>finished&&['ShowMatchEnd','MatchFinished'].includes(c);
-    root.FindChildTraverse=id=>({TopBar:top,MatchEnd:end,
-        ClientServerDebugStats:{text:'Match ID '+matchId}})[id]||null;
+    root.FindChildTraverse=id=>({TopBar:staleTop?obsolete:top, minimap_persp:staleTop?minimap:null, MatchEnd:end,
+        ClientServerDebugStats:intermediateIdentity?null:{text:'Match ID '+matchId}})[id]||null;
     vm.runInNewContext(script, {$:{GetContextPanel:()=>root,Schedule:(_,fn)=>next=fn,Msg:s=>messages.push(s)},
         Date:{now:()=>clock},Math});
     const tick=()=>{clock+=750;next();};
@@ -74,4 +90,19 @@ test('terminal screen stops new position packets',()=>{
     f.setFinished(true);f.tick();
     assert.equal(f.packets().length,1);
     assert.ok(f.messages.some(m=>m.includes('match_ended')));
+});
+
+test('exact live identity on shared ancestor and repeated native label text permit complete positions',()=>{
+    const f=fixture({intermediateIdentity:true, duplicateLabels:true});
+    f.tick();f.tick();
+    const [data]=f.packets();
+    assert.equal(data.matchId,'150779937');
+    assert.equal(data.teams.flatMap(t=>t.players).length,12);
+});
+
+test('native minimap sibling wins over obsolete topbar returned by traversal',()=>{
+    const f=fixture({staleTop:true});
+    f.tick();f.tick();
+    const [data]=f.packets();
+    assert.equal(data.teams.flatMap(t=>t.players).length,12);
 });

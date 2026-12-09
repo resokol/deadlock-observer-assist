@@ -29,16 +29,45 @@
         return null;
     }
     function identity() {
-        for (const panel of parents(root)) {
+        const ancestors = parents(root);
+        // The metadata sampler may store the exact match on an intermediate
+        // common ancestor, not necessarily the outermost Panorama panel.
+        const shared = new Set();
+        for (const panel of ancestors) {
+            const value = panel.GetAttributeString?.('doa_match_id','');
+            if (typeof value === 'string' && /^[1-9][0-9]{7,19}$/.test(value)) shared.add(value);
+        }
+        if (shared.size > 1) return null;
+        for (const panel of ancestors) {
             const label = panel.FindChildTraverse?.('ClientServerDebugStats');
             if (label && typeof label.text === 'string') {
                 const ids = label.text.match(/\b[1-9][0-9]{7,19}\b/g);
-                if (ids && ids.length === 1) return ids[0];
+                if (ids && ids.length === 1) return shared.size && !shared.has(ids[0]) ? null : ids[0];
             }
         }
-        const ancestors = parents(root);
-        const value = ancestors[ancestors.length-1]?.GetAttributeString?.('doa_match_id','');
-        return typeof value === 'string' && /^[1-9][0-9]{7,19}$/.test(value) ? value : null;
+        return shared.size === 1 ? [...shared][0] : null;
+    }
+    function currentTopBar(hud, minimap) {
+        // Prefer a native sibling of the current minimap, rather than an
+        // obsolete TopBar retained earlier in the tree after reconnect.
+        for (const panel of parents(minimap)) {
+            const candidates = [];
+            for (let i=0; i<(panel.GetChildCount?.() || 0); i++) {
+                const child=panel.GetChild(i);
+                if (child?.id==='TopBar' && visible(child)) candidates.push(child);
+            }
+            if (candidates.length>1) return null;
+            if (candidates.length===1) return candidates[0];
+            if (panel===hud) break;
+        }
+        return findVisible(hud,'TopBar');
+    }
+    function playerName(card) {
+        const labels=card.FindChildrenWithClassTraverse?.('PlayerName') || [];
+        const names=new Set(labels.filter(label=>label && label.visible!==false && typeof label.text==='string')
+            .map(label=>label.text.trim()).filter(name=>name && name.length<=160 && !/^\{[^}]+\}$/.test(name)));
+        // Repeated text on a native card is harmless; conflicting text is not.
+        return names.size===1 ? [...names][0] : '';
     }
     function encode(value) {
         return JSON.stringify(value).replace(/[^\x20-\x7e]/g,
@@ -62,8 +91,8 @@
         const now = Date.now();
         try {
             const hud = root.id === 'Hud' ? root : (findVisible(root,'Hud') || root);
-            const top = findVisible(hud,'TopBar');
-            const minimap = hud.FindChildTraverse?.('minimap_persp');
+            const minimap = findVisible(hud,'minimap_persp');
+            const top = currentTopBar(hud,minimap);
             const context = [...parents(top),...parents(minimap),...parents(hud)];
             if (!context.some(p=>p.BHasClass?.('TeamSpectator')) || context.some(p=>p.BHasClass?.('InHideout'))) {
                 candidate=null; state('not_spectator',now); return;
@@ -81,8 +110,7 @@
                 const players=[];
                 for (const [index,card] of cards.entries()) {
                     if (!valid(card)) continue;
-                    const labels=card.FindChildrenWithClassTraverse?.('PlayerName') || [];
-                    const name=labels.length===1 && typeof labels[0].text==='string' ? labels[0].text.trim() : '';
+                    const name=playerName(card);
                     if (!name || name.length>160 || /^\{[^}]+\}$/.test(name)) continue;
                     const portrait=card.FindChildTraverse?.('HeroImageArea') || card;
                     let coord;
