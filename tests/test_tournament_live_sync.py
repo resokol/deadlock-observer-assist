@@ -244,3 +244,85 @@ def test_real_lan_collector_rejoins_same_spectator_match_and_syncs_final_and_gol
             if thread.ident:thread.join(8)
             lane.close();bridge.close();backup.close();dsm.close()
         assert not thread.is_alive()
+
+
+def test_automatic_hud_final_reaches_stat_database_and_analytics(tmp_path):
+    from copy import deepcopy
+    from time import monotonic
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    from observer_assist.hud_match_backup import MatchBackup
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    from observer_assist.tournament_panel import TournamentPanel
+    from stat_manager.history import HistoryStore
+    from stat_manager.history_capture import HistoryCapture
+    from stat_manager.hud_import import apply_hud_import
+    from observer_assist.tournament_analytics import tournament_analytics
+    app=QApplication.instance() or QApplication([])
+    mid='148037788'
+    first={'matchId':mid,'gameClock':'10:00','sampledAt':1000,'nativeMatchLive':True,'matchEnded':False,
+           'teams':[{'side':side,'players':[{'name':f'Player {side}-{i}','_accountId':100*side+i,
+             'heroId':i+1,'kills':2,'deaths':1,'assists':3,'souls':6000,'heroDamage':5000,
+             'heroHealing':300,'objectiveDamage':500} for i in range(6)]} for side in (2,3)]}
+    with TournamentStore(tmp_path/'auto-hud.sqlite') as tournament:
+        tid=tournament.create('Auto Cup')
+        for team in first['teams']:
+            t=tournament.add_team(tid,'Alpha' if team['side']==2 else 'Beta')
+            for player in team['players']:
+                tournament.add_player(tid,t,player['name'],player['_accountId'])
+        backup=MatchBackup(tmp_path/'hud-history.sqlite')
+        bridge=PanoramaTelemetryServer(port=0,match_backup=backup)
+        settings=QSettings(str(tmp_path/'hud.ini'),QSettings.Format.IniFormat)
+        settings.setValue('tournament/active',tid)
+        panel=TournamentPanel(tournament,settings,bridge.tournament_match)
+        panel.changed.connect(lambda:bridge.set_tournament_history(panel.history))
+        bridge.set_tournament_history(panel.history)
+        lane=StatsLanServer('127.0.0.1/8','test-token',bridge.stats,port=0,
+                            stream=bridge.events,tournament_snapshot=bridge.tournament_sync_snapshot,
+                            final_match_page=bridge.final_match_page)
+        dsm=HistoryStore(tmp_path/'dsm.sqlite')
+        capture=HistoryCapture(dsm,season='Cup')
+        stop=Event()
+        def observe(kind,value):
+            if kind=='tournament_sync':
+                return bool(apply_hud_import(dsm,value,live_context=True)['applied'])
+            capture.observe(kind,value)
+        args=Namespace(source=lane.url,tournament_sync=True,match_id=None,template=None,csv=None,sheet=None,
+                       archive=tmp_path/'frames.jsonl',hidden_king_side=3,final_match_sink=dsm.ingest_game_final_matches)
+        thread=Thread(target=worker.run,args=(args,),kwargs={'stop':stop,'observe':observe},daemon=True)
+        def wait_for(check):
+            deadline=monotonic()+10
+            while monotonic()<deadline:
+                app.processEvents()
+                if check(): return
+                stop.wait(.025)
+            pytest.fail('Automatic LAN collector did not save tournament result')
+        try:
+            bridge.publish(first,match_id=mid)
+            panel._refresh_match()
+            assert panel.history.left and panel.history.right
+            thread.start()
+            wait_for(lambda: len(dsm.matches(include_incomplete=True))==1 and
+                     dsm.matches(include_incomplete=True)[0]['amber_team_id'])
+            final=deepcopy(first)
+            final.update(gameClock='12:00',sampledAt=2000,matchEnded=True,nativeMatchLive=False,
+                         winningSide=2,finalEvidence='native-visible-match-end',matchBinding='native-lifecycle-v2')
+            bridge.publish(final,match_id=mid)
+            panel._refresh_match()
+            backup.flush()
+            wait_for(lambda: len(dsm.matches())==1 and dsm.matches()[0]['winning_side']==2)
+            wait_for(lambda: bool(dsm.tournament_analytics_data() and dsm.tournament_analytics_data()[0]['matches']))
+            rows=dsm.matches()
+            assert len(rows)==1 and len(rows[0]['players'])==12
+            assert rows[0]['tournament']=='Auto Cup'
+            report=tournament_analytics(dsm.tournament_analytics_data()[0])
+            assert report['matches']==1
+            assert len(tournament.get(tid)['matches'])==1
+            panel._auto_retry_at=0
+            panel._refresh_match()
+            assert len(tournament.get(tid)['matches'])==1
+        finally:
+            stop.set()
+            if thread.ident:thread.join(8)
+            panel.stop();panel.close();lane.close();bridge.close();backup.close();dsm.close()
+        assert not thread.is_alive()

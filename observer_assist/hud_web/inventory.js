@@ -66,7 +66,7 @@ export function inventory(reported = [], equipped, catalog, {ownedIds, aliases, 
         const liveId = identified ? itemId(visible, catalog, aliases) : undefined;
         const fallbackId = identified || reportedIds.has(id) ? undefined : id;
         if (!identified && fallbackId == null) continue;
-        place(index, { ...(index < HOTKEYS.length && { key: HOTKEYS[index] }), ...visible, id: liveId ?? fallbackId });
+        place(index, { ...visible, ...(index < HOTKEYS.length && { key: HOTKEYS[index], index }), id: liveId ?? fallbackId });
     }
     const passive = owned.filter(item => item.slot < 4 || item.slot >= 8);
     // The complete SourceTV ownership vector arrives before some corresponding

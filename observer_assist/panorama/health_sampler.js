@@ -1012,16 +1012,17 @@ const nativeHudOptions = null;
         return pips?.length === 3 ? pips.filter(pip => pip.BHasClass('upgraded')).length : undefined;
     }
 
-    function abilitySlots(panel, limit, signature = false, itemSlots = false) {
+    function abilitySlots(panel, limit, signature = false, itemSlots = false, activeItems = false) {
         if (!panel) return [];
         const result = [];
         const slots = panel.FindChildrenWithClassTraverse('ability_container');
-        for (const slot of slots) {
+        for (const [slotIndex, slot] of slots.entries()) {
             if (result.length >= limit) break;
+            const position = activeItems && slots.length === 4 ? {index: slotIndex} : {};
             if (!slot.IsValid() || slot.visible === false) continue;
             const keyboard = labelText(slot.FindChildTraverse('KeyboardLetter'));
             if (slot.BHasClass?.('NoAbility')) {
-                if (itemSlots && keyboard) result.push({key: keyboard, empty: true});
+                if (itemSlots && (keyboard || position.index != null)) result.push({...position, key: keyboard, empty: true});
                 continue;
             }
             const name = labelText(firstLabel(slot, 'ability_name'));
@@ -1046,7 +1047,7 @@ const nativeHudOptions = null;
                 const stacks = stackCount ? Number(stackCount[1]) : undefined;
                 const charges = signature && slot.BHasClass('uses_charges')
                     ? readNumber(slot.FindChildTraverse('charges')) ?? undefined : undefined;
-                result.push({ name, key: keyboard, cooldown: seconds, image, level, stacks, charges });
+                result.push({ ...position, name, key: keyboard, cooldown: seconds, image, level, stacks, charges });
             }
         }
         return result;
@@ -1571,7 +1572,7 @@ const nativeHudOptions = null;
                     bulletShield: visibleLabels(health.FindChildTraverse('BulletShieldNumbers'), 2),
                     techShield: visibleLabels(health.FindChildTraverse('TechShieldNumbers'), 2),
                     abilitySlots: abilitySlots(abilities, 8, true),
-                    itemSlots: abilitySlots(items, 8, false, true),
+                    itemSlots: abilitySlots(items, 8, false, true, true),
                     // Some stock layouts expose passive item artwork in the native
                     // item container before SourceTV has published the entity.
                     // Emit only identified native slots, never infer balance or count.

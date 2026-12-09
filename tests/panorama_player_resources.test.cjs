@@ -232,7 +232,10 @@ test('exports native player resources and roster status without substituting una
     const root = panel('Hud', ['TeamSpectator'], [top, minimap, crosshair,
         panel('spectate_target', [], [name]), panel('gameplay_hud_alive', [], [invisibility]),
         panel('health_and_abilities_container', [], [label('', 'currentHealthLabel', '123'), label('', 'totalHealthLabel', '200')]),
-        panel('hud_signature', [], [ability]), panel('ActiveAbilitiesMenu', [], [item]),
+        panel('hud_signature', [], [ability]), panel('ActiveAbilitiesMenu', [], [item,
+            panel('', ['ability_container','NoAbility']),
+            panel('', ['ability_container'], [label('', 'ability_name', 'Second Item')]),
+            panel('', ['ability_container','NoAbility'])]),
         panel('gold_and_ap_container', [], [label('hudCurGoldLabel', '', '9500'), label('hudDeathGoldLabel', '', '1\u202f720')]),
     ]);
     let now = 1000;
@@ -266,6 +269,7 @@ test('exports native player resources and roster status without substituting una
     assert.equal(frame.selected.abilitySlots[0].stacks, 7);
     assert.equal(frame.selected.abilitySlots[0].charges, 0);
     assert.equal(frame.selected.itemSlots[0].level, undefined);
+    assert.deepEqual(frame.selected.itemSlots.map(slot => [slot.index,!!slot.empty]), [[0,false],[1,true],[2,false],[3,true]]);
     const first = roster.teams[0];
     assert.equal(first.players[0].hpPercent, 67);
     assert.deepEqual(first.players[0].ultimate, {unlocked: true, ready: true});

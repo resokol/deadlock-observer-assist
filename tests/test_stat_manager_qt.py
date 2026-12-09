@@ -42,7 +42,7 @@ def test_qt_shell_restores_legacy_settings(app, tmp_path):
     window = ui.StatManagerWindow(path, start_workers=False)
     try:
         assert isinstance(window, QWidget)
-        assert tuple(window.page_indexes) == ('connection','exports','database')
+        assert tuple(window.page_indexes) == ('connection','exports','database','analytics')
         assert window.source_kind.currentData() == 'source_tv'
         assert window.destination_mode.currentData() == 'csv'
         assert window.inputs['match_id'].text() == '1890'
@@ -816,7 +816,7 @@ def test_tournament_operator_queue_displays_all_ids_and_preserves_settings(windo
     assert window.settings.value('final_match_ids').splitlines()[-2:]==['114','115']
     assert not window.add_match_ids('x')
     assert window.queue_table.rowCount()==15
-    assert tuple(window.page_indexes)==('connection','exports','database')
+    assert tuple(window.page_indexes)==('connection','exports','database','analytics')
     assert not window._internal_player_panel.isVisible()
     assert hasattr(window.sections.currentWidget(),'viewport')
     window.open_section('incoming')
@@ -1461,3 +1461,39 @@ def test_live_workspace_does_not_overlap_on_small_windows(window, app, tmp_path)
         assert window.live_table.height() >= 342
         assert scroll.verticalScrollBar().maximum() > 0
         assert window.grab().save(str(tmp_path / f'stat-{width}.png'))
+
+
+def test_simple_stat_workspaces_and_live_capture(app,tmp_path):
+    from PySide6.QtGui import QFontDatabase
+    font=Path('C:/Windows/Fonts/segoeui.ttf')
+    if font.is_file(): QFontDatabase.addApplicationFont(str(font))
+    window=ui.StatManagerWindow(tmp_path/'settings.json', start_workers=False)
+    try:
+        window.show()
+        window.source_kind.setCurrentIndex(window.source_kind.findData('panorama'))
+        window.inputs['source'].setText('http://127.0.0.1:53558/api/v1/stats?token=test')
+        window.start()
+        assert window.sections.currentIndex()==window.page_indexes['connection']
+        assert window.sections.currentWidget().isAncestorOf(window.inputs['source'])
+        frame={'matchId':'12345','gameClock':'10:00','teams':[
+            {'side':side,'name':('Alpha' if side==2 else 'Beta'),'players':[
+                {'name':f'Player {side}-{i}','hero':'Haze','souls':6000+i*500,
+                 'kills':2,'deaths':1,'assists':3,'heroDamage':5000,'heroHealing':100,'objectiveDamage':200}
+                 for i in range(6)]} for side in (2,3)]}
+        feed(window,'match',frame)
+        assert window.live_table.model().rowCount()==12
+        for width,height in ((710,590),(1180,760),(1440,900)):
+            window.resize(width,height)
+            app.processEvents()
+            for page in ('connection','database','analytics'):
+                window.open_section(page)
+                app.processEvents()
+                assert window.sections.currentWidget().width()>0
+                if page=='connection':
+                    scroll=window.sections.currentWidget()
+                    scroll.verticalScrollBar().setValue(0)
+                    app.processEvents()
+                    assert scroll.horizontalScrollBar().maximum()==0
+                assert window.grab().save(str(tmp_path/f'{page}-{width}.png'))
+    finally:
+        window.close()

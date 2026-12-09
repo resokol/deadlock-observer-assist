@@ -103,3 +103,14 @@ test('native visible item valuations are conservative deduplicated lower bounds'
     assert.deepEqual(visibleInvestment([{name:'Alpha'},{id:100},{id:200},{id:999}], catalog), {weapon:800,spirit:1600});
     assert.deepEqual(visibleInvestment([{key:'Z',cooldown:30},{id:999}], catalog), {});
 });
+
+
+test('verified active positions keep canonical Z X C V even if native keyboard labels are null', async () => {
+    const {inventory} = await modulePromise;
+    const rows = [0,1,2,3].map(index => ({index,key:null,id:100+index,cooldown:index}));
+    rows.push({id:200,index:-1,key:null});
+    const slots=inventory(rows);
+    assert.deepEqual(slots.slice(0,4).map(x=>[x.key,x.id]),[['Z',100],['X',101],['C',102],['V',103]]);
+    assert.equal(slots[4].id,200);
+    assert.equal(slots[4].key,null);
+});

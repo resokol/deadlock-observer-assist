@@ -513,3 +513,47 @@ def test_sheet_roster_label_does_not_repeat_name(tmp_path):
         finally:
             panel.stop();panel.close();panel.deleteLater()
             app.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+
+
+def test_registered_teams_and_bound_final_are_automatic(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    store = TournamentStore(tmp_path/'auto.sqlite')
+    tid = store.create('Cup')
+    left = store.add_team(tid,'Alpha')
+    right = store.add_team(tid,'Beta')
+    store.add_player(tid,left,'Alice')
+    store.add_player(tid,right,'Bob')
+    settings=QSettings(str(tmp_path/'auto.ini'), QSettings.Format.IniFormat)
+    settings.setValue('tournament/active',tid)
+    live={'matchId':'12345','gameClock':'10:00','nativeMatchLive':True,'matchEnded':False,
+          'teams':[{'side':2,'players':[{'name':'Alice','heroId':1,'kills':3,'deaths':1,'assists':4}]},
+                   {'side':3,'players':[{'name':'Bob','heroId':2,'kills':1,'deaths':3,'assists':2}]}]}
+    final={}
+    panel=TournamentPanel(store,settings,lambda:live,recover_match=lambda mid:final.get(mid))
+    try:
+        assert (panel.history.left,panel.history.right)==(left,right)
+        assert not store.get(tid)['matches']
+        live.update(matchEnded=True,nativeMatchLive=False,winningSide=None,
+                    finalEvidence='native-visible-match-end',matchBinding='native-lifecycle-v2')
+        panel._refresh_match()
+        assert not store.get(tid)['matches']
+        # Late winner resolves the old exact match even after a new match starts.
+        final['12345']={**live,'winningSide':2}
+        live.update(matchId='12346',matchEnded=False,nativeMatchLive=True,winningSide=None)
+        panel._auto_retry_at=0
+        panel._refresh_match()
+        result=store.get(tid)['matches']
+        assert len(result)==1 and result[0]['id']=='12345' and result[0]['winner']==2
+        assert result[0]['left']==left and result[0]['right']==right
+        panel._auto_retry_at=0
+        panel._refresh_match()
+        assert len(store.get(tid)['matches'])==1
+        # A final without exact match-bound proof must never be saved.
+        live.update(matchEnded=True,nativeMatchLive=False,winningSide=3,matchBinding=None)
+        panel._auto_retry_at=0
+        panel._refresh_match()
+        assert len(store.get(tid)['matches'])==1
+    finally:
+        panel.stop()
+        panel.close()
+        store.close()

@@ -18,6 +18,8 @@ from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, Archi
 from .steam_profiles import lookup_steam_nickname
 from .i18n_qt import USER_TEXT_ROLE, ui_text
 from .tournament_result_sync import TournamentResultService
+from .match_lifecycle import bound_final
+from time import monotonic
 
 
 def read_team_logo(path):
@@ -75,6 +77,12 @@ class TournamentPanel(QWidget):
         self._remote = None
         self._import_status_match = None
         self._sheet_match_probe = None
+        self._auto_pending = settings.value("tournament/autoPending", {})
+        if not isinstance(self._auto_pending, dict):
+            self._auto_pending = {}
+        self._auto_done = set(settings.value("tournament/autoDone", [], type=list))
+        self._auto_retry_at = 0.0
+        self._auto_saving = False
         self._profile_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='steam-profile')
         self._profile_generation = 0
         self._profile_closed = False
@@ -210,6 +218,7 @@ class TournamentPanel(QWidget):
 
         match = QGroupBox('Результат текущего матча')
         form = QFormLayout(match)
+        self._match_form = form
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.amber, self.sapphire = QComboBox(), QComboBox()
         form.addRow('Янтарные', self.amber)
@@ -227,7 +236,6 @@ class TournamentPanel(QWidget):
         self.recover_result.clicked.connect(self._recover)
         self.live_result = QPushButton('Вернуться к текущему матчу')
         self.live_result.clicked.connect(self._return_live)
-        form.addRow(self.recover_result, self.live_result)
         self.record = QPushButton('Подтвердить и сохранить результат')
         self.record.setObjectName('primary')
         self.record.clicked.connect(self._record)
@@ -240,9 +248,7 @@ class TournamentPanel(QWidget):
         self.retry_result = QPushButton('Повторить сохранение')
         self.retry_result.clicked.connect(self._retry)
         self.pending_attempts.currentIndexChanged.connect(self._refresh_result_controls)
-        form.addRow(self.pending_attempts, self.retry_result)
-        hint = QLabel('Сохраните результат после окончания матча, пока данные ещё доступны. '
-                      'Запись учитывается только в выбранном турнире. Для каждого ID — одна запись.')
+        hint = QLabel('Результат сохранится автоматически после завершения матча. Если команды не определены, выберите стороны.')
         hint.setWordWrap(True)
         form.addRow(hint)
         layout.addWidget(roster)
@@ -260,6 +266,8 @@ class TournamentPanel(QWidget):
         self.matches.setMinimumHeight(90)
         self.matches.setMaximumHeight(180)
         history_form.addRow(self.matches)
+        history_form.addRow(self.recover_result,self.live_result)
+        history_form.addRow(self.pending_attempts,self.retry_result)
         self.delete_result = QPushButton('Удалить выбранный матч')
         self.delete_result.clicked.connect(self._delete)
         self.matches.currentItemChanged.connect(self._refresh_result_controls)
@@ -963,11 +971,10 @@ class TournamentPanel(QWidget):
 
     def _refresh_match(self):
         live = self.current_match() or {}
-        # Only a corroborated imported lineup may auto-select new match sides.
+        # Identify both sides from the registered roster, regardless of import method.
         # Manual selections for this exact match always take precedence.
         if (not self._slave and self.history.data and live.get('matchId')
-                and self.settings.value('tournament/sideMatchId','',type=str)!=str(live['matchId'])
-                and any(p.get('rosterImported') for t in self.history.data['teams'] for p in t['players'])):
+                and self.settings.value('tournament/sideMatchId','',type=str)!=str(live['matchId'])):
             signature=(self.history.data['id'],str(live['matchId']),tuple(
                 (t.get('side'),tuple((p.get('name'),str(p.get('_accountId') or p.get('accountId') or ''))
                    for p in t.get('players',[]) if isinstance(p,dict)))
@@ -975,7 +982,7 @@ class TournamentPanel(QWidget):
             known=None
             if signature!=self._sheet_match_probe:
                 self._sheet_match_probe=signature
-                try:known=self.store.known_sheet_match_teams(self.history.data['id'],live)
+                try:known=self.store.known_match_teams(self.history.data['id'],live)
                 except ValueError:pass
             if known:
                 left,right=known
@@ -1006,6 +1013,71 @@ class TournamentPanel(QWidget):
         if not self._slave and self.history.data and ident and self._import_status_match is None:
             self.import_status.setText(ui_text(self,problem) if problem else '')
         self._refresh_result_controls()
+        self._match_form.setRowVisible(self.winner, self._recovered is not None)
+        self._match_form.setRowVisible(self.record, self._recovered is not None)
+        self._auto_record(live)
+
+    def _auto_record(self, live):
+        # Only game-confirmed, match-bound outcomes may be saved without an operator.
+        if self._slave or self._auto_saving:
+            return
+        ident = str(live.get('matchId') or '')
+        if (ident and self.history.data and self.history.left and self.history.right
+                and self.history.left != self.history.right
+                and self.settings.value('tournament/sideMatchId','',type=str) == ident):
+            key = self.history.data['id'] + ':' + ident
+            prior = self._auto_pending.get(ident)
+            if key not in self._auto_done and (prior is None or (isinstance(prior,(list,tuple)) and len(prior)==3 and prior[0] == self.history.data['id'])):
+                context = [self.history.data['id'], self.history.left, self.history.right]
+                if prior != context:
+                    self._auto_pending[ident] = context
+                    self.settings.setValue('tournament/autoPending', self._auto_pending)
+        now = monotonic()
+        ready = ident in self._auto_pending and live.get('matchEnded') is True and bound_final(live) and type(live.get('winningSide')) is int and live['winningSide'] in (2,3)
+        if (now < self._auto_retry_at and not ready) or not self._auto_pending:
+            return
+        self._auto_retry_at = now + 5.0
+        self._auto_saving = True
+        try:
+            for match_id, context in list(self._auto_pending.items()):
+                if not isinstance(context, (tuple,list)) or len(context) != 3:
+                    continue
+                tid,left,right = context
+                key = tid + ':' + match_id
+                data = self.store.get(tid)
+                if not data:
+                    continue
+                if key in self._auto_done or any(str(m['id'])==match_id for m in data['matches']):
+                    self._auto_done.add(key)
+                    self._auto_pending.pop(match_id,None)
+                    continue
+                final = live if ident == match_id else None
+                if final and final.get('matchEnded') is not True:
+                    continue
+                if not (final and final.get('winningSide') in (2,3) and bound_final(final)) and self.recover_match is not None:
+                    try:
+                        final = self.recover_match(match_id)
+                    except (OSError,ValueError,sqlite3.Error):
+                        continue
+                if (not isinstance(final,dict) or str(final.get('matchId')) != match_id
+                        or final.get('matchEnded') is not True or not bound_final(final)
+                        or type(final.get('winningSide')) is not int or final['winningSide'] not in (2,3)):
+                    continue
+                try:
+                    # Record atomically, using the frozen side mapping and the
+                    # exact game's final snapshot. Do not infer a missing winner.
+                    self.store.record(tid,left,right,final['winningSide'],deepcopy(final))
+                except (OSError,ValueError,sqlite3.Error) as exc:
+                    self.result_status.setText(str(exc))
+                    continue
+                self._auto_done.add(key)
+                self._auto_pending.pop(match_id,None)
+                if self.tournament.currentData()==tid:
+                    self._record_success(match_id)
+            self.settings.setValue('tournament/autoPending',self._auto_pending)
+            self.settings.setValue('tournament/autoDone',sorted(self._auto_done))
+        finally:
+            self._auto_saving = False
 
     def _result_error(self, exc, attempt=None):
         message = ui_text(self, str(exc))

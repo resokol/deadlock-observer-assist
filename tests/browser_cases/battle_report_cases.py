@@ -2092,3 +2092,27 @@ def test_live_partial_native_ability_counts_survive_relay(hud, tmp_path, package
     server.telemetry=sample
     wait_for(lambda: js(page, "document.querySelector('#ability-slots .ability-stacks:not([hidden])')?.textContent?.includes('8')"))
     assert js(page, "document.querySelector('#ability-slots .ability-charges:not([hidden])')?.textContent") == '1'
+
+
+@pytest.mark.parametrize('package_id', ['battle-report','battle-report-emd'])
+def test_native_active_slots_with_missing_key_labels_remain_in_active_dock(hud,tmp_path,package_id):
+    view,page,packages,server,sample=hud
+    if package_id=='battle-report-emd':
+        archive=tmp_path/'active-emd.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](package_id,archive)
+        packages.install(archive)
+    packages.activate(package_id)
+    names=['Warp Stone','Metal Skin','Silence Glyph','Refresher']
+    sample['selected']['itemSlots']=[{'index':i,'key':None,'name':name,'cooldown':i+1} for i,name in enumerate(names)]
+    sample['selected']['passiveItemSlots']=[{'name':'Extra Health','key':None}]
+    sample['selected'].pop('loadout',None)
+    sample['selected'].pop('ownedItemIds',None)
+    server.telemetry=sample
+    view.setUrl(QUrl(server.url+'/hud/packages/'+package_id+'/'))
+    wait_for(lambda: js(page, "document.querySelectorAll('#active-item-slots li[title]').length===4 && document.querySelectorAll('#active-item-slots li')[1]?.title === 'Metal Skin'"))
+    assert json.loads(js(page, "JSON.stringify([...document.querySelectorAll('#active-item-slots li')].map(el=>el.title))"))==names
+    assert js(page,"document.querySelectorAll('#item-slots li[title]').length")>=1
+    sample['selected']['itemSlots'][1]={'index':1,'key':None,'empty':True}
+    server.telemetry=sample
+    wait_for(lambda: js(page,"document.querySelectorAll('#active-item-slots li[title]').length===3"))
+    assert js(page,"document.querySelectorAll('#active-item-slots li')[1].title")==''
