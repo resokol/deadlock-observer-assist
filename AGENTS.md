@@ -30,3 +30,10 @@ Store all project source, worktrees, artifacts, tests, logs, downloads, scratch 
 - Before downloading or running any build command (including manually assembled PowerShell commands), resolve the working, output, cache, and transport destinations. A bare D:\DL-* or project directory outside the canonical roots is forbidden even for a one-off release.
 - Write published installers into the corresponding project's Releases directory, retain current and one known rollback package, and remove generated staging directories after validation. Keep test evidence and unique local commits/patches, not duplicate source checkouts.
 - A task is not complete until a root-directory check confirms that it created no new real project folders in D:\ or C:\. Do not add recurring cleanup jobs, delete unrelated files, or remove compatibility junctions without checking their consumers.
+
+## Owner-approved scope only (owner decision, 2026-12-09)
+
+- Do not independently add, restore, enable, redesign or change any feature, native game element, overlay, control, default, setting, integration or behavior outside the owner's explicitly agreed request.
+- If an extra change seems useful or necessary, describe the exact proposed change, reason and affected surfaces to the owner and wait for explicit approval BEFORE implementing it. Silence, a prior broad redesign request, or an existing test is not approval for a new behavior.
+- Bug fixes must restore the requested existing behavior without unrelated changes. Preserve both HUDs, all other features and settings. Do not make speculative improvements or silently revert owner decisions.
+- Before release, review the full diff against the approved scope; test both HUDs and relevant operator screens, and disclose anything that could not be verified. Do not release unapproved changes.
