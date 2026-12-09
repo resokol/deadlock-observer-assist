@@ -76,7 +76,7 @@ class HudLibrary(QGroupBox):
         actions = QHBoxLayout()
         self.preview = QPushButton('Предпросмотр')
         self.preview.clicked.connect(self._preview)
-        self.copy_obs = QPushButton('Копировать URL OBS')
+        self.copy_obs = QPushButton('Копировать URL OBS / vMix')
         self.copy_obs.clicked.connect(self._copy_active)
         self.edit = QPushButton('Настройки…')
         self.edit.clicked.connect(self._configure)
@@ -85,6 +85,18 @@ class HudLibrary(QGroupBox):
         for button in (self.preview, self.copy_obs, self.edit):
             actions.addWidget(button)
         layout.addLayout(actions)
+        links = QHBoxLayout()
+        self.broadcast_route = QComboBox()
+        self.broadcast_route.addItem('HUD', '/hud/')
+        from .observer_graphics import PANELS
+        for route, (shortcut, title) in PANELS.items():
+            self.broadcast_route.addItem(f'{shortcut} / {title}', route)
+        copy_broadcast = QPushButton('Копировать URL')
+        copy_broadcast.setObjectName('primary')
+        copy_broadcast.clicked.connect(self._copy_broadcast)
+        links.addWidget(self.broadcast_route, 1)
+        links.addWidget(copy_broadcast)
+        layout.addLayout(links)
         advanced_layout.addWidget(self.remove)
 
         variant_row = QHBoxLayout()
@@ -491,6 +503,14 @@ class HudLibrary(QGroupBox):
         if url:
             QApplication.clipboard().setText(url)
             self.show_message('Ссылка скопирована. Добавьте её в OBS как источник «Браузер».')
+
+    def _copy_broadcast(self):
+        route = self.broadcast_route.currentData()
+        live_stats = getattr(self.window(), 'live_stats', None)
+        if route != '/hud/' and live_stats is not None:
+            live_stats._copy_live_preview(route)
+        else:
+            self._copy(route)
 
     def _copy_active(self):
         self._copy('/hud/')

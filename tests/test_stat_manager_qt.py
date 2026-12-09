@@ -818,7 +818,7 @@ def test_tournament_operator_queue_displays_all_ids_and_preserves_settings(windo
     assert window.queue_table.rowCount()==15
     assert tuple(window.page_indexes)==('connection','exports','database')
     assert not window._internal_player_panel.isVisible()
-    assert not hasattr(window.sections.currentWidget(),'viewport')
+    assert hasattr(window.sections.currentWidget(),'viewport')
     window.open_section('incoming')
     assert window.sections.currentIndex()==window.page_indexes['exports']
     assert window.export_tool_selector.currentData()=='diagnostics'
@@ -857,6 +857,8 @@ def test_tournament_selector_available_before_collection_with_hud_sync(window,ap
     assert window.capture_tournament.isEnabled()
     window.show()
     window.open_section('connection')
+    window.sections.currentWidget().ensureWidgetVisible(window.capture_tournament)
+    app.processEvents()
     window.capture_tournament.showPopup()
     QTest.qWait(20)
     assert window.capture_tournament.view().isVisible()
@@ -1440,3 +1442,22 @@ def test_live_match_table_is_independent_of_export_profile(window):
     window.snapshots['overlays']={'overview':{'teams':frame['teams']}}
     window.live_overlay.setCurrentIndex(window.live_overlay.findData('overview'))
     assert window.live_overlay_table.model().rowCount()>0
+
+
+def test_live_workspace_does_not_overlap_on_small_windows(window, app, tmp_path):
+    window.show()
+    window.open_section('connection')
+    window.live_overlay.setCurrentIndex(window.live_overlay.findData('overview'))
+    for width, height in ((710, 590), (960, 640), (1280, 780)):
+        window.resize(width, height)
+        app.processEvents()
+        scroll = window.sections.currentWidget()
+        scroll.ensureWidgetVisible(window.live_table)
+        app.processEvents()
+        panel = scroll.widget()
+        widgets = [window.live_table, window.live_overlay, window.live_overlay_table, window.capture_tournament]
+        bounds = [(w.mapTo(panel, w.rect().topLeft()).y(), w.height()) for w in widgets]
+        assert all(y + h <= next_y for (y, h), (next_y, _) in zip(bounds, bounds[1:])), bounds
+        assert window.live_table.height() >= 342
+        assert scroll.verticalScrollBar().maximum() > 0
+        assert window.grab().save(str(tmp_path / f'stat-{width}.png'))

@@ -535,8 +535,18 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
 def test_theme_and_statistics_navigation(app, settings, tmp_path):
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
-        assert [window._sections.button(i).text() for i in window._primary_sections] == ['Турнир', 'Эфир', 'Данные']
-        assert len(window._advanced_button.menu().actions()) == 3
+        assert [window._sections.button(i).text() for i in window._primary_sections] == ['Турнир', 'Эфир', 'OBS / vMix', 'Данные']
+        assert len(window._advanced_button.menu().actions()) == 2
+        from observer_assist.observer_graphics import PANELS
+        library = window.hud_library
+        assert {library.broadcast_route.itemData(i) for i in range(library.broadcast_route.count())} == {'/hud/', *PANELS}
+        library.broadcast_route.setCurrentIndex(library.broadcast_route.findData('/overview/'))
+        from unittest.mock import patch
+        with patch.object(window.live_stats, '_copy_live_preview') as copy:
+            library._copy_broadcast()
+            copy.assert_called_once_with('/overview/')
+        panel=window.tournaments
+        assert panel.layout().indexOf(panel.team.parentWidget()) < panel.layout().indexOf(panel.winner.parentWidget())
         assert not window.sections.currentWidget().isAncestorOf(window.source_tv.connection)
         assert window.dark_theme.isChecked()
         assert all(not button.text() and not button.icon().isNull() and button.accessibleName()

@@ -119,6 +119,16 @@ function abilityList(player, observed) {
             slots.set(slot, {...previous, ...ability, id: known ?? idOf(previous)});
         }
     }
+    // Catalog identities are static hero metadata, not live upgrade/cooldown data.
+    // Never replace a conflicting observed slot or imply an unobserved level.
+    const heroId = player.heroId ?? catalog?.heroNames?.[normalize(player.hero)];
+    const kit = catalog?.heroSlots?.[heroId];
+    if (kit) for (let index = 0; index < 4; index++) {
+        const id = kit[index + 1];
+        if (ambiguous.has(index) || !identity(id) || !catalog?.abilityIcons?.[id]) continue;
+        const previous = slots.get(index);
+        if (!previous || !identity(idOf(previous))) slots.set(index, {id, catalogOnly: true});
+    }
     return [...slots.entries()].sort(([a], [b]) => a - b).map(([, slot]) => slot);
 }
 
@@ -139,6 +149,7 @@ function itemSlot(item) {
 function abilitySlot(ability) {
     const slot = element('div', 'ability-slot');
     slot.append(slotArtwork(ability, 'ability'));
+    if (ability.catalogOnly) slot.dataset.catalogOnly = '1';
     const verified = Number.isInteger(ability.level) && ability.level >= 0 && ability.level <= 3;
     const upgrade = element('span', 'upgrade', verified ? null : '—');
     if (verified) {

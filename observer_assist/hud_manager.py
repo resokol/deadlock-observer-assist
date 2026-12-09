@@ -343,15 +343,15 @@ class HudManager(QWidget):
         observer_advanced_layout.addWidget(legacy_hint)
         self._match_section = self._add_section('Эфир', overview)
         self._tournaments_section = self._add_section('Турнир', self.tournaments)
-        self._hud_section = self._add_section('HUD', self.hud_library)
+        self._hud_section = self._add_section('OBS / vMix', self.hud_library)
         self._statistics_section = self._add_section('Данные', statistics)
         self._sync_section = self._add_section('Синхронизация LAN', self.hud_sync)
         self._observer_section = self._add_section('Наблюдатель', modules)
-        self._primary_sections = (self._tournaments_section, self._match_section, self._statistics_section)
+        self._primary_sections = (self._tournaments_section, self._match_section, self._hud_section, self._statistics_section)
         self._advanced_button = QPushButton('Настройки')
         self._advanced_button.setObjectName('section')
         menu = QMenu(self._advanced_button)
-        for index in (self._hud_section, self._sync_section, self._observer_section):
+        for index in (self._sync_section, self._observer_section):
             existing = self._sections.button(index)
             action = menu.addAction(existing.text())
             action.triggered.connect(lambda checked=False, i=index: self.sections.setCurrentIndex(i))

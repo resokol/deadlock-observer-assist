@@ -9,7 +9,7 @@
     --sapphire: #94b8ff;
     --ink: #171a20;
     --face: "Bahnschrift", "Segoe UI", Arial, sans-serif;
-    font: 500 clamp(9px, min(.88vw, 1.48vh), 16px)/1.12 var(--face);
+    font: 500 clamp(10px, min(1.1vw, 1.85vh), 21px)/1.12 var(--face);
     font-variant-numeric: tabular-nums;
     color: var(--paper);
 }
@@ -18,7 +18,7 @@
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
 h1, h2, h3, p { margin: 0; }
 main {
-    position: fixed; inset: 7.5vh 7.5vw; padding: .5rem;
+    position: fixed; inset: 8.5vh 2vw 2.5vh; padding: .35rem;
     display: grid; grid-template-rows: auto minmax(0, 1fr); gap: .35rem;
     background: var(--bg); border: 1px solid var(--rule); border-radius: 7px;
     pointer-events: none; overflow: hidden;
@@ -36,7 +36,7 @@ h1 { font: 800 1.35rem/1.05 var(--face); letter-spacing: -.02em; white-space: no
 .teams { display: grid; grid-template-rows: repeat(2,minmax(0,1fr)); gap: .45rem; min-height: 0; min-width: 0; }
 .team {
     --accent: var(--amber);
-    --row-columns: minmax(0, 17fr) minmax(0, 33fr) minmax(0, 29fr) minmax(0, 10fr) minmax(0, 11fr);
+    --row-columns: minmax(0, 18fr) minmax(0, 31fr) minmax(0, 29fr) minmax(0, 11fr) minmax(0, 11fr);
     display: grid; grid-template-rows: auto auto minmax(0,1fr); gap: .12rem; min-height: 0; min-width: 0;
 }
 .team[data-side="3"] { --accent: var(--sapphire); }
@@ -52,7 +52,7 @@ h1 { font: 800 1.35rem/1.05 var(--face); letter-spacing: -.02em; white-space: no
     display: grid; grid-template-columns: var(--row-columns); align-items: center;
     gap: .24rem; padding: .12rem .35rem; min-width: 0;
 }
-.column-head { border-left: 2px solid transparent; border-right: 1px solid transparent; color: var(--muted); font-size: .67rem; font-weight: 750; text-transform: uppercase; letter-spacing: .035em; border-bottom: 1px solid var(--rule); }
+.column-head { border-left: 2px solid transparent; border-right: 1px solid transparent; color: var(--muted); font-size: .72rem; font-weight: 750; text-transform: uppercase; letter-spacing: .035em; border-bottom: 1px solid var(--rule); }
 .column-head > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .column-head .stats { align-items: center; }
 .column-head .stats > span { text-align: center; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -72,12 +72,12 @@ h1 { font: 800 1.35rem/1.05 var(--face); letter-spacing: -.02em; white-space: no
 .portrait { border: 1px solid var(--rule); border-radius: 3px; font-size: .95rem; font-weight: 800; color: var(--accent); }
 .identity { min-width: 0; }
 .identity h3, .identity p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.identity h3 { font-size: .92rem; line-height: 1.06; font-weight: 800; }
+.identity h3 { font-size: 1rem; line-height: 1.06; font-weight: 800; }
 .identity p { margin-top: .13em; font-size: .7rem; color: var(--muted); }
 .stats { display: grid; grid-template-columns: 1.28fr .83fr .48fr .82fr .82fr .82fr; gap: .14rem; min-width: 0; align-items: center; }
 .stats div { min-width: 0; text-align: center; }
 .player-card .stats b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.stats div span { display: block; font-size: .84rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stats div span { display: block; font-size: .94rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stats .souls { color: var(--accent); }
 .row-group { display: grid; align-self: stretch; align-items: stretch; min-height: 0; min-width: 0; }
 .row-group .loadout-label { display: none; }
@@ -85,7 +85,7 @@ h1 { font: 800 1.35rem/1.05 var(--face); letter-spacing: -.02em; white-space: no
 .inventory { grid-template-columns: repeat(12,minmax(0,1fr)); }
 .abilities { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .unknown { grid-column: 1/-1; color: var(--muted); font-size: .8rem; text-align: center; }
-.item-slot, .ability-slot { position: relative; min-width: 0; width: 100%; max-width: 2.65rem; aspect-ratio: 1; max-height: 90cqh; border: 1px solid var(--rule); border-radius: 2px; overflow: hidden; }
+.item-slot, .ability-slot { position: relative; min-width: 0; width: 100%; max-width: 3rem; aspect-ratio: 1; max-height: 90cqh; border: 1px solid var(--rule); border-radius: 2px; overflow: hidden; }
 .item-slot .icon, .ability-slot .icon { width: 100%; font-size: .6rem; font-weight: 800; color: var(--muted); }
 .item-slot[data-tier="1"] { --tier-color: #b9c5cf; --tier-bg: #384553; }
 .item-slot[data-tier="2"] { --tier-color: #a0df91; --tier-bg: #315337; }
@@ -100,8 +100,8 @@ h1 { font: 800 1.35rem/1.05 var(--face); letter-spacing: -.02em; white-space: no
 .pip[data-lit] { background: var(--accent); border-color: var(--accent); }
 .progression { display: grid; height: 100%; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .16rem; align-items: center; min-width: 0; }
 .progression > div { display: grid; grid-template-rows: auto auto .2rem; gap: .1rem; text-align: center; min-width: 0; color: var(--muted); }
-.progression b { display: block; font-size: .57rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; }
-.progression span { display: block; font-size: .68rem; white-space: nowrap; color: var(--paper); }
+.progression b { display: block; font-size: .62rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; }
+.progression span { display: block; font-size: .76rem; white-space: nowrap; color: var(--paper); }
 .progress-track { display: block; width: 100%; height: .2rem; background: var(--ink); }
 .progress-fill { height: 100%; background: var(--category); }
 #preview { position: absolute; right: .9rem; top: .9rem; color: var(--muted); font-size: .72rem; }

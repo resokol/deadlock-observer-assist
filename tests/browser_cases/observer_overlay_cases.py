@@ -418,8 +418,8 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
                 })(),
             };
         })())''')
-        assert .84 <= layout['width'] <= .86 and .84 <= layout['height'] <= .86, layout
-        assert abs(layout['centerX'] - .5) < .002 and abs(layout['centerY'] - .5) < .002, layout
+        assert .95 <= layout['width'] <= .97 and .88 <= layout['height'] <= .90, layout
+        assert abs(layout['centerX'] - .5) < .002 and abs(layout['centerY'] - .53) < .002, layout
         assert layout['logoFits'], layout
         assert layout['cards'] == 12 and layout['cardsFit'] and layout['allLoadoutsFit'] and layout['noVerticalOverflow'], layout
         assert layout['backdrop']

@@ -527,11 +527,11 @@ class StatManagerWindow(QWidget):
         layout.addWidget(self.live_heading)
         self.live_table = table_view(self)
         self.live_table.setObjectName('liveMatchPlayers')
-        self.live_table.setMinimumHeight(322)
+        self.live_table.setMinimumHeight(342)
         self.live_table.verticalHeader().setDefaultSectionSize(25)
         self.live_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.live_table.horizontalHeader().setStretchLastSection(True)
-        layout.addWidget(self.live_table, 2)
+        layout.addWidget(self.live_table)
         row = QHBoxLayout()
         row.addWidget(self.texts.bind(label(''), '\u0414\u0430\u043d\u043d\u044b\u0435 \u043e\u0432\u0435\u0440\u043b\u0435\u0435\u0432 HUD'))
         self.live_overlay = QComboBox()
@@ -543,7 +543,7 @@ class StatManagerWindow(QWidget):
         self.live_overlay_table = table_view(self)
         self.live_overlay_table.setMinimumHeight(180)
         self.live_overlay_table.horizontalHeader().setStretchLastSection(True)
-        layout.addWidget(self.live_overlay_table, 1)
+        layout.addWidget(self.live_overlay_table)
         self.live_overlay_table.hide()
         self.live_overlay.currentIndexChanged.connect(lambda *_: self.render_live_workspace())
 
@@ -856,7 +856,7 @@ class StatManagerWindow(QWidget):
         self.render_dashboard()
 
     def build_connection(self):
-        layout = self.add_page('connection')
+        layout = self.add_page('connection', scrolling=True)
         self.inputs = {}
         # Daily workflow first: context and source on the left; a scrollable
         # full queue on the right. Stack them on smaller windows.
