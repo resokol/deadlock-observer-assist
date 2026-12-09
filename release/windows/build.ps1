@@ -20,10 +20,11 @@ if (Test-Path -LiteralPath 'D:\AGENTS.md') {
         $projectRoots = @('D:\DeadlockHUD','D:\DeadlockSTAT','D:\DeadlockPOV')
         $projectRoot = $projectRoots | Where-Object { $root.StartsWith($_ + '\Work\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
         if (!$projectRoot) { throw 'Build source must be in a canonical Deadlock project Work directory on D:.' }
-        $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+        $outputPath = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir))
         if (!($projectRoots | Where-Object { $outputPath.StartsWith($_ + '\', [StringComparison]::OrdinalIgnoreCase) -and $outputPath -notmatch '\\(History|build)\\' })) {
             throw 'Build output must be under a canonical Deadlock project root on D:.'
         }
+        if ((Get-PSDrive C).Free -lt 20GB -or (Get-PSDrive D).Free -lt 100GB) { throw "Insufficient build disk space" }
         $projectTemp = Join-Path $projectRoot 'Temp'
         New-Item -ItemType Directory -Path $projectTemp -Force | Out-Null
         $env:TEMP = $projectTemp
@@ -31,7 +32,7 @@ if (Test-Path -LiteralPath 'D:\AGENTS.md') {
     }
 }
 $Assets = (Resolve-Path $Assets).Path
-$work = Join-Path $root 'build\windows-installer'
+$work = Join-Path $root ('build\windows-installer-' + [guid]::NewGuid().ToString('N'))
 $dist = Join-Path $work 'dist'
 $spec = Join-Path $work 'spec'
 $build = Join-Path $work 'cache'
@@ -109,4 +110,5 @@ try {
 } finally {
     if ($createdEmbedded -and (Test-Path -LiteralPath $embedded)) { Remove-Item -LiteralPath $embedded }
     Pop-Location
+    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
