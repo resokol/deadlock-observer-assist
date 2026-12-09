@@ -2066,3 +2066,29 @@ def test_bottom_docks_expand_to_safe_edges_and_leave_minimap_clear(hud,tmp_path,
         assert bounds['activeEnd']<=width-height*.28+1,bounds
         assert all(2<=gap<=8 for gap in bounds['insets']),bounds
         assert 2<=bounds['leftGap']<=6,bounds
+
+
+@pytest.mark.parametrize('package_id', ['battle-report','battle-report-emd'])
+def test_live_partial_native_ability_counts_survive_relay(hud, tmp_path, package_id):
+    view,page,packages,server,sample=hud
+    if package_id == 'battle-report-emd':
+        archive=tmp_path/'counts-emd.zip'
+        run_path(str(ROOT/'hud-presets/pack.py'))['pack'](package_id,archive)
+        packages.install(archive)
+    packages.activate(package_id)
+    (tmp_path/'catalog.json').write_text(json.dumps({
+        'image':'icons-1234567890abcdef.webp','columns':4,'rows':4,
+        'heroIcons':{},'heroNames':{},'heroSlots':{},'abilityIcons':{'123':[0,0]},
+        'abilityNames':{},'items':[],'itemTiers':{}
+    }))
+    sample['selected']['abilitySlots']=[{'key':'2','name':'Power','stacks':7,'charges':0,'level':2}]
+    sample['selected']['loadout']=[{'id':123,'slot':1}, {'id':456,'slot':2}]
+    server.telemetry=sample
+    view.setUrl(QUrl(server.url+'/hud/packages/'+package_id+'/'))
+    wait_for(lambda: js(page, "document.querySelector('#ability-slots .ability-stacks:not([hidden])')?.textContent?.includes('7')"))
+    assert js(page, "document.querySelector('#ability-slots .ability-charges:not([hidden])')?.textContent") == '0'
+    assert js(page, "document.querySelector('#ability-slots .ability-stacks:not([hidden])').getBoundingClientRect().width > 0")
+    sample['selected']['abilitySlots'][0].update(stacks=8,charges=1)
+    server.telemetry=sample
+    wait_for(lambda: js(page, "document.querySelector('#ability-slots .ability-stacks:not([hidden])')?.textContent?.includes('8')"))
+    assert js(page, "document.querySelector('#ability-slots .ability-charges:not([hidden])')?.textContent") == '1'

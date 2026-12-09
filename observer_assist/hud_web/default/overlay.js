@@ -596,7 +596,10 @@ function bySlot(reported, equipped, first) {
     return Array.from(ids).sort(([left], [right]) => left - right).flatMap(([index, entries]) => {
         if (entries.size !== 1) return [];
         const id = entries.values().next().value;
-        const visible = reported?.length === 4 ? reported[index] : null;
+        const visible = reported?.find(slot => slot && (slot.index === index ||
+            (/^[1-4]$/.test(slot.key || '') && Number(slot.key) - 1 === index)))
+            ?? (reported?.length === 4 ? reported[index] : null);
+        if (visible && visible.id != null && String(visible.id) !== String(id)) return [{...visible, index}];
         return [{ ...visible, index, id }];
     });
 }
@@ -606,7 +609,19 @@ function renderLoadout(selected, preview, player, catalog) {
     let abilities = selected.abilitySlots;
     if (!preview && catalog && Array.isArray(selected.loadout)) {
         const signatures = bySlot(abilities, selected.loadout, 0);
-        if (signatures.length) abilities = signatures;
+        if (signatures.length && !(abilities?.length > 0)) abilities = signatures;
+        else if (signatures.length) {
+            // Native slots own live stacks, charges, cooldowns and upgrade level.
+            // Relay identities may fill an absent ID, but must not replace a
+            // partially reported native loadout.
+            abilities = abilities.map((slot, index, rows) => {
+                if (!slot) return slot;
+                const key = /^[1-4]$/.test(slot.key || '') ? Number(slot.key) - 1 : null;
+                const position = slot.index ?? key ?? (rows.length === 4 ? index : null);
+                const relay = signatures.find(entry => entry.index === position);
+                return relay && slot.id == null ? {...slot, id: relay.id, index: position} : slot;
+            });
+        }
     }
     renderSlots(node('ability-slots'), abilities, 'ability', elapsed, player, catalog);
     const options = {context: displayedSelection, seconds: purchaseClock,

@@ -248,22 +248,6 @@ const nativeHudOptions = null;
                 }
             }
         }
-        // Native in-world unit_status_overlay_v2 may attach dynamic windows
-        // inside Hud. Preserve their actual UnitStatus health branch, but no
-        // unrelated HUD panel and no top objective widget. External native
-        // world windows are already outside our selective opacity filter.
-        const worldHealth = [];
-        if (wantsMinimapOnly) {
-            for (const bar of hud.FindChildrenWithClassTraverse?.('UnitHealthbarContainer') || []) {
-                if (!['UnitHealthbar','UnitShieldbar'].includes(bar.id) || !validPanel(bar)) continue;
-                let seenContainer=false, seenInfo=false;
-                for (let node=bar.GetParent?.(),i=0;validPanel(node)&&node!==hud&&i<8;node=node.GetParent?.(),i++) {
-                    if(node.id==='UnitHealthbarsContainer') seenContainer=true;
-                    if(node.id==='InfoHealthContainer'&&seenContainer) seenInfo=true;
-                    if(node.id==='UnitStatus'&&seenInfo){if(!worldHealth.includes(node))worldHealth.push(node);break;}
-                }
-            }
-        }
         const damageImpact = hud.FindChildTraverse('damage_impact');
         const criticalPanels=[];
         // Stock damage impact has a real native Critical label. Retain
@@ -283,7 +267,7 @@ const nativeHudOptions = null;
         const desired = new Set(hide);
         const keep = new Set();
         const parents = new Set();
-        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...worldHealth, ...criticalPanels, ...show] : []) {
+        for (const target of wantsMinimapOnly ? [...maps, pause, crosshair, nativeObjectives, ...criticalPanels, ...show] : []) {
             if (!target) continue;
             const path = [];
             let node = target;
@@ -309,7 +293,7 @@ const nativeHudOptions = null;
         // Restore the entire kept path, then suppress only its siblings.
         for(const panel of keep) desired.delete(panel);
         for (const parent of parents) {
-            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || worldHealth.includes(parent) || criticalPanels.includes(parent) || show.includes(parent)) continue;
+            if (maps.has(parent) || parent === pause || parent === crosshair || parent === nativeObjectives || criticalPanels.includes(parent) || show.includes(parent)) continue;
             for (let index = 0; index < parent.GetChildCount(); index += 1) {
                 const panel = parent.GetChild(index);
                 if (!panel || !panel.IsValid() || keep.has(panel)) continue;
@@ -318,7 +302,7 @@ const nativeHudOptions = null;
             }
         }
         // Never reveal the top objective strip via a permitted child's
-        // ancestor path or an operator option. Native world HP is separate.
+        // ancestor path or an operator option.
         if (wantsMinimapOnly) for (const panel of nativeHealth) desired.add(panel);
         for (const [panel, opacity] of hidden) {
             if (!desired.has(panel) || !panel.IsValid()) {

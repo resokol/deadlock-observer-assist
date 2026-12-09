@@ -411,7 +411,7 @@ test('minimap-only mode hides stock kill/assist impact popup without touching fu
     }
 });
 
-test('selective HUD preserves verified in-world HP but not unrelated panels or kill reward', () => {
+test('selective HUD suppresses in-world HP and unrelated panels or kill reward', () => {
     const minimap=panel('minimap_persp','Panel',['TeamSpectator']);
     const bar=panel('UnitHealthbar','Panel',['UnitHealthbarContainer']);
     const status=panel('UnitStatus','Panel',[],[panel('InfoHealthContainer','Panel',[],[
@@ -425,10 +425,10 @@ test('selective HUD preserves verified in-world HP but not unrelated panels or k
         .replace('const nativeHudOptions = null;', 'const nativeHudOptions = {};');
     vm.runInNewContext(configured,{Date:{now:()=>now},$:{GetContextPanel:()=>root,Schedule:(_,fn)=>{tick=fn;},Msg(){}}});
     now+=1000;tick();
-    assert.equal(overhead.style.opacity,undefined);
+    assert.equal(overhead.style.opacity,'0.0');
     assert.equal(status.style.opacity,undefined);
     assert.equal(bar.style.opacity,undefined);
-    assert.equal(unrelated.style.opacity,'0.0');
+    assert.equal(unrelated.style.opacity,undefined);
     assert.equal(impact.style.opacity,'0.0');
 });
 
