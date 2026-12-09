@@ -104,8 +104,9 @@ class LiveStatsPanel(QGroupBox):
         self._export = None
         self.graphics = ObserverGraphics(owner or self, start_server, monitor, settings=settings)
 
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel('Графика для эфира'))
+        data_layout = QVBoxLayout(self)
+        self.graphics_panel = QGroupBox('Графика для эфира')
+        layout = QVBoxLayout(self.graphics_panel)
         self.graphics_enabled = QCheckBox('Глобальные горячие клавиши')
         self.graphics_enabled.toggled.connect(self._set_graphics_enabled)
         layout.addWidget(self.graphics_enabled)
@@ -221,10 +222,11 @@ class LiveStatsPanel(QGroupBox):
             self.settings.value('observerGraphicsEnabled', True, type=bool)))
         self._graphics_timer.start()
 
+        layout = data_layout
+        layout.addWidget(self.graphics_panel)
         self.hero_history = QCheckBox('Статистика текущего турнира')
         self.hero_history.setToolTip('Показывает статистику игроков из матчей выбранного турнира.')
         self.hero_history.toggled.connect(self._configure_history)
-        layout.addWidget(self.hero_history)
 
         access = QHBoxLayout()
         self.share = QCheckBox('Доступ по локальной сети')
@@ -261,7 +263,6 @@ class LiveStatsPanel(QGroupBox):
         key_row.addWidget(self.stats_token_update)
         key_row.addStretch(1)
         key_layout.addLayout(key_row)
-        layout.addWidget(self.stats_key_controls)
         self._refresh_stats_token()
 
         json_links = QHBoxLayout()
@@ -275,6 +276,7 @@ class LiveStatsPanel(QGroupBox):
         json_links.addWidget(self.copy_hero_json)
         layout.addLayout(json_links)
         layout.addWidget(self.copy_pov_json)
+        layout.addWidget(self.stats_key_controls)
 
         self.broadcast_links = QPushButton('JSON для vMix / CharacterWorks')
         menu = QMenu(self.broadcast_links)
@@ -286,6 +288,7 @@ class LiveStatsPanel(QGroupBox):
         menu.addAction('Копировать XQuery для CharacterWorks', self._copy_characterworks_query)
         self.broadcast_links.setMenu(menu)
         layout.addWidget(self.broadcast_links)
+        layout.addWidget(self.hero_history)
 
         export_button = QPushButton('Экспорт JSON / CSV')
         export_menu = QMenu(export_button)

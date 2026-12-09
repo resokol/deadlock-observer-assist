@@ -141,6 +141,8 @@ class HudManager(QWidget):
         history_button.clicked.connect(self._open_match_history)
         match_layout.addWidget(history_button)
         self.intermediate_match_button = QPushButton('Отправить промежуточный результат в Stat Manager')
+        self.intermediate_match_button.setToolTip(self.intermediate_match_button.text())
+        self.intermediate_match_button.setText('Снимок матча для Stat Manager')
         self.intermediate_match_button.clicked.connect(self._send_intermediate_match)
         match_layout.addWidget(self.intermediate_match_button)
         self.intermediate_match_status = QLabel()
@@ -208,14 +210,6 @@ class HudManager(QWidget):
         self.series_best_of.currentIndexChanged.connect(self._change_series)
         self._change_series()
 
-        overview = QWidget()
-        self._overview = QBoxLayout(QBoxLayout.Direction.LeftToRight, overview)
-        self._overview.setContentsMargins(0, 0, 0, 0)
-        self._overview.setSpacing(14)
-        self._overview.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self._overview.addWidget(match_group, 3, Qt.AlignmentFlag.AlignTop)
-        self._overview.addWidget(launch_group, 2, Qt.AlignmentFlag.AlignTop)
-
         self.hud_library = HudLibrary(self.hud_packages, self.settings, self._start_overlay_server)
         self.hud_library.desktop_overlay.toggled.connect(self._toggle_desktop_hud)
         self.hud_library.desktop_monitor_changed.connect(self._change_desktop_monitor)
@@ -248,38 +242,22 @@ class HudManager(QWidget):
                                      result_service=self.tournaments.result_service)
         self.hud_sync.role_changed.connect(self._sync_role_changed)
         statistics = self._statistics_panel()
-        launch_group.setTitle('Эфир · быстрые действия')
-        self.operator_hud=QLabel()
-        self.operator_tournament=QLabel()
-        self.operator_teams=QLabel()
-        self.operator_data=QLabel()
-        self.operator_lan=QLabel()
-        for label in (self.operator_hud,self.operator_tournament,self.operator_teams,self.operator_data,self.operator_lan):
-            label.setWordWrap(True)
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setProperty('i18nUserData',True)
-            launch_layout.addWidget(label)
-        self.operator_teams.setObjectName('operatorMatchId')
-        self.operator_data.setObjectName('subtle')
-        self.operator_lan.setObjectName('subtle')
-        quick=QGridLayout()
-        self.operator_teams_button=QPushButton('Выбрать команды')
-        self.operator_teams_button.setObjectName('primary')
-        self.operator_teams_button.clicked.connect(lambda: self._open_section(self._tournaments_section))
-        quick.addWidget(self.operator_teams_button,0,0,1,2)
-        summary_button=QPushButton('Подключить Stat Manager по LAN…')
-        summary_button.clicked.connect(lambda: self.tournaments.dsm_lan_connect.click())
-        quick.addWidget(summary_button,1,0,1,2)
-        graphics_button=QPushButton('Оверлеи и JSON')
-        graphics_button.clicked.connect(lambda: self._open_section(self._statistics_section))
-        quick.addWidget(graphics_button,2,0)
-        hud_button=QPushButton('Настроить HUD')
-        hud_button.clicked.connect(lambda: self._open_section(self._hud_section))
-        quick.addWidget(hud_button,2,1)
-        lan_button=QPushButton('Синхронизация LAN')
-        lan_button.clicked.connect(lambda: self._open_section(self._sync_section))
-        quick.addWidget(lan_button,3,0,1,2)
-        launch_layout.addLayout(quick)
+        match_layout.removeItem(id_row)
+        self._source_layout.insertLayout(0, id_row)
+        launch_group.setTitle('Запуск игры')
+        # Compose the three operator workspaces from the existing controls.
+        hud_workspace = QWidget()
+        hud_layout = QVBoxLayout(hud_workspace)
+        hud_layout.setContentsMargins(0, 0, 0, 0)
+        hud_layout.addWidget(self.hud_library)
+        hud_layout.addWidget(launch_group)
+        hud_layout.addWidget(self.live_stats.graphics_panel)
+        data_workspace = QWidget()
+        data_layout = QVBoxLayout(data_workspace)
+        data_layout.setContentsMargins(0, 0, 0, 0)
+        data_layout.addWidget(statistics)
+        data_layout.addWidget(match_group)
+        data_layout.addWidget(self.tournaments.dsm_panel)
 
         modules = QGroupBox('Модули')
         modules_layout = QVBoxLayout(modules)
@@ -341,13 +319,12 @@ class HudManager(QWidget):
         observer_advanced_layout.addWidget(self.spectator_camera)
         observer_advanced_layout.addWidget(self.observer_enabled)
         observer_advanced_layout.addWidget(legacy_hint)
-        self._match_section = self._add_section('Эфир', overview)
         self._tournaments_section = self._add_section('Турнир', self.tournaments)
-        self._hud_section = self._add_section('OBS / vMix', self.hud_library)
-        self._statistics_section = self._add_section('Данные', statistics)
+        self._hud_section = self._add_section('HUD', hud_workspace)
+        self._statistics_section = self._add_section('Данные', data_workspace)
         self._sync_section = self._add_section('Синхронизация LAN', self.hud_sync)
         self._observer_section = self._add_section('Наблюдатель', modules)
-        self._primary_sections = (self._tournaments_section, self._match_section, self._hud_section, self._statistics_section)
+        self._primary_sections = (self._tournaments_section, self._hud_section, self._statistics_section)
         self._advanced_button = QPushButton('Настройки')
         self._advanced_button.setObjectName('section')
         menu = QMenu(self._advanced_button)
@@ -379,15 +356,12 @@ class HudManager(QWidget):
         self._header_actions.insertWidget(1, self.language.selector)
         self.language.languageChanged.connect(self._set_language)
         self._set_language(self.language.language)
-        self._refresh_operator_summary()
-        self.hud_library.selector.currentIndexChanged.connect(lambda _:self._refresh_operator_summary())
 
     def _set_language(self, language):
         if self._telemetry:
             self._telemetry.set_language(language)
         if self._help_dialog is not None:
             self._help_dialog.set_language(language)
-        self._refresh_operator_summary()
 
     def _build_header(self, current, release):
         header = QWidget()
@@ -482,7 +456,7 @@ class HudManager(QWidget):
         self._json_only = json_only
         (self.json_mode if json_only else self.hud_mode).setChecked(True)
         self.settings.setValue('hudWorkMode', 'json' if json_only else 'hud')
-        index = self._statistics_section if json_only else self._match_section
+        index = self._statistics_section if json_only else self._hud_section
         self._sections.button(index).setChecked(True)
         self.sections.setCurrentIndex(index)
 
@@ -553,6 +527,7 @@ class HudManager(QWidget):
     def _statistics_panel(self):
         sources = QGroupBox('Данные матча')
         source_layout = QVBoxLayout(sources)
+        self._source_layout = source_layout
         self.panorama_enabled = QCheckBox('Читать данные из Deadlock (Panorama)')
         self.panorama_enabled.toggled.connect(self._toggle_panorama_health)
         source_layout.addWidget(self.panorama_enabled)
@@ -616,7 +591,6 @@ class HudManager(QWidget):
     def _refresh_backup_status(self):
         if self._match_backup is not None and self._match_backup.error:
             self._backup_failed(self._match_backup.error)
-        self._refresh_operator_summary()
 
     def _open_section(self, index):
         self._sections.button(index).setChecked(True)
@@ -625,24 +599,6 @@ class HudManager(QWidget):
     def _copy_active_match_id(self):
         if self._observed_match_id:
             QApplication.clipboard().setText(self._observed_match_id)
-
-    def _refresh_operator_summary(self):
-        if not hasattr(self,'operator_hud') or not hasattr(self,'director'):
-            return
-        history=self.tournaments.history
-        team1,team2=history.team_name(2),history.team_name(3)
-        def update(widget,text):
-            if widget.text()!=text:
-                widget.setText(text)
-        update(self.operator_hud,ui_text(self,'Активный HUD: {name}',name=self.hud_library.selector.currentText() or '—'))
-        update(self.operator_tournament,ui_text(self,'Турнир: {name}',name=history.name or '—'))
-        update(self.operator_teams,f"{team1 or '—'}  ·  {team2 or '—'}")
-        update(self.operator_data,self.panorama_status.text() if self.panorama_enabled.isChecked() and self.panorama_status.text()
-               else ui_text(self,'Panorama: ожидание данных' if self.panorama_enabled.isChecked() else 'Panorama: отключена'))
-        role={'standalone':'Автономно','main':'Main','slave':'Slave'}.get(self._sync_role,self._sync_role)
-        update(self.operator_lan,ui_text(self,'Наблюдатель: {role} · JSON: {status}',role=ui_text(self,role),
-               status=ui_text(self,'доступен' if self.live_stats._export is not None else 'локально')))
-        self.operator_teams_button.setEnabled(True)
 
     def _open_match_history(self):
         self._show_match_archive(final_only=False)
@@ -750,7 +706,6 @@ class HudManager(QWidget):
                 self._series_pair=pair
         if self._telemetry:
             self._telemetry.set_tournament_history(self.tournaments.history)
-        self._refresh_operator_summary()
 
     def _shared_hud_state(self):
         return {**self.tournaments.shared_state(), 'series': list(self._series)}
@@ -862,27 +817,25 @@ class HudManager(QWidget):
         self._header_layout.setDirection(QBoxLayout.Direction.LeftToRight if wide
                                          else QBoxLayout.Direction.TopToBottom)
         self._workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
-        columns=1 if wide else 3
+        columns=1 if wide else 4
         if getattr(self,'_nav_columns',None)!=columns:
             self._nav_columns=columns
             for button in self._nav_buttons:
                 self._navigation.removeWidget(button)
-            for col in range(3):
+            for col in range(4):
                 self._navigation.setColumnStretch(col,int(col<columns))
             self._navigation.removeWidget(self._advanced_button)
             visible = [self._sections.button(index) for index in self._primary_sections]
             for i,button in enumerate([*visible, self._advanced_button]):
                 self._navigation.addWidget(button,i//columns,i%columns)
-        self._overview.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1000 else QBoxLayout.Direction.TopToBottom)
-        self._statistics.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1070
-                                      else QBoxLayout.Direction.TopToBottom)
+        self._statistics.setDirection(QBoxLayout.Direction.TopToBottom)
         self._rail.setMaximumWidth(194 if wide else 16777215)
         self._rail.setMinimumWidth(184 if wide else 0)
         self._navigation.setAlignment(Qt.AlignmentFlag.AlignTop if wide else Qt.AlignmentFlag.AlignLeft)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, '_overview'):
+        if hasattr(self, '_statistics'):
             self._arrange_workspace(event.size().width())
 
     def _open_studio(self, package_id):
