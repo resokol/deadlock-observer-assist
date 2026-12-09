@@ -13,6 +13,23 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+# Workstation storage policy: enforce on the configured build PC, not on CI.
+if (Test-Path -LiteralPath 'D:\AGENTS.md') {
+    $policyText = Get-Content -LiteralPath 'D:\AGENTS.md' -Raw
+    if ($policyText -match 'Workstation project storage policy') {
+        $projectRoots = @('D:\DeadlockHUD','D:\DeadlockSTAT','D:\DeadlockPOV')
+        $projectRoot = $projectRoots | Where-Object { $root.StartsWith($_ + '\Work\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+        if (!$projectRoot) { throw 'Build source must be in a canonical Deadlock project Work directory on D:.' }
+        $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+        if (!($projectRoots | Where-Object { $outputPath.StartsWith($_ + '\', [StringComparison]::OrdinalIgnoreCase) -and $outputPath -notmatch '\\(History|build)\\' })) {
+            throw 'Build output must be under a canonical Deadlock project root on D:.'
+        }
+        $projectTemp = Join-Path $projectRoot 'Temp'
+        New-Item -ItemType Directory -Path $projectTemp -Force | Out-Null
+        $env:TEMP = $projectTemp
+        $env:TMP = $projectTemp
+    }
+}
 $Assets = (Resolve-Path $Assets).Path
 $work = Join-Path $root 'build\windows-installer'
 $dist = Join-Path $work 'dist'
