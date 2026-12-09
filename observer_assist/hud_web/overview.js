@@ -162,12 +162,27 @@ function loadoutBlock(className, slots, makeSlot) {
     return result;
 }
 
-function stat(label, value, className) {
+function compact(value) {
+    if (!Number.isFinite(value) || Math.abs(value) < 1000) return shown(value);
+    const n = value / 1000;
+    return n.toFixed(Math.abs(n) < 10 ? 1 : 0).replace(/\.0$/, '') + 'k';
+}
+function stat(label, value, className, exact = value) {
     const result = element('div', '');
-    result.append(element('b', '', label), element('span', className, value));
+    const display = element('span', className, value);
+    display.title = shown(exact);
+    result.append(element('b', '', label), display);
     return result;
 }
-
+function overviewColumns() {
+    const header = element('div', 'column-head');
+    const metrics = element('div', 'stats');
+    for (const name of ['K/D/A', '\u0414\u0443\u0448\u0438', '\u0423\u0440.', '\u0423\u0440\u043e\u043d', '\u041e\u0431\u044a.', '\u0425\u0438\u043b']) metrics.append(element('span', '', name));
+    header.append(element('span', '', '\u0418\u0433\u0440\u043e\u043a / \u0433\u0435\u0440\u043e\u0439'), metrics,
+        element('span', '', '\u041f\u0440\u0435\u0434\u043c\u0435\u0442\u044b'), element('span', '', '\u0421\u043f\u043e\u0441\u043e\u0431\u043d\u043e\u0441\u0442\u0438'),
+        element('span', '', '\u0412\u043b\u043e\u0436\u0435\u043d\u0438\u044f'));
+    return header;
+}
 function progression(player, observed) {
     const root = element('div', 'progression');
     const estimates = observed?.estimatedInvestment ?? player.estimatedInvestment;
@@ -178,7 +193,7 @@ function progression(player, observed) {
     for (const [key, label, color] of categories) {
         const category = element('div', '');
         category.style.setProperty('--category', color);
-        category.append(element('b', '', label), element('span', '', known ? shown(estimates[key]) : '—'));
+        category.append(element('b', '', label), element('span', '', known ? compact(estimates[key]) : '—'));
         if (known) {
             const track = element('span', 'progress-track');
             const fill = element('div', 'progress-fill');
@@ -203,8 +218,11 @@ function playerCard(player, observed) {
     heading.append(portrait(player), label);
     const stats = element('div', 'stats');
     const kda = ['kills', 'deaths', 'assists'].map(field => shown(player[field])).join(' / ');
-    stats.append(stat('K / D / A', kda, 'kda'), stat('ДУШИ', shown(player.souls ?? player.netWorth), 'souls'),
+    stats.append(stat('K / D / A', kda, 'kda'), stat('ДУШИ', compact(player.souls ?? player.netWorth), 'souls', player.souls ?? player.netWorth),
                  stat('УРОВЕНЬ', shown(player.level), 'level'));
+    stats.append(stat('\u0423\u0440\u043e\u043d \u043f\u043e \u0438\u0433\u0440\u043e\u043a\u0430\u043c', compact(player.heroDamage), 'hero-damage', player.heroDamage),
+                 stat('\u0423\u0440\u043e\u043d \u043f\u043e \u043e\u0431\u044a\u0435\u043a\u0442\u0430\u043c', compact(player.objectiveDamage), 'objective-damage', player.objectiveDamage),
+                 stat('\u041b\u0435\u0447\u0435\u043d\u0438\u0435', compact(player.heroHealing), 'hero-healing', player.heroHealing));
     const summary = element('div', 'row-summary');
     summary.append(heading, stats);
     const group = (kind, title, contents) => {
@@ -240,7 +258,7 @@ function teamSection(team, side, selected, logo) {
     const cards = element('div', 'cards');
     for (const player of (team?.players ?? []).slice(0, 6))
         cards.append(playerCard(player, selected?.player === player.name ? selected : null));
-    section.append(header, cards);
+    section.append(header, overviewColumns(), cards);
     return section;
 }
 
@@ -256,7 +274,7 @@ function render(snapshot) {
     const matches = teams.flatMap(team => (team.players ?? []).filter(player => player.name === selected?.player));
     const observed = matches.length === 1 ? selected : null;
     const signature = JSON.stringify([teams, snapshot.teamNames, snapshot.teamLogos, observed?.player, observed?.itemSlots, observed?.abilitySlots,
-        observed?.loadout, observed?.estimatedInvestment]);
+        observed?.loadout, observed?.estimatedInvestment, observed?.ownedItemIds, observed?.passiveItemSlots]);
     if (signature === lastTeams) return;
     lastTeams = signature;
     node('teams').replaceChildren(...[2, 3].map(side => teamSection(teams.find(team => team.side === side), side, observed, snapshot.teamLogos?.[side])));

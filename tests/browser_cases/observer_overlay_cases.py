@@ -76,6 +76,7 @@ def test_fullscreen_overview_has_12_live_cards_and_never_invents_loadout_or_leve
         {'id': 458, 'slot': 2}, {'id': 459, 'slot': 3, 'level': 0},
     ]
     first['kills'], first['deaths'], first['assists'] = 4, 2, 7
+    first.update(heroDamage=12345, objectiveDamage=2456, heroHealing=0)
     first['estimatedInvestment'] = {'weapon': 1000, 'vitality': 2000, 'spirit': 3000}
     second.pop('level', None)
     third['loadout'] = [{'id': 456, 'slot': 0, 'level': 1}, {'id': 457, 'slot': 0, 'level': 3}]
@@ -91,6 +92,15 @@ def test_fullscreen_overview_has_12_live_cards_and_never_invents_loadout_or_leve
     assert js(page, "document.querySelector('.player-card .ability-slot[data-level=\"0\"]') !== null")
     assert js(page, "document.querySelector('.player-card .inventory').querySelectorAll('.item-slot').length") == 12
     assert js(page, "document.querySelector('.player-card .abilities').querySelectorAll('.ability-slot').length") == 4
+    assert js(page, "document.querySelector('.player-card .hero-damage').textContent") == '12k'
+    assert js(page, "document.querySelector('.player-card .objective-damage').textContent") == '2.5k'
+    assert js(page, "document.querySelector('.player-card .hero-healing').textContent") == '0'
+    assert js(page, "document.querySelector('.player-card .hero-damage').title").replace('\xa0','').replace('\u202f','').replace(' ','') == '12345'
+    assert js(page, """[...document.querySelectorAll('.cards')].every(g => {
+        const r=[...g.children].map(e=>e.getBoundingClientRect());
+        return r.length===6 && r.every((x,i)=>!i||x.top>=r[i-1].bottom-1) &&
+            r.every(x=>Math.abs(x.left-r[0].left)<=1 && Math.abs(x.width-r[0].width)<=1);
+    })""")
     # Player with no confirmed loadout or level gets unknown text, not fabricated pips/items.
     assert js(page, "document.querySelectorAll('.player-card')[1].querySelector('.inventory').textContent.trim()") == '—'
     assert js(page, "document.querySelectorAll('.player-card')[1].querySelector('.abilities').textContent.trim()") == '—'
@@ -363,7 +373,7 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
                 summaryFits: cards.every(card => {
                     const heading=card.querySelector('.player-head').getBoundingClientRect();
                     const stats=card.querySelector('.stats').getBoundingClientRect();
-                    return heading.bottom <= stats.top + 1 &&
+                    return heading.right <= stats.left + 1 &&
                         visibleInside(card.querySelector('.portrait'), heading) &&
                         visibleInside(card.querySelector('.identity'), heading) &&
                         [...card.querySelectorAll('.stats span, .progression > div > span:not(.progress-track)')].every(
@@ -379,8 +389,8 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
                 horizontalRows: [...board.querySelectorAll('.cards')].every(group => {
                     const rows = [...group.children].map(row => row.getBoundingClientRect());
                     return rows.length === 6 && rows.every((row,i) =>
-                        (!i || row.left >= rows[i-1].right - 1) && Math.abs(row.top-rows[0].top)<=1 &&
-                        Math.abs(row.bottom-rows[0].bottom)<=1);
+                        (!i || row.top >= rows[i-1].bottom - 1) && Math.abs(row.left-rows[0].left)<=1 &&
+                        Math.abs(row.right-rows[0].right)<=1);
                 }),
                 alignedFields: (() => {
                     const fields=['.portrait','.player-head','.stats','.inventory','.abilities','.progression'];
@@ -414,7 +424,7 @@ def test_overview_panel_fits_all_maximum_loadouts_with_transparent_surroundings(
         assert layout['cards'] == 12 and layout['cardsFit'] and layout['allLoadoutsFit'] and layout['noVerticalOverflow'], layout
         assert layout['backdrop']
         assert layout['horizontalTeams'] and layout['horizontalRows'] and layout['noHorizontalOverflow'] and layout['pairedRows'] and layout['summaryFits'] and layout['alignedFields'], json.dumps(layout)
-        assert layout['iconMin'] >= (36 if width >= 1920 else 26 if width >= 1280 else 18), layout
+        assert layout['iconMin'] >= (30 if width >= 1920 else 20 if width >= 1280 else 15), layout
         print('overview', width, height, layout['iconMin'])
         if width in (1280, 1920):
             assert view.grab().save(str(tmp_path / f'overview-{width}.png'))
