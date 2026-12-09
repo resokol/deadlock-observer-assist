@@ -96,6 +96,19 @@ def test_independent_pov_fragments_without_full_panorama_and_without_tournament_
         # The positions are available even if full statistics publication
         # has not yet happened (or its independent pipeline fails).
         bridge.publish_pov(pov,reader.match_id)
+        # Exercise the same authenticated LAN endpoint used by POV Manager,
+        # then its strict by-position parser (not only the in-process bridge).
+        from urllib.request import urlopen
+        from observer_assist.match_stats import StatsLanServer
+        lan=StatsLanServer('127.0.0.1/8','test-token',bridge.stats,port=0,pov_snapshot=bridge.pov_match)
+        try:
+            with urlopen(lan.pov_url,timeout=2) as response:
+                received=read_pov_snapshot(json.load(response),by_position=True)
+            assert received.match_id=='150779937'
+            assert received.names==tuple(f'Player {n}' for n in range(1,13))
+            assert received.observed==7
+        finally:
+            lan.close()
         expected=bridge.pov_match()
         assert expected['status']=='live' and expected['panorama_observed_slot']==7
         assert expected['panorama_slots']['7']=='Player 7'
