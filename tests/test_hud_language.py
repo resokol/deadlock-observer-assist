@@ -24,7 +24,8 @@ def test_manager_language_switch_and_restart(tmp_path):
         app.processEvents()
         assert manager.help_button.text() == 'Help'
         assert manager.launch_button.text() == 'Launch Deadlock'
-        assert 'Tournaments' in [b.text() for b in manager._sections.buttons()]
+        assert manager._sections.button(manager._tournaments_section).text() == 'Tournament'
+        assert manager.hud_library.monitor_button.text() == 'HUD monitor'
         manager._open_help()
         assert 'Steam' in manager._help_dialog.instructions.toPlainText()
         assert 'Первый запуск' not in manager._help_dialog.instructions.toPlainText()

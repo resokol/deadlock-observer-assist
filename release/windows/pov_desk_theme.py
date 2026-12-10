@@ -60,6 +60,12 @@ class PovDeskTheme:
             QLabel, QCheckBox {{ background: transparent; }}
             QLabel#title {{ font-size: 20px; font-weight: 650; }}
             QLabel#section {{ font-size: 15px; font-weight: 650; }}
+            QLabel#confirmedCamera {{ background: {"#214436" if theme == "dark" else "#d7f0e2"};
+                color: {"#d8f6df" if theme == "dark" else "#163f2e"}; font-size: 19px; font-weight: 650;
+                padding: 8px 12px; border-radius: 5px; }}
+            QLabel#amberTeam, QLabel#sapphireTeam {{ color: {accent}; font-size: 15px; font-weight: 650; }}
+            QLabel#sapphireTeam {{ color: {"#7ddacb" if theme == "dark" else "#176354"}; }}
+            QPushButton#playerSlot {{ text-align: left; }}
             QLabel#povStatus {{ color: {muted}; }}
             QLabel#povNotice {{
                 background: {selected}; border-left: 2px solid {accent}; border-radius: 4px; padding: 6px 8px;

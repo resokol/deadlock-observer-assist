@@ -5,7 +5,7 @@ from shutil import copy2
 
 
 def patch_pov_desk(package, replace_once):
-    for filename in ('pov_camera_controls.py', 'pov_desk_theme.py', 'pov_nickname_picker.py'):
+    for filename in ('pov_camera_controls.py', 'pov_desk_theme.py', 'pov_nickname_picker.py', 'pov_lineup_board.py'):
         copy2(Path(__file__).with_name(filename), package)
     patch_native_sources(package, replace_once)
     patch_picker(package, replace_once)
@@ -182,7 +182,8 @@ def patch_desk(package, replace_once):
     replace_once(desk, 'from .camera_vdo_publish import VdoVmixPublisher',
                  'from .camera_vdo_publish import VdoVmixPublisher, camera_page')
     replace_once(desk, 'from .ui import STYLE', '''from .pov_camera_controls import CaptureSources, PovCameraControls
-from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
+from .pov_desk_theme import PovDeskNotice, PovDeskTheme
+from .pov_lineup_board import LineupBoard''')
     replace_once(desk, 'class RosterDesk(QWidget):', 'class RosterDesk(PovCameraControls, QWidget):')
     replace_once(desk, """        self.setStyleSheet(STYLE + '''
             QTableWidget { background: #192229; alternate-background-color: #202c34;
@@ -240,14 +241,24 @@ from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
             stage_row.addWidget(button)
         stage_row.addStretch()
         layout.addLayout(stage_row)
+        self.lineup_board = LineupBoard(self)
+        self.lineup_board.setToolTip('Выберите две позиции, чтобы поменять игроков местами.')
+        self.lineup_board.changed.connect(self._read)
+        columns = QHBoxLayout()
+        columns.addWidget(self.lineup_board, 2)
+        work_area = QVBoxLayout()
+        columns.addLayout(work_area, 5)
+        self.prepared_names = ()
+
         self.match_workspace = QWidget()
         match_layout = QVBoxLayout(self.match_workspace)
         match_layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(source_panel)
-        layout.addWidget(self.match_workspace, 1)
+        layout.addLayout(columns, 1)
+        work_area.addWidget(self.match_workspace, 1)
         self.room_window.setParent(self)
         self.room_window.setWindowFlags(Qt.WindowType.Widget)
-        layout.addWidget(self.room_window, 1)
+        work_area.addWidget(self.room_window, 1)
         row = QHBoxLayout()
         row.addWidget(self.source)
 ''')
@@ -296,7 +307,7 @@ from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
         layout.addWidget(vmix)
 ''', '''        self.preview = QPushButton('Обновить камеры')
         vmix_layout.addWidget(self.apply)
-        vmix_layout.addWidget(self.preview)
+        self.lineup_board.layout().addWidget(self.preview, 9, 0, 1, 2)
         self.picker = InputPicker(settings, self.table, self.host, self.port)
         self.capture_sources = CaptureSources(self, QWidget())
         room_layout.addWidget(self.capture_sources.widget)
@@ -366,11 +377,19 @@ from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
         self._set_work_step(False)
 
     def _show_prepared(self, roster):
+        sides = {2: [], 3: []}
+        for player in roster:
+            if isinstance(player, dict) and player.get('side') in sides and isinstance(player.get('name'), str):
+                sides[player['side']].append(player['name'])
+        self.prepared_names = tuple(name for side in sides.values() for name in (side + [''] * 6)[:6])
         names = {}
         for row in roster:
             if isinstance(row, dict) and isinstance(row.get('name'), str):
                 names.setdefault(str(row.get('team') or ''), []).append(row['name'])
         self.prepared_roster.setText('\u0421\u043e\u0441\u0442\u0430\u0432 \u0438\u0437 HUD: ' + (' | '.join(team + ': ' + ', '.join(players) for team, players in names.items()) if names else '\u043e\u0436\u0438\u0434\u0430\u0435\u043c \u0442\u0443\u0440\u043d\u0438\u0440'))
+
+        if hasattr(self, 'capture_sources') and not self.names:
+            self._read()
 
     def _set_work_step(self, match):
         self.prepare_step.setChecked(not match)
@@ -390,6 +409,24 @@ from .pov_desk_theme import PovDeskNotice, PovDeskTheme''')
         return frame, layout
 
     def _source_changed''')
+    replace_once(desk, '        if (match_id, names) != (self.match_id, self.names):', """        packet = self.remote.snapshot if self.source.currentData() == 'remote' else None
+        observed = getattr(packet, 'observed', None)
+        on_camera = names[observed - 1] if names and type(observed) is int and 1 <= observed <= len(names) else ''
+        self.lineup_board.set_observed(on_camera, getattr(packet, 'roster', None))
+        if names:
+            self.lineup_board.update_source((self.connected_to, match_id, 'live'), names)
+            names = self.lineup_board.order
+        else:
+            planned = self.prepared_names if self.connected_to and self.source.currentData() == 'remote' else ()
+            self.lineup_board.update_source((self.connected_to, match_id, 'prepared'), planned)
+        if self.capture_mode:
+            self.capture_sources.render()
+        if (match_id, names) != (self.match_id, self.names):""")
+    replace_once(desk, '        busy = self.job is not None', """        busy = self.job is not None
+        self.lineup_board.set_busy(busy)""")
+    replace_once(desk, '        return tuple(CameraMatch(g.page, g.label) for g in guests', """        order = {name.casefold(): index for index, name in enumerate(self.lineup_board.order) if name}
+        guests = sorted(guests, key=lambda guest: order.get((guest.label or '').casefold(), 12))
+        return tuple(CameraMatch(g.page, g.label) for g in guests""")
     replace_once(desk, '''                    self.sync.identify_match(match_id)
             else:
 ''', '''                    self.sync.identify_match(match_id)

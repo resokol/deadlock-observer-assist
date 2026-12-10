@@ -157,7 +157,8 @@ def test_pov_uses_icon_themes_and_saves_preference(desk):
     assert light.isChecked() and '#f8fafb' in desk.styleSheet()
     assert desk.settings.value('popDeskTheme') == 'light'
     dark.click()
-    assert dark.isChecked() and '#161e26' in desk.styleSheet()
+    from observer_assist.hud_theme import COLORS
+    assert dark.isChecked() and COLORS['dark']['shell'] in desk.styleSheet()
 
 
 def test_tournament_nickname_search_only_offers_catalogue_matches_and_preserves_choices(desk, app, monkeypatch, tmp_path):
@@ -219,3 +220,42 @@ def test_tournament_nickname_search_only_offers_catalogue_matches_and_preserves_
     monkeypatch.setattr(QDialog, 'exec', cancel)
     desk.tournament.edit.click()
     assert desk.tournament.aliases(str(path)) == {'steam nick': TournamentPlayer('', 'Alpha').key}
+
+def test_prepared_order_follows_the_same_players_into_live_match(desk, fake_api):
+    import json
+    from test_pop_roster_desk import BrowserPreset
+
+    names = tuple(f'Player {slot}' for slot in range(12))
+    packet = dict(version=1, status='waiting', panorama_match_id=None,
+                  preparedRoster=[dict(name=name, side=2 if slot < 6 else 3)
+                                  for slot, name in enumerate(names)])
+    preset = BrowserPreset()
+
+    def answer(path):
+        if urlsplit(path).path == '/api/v1/pov/match':
+            return 200, {}, json.dumps(packet).encode()
+        return preset.answer(path)
+
+    fake_api.answer = answer
+    desk.source.setCurrentIndex(desk.source.findData('remote'))
+    desk.address.setText(f'http://127.0.0.1:{fake_api.server_port}/api/v1/pov/match?token=test')
+    desk.connect_button.click()
+    board = desk.lineup_board
+    wait_for(lambda: board.order == names)
+    board.slots[0].click()
+    board.slots[2].click()
+    planned = (names[2], names[1], names[0], *names[3:])
+    assert board.order == planned and not desk.names
+    packet.update(status='live', panorama_match_id='222', panorama_observed_slot=1,
+                  panorama_slots=dict(zip(map(str, range(1, 13)), names)))
+    wait_for(lambda: desk.match_id == '222')
+    assert desk.names == planned
+    assert names[0] in board.on_air.text()
+    board.slots[3].click()
+    board.slots[4].click()
+    assert desk.names[3:5] == (names[4], names[3])
+    board.restore()
+    assert desk.names == names
+    packet.update(panorama_match_id='333', panorama_observed_slot=None)
+    wait_for(lambda: desk.match_id == '333')
+    assert desk.names == names and board.on_air.isHidden()

@@ -348,10 +348,6 @@ class HudManager(QWidget):
         if not self.panorama_enabled.isChecked():
             self._start_panorama_log()
         self._set_work_mode(self.settings.value('hudWorkMode') == 'json')
-        if not self._json_only and not self.settings.contains('workspaceOpenedV2'):
-            self.sections.setCurrentIndex(self._tournaments_section)
-            self._sections.button(self._tournaments_section).setChecked(True)
-            self.settings.setValue('workspaceOpenedV2', True)
         self.language = LanguageController(self, self.settings)
         self._header_actions.insertWidget(1, self.language.selector)
         self.language.languageChanged.connect(self._set_language)
@@ -816,8 +812,8 @@ class HudManager(QWidget):
         wide = width >= 850
         self._header_layout.setDirection(QBoxLayout.Direction.LeftToRight if wide
                                          else QBoxLayout.Direction.TopToBottom)
-        self._workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
-        columns=1 if wide else 4
+        self._workspace.setDirection(QBoxLayout.Direction.TopToBottom)
+        columns = 4 if width >= 700 else 2
         if getattr(self,'_nav_columns',None)!=columns:
             self._nav_columns=columns
             for button in self._nav_buttons:
@@ -829,8 +825,8 @@ class HudManager(QWidget):
             for i,button in enumerate([*visible, self._advanced_button]):
                 self._navigation.addWidget(button,i//columns,i%columns)
         self._statistics.setDirection(QBoxLayout.Direction.TopToBottom)
-        self._rail.setMaximumWidth(194 if wide else 16777215)
-        self._rail.setMinimumWidth(184 if wide else 0)
+        self._rail.setMaximumWidth(16777215)
+        self._rail.setMinimumWidth(0)
         self._navigation.setAlignment(Qt.AlignmentFlag.AlignTop if wide else Qt.AlignmentFlag.AlignLeft)
 
     def resizeEvent(self, event):

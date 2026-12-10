@@ -1527,3 +1527,17 @@ def test_simple_stat_workspaces_and_live_capture(app,tmp_path):
                 assert window.grab().save(str(tmp_path/f'{page}-{width}.png'))
     finally:
         window.close()
+
+def test_live_table_uses_the_current_hud_portrait_order(window):
+    names = [f'Player {k}' for k in range(12)]
+    sides = [{'side': side, 'players': [{'name': name} for name in players]}
+             for side, players in ((2, names[:6]), (3, names[6:]))]
+    window.snapshots['match'] = {'matchId': '123', 'teams': sides}
+    window.snapshots['pov'] = dict(version=1, status='live', panorama_match_id='123',
+                                   panorama_slots=dict(zip(map(str, range(1, 13)), reversed(names))))
+    window.render_live_workspace()
+    model = window.live_table.model()
+    assert [row[1] for row in model.rows] == list(reversed(names))
+    window.snapshots['pov']['panorama_match_id'] = '122'
+    window.render_live_workspace()
+    assert [row[1] for row in model.rows] == names

@@ -69,6 +69,18 @@ class HudPage(QWebEnginePage):
                 (self.origin.scheme(), self.origin.host(), self.origin.port()))
 
 
+class HudMonitor(QWebEngineView):
+    """Fit a full broadcast canvas into the operator window."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        size = event.size()
+        target = max(200, round(size.width() * 9 / 16))
+        if self.height() != target:
+            self.setFixedHeight(target)
+        self.setZoomFactor(max(.25, min(size.width() / 1920, 1.5)))
+
+
 class TelemetryInspector(QDialog):
     """Normal interactive window. Never use the input-transparent game overlay."""
     def __init__(self, server_url, route, owner):

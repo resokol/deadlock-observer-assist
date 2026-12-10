@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode
 
-from PySide6.QtCore import QSignalBlocker, Qt, QUrl, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+    QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
     QScrollArea, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
@@ -70,10 +70,30 @@ class HudLibrary(QGroupBox):
         picker.addWidget(self.selector, 1)
         self.import_button = QPushButton('Импорт ZIP…')
         self.import_button.clicked.connect(self._select_zip)
+        picker.addWidget(self.import_button)
         layout.addLayout(picker)
-        layout.addWidget(self.import_button)
 
-        actions = QHBoxLayout()
+        self.monitor = None
+        self.monitor_pending = settings.value('showHudMonitor', True, type=bool)
+        self.monitor_source = QComboBox()
+        self.monitor_source.addItem('Эфирный HUD', False)
+        self.monitor_source.addItem('Тестовые данные', True)
+        self.monitor_source.currentIndexChanged.connect(self._refresh_monitor)
+        self.monitor_button = QPushButton('Монитор HUD')
+        self.monitor_button.setCheckable(True)
+        self.monitor_button.toggled.connect(self._toggle_monitor)
+        self.monitor_layout = QVBoxLayout()
+        self.monitor_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.monitor_row.addLayout(self.monitor_layout, 3)
+        output_controls = QVBoxLayout()
+        output_controls.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.monitor_row.addLayout(output_controls, 1)
+        layout.addLayout(self.monitor_row)
+
+        actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.monitor_actions = actions
+        actions.addWidget(self.monitor_button)
+        actions.addWidget(self.monitor_source)
         self.preview = QPushButton('Предпросмотр')
         self.preview.clicked.connect(self._preview)
         self.copy_obs = QPushButton('Копировать URL OBS / vMix')
@@ -84,8 +104,7 @@ class HudLibrary(QGroupBox):
         self.remove.clicked.connect(self._remove)
         for button in (self.preview, self.edit):
             actions.addWidget(button)
-        layout.addLayout(actions)
-        links = QHBoxLayout()
+        output_controls.addLayout(actions)
         self.broadcast_route = QComboBox()
         self.broadcast_route.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.broadcast_route.setMinimumContentsLength(10)
@@ -94,9 +113,8 @@ class HudLibrary(QGroupBox):
         for route, (shortcut, title) in PANELS.items():
             self.broadcast_route.addItem(f'{shortcut} / {title}', route)
         self.copy_obs.setObjectName('primary')
-        links.addWidget(self.broadcast_route, 1)
-        links.addWidget(self.copy_obs)
-        layout.addLayout(links)
+        output_controls.addWidget(self.broadcast_route)
+        output_controls.addWidget(self.copy_obs)
         advanced_layout.addWidget(self.remove)
 
         variant_row = QHBoxLayout()
@@ -295,6 +313,7 @@ class HudLibrary(QGroupBox):
         self._refresh_variant_tools()
         self.stock_battle.setVisible(is_battle_report_id(package.id))
         self.package_identity.setText(f'{package.name} · {package.version}')
+        self._refresh_monitor()
         self.show_message('')
 
 
@@ -303,6 +322,7 @@ class HudLibrary(QGroupBox):
         variant = self.variants.currentData() or ''
         self.packages.set_variant(package_id, variant)
         self.settings.setValue(f'hudVariants/{package_id}', variant)
+        self._refresh_monitor()
         self._refresh_variant_tools()
         if variant == 'telemetry' and is_battle_report_id(package_id):
             # A user deliberately chose the report. Open a normal browser
@@ -519,6 +539,57 @@ class HudLibrary(QGroupBox):
 
     def _copy_variant(self):
         self._copy(self._package_route())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange_monitor()
+
+    def _arrange_monitor(self):
+        if hasattr(self, 'monitor_actions'):
+            wide = self.width() >= 700 and self.monitor is not None
+            self.monitor_row.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+            self.monitor_actions.setDirection(QBoxLayout.Direction.TopToBottom if wide else QBoxLayout.Direction.LeftToRight)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.monitor_pending:
+            QTimer.singleShot(0, self, self._open_initial_monitor)
+
+    def _open_initial_monitor(self):
+        if self.isVisible() and self.monitor_pending:
+            self.monitor_pending = False
+            self.monitor_button.setChecked(True)
+
+    def _toggle_monitor(self, enabled):
+        self.monitor_pending = False
+        self.settings.setValue('showHudMonitor', enabled)
+        if not enabled:
+            if self.monitor is not None:
+                self.monitor_layout.removeWidget(self.monitor)
+                self.monitor.hide()
+                self.monitor.deleteLater()
+                self.monitor = None
+            self._arrange_monitor()
+            return
+        url = self._open_url(self._package_route(preview=self.monitor_source.currentData()))
+        if not url:
+            self.monitor_button.setChecked(False)
+            return
+        from .hud_desktop import HudMonitor, HudPage
+
+        self.monitor = HudMonitor(self)
+        self.monitor.setAccessibleName(ui_text(self, 'Монитор HUD'))
+        self.monitor.setMinimumHeight(245)
+        self.monitor.setPage(HudPage(url, self.monitor))
+        self.monitor_layout.addWidget(self.monitor)
+        self._arrange_monitor()
+        self.monitor.setUrl(QUrl(url))
+
+    def _refresh_monitor(self):
+        if self.monitor is not None:
+            url = self._open_url(self._package_route(preview=self.monitor_source.currentData()))
+            if url:
+                self.monitor.setUrl(QUrl(url))
 
     def _preview(self):
         if (is_battle_report_id(self.selector.currentData()) and

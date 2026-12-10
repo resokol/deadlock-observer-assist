@@ -5,7 +5,13 @@ import re
 from string import Formatter
 
 
-_ROWS = '''Deadlock Observer Assist — авторежиссёр (Panorama)	Deadlock Observer Assist — Auto director (Panorama)
+_ROWS = '''Эфирный HUD	Live HUD
+Тестовые данные	Test data
+В кадре: {name}	On camera: {name}
+Монитор HUD	HUD monitor
+Исходный порядок	Original order
+Выберите две позиции, чтобы поменять игроков местами.	Select two positions to swap players.
+Deadlock Observer Assist — авторежиссёр (Panorama)	Deadlock Observer Assist — Auto director (Panorama)
 Включить авторежиссёр	Enable auto director
 Автокамера: жду подтверждённого наблюдаемого игрока и его слот.	Auto camera: waiting for confirmed observed player and camera slot.
 Распознавание миникарты по изображению (старый эксперимент)	Image-based minimap recognition (legacy experiment)

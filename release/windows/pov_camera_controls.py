@@ -84,7 +84,7 @@ class CaptureSources:
         state = picker.state
         inputs = tuple((g, info['number'], safe_title(info['title'])) for g, info in
                        sorted(state.inputs.items(), key=lambda item: item[1]['number']) if capture_source(info)) if state else ()
-        names, key = desk.names, self._key()
+        names, key = desk.names or desk.lineup_board.order, self._key()
         saved = self.assignments()
         identity = names, key, inputs, tuple(sorted(saved.items()))
         self.status.setText(picker.note.text() if not state else
@@ -147,10 +147,11 @@ class CaptureSources:
     def _store(self, row, guid):
         desk = self.desk
         key = self._key()
-        if key is None or row >= len(desk.names) or desk.job is not None:
+        names = desk.names or desk.lineup_board.order
+        if key is None or row >= len(names) or not names[row] or desk.job is not None:
             return
         saved = self.assignments()
-        name = desk.names[row]
+        name = names[row]
         if guid:
             saved[name] = guid
         else:
@@ -183,6 +184,7 @@ class PovCameraControls:
             self.picker.fetch()
         if hasattr(self, '_set_work_step'):
             self._set_work_step(False)
+            self.show()
         else:
             self.room_window.show()
 

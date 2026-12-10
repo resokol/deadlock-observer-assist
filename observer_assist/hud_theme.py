@@ -8,10 +8,10 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen,
 
 COLORS = {
     'dark': {
-        'shell': '#161e26', 'panel': '#1b2630', 'field': '#131c24', 'hover': '#263841',
-        'head': '#202e39', 'row': '#19232d', 'line': '#354653', 'text': '#e8f0f2',
-        'muted': '#a5b6bf', 'quiet': '#8299a5', 'accent': '#a2e3d8', 'primary': '#91d9ca',
-        'ink': '#142824', 'active': '#233f3e',
+        'shell': '#161819', 'panel': '#222425', 'field': '#191b1c', 'hover': '#363532',
+        'head': '#2a2b2a', 'row': '#202222', 'line': '#454641', 'text': '#f5f2e8',
+        'muted': '#c1beb4', 'quiet': '#a6a69e', 'accent': '#f2bf6a', 'primary': '#ebbb69',
+        'ink': '#282219', 'active': '#463926',
     },
     'light': {
         'shell': '#f8fafb', 'panel': '#ffffff', 'field': '#f3f7f8', 'hover': '#e6eff1',

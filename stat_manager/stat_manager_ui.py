@@ -103,6 +103,7 @@ QLabel#operatorStatus { color: %(accent)s; font-size: 14pt; font-weight: 650; }
 QLabel#operatorCardTitle { color: %(text)s; font-weight: 650; font-size: 11pt; }
 QPushButton#section { padding: 8px 10px; }
 QTableView { alternate-background-color: %(row)s; gridline-color: %(line)s; }
+QTableView#liveMatchPlayers::item:selected { background: %(active)s; color: %(text)s; border-bottom: 1px solid %(accent)s; }
 QHeaderView { padding: 0; border: 0; background: %(head)s; }
 QHeaderView::section { padding: 4px 6px; }
 QTabWidget::pane { border: 1px solid %(line)s; }
@@ -445,11 +446,11 @@ class StatManagerWindow(QWidget):
 
     def arrange(self, width, *, force=False):
         wide = width >= 870
-        self.workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+        self.workspace.setDirection(QBoxLayout.Direction.TopToBottom)
         if not force and getattr(self, '_wide_navigation', None) == wide:
             return
         self._wide_navigation = wide
-        columns = 1 if wide else 4
+        columns = 4
         for button in self.section_buttons.buttons():
             self.navigation.removeWidget(button)
         for col in range(5):
@@ -458,8 +459,8 @@ class StatManagerWindow(QWidget):
                  for key in ('connection','database','analytics','exports')]
         for index,button in enumerate(visible):
             self.navigation.addWidget(button,index//columns,index%columns)
-        self.rail.setMinimumWidth(180 if wide else 0)
-        self.rail.setMaximumWidth(180 if wide else 16777215)
+        self.rail.setMinimumWidth(0)
+        self.rail.setMaximumWidth(16777215)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -538,6 +539,12 @@ class StatManagerWindow(QWidget):
         self.live_table.horizontalHeader().setStretchLastSection(False)
         self.live_table.setAlternatingRowColors(True)
         layout.addWidget(self.live_table)
+        self.live_player_detail = self.dynamic_label()
+        self.live_player_detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.live_player_detail.setObjectName('operatorCardTitle')
+        self.live_player_detail.hide()
+        layout.addWidget(self.live_player_detail)
+        self.live_table.selectionModel().currentRowChanged.connect(self._show_live_player)
         row = QHBoxLayout()
         row.addWidget(self.texts.bind(label(''), '\u0414\u0430\u043d\u043d\u044b\u0435 \u043e\u0432\u0435\u0440\u043b\u0435\u0435\u0432 HUD'))
         self.live_overlay = QComboBox()
@@ -552,6 +559,17 @@ class StatManagerWindow(QWidget):
         layout.addWidget(self.live_overlay_table)
         self.live_overlay_table.hide()
         self.live_overlay.currentIndexChanged.connect(lambda *_: self.render_live_workspace())
+
+    def _show_live_player(self, *_):
+        model = self.live_table.model()
+        index = self.live_table.currentIndex()
+        if not index.isValid():
+            self.live_player_detail.clear()
+            self.live_player_detail.hide()
+            return
+        team, player, hero, kda, souls = model.rows[index.row()][:5]
+        self.live_player_detail.setText(f'{player}  ·  {hero}  ·  {team}      K/D/A  {kda}      {self.t("Души")}  {souls}')
+        self.live_player_detail.show()
 
     def render_live_workspace(self):
         from observer_assist.match_analytics import number
@@ -571,15 +589,28 @@ class StatManagerWindow(QWidget):
             n = number(v)
             return round(n*60/seconds) if n is not None and seconds > 0 else None
         rows = []
+        raw_names = []
         for team in frame.get('teams') or []:
             for player in team.get('players') or []:
+                if not isinstance(player, dict):
+                    continue
+                raw_names.append(player.get('name'))
                 souls = player.get('souls', player.get('netWorth'))
-                rows.append((value(team.get('name') or team.get('side')), value(player.get('displayName') or player.get('name')),
+                side = team.get('side')
+                team_name = team.get('name') or {2: 'Amber', 3: 'Sapphire'}.get(side, side)
+                rows.append((value(team_name), value(player.get('displayName') or player.get('name')),
                              value(player.get('hero')), '/'.join(value(player.get(k)) for k in ('kills','deaths','assists')),
                              value(souls), value(rate(souls)), value(rate(player.get('heroDamage'))),
                              value(player.get('heroHealing')), value(player.get('objectiveDamage'))))
+        from observer_assist.pov_match_data import read_pov_snapshot
+        order = read_pov_snapshot(self.snapshots.get('pov'), by_position=True)
+        if (order and order.match_id and order.match_id == str(frame.get('matchId'))
+                and len(set(raw_names)) == len(raw_names) == 12 and set(raw_names) == set(order.names)):
+            by_name = dict(zip(raw_names, rows))
+            rows = [by_name[name] for name in order.names]
         headers = ('\u041a\u043e\u043c\u0430\u043d\u0434\u0430','\u0418\u0433\u0440\u043e\u043a','\u0413\u0435\u0440\u043e\u0439','K/D/A','\u0414\u0443\u0448\u0438','\u0414\u0443\u0448\u0438/\u043c\u0438\u043d','\u0423\u0440\u043e\u043d/\u043c\u0438\u043d','\u041b\u0435\u0447\u0435\u043d\u0438\u0435','\u041e\u0431\u044a\u0435\u043a\u0442\u044b')
         self.live_table.model().replace(tuple(self.t(h) for h in headers), rows)
+        self._show_live_player()
         header = self.live_table.horizontalHeader()
         for column in (1, 2):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
@@ -874,9 +905,9 @@ class StatManagerWindow(QWidget):
         self.lan_entry = QWidget()
         self.lan_entry_layout = QVBoxLayout(self.lan_entry)
         self.lan_entry_layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.lan_entry)
         self.build_session_overview(layout)
         self.build_live_workspace(layout)
+        layout.addWidget(self.lan_entry)
         self.connection_dialog=QDialog(self)
         self.connection_dialog.setWindowTitle(self.t('Настройки подключения'))
         self.connection_dialog.resize(760,580)
