@@ -66,3 +66,17 @@ def test_stock_game_opening_manager_does_not_prepare_external_files(tmp_path,mon
     monkeypatch.setattr(steam,'is_deadlock_running',lambda: pytest.fail('unnecessary game lookup'))
     ExternalProfile().update(game,(False,'off',None))
     assert list(game.iterdir()) == [config]
+
+
+def test_first_external_launch_recognizes_installed_r6_before_dmm_writes_gameinfo(tmp_path, monkeypatch):
+    from observer_assist.panorama_external import has_staged_data_mod
+    folder = tmp_path / 'addons2' / 'profile_default'
+    folder.mkdir(parents=True)
+    shipped = tmp_path / 'shipped.vpk'
+    build(shipped)
+    monkeypatch.setattr(panorama_mount, 'standalone_pack', lambda: shipped)
+    candidate = folder / 'pak02_dir.vpk'
+    candidate.write_bytes(b'x' * shipped.stat().st_size)
+    assert not has_staged_data_mod(tmp_path)
+    candidate.write_bytes(shipped.read_bytes())
+    assert has_staged_data_mod(tmp_path)

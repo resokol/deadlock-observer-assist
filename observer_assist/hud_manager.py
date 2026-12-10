@@ -368,8 +368,8 @@ class HudManager(QWidget):
         self.json_mode = QPushButton('Только JSON')
         left.addWidget(self._header_switch('modeSwitch', 'modeChoice', 'Режим работы HUD Manager',
                                            (self.hud_mode, self.json_mode)))
-        self.hud_mode.clicked.connect(lambda: self._set_work_mode(False, selected=True))
-        self.json_mode.clicked.connect(lambda: self._set_work_mode(True, selected=True))
+        self.hud_mode.clicked.connect(lambda: self._set_work_mode(False))
+        self.json_mode.clicked.connect(lambda: self._set_work_mode(True))
         logo = QLabel()
         logo.setPixmap(QIcon(str(APP_ICON)).pixmap(QSize(30, 30)))
         left.addWidget(logo)
@@ -445,10 +445,9 @@ class HudManager(QWidget):
         self.dark_theme.setIcon(theme_icon(theme, 'dark'))
         self.settings.setValue('windowTheme', theme)
 
-    def _set_work_mode(self, json_only, *, selected=False):
+    def _set_work_mode(self, json_only):
         self._json_only = json_only
-        if selected or json_only:
-            self.panorama_enabled.setChecked(True)
+        self.panorama_enabled.setChecked(True)
         self.live_stats.set_graphics_available(not json_only)
         self._refresh_local_minimap()
         (self.json_mode if json_only else self.hud_mode).setChecked(True)

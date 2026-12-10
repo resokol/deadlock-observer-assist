@@ -66,6 +66,6 @@ def test_manager_launches_with_the_requested_camera_speed(tmp_path, monkeypatch)
                                        native_hud={'customMinimapBackdrop': False})
         window.spectator_camera.enabled_box.setChecked(False)
         window.launch_button.click()
-        launch.assert_called_with(False)
+        launch.assert_called_with(False, panorama_health=True, native_hud={'customMinimapBackdrop': False})
     finally:
         window.close()
