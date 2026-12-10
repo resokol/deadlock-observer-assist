@@ -111,12 +111,13 @@ def test_launch_mounts_the_number_variant_and_can_restore_it(monkeypatch, tmp_pa
     steam.launch_deadlock(selective, panorama_health=True, minimap_numbers=label)
 
     assert mounted.read_bytes() == b'custom'
-    assert start.call_args_list[0].args[0][-2:] == [str(mounted), pack]
+    watch_args = start.call_args_list[0].args[0][-2:]
+    assert watch_args == [str(mounted), pack + '|' + panorama_mount._file_id(mounted)]
     assert start.call_args_list[1].args[0] == [str(steam_path), '-applaunch', '1422450', '-condebug']
     panorama_mount.restore(mounted, 'minimap-overlay.vpk')
     assert mounted.read_bytes() == b'custom'
-    panorama_mount.restore(mounted, pack)
-    assert mounted.read_bytes() == b'normal'
+    panorama_mount.restore(mounted, watch_args[1])
+    assert not mounted.exists()
 
 
 @pytest.mark.parametrize('origin', ['cache', 'older-release'])
@@ -142,7 +143,7 @@ def test_release_replaces_known_old_panorama_pack_with_current_bundle(monkeypatc
     panorama_mount.mount(tmp_path, numbers='local')
     assert mounted.read_bytes() == b'current minimap'
     panorama_mount.restore(mounted, 'minimap-logo-fast-pause-rift-midboss-local.vpk')
-    assert mounted.read_bytes() == b'current normal'
+    assert not mounted.exists()
 
     mounted.write_bytes(b'unowned mod')
     with pytest.raises(RuntimeError):
@@ -248,7 +249,7 @@ def test_manager_passes_the_selected_mode_and_remembers_it(app, settings, monkey
         assert not window.selective_hud.isChecked()
         window.selective_hud.click()
         window.launch_button.click()
-        start.assert_called_once_with(True)  # The custom HUD renders structures from telemetry.
+        start.assert_called_once_with(True, native_hud={'customMinimapBackdrop': False})  # The custom HUD renders structures from telemetry.
         assert 'Steam' in window.status.text()
     finally:
         window.close()
@@ -281,7 +282,7 @@ def test_manager_passes_battle_report_colors_to_panorama(app, settings, monkeypa
         manager.hud_packages.set_settings('battle-report', {'leftColor': '#da2222', 'rightColor': '#266baa'})
         manager.launch_button.click()
         start.assert_called_once_with(False, native_hud={
-            'minimapBackground': True, 'elements': {},
+            'minimapBackground': True, 'elements': {}, 'customMinimapBackdrop': False,
             'minimapTeamColors': {'left': '#da2222', 'right': '#266baa'}, 'nativeMinimapColors': True,
         })
         assert manager.minimap_colors.currentData() == 'native'
@@ -303,7 +304,7 @@ def test_manager_remembers_the_minimap_number_mode(app, settings, monkeypatch):
         window.minimap_numbers.setCurrentIndex(window.minimap_numbers.findData('replace'))
         window.minimap_for_observer.setChecked(False)
         window.launch_button.click()
-        start.assert_called_once_with(False, minimap_numbers='replace')
+        start.assert_called_once_with(False, minimap_numbers='replace', native_hud={'customMinimapBackdrop': False})
     finally:
         window.close()
 
@@ -326,7 +327,7 @@ def test_manager_can_exclude_minimap_labels_from_broadcast(app, settings, monkey
         window.minimap_in_broadcast.setChecked(False)
         window.minimap_for_observer.setChecked(False)
         window.launch_button.click()
-        start.assert_called_once_with(False, minimap_numbers='local')
+        start.assert_called_once_with(False, minimap_numbers='local', native_hud={'customMinimapBackdrop': False})
     finally:
         window.close()
 
@@ -953,69 +954,43 @@ def test_database_folder_moves_both_hud_databases_on_restart(app, settings, tmp_
         window.close()
 
 
-def test_json_external_launch_prepares_current_package_without_launch_or_watcher(monkeypatch, tmp_path):
-    root=tmp_path/'bundles'; current=root/'0.4.66'; previous=root/'0.4.65'
-    for folder in (current,previous):
-        folder.mkdir(parents=True)
-    normal=current/'normal.vpk'
-    normal.write_bytes(b'new normal')
-    (previous/'normal.vpk').write_bytes(b'old normal')
-    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path))
-    monkeypatch.setattr(panorama_mount,'packs',lambda:(normal,current/'minimap.vpk'))
-    monkeypatch.setattr(panorama_mount,'_release_directory',lambda:root)
-    process=Mock()
-    monkeypatch.setattr(panorama_mount.subprocess,'Popen',process)
-    citadel=tmp_path/'game'/'citadel'
-    installed=citadel/'addons'/'pak88_dir.vpk'
-    running=lambda:False
-    assert panorama_mount.prepare_external_telemetry(citadel,game_running=running)
-    assert installed.read_bytes()==b'new normal'
-    installed.write_bytes(b'old normal')
-    # An active match is never interrupted or changed.
-    assert not panorama_mount.prepare_external_telemetry(citadel,game_running=lambda:True)
-    assert installed.read_bytes()==b'old normal'
-    assert panorama_mount.prepare_external_telemetry(citadel,game_running=running)
-    assert installed.read_bytes()==b'new normal'
-    process.assert_not_called()
-    installed.write_bytes(b'other mod')
-    with pytest.raises(panorama_mount.PanoramaConflict):
-        panorama_mount.prepare_external_telemetry(citadel,game_running=running)
-    assert installed.read_bytes()==b'other mod'
+@pytest.mark.parametrize('running', [(False, False), (True, False, False)])
+def test_game_exit_and_launch_timeout_remove_session_pack(monkeypatch, tmp_path, running):
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    normal = tmp_path / 'normal.vpk'
+    normal.write_bytes(b'normal')
+    installed = tmp_path / 'pak88_dir.vpk'
+    installed.write_bytes(b'normal')
+    monkeypatch.setattr(panorama_mount, 'packs', lambda: (normal, tmp_path/'minimap.vpk'))
+    monkeypatch.setattr(steam, 'is_deadlock_running', Mock(side_effect=running))
+    clock = iter((0, 0, 91))
+    monkeypatch.setattr(panorama_mount, 'time', SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None))
+    panorama_mount.watch(installed, normal.name + '|' + panorama_mount._file_id(installed))
+    assert not installed.exists()
 
 
-def test_json_external_launch_rechecks_game_before_replacing_package(monkeypatch,tmp_path):
-    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path))
-    pack=tmp_path/'normal.vpk'
-    pack.write_bytes(b'new')
-    monkeypatch.setattr(panorama_mount,'packs',lambda:(pack,tmp_path/'minimap.vpk'))
-    running=Mock(side_effect=[False,True])
-    assert not panorama_mount.prepare_external_telemetry(tmp_path/'citadel',game_running=running)
-    assert not (tmp_path/'citadel'/'addons'/'pak88_dir.vpk').exists()
+def test_old_watcher_keeps_new_session_with_same_package(monkeypatch, tmp_path):
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    normal = tmp_path/'normal.vpk'
+    normal.write_bytes(b'normal')
+    installed = tmp_path/'pak88_dir.vpk'
+    installed.write_bytes(b'normal')
+    monkeypatch.setattr(panorama_mount, 'packs', lambda: (normal, tmp_path/'minimap.vpk'))
+    old = normal.name + '|' + panorama_mount._file_id(installed)
+    panorama_mount._replace(installed, normal)
+    panorama_mount.restore(installed, old)
+    assert installed.read_bytes() == b'normal'
 
 
-def test_json_mode_preparation_runs_without_launching_game(app,settings,monkeypatch,tmp_path):
-    from observer_assist import hud_manager
-    window=HudManager(settings,hud_directory=tmp_path/'huds')
+def test_opening_manager_and_switching_modes_never_mounts_panorama(app, settings, monkeypatch, tmp_path):
+    mount = Mock()
+    monkeypatch.setattr(panorama_mount, 'mount', mount)
+    window = HudManager(settings, hud_directory=tmp_path/'huds')
     try:
-        # Simulate Windows here, leaving actual OS and all live services alone.
-        monkeypatch.setattr(hud_manager,'sys',SimpleNamespace(platform='win32'))
-        monkeypatch.setattr(window,'_start_panorama_log',Mock())
-        monkeypatch.setattr(steam,'find_deadlock_citadel',lambda:tmp_path)
-        launch=Mock()
-        monkeypatch.setattr(steam,'launch_deadlock',launch)
-        prepare=Mock(return_value=True)
-        monkeypatch.setattr(hud_manager,'prepare_external_telemetry',prepare)
-        window.panorama_enabled.setChecked(True)
-        assert not prepare.called
         window.json_mode.click()
-        for _ in range(50):
-            QTest.qWait(30)
-            if not window._json_prepare_timer.isActive():
-                break
-        assert prepare.call_count==1
-        assert 'Mod Manager' in window.external_panorama_status.text()
-        assert not window._json_prepare_timer.isActive()
-        launch.assert_not_called()
+        window.panorama_enabled.setChecked(True)
+        window.hud_mode.click()
+        mount.assert_not_called()
     finally:
         window.close()
 

@@ -18,16 +18,17 @@ NATIVE_HUD_MARKER = b'const nativeHudOptions = null;'
 def normalize_native_hud_options(options):
     if options is None:
         return None
-    if not isinstance(options, dict) or options.keys() - {'minimapBackground', 'elements', 'minimapTeamColors', 'nativeObjectives', 'suppressRiftAnnouncement', 'nativeMinimapColors','objectiveHealthEnabled'}:
+    if not isinstance(options, dict) or options.keys() - {'minimapBackground', 'customMinimapBackdrop', 'elements', 'minimapTeamColors', 'nativeObjectives', 'suppressRiftAnnouncement', 'nativeMinimapColors','objectiveHealthEnabled'}:
         raise ValueError('Некорректные настройки игрового HUD.')
     background = options.get('minimapBackground', True)
+    custom_backdrop = options.get('customMinimapBackdrop', True)
     elements = options.get('elements', {})
     colors = options.get('minimapTeamColors')
     objectives = options.get('nativeObjectives', False)
     suppress_rift = options.get('suppressRiftAnnouncement', False)
     native_minimap_colors = options.get('nativeMinimapColors', False)
     objective_health=options.get('objectiveHealthEnabled',True)
-    if (type(background) is not bool or type(objectives) is not bool or type(suppress_rift) is not bool or type(native_minimap_colors) is not bool or type(objective_health) is not bool or
+    if (type(custom_backdrop) is not bool or type(background) is not bool or type(objectives) is not bool or type(suppress_rift) is not bool or type(native_minimap_colors) is not bool or type(objective_health) is not bool or
             not isinstance(elements, dict) or
             elements.keys() - set(NATIVE_HUD_ELEMENTS) or any(type(value) is not bool for value in elements.values())):
         raise ValueError('Некорректные настройки элементов игрового HUD.')
@@ -35,10 +36,12 @@ def normalize_native_hud_options(options):
                                any(not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value)
                                    for value in colors.values())):
         raise ValueError('Некорректные цвета команд на миникарте.')
-    if background and not elements and colors is None and not objectives and not suppress_rift and not native_minimap_colors and objective_health:
+    if background and custom_backdrop and not elements and colors is None and not objectives and not suppress_rift and not native_minimap_colors and objective_health:
         return None
     normalized = {key: elements[key] for key in NATIVE_HUD_ELEMENTS if key in elements}
     result = {'minimapBackground': background, 'elements': normalized}
+    if not custom_backdrop:
+        result['customMinimapBackdrop'] = False
     if not objective_health: result['objectiveHealthEnabled']=False
     if native_minimap_colors:
         result['nativeMinimapColors'] = True
@@ -69,6 +72,12 @@ def rewrite_native_hud_pack(source, output, options, *, outline=None):
     script = blocks.get(b'DATA', b'')
     if script.count(NATIVE_HUD_MARKER) != 1:
         raise ValueError('Пакет Panorama не поддерживает настройки игрового HUD.')
+    # Previously shipped VPKs have the same contour logic with only the transparency switch.
+    if normalized.get('customMinimapBackdrop') is False and b'nativeHudOptions?.customMinimapBackdrop' not in script:
+        old_gate = b'const backdropEnabled = spectating && nativeHudOptions?.minimapBackground !== false;'
+        if script.count(old_gate) != 1:
+            raise ValueError('Пакет Panorama не поддерживает выбор штатной рамки миникарты.')
+        script = script.replace(old_gate, b'const backdropEnabled = false;')
     body = json.dumps(normalized, separators=(',', ':'), sort_keys=True).encode('ascii')
     blocks[b'DATA'] = script.replace(NATIVE_HUD_MARKER, b'const nativeHudOptions = ' + body + b';', 1)
     resources[ADDON_SCRIPT] = write_resource(kind, blocks)

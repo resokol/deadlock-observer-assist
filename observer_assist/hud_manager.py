@@ -5,9 +5,6 @@ from sqlite3 import Error as SqliteError
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import mkdtemp
-from threading import Event, Thread
-from queue import Empty, SimpleQueue
-from time import monotonic
 
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
 from PySide6.QtGui import QIcon
@@ -40,7 +37,7 @@ from .numeric_input import install_numeric_wheel_filter
 from .minimap_local import LocalMinimapOverlay
 from .native_hud_config import NATIVE_HUD_ELEMENTS, normalize_native_hud_options
 from .panorama_health import PanoramaHealthLog
-from .panorama_mount import PanoramaConflict, prepare_external_telemetry
+from .panorama_mount import PanoramaConflict
 from .panorama_hud_mode import PanoramaTelemetryServer
 from .source_tv_panel import SourceTvPanel
 from .win32 import set_dpi_awareness
@@ -57,13 +54,6 @@ class HudManager(QWidget):
         self._restore_after_capture = False
         self._health_log = None
         self._json_only = False
-        self._json_prepare_cancel = Event()
-        self._json_prepare_results = SimpleQueue()
-        self._json_prepare_worker = None
-        self._json_prepare_next = 0.
-        self._json_prepare_timer = QTimer(self)
-        self._json_prepare_timer.setInterval(500)
-        self._json_prepare_timer.timeout.connect(self._check_external_panorama)
         self._telemetry = None
         self._match_backup = None
         self._broadcast_kda = BroadcastKda(self)
@@ -249,6 +239,7 @@ class HudManager(QWidget):
         hud_workspace = QWidget()
         hud_layout = QVBoxLayout(hud_workspace)
         hud_layout.setContentsMargins(0, 0, 0, 0)
+        hud_layout.addWidget(self._minimap_appearance_controls())
         hud_layout.addWidget(self.hud_library)
         hud_layout.addWidget(launch_group)
         hud_layout.addWidget(self.live_stats.graphics_panel)
@@ -465,60 +456,6 @@ class HudManager(QWidget):
             self._close_desktop_hud()
         else:
             overlay.setChecked(self.settings.value('desktopHudEnabled', False, type=bool))
-        self._sync_external_panorama()
-
-    def _sync_external_panorama(self):
-        # Starting HUD Manager itself in JSON mode prepares native telemetry
-        # for the next ordinary Steam/Mod Manager launch. No game restart.
-        enabled = self._json_only and self.panorama_enabled.isChecked() and sys.platform == 'win32'
-        self._json_prepare_cancel.set()
-        self._json_prepare_timer.stop()
-        self.external_panorama_status.setVisible(enabled)
-        if not enabled:
-            return
-        self._json_prepare_cancel = Event()
-        self._json_prepare_next = 0.
-        self.external_panorama_status.setText(ui_text(self,'Проверяю пакет Panorama для внешнего запуска…'))
-        self._json_prepare_timer.start()
-        self._check_external_panorama()
-
-    def _check_external_panorama(self):
-        # Never scan filesystem / tasklist from the high-frequency telemetry
-        # poll or the GUI thread. At most one preparation worker is active.
-        try:
-            token, ready, error = self._json_prepare_results.get_nowait()
-        except Empty:
-            pass
-        else:
-            self._json_prepare_worker = None
-            if token is self._json_prepare_cancel and not token.is_set():
-                if error:
-                    self.external_panorama_status.setText(ui_text(self,
-                        'Внешний запуск · пакет Panorama не подготовлен: {error}',error=error))
-                    self._json_prepare_timer.stop()
-                    return
-                if ready:
-                    self.external_panorama_status.setText(ui_text(self,
-                        'Panorama подготовлена для запуска через Steam или Mod Manager.'))
-                    self._json_prepare_timer.stop()
-                    return
-                self.external_panorama_status.setText(ui_text(self,
-                    'Игра запущена. Пакет Panorama будет проверен после её закрытия.'))
-                self._json_prepare_next = monotonic() + 3.
-        if (self._json_prepare_worker is not None or self._json_prepare_cancel.is_set()
-                or monotonic() < self._json_prepare_next):
-            return
-        token = self._json_prepare_cancel
-        def work():
-            try:
-                ready = prepare_external_telemetry(steam.find_deadlock_citadel(),
-                                                   cancelled=token.is_set)
-                error = None
-            except Exception as exc:
-                ready,error = False,str(exc)
-            self._json_prepare_results.put((token,ready,error))
-        self._json_prepare_worker = Thread(target=work,daemon=True,name='JSON Panorama setup')
-        self._json_prepare_worker.start()
 
     def _statistics_panel(self):
         sources = QGroupBox('Данные матча')
@@ -532,12 +469,6 @@ class HudManager(QWidget):
         self.panorama_status.setWordWrap(True)
         self.panorama_status.hide()
         source_layout.addWidget(self.panorama_status)
-        self.external_panorama_status = QLabel()
-        self.external_panorama_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.external_panorama_status.setWordWrap(True)
-        self.external_panorama_status.hide()
-        source_layout.addWidget(self.external_panorama_status)
-
         self.source_tv = SourceTvPanel(self)
         self.source_tv.connection_requested.connect(self.source_tv.setVisible)
         source_label = QLabel('Трансляция SourceTV')
@@ -743,14 +674,26 @@ class HudManager(QWidget):
         self.tournaments.apply_shared(state)
         self._show_synced_series(series)
 
-    def _native_hud_controls(self):
-        group = QGroupBox('Штатный HUD Deadlock')
+    def _minimap_appearance_controls(self):
+        group = QGroupBox('Миникарта')
         layout = QFormLayout(group)
         self.minimap_background = QCheckBox('Показывать фон миникарты')
         self.minimap_background.setChecked(self.settings.value('nativeHud/minimapBackground', True, type=bool))
         self.minimap_background.toggled.connect(
             lambda visible: self.settings.setValue('nativeHud/minimapBackground', visible))
         layout.addRow(self.minimap_background)
+        self.custom_minimap_backdrop = QCheckBox('Заменять штатную рамку миникарты контурным фоном')
+        self.custom_minimap_backdrop.setChecked(self.settings.value('nativeHud/customMinimapBackdrop', False, type=bool))
+        self.custom_minimap_backdrop.toggled.connect(
+            lambda enabled: self.settings.setValue('nativeHud/customMinimapBackdrop', enabled))
+        self.custom_minimap_backdrop.setEnabled(self.minimap_background.isChecked())
+        self.minimap_background.toggled.connect(self.custom_minimap_backdrop.setEnabled)
+        layout.addRow(self.custom_minimap_backdrop)
+        return group
+
+    def _native_hud_controls(self):
+        group = QGroupBox('Штатный HUD Deadlock')
+        layout = QFormLayout(group)
         self.minimap_colors = QComboBox()
         for caption, mode in (('Штатные цвета игры', 'native'), ('Цвета HUD (метки)', 'hud')):
             self.minimap_colors.addItem(caption, mode)
@@ -966,8 +909,9 @@ class HudManager(QWidget):
                     native['nativeMinimapColors'] = True
         try:
             native_options = normalize_native_hud_options(native)
-            if native_options is not None:
-                options['native_hud'] = native_options
+            contour = self.custom_minimap_backdrop.isChecked()
+            if native_options or contour or selective or options.get('panorama_health') or options.get('minimap_numbers'):
+                options['native_hud'] = {**(native_options or {}), 'customMinimapBackdrop': contour}
             try:
                 steam.launch_deadlock(selective, **options)
             except PanoramaConflict as conflict:
@@ -1078,7 +1022,6 @@ class HudManager(QWidget):
                 self._telemetry.set_minimap_state(None)
                 self._telemetry.telemetry = None
         self._start_panorama_log()
-        self._sync_external_panorama()
 
     def _start_panorama_log(self):
         enabled = self.panorama_enabled.isChecked()
@@ -1219,8 +1162,6 @@ class HudManager(QWidget):
         self.tournaments.stop()
         self.tournament_store.close()
         self._health_timer.stop()
-        self._json_prepare_timer.stop()
-        self._json_prepare_cancel.set()
         self._backup_timer.stop()
         self._broadcast_kda.close()
         if self._telemetry:

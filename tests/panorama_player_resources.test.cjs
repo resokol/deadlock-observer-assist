@@ -35,8 +35,8 @@ const charge = (start, degrees, classes = []) => panel('', ['charge', 'has_charg
     new Panel('progress', ['charge_fg'], [], {style: {clip: `radial( 50.0% 50.0%, ${start}deg, ${degrees}deg )`}}),
 ]);
 
-for (const transparent of [false, true]) test('preserves both floor layers with ' +
-    (transparent ? 'transparent HUD' : 'the released contour backdrop'), () => {
+for (const mode of ['contour', 'transparent', 'stock']) test('preserves both floor layers with minimap mode ' + mode, () => {
+    const transparent = mode === 'transparent';
     const frame = new Panel('minimap_frame', [], [], {style: {opacity: '0.85',
         backgroundImage: 'stock-image', backgroundColor: 'transparent', opacityMask: 'stock-mask'}});
     const street = new Panel('minimap_location', [], [], {style: {opacity: '0.8'}});
@@ -50,8 +50,8 @@ for (const transparent of [false, true]) test('preserves both floor layers with 
     ]);
     let now = 1000;
     let sample;
-    const configured = transparent ? script.replace('const nativeHudOptions = null;',
-        'const nativeHudOptions = {minimapBackground:false};') : script;
+    const configured = script.replace('const nativeHudOptions = null;',
+        'const nativeHudOptions = ' + JSON.stringify({minimapBackground: !transparent, customMinimapBackdrop: mode !== 'stock'}) + ';');
     vm.runInNewContext(configured, {Date: {now: () => now}, $: {
         CreatePanel(type,parent,id) {
             const image = new Panel(id, [], [], {paneltype:type});
@@ -63,11 +63,11 @@ for (const transparent of [false, true]) test('preserves both floor layers with 
     }});
     sample();
     // The full transparent HUD pass can also hide the stock frame. It never mounts a backdrop.
-    assert.equal(frame.style.opacity, '0.0');
+    assert.equal(frame.style.opacity, mode === 'stock' ? '0.85' : '0.0');
     assert.equal(frame.style.backgroundImage, 'stock-image');
     assert.equal(frame.style.opacityMask, 'stock-mask');
     const backdrop = terrain.FindChildTraverse('DhmMinimapBackdrop');
-    if (transparent) assert.equal(backdrop, undefined);
+    if (mode !== 'contour') assert.equal(backdrop, undefined);
     else {
         assert.equal(backdrop.image, 's2r://panorama/images/doa/minimap_surface.vsvg');
         assert.equal(backdrop.style.zIndex, '-4');

@@ -61,3 +61,19 @@ def test_rewrites_only_the_config_marker_and_preserves_stock_resources(tmp_path)
     with pytest.raises(ValueError, match='настрой'):
         rewrite_native_hud_pack(outdated, output, options)
     assert output.read_bytes() == saved
+
+
+def test_stock_frame_in_previous_pack_keeps_pov_script(tmp_path):
+    from observer_assist.build_panorama_health import compose_sampler
+    from observer_assist.native_hud_config import rewrite_native_hud_pack
+
+    script = compose_sampler(False, 'off')
+    old = script.replace(b' &&\n            nativeHudOptions?.customMinimapBackdrop !== false', b'')
+    assert old != script
+    source = tmp_path / 'old.vpk'
+    target = tmp_path / 'configured.vpk'
+    write_vpk(source, {ADDON_SCRIPT: write_resource(8, {b'DATA': old})})
+    rewrite_native_hud_pack(source, target, {'customMinimapBackdrop': False})
+    _, blocks = read_resource(read_vpk(target, {ADDON_SCRIPT})[ADDON_SCRIPT])
+    assert b'const backdropEnabled = false;' in blocks[b'DATA']
+    assert b'[DOA-POV-ROSTER-PART]' in blocks[b'DATA']

@@ -103,13 +103,6 @@ def _mid_boss_pack(rift):
     return rift.with_stem(f'{rift.stem}-midboss')
 
 
-def fast_normal_available():
-    normal, _ = packs()
-    fast = _fast_pack(normal)
-    rift = _rift_pack(fast)
-    return _mid_boss_pack(rift).is_file() or rift.is_file() or fast.is_file()
-
-
 def _variants(normal, minimap):
     logo = _logo_pack(minimap)
     normal_fast, logo_fast = _fast_pack(normal), _fast_pack(logo)
@@ -154,57 +147,24 @@ def _configure_pack(selected, options, stock_index):
     return rewrite_native_hud_pack(selected, target, options, outline=outline)
 
 
+def _file_id(path):
+    stat = path.stat()
+    return f'{stat.st_ino}-{stat.st_mtime_ns}'
+
+
 def restore(installed, mounted=None):
-    normal, minimap = packs()
-    if not installed.is_file() or not normal.is_file():
+    """Remove only a recognized manager pack from this launch."""
+    if installed.is_symlink() or installed.parent.is_symlink() or not installed.is_file():
         return
-    installed_digest = _digest(installed)
-    if installed_digest == _digest(normal):
+    name, _, expected_id = (mounted or '').partition('|')
+    file_id = _file_id(installed)
+    if expected_id and expected_id != file_id:
         return
-    if any((mounted is None or path.name == mounted) and path.is_file() and _digest(path) == installed_digest
-           for path in _known_packs((normal, minimap))):
-        _replace(installed, normal)
-
-
-def prepare_external_telemetry(citadel, *, game_running=None, cancelled=lambda: False):
-    """Keep the current normal telemetry pack available for external launches.
-
-    Unlike mount(), this never launches or watches the game. Only our own
-    known packages (or an empty slot) may be prepared, with Deadlock closed.
-    An externally managed/unknown package is left untouched.
-    """
-    if game_running is None:
-        from .steam import is_deadlock_running
-        game_running = is_deadlock_running
-    if cancelled() or game_running():
-        return False
-    normal, minimap = packs()
-    if not normal.is_file():
-        raise RuntimeError('Пакет Panorama не установлен. Переустановите HUD Manager.')
-    installed = Path(citadel) / 'addons' / 'pak88_dir.vpk'
-    target_digest = _digest(normal)
-    if installed.is_symlink() or installed.parent.is_symlink():
-        raise PanoramaConflict(installed)
-    previous = _digest(installed) if installed.is_file() else None
-    if previous == target_digest:
-        return True
-    if installed.exists() and (previous is None or not any(
-            path.is_file() and _digest(path) == previous
-            for path in _known_packs((normal, minimap)))):
-        raise PanoramaConflict(installed)
-    # Check again immediately before changing any installed file. A game or
-    # external mod manager may have started while we inspected old packages.
-    if cancelled() or game_running():
-        return False
-    if previous is None:
-        _seed(installed, normal)
-        if not installed.is_file() or _digest(installed) != target_digest:
-            raise PanoramaConflict(installed)
-    else:
-        if not installed.is_file() or installed.is_symlink() or _digest(installed) != previous:
-            raise PanoramaConflict(installed)
-        _replace(installed, normal)
-    return True
+    digest = _digest(installed)
+    if any((not name or path.name == name) and path.is_file() and _digest(path) == digest
+           for path in _known_packs(packs())):
+        if installed.is_file() and _file_id(installed) == file_id:
+            installed.unlink()
 
 
 def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
@@ -228,6 +188,8 @@ def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
         selected = _configure_pack(selected, normalize_native_hud_options(native_hud), citadel / 'pak01_dir.vpk')
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
+    if installed.is_symlink() or installed.parent.is_symlink():
+        raise PanoramaConflict(installed)
     if not installed.exists():
         _seed(installed, normal)
     installed_digest = _digest(installed)
@@ -241,7 +203,7 @@ def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
     else:
         argv.extend(['-m', 'observer_assist.panorama_mount'])
     try:
-        subprocess.Popen([*argv, str(installed), selected.name], creationflags=subprocess.DETACHED_PROCESS,
+        subprocess.Popen([*argv, str(installed), selected.name + '|' + _file_id(installed)], creationflags=subprocess.DETACHED_PROCESS,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         restore(installed)
@@ -255,6 +217,7 @@ def watch(installed, mounted=None):
     deadline = time.monotonic() + 90
     seen = False
     absent = 0
+    failures = 0
     while True:
         try:
             running = is_deadlock_running()
@@ -265,15 +228,15 @@ def watch(installed, mounted=None):
             seen, absent = True, 0
         else:
             absent += 1
-            if (seen and absent >= 2) or time.monotonic() >= deadline:
-                break
+            if (seen and absent >= 2) or (not seen and time.monotonic() >= deadline):
+                try:
+                    restore(installed, mounted)
+                    return
+                except OSError:
+                    failures += 1
+                    if failures >= 5:
+                        return
         time.sleep(2)
-    for _ in range(5):
-        try:
-            restore(installed, mounted)
-            return
-        except OSError:
-            time.sleep(1)
 
 
 if __name__ == '__main__':

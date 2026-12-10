@@ -39,9 +39,7 @@ Game&nbsp;&nbsp; core
 включите <b>«Читать данные из Deadlock (Panorama)»</b>. В разделе <b>«HUD»</b> выберите активный HUD
 и включите <b>«Оверлей на рабочем столе»</b>.</p>
 <p>Для выдачи позиций в POV Manager без графики выберите «Только JSON» и включите
-чтение Panorama. При закрытой игре менеджер подготовит свой обычный пакет Panorama.
-После сообщения о готовности можно запускать Deadlock из Steam или Deadlock Mod Manager
-с параметром <code>-condebug</code>. Чужие пакеты не заменяются.</p>
+чтение Panorama. Нажмите «Запустить Deadlock» в HUD Manager. Пакет Panorama подключается на время игры.</p>
 <h3>4. Откройте матч</h3>
 <p>Запустите Deadlock через HUD Manager. В настройках игры выберите оконный режим
 без рамки, войдите в наблюдение за матчем и выберите героя. Для появления данных
@@ -66,10 +64,7 @@ SETUP_EN = """
 When you use <b>Launch Deadlock</b>, HUD Manager adds <code>-condebug</code>
 to the launch command so the game writes its console log.</p>
 <h3>2. Check the mod search paths</h3>
-<p>With the game closed, back up <code>game/citadel/gameinfo.gi</code> in
-your Deadlock installation. Under <code>FileSystem → SearchPaths</code>,
-insert the first three lines below immediately before the existing
-<code>Game citadel</code> and <code>Game core</code> entries. Keep all other entries in order.</p>
+<p>Click Launch Deadlock in HUD Manager. The Panorama package is mounted for that game session.</p>
 <pre>Mod   citadel
 Write citadel
 Game  citadel/addons

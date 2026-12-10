@@ -84,6 +84,7 @@ HUD и JSON	HUD and JSON
 Показывать локальные метки наблюдателю	Show local markers to the observer
 Показывать метки в трансляции	Show markers in the broadcast
 Показывать фон миникарты	Show minimap background
+Заменять штатную рамку миникарты контурным фоном	Replace the stock minimap frame with the contour background
 Применяется при следующем запуске Deadlock через менеджер.	Applies the next time Deadlock is launched through the manager.
 Миникарта	Minimap
 Верхняя панель	Top bar

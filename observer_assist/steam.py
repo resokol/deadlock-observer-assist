@@ -91,7 +91,7 @@ def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off',
         installed = panorama_mount.mount(find_deadlock_citadel(), minimap_only=selective_hud, numbers=minimap_numbers)
     elif selective_hud:
         installed = panorama_mount.mount(find_deadlock_citadel())
-    elif panorama_health and panorama_installed and panorama_mount.fast_normal_available():
+    elif panorama_health and panorama_installed:
         installed = panorama_mount.mount(find_deadlock_citadel(), minimap_only=False)
     elif panorama_installed:
         try:

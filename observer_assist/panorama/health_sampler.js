@@ -500,7 +500,8 @@ const nativeHudOptions = null;
         const location = validPanel(minimap) ? minimap.FindChildTraverse?.('minimap_location') : null;
         const spectating = (colors || container || location) && isSpectating(minimap);
         // The transparent-background option already hides the frame with the other HUD panels.
-        const backdropEnabled = spectating && nativeHudOptions?.minimapBackground !== false;
+        const backdropEnabled = spectating && nativeHudOptions?.minimapBackground !== false &&
+            nativeHudOptions?.customMinimapBackdrop !== false;
         const frame = backdropEnabled ? container?.FindChildTraverse('minimap_frame') : null;
         const terrain = backdropEnabled ? container?.FindChildTraverse('MinimapBackgroundTest') : null;
         updateMinimapBackdrop(frame?.IsValid() ? frame : null, terrain?.IsValid() ? terrain : null);
