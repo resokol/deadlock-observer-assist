@@ -46,6 +46,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StandaloneStatsMod}"; DestDir: "{app}\ModManager"; Flags: ignoreversion
 Source: "{#AssetDir}\Panorama\*.vpk"; DestDir: "{app}\Panorama\{#Version}"; Flags: ignoreversion
 Source: "{#AssetDir}\GameIcons\catalog.json"; DestDir: "{localappdata}\DeadlockHUDManager\GameIcons"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#AssetDir}\GameIcons\icons-*.webp"; DestDir: "{localappdata}\DeadlockHUDManager\GameIcons"; Flags: onlyifdoesntexist uninsneveruninstall

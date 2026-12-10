@@ -97,3 +97,23 @@ export class MatchEvents {
         return this.#kills;
     }
 }
+
+
+// Use the replicated match clock. Demo ticks are not elapsed match time after
+// pauses or a late spectator join. Older recordings only have the start time.
+export function matchClockSeconds(rules, tick, tickRate) {
+    if (!Number.isFinite(tickRate) || tickRate <= 0 || !Number.isSafeInteger(tick)) return null;
+    const updated = rules.getField('m_pGameRules.m_nMatchClockUpdateTick');
+    const elapsed = rules.getField('m_pGameRules.m_flMatchClockAtLastUpdate');
+    if (Number.isSafeInteger(updated) && updated > 0 && tick >= updated &&
+        Number.isFinite(elapsed) && elapsed >= 0) {
+        const paused = rules.getField('m_pGameRules.m_bServerPaused');
+        return elapsed + (paused ? 0 : (tick - updated) / tickRate);
+    }
+    const start = rules.getField('m_pGameRules.m_flGameStartTime');
+    const totalPaused = rules.getField('m_pGameRules.m_nTotalPausedTicks') ?? 0;
+    const pauseStart = rules.getField('m_pGameRules.m_nPauseStartTick');
+    const currentPause = rules.getField('m_pGameRules.m_bServerPaused') &&
+        Number.isInteger(pauseStart) && pauseStart > 0 ? Math.max(0, tick - pauseStart) : 0;
+    return Number.isFinite(start) && start > 0 ? (tick - totalPaused - currentPause) / tickRate - start : null;
+}

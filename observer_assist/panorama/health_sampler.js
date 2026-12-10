@@ -973,6 +973,7 @@ const nativeHudOptions = null;
                 portraitX: Number.isFinite(portraitX) ? portraitX : undefined,
                 hero: labelText(firstLabel(row, 'HeroName')),
                 souls: soulLabel(row, 'SoulsValue'),
+                objectiveDamage: matchEnded ? undefined : doaObjectiveDamage(row),
                 level: readNumber(firstLabel(row, 'HeroLevelLabel')),
                 kills: matchEnded ? undefined : readNumber(firstLabel(row, 'kills')),
                 deaths: matchEnded ? undefined : readNumber(firstLabel(row, 'deaths')),

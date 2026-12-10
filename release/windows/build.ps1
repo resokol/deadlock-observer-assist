@@ -37,6 +37,8 @@ $spec = Join-Path $work 'spec'
 $build = Join-Path $work 'cache'
 $release = Join-Path $work 'release-config.json'
 $embedded = Join-Path $root 'observer_assist\_release_keys.py'
+$standaloneName = 'HUD-Player-Positions-and-Stats-r5.vpk'
+$standalone = Join-Path $work $standaloneName
 $sourceTv = Join-Path $root 'observer_assist\source_tv'
 $parser = Join-Path $sourceTv 'node_modules\@deademx\deadlock'
 $nodeLicense = Join-Path (Split-Path -Parent $Node) 'LICENSE'
@@ -66,6 +68,8 @@ New-Item -ItemType Directory -Force -Path $work,$OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 Push-Location $root
 try {
+    & $Python -m tools.build_standalone_stats_mod $standalone
+    if ($LASTEXITCODE -ne 0) { throw 'Standalone Mod Manager VPK build failed' }
     $version = & $Python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
     if ($LASTEXITCODE -ne 0) { throw 'Could not read application version' }
     $config = @{version=$version;licenseKey=$LicensePublicKey;updateKey=$UpdatePublicKey;channel=$Channel;activation=$Activation}
@@ -94,7 +98,7 @@ try {
     Get-ChildItem (Join-Path $sourceTv 'node_modules') | Where-Object {$_.Name -ne '.bin'} |
         Copy-Item -Destination $modules -Recurse -Force
     $bundledNode = Join-Path $runtime 'node.exe'
-    & $bundledNode --check (Join-Path $runtime 'reader.mjs')
+    & $bundledNode (Join-Path $runtime 'reader.mjs') --check-runtime
     if ($LASTEXITCODE -ne 0) { throw 'Bundled SourceTV reader check failed' }
     Push-Location $runtime
     try {
@@ -103,8 +107,9 @@ try {
     } finally { Pop-Location }
     $setupArchitecture = @()
     if ($SetupArchX64) { $setupArchitecture += "/DSetupArchX64=1" }
-    & $Compiler @setupArchitecture "/DVersion=$version" "/DAppDir=$app" "/DAssetDir=$Assets" "/DOutDir=$OutDir" "/DIconFile=$icon" (Join-Path $PSScriptRoot 'manager.iss')
+    & $Compiler @setupArchitecture "/DVersion=$version" "/DAppDir=$app" "/DAssetDir=$Assets" "/DStandaloneStatsMod=$standalone" "/DOutDir=$OutDir" "/DIconFile=$icon" (Join-Path $PSScriptRoot 'manager.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Windows installer compilation failed' }
+    Copy-Item -LiteralPath $standalone -Destination (Join-Path $OutDir $standaloneName) -Force
     Get-Item -LiteralPath (Join-Path $OutDir "Deadlock-HUD-Manager-Setup-$version.exe")
 } finally {
     if ($createdEmbedded -and (Test-Path -LiteralPath $embedded)) { Remove-Item -LiteralPath $embedded }

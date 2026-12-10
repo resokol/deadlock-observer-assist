@@ -608,3 +608,23 @@ def test_partial_delayed_relay_fills_only_missing_cumulative_data_for_exact_matc
     assert second==native['teams'][0]['players'][1]
     assert fill_kda(native,[{**relay,'matchId':'151268431'}]) is native
     assert fill_kda(native,[{**relay,'gameSeconds':803}]) is native
+
+
+def test_one_missing_player_does_not_hide_other_players_builds_or_reset_kda():
+    mid = '151906704'
+    native = {'matchId':mid, 'gameClock':'10:44','teams':[
+        {'side':side,'players':[{'name':f'{side}-{i}', 'heroId':i+1, 'kills':int(i==0),
+                                 'deaths':0,'assists':0} for i in range(6)]} for side in (2,3)]}
+    relay = {'matchId':mid,'gameSeconds':643,'players':[
+        {'name':p['name'],'team':t['side'],'heroId':p['heroId'],'kills':5,'deaths':2,'assists':8,
+         'heroDamage':700,'heroHealing':0,'objectiveDamage':33,'ownedItems':[100]}
+        for t in native['teams'] for p in t['players']]}
+    relay['players'][-1]['heroId'] = 99
+    result = fill_kda(native,[relay])
+    players = [p for t in result['teams'] for p in t['players']]
+    assert players[0]['kills'] == 1
+    assert players[1]['kills'] == 5 and players[1]['assists'] == 8
+    assert all(p['heroDamage']==700 and p['ownedItemIds']==[100] and p['heroHealing']==0 for p in players[:-1])
+    assert 'heroDamage' not in players[-1] and 'ownedItemIds' not in players[-1]
+    result = fill_kda(native,[{**relay,'gameSeconds':630}])
+    assert 'ownedItemIds' not in result['teams'][0]['players'][1]

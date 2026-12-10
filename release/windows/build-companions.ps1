@@ -95,7 +95,7 @@ try {
                 Copy-Item -Destination $modules -Recurse -Force
             Push-Location $runtime
             try {
-                & (Join-Path $runtime 'node.exe') --input-type=module -e "await import('@deademx/deadlock'); await import('./objectives.mjs')"
+                & (Join-Path $runtime 'node.exe') (Join-Path $runtime 'reader.mjs') --check-runtime
                 if ($LASTEXITCODE -ne 0) { throw 'Bundled Stat Manager SourceTV parser check failed' }
             } finally { Pop-Location }
         }

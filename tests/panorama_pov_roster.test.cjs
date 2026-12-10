@@ -6,7 +6,7 @@ const {test} = require('node:test');
 const script = ['spectator_slots.js','pov_roster.js'].map(name =>
     fs.readFileSync(path.join(__dirname,'../observer_assist/panorama',name),'utf8')).join('\n');
 
-function fixture({intermediateIdentity=false, staleTop=false, duplicateLabels=false} = {}) {
+function fixture({standalone=false, intermediateIdentity=false, staleTop=false, duplicateLabels=false} = {}) {
     let matchId='150779937', spectator=true, finished=false;
     let clock=1_800_000_000_000, next;
     const messages=[];
@@ -49,14 +49,15 @@ function fixture({intermediateIdentity=false, staleTop=false, duplicateLabels=fa
     top.FindChildTraverse=id=>id==='TeamFriendly'?{FindChildTraverse:()=>containers[0]}:
         id==='TeamEnemy'?{FindChildTraverse:()=>containers[1]}:null;
     const end=panel('MatchEnd',root);
-    end.BHasClass=c=>finished&&['ShowMatchEnd','MatchFinished'].includes(c);
+    end.paneltype='CitadelHudMatchEnd';
+    end.BHasClass=c=>finished&&['ShowMatchEnd','MatchFinished',finished].includes(c);
     root.FindChildTraverse=id=>({TopBar:staleTop?obsolete:top, minimap_persp:staleTop?minimap:null, MatchEnd:end,
         ClientServerDebugStats:intermediateIdentity?null:{text:'Match ID '+matchId}})[id]||null;
-    vm.runInNewContext(script, {$:{GetContextPanel:()=>root,Schedule:(_,fn)=>next=fn,Msg:s=>messages.push(s)},
+    vm.runInNewContext(standalone ? script.replace('const useHudMatchId = false;', 'const useHudMatchId = true;') : script, {$:{GetContextPanel:()=>root,Schedule:(_,fn)=>next=fn,Msg:s=>messages.push(s)},
         Date:{now:()=>clock},Math});
     const tick=()=>{clock+=750;next();};
-    const packets=()=>{
-        const parts=messages.filter(m=>m.startsWith('[DOA-POV-ROSTER-PART] ')).map(m=>JSON.parse(m.slice('[DOA-POV-ROSTER-PART] '.length)));
+    const packets=(marker='[DOA-POV-ROSTER-PART] ')=>{
+        const parts=messages.filter(m=>m.startsWith(marker)).map(m=>JSON.parse(m.slice(marker.length)));
         return Array.from(new Set(parts.map(p=>p.sequence))).map(seq=>JSON.parse(parts.filter(p=>p.sequence===seq)
             .sort((a,b)=>a.index-b.index).map(p=>p.part).join('')));
     };
@@ -105,4 +106,41 @@ test('native minimap sibling wins over obsolete topbar returned by traversal',()
     f.tick();f.tick();
     const [data]=f.packets();
     assert.equal(data.teams.flatMap(t=>t.players).length,12);
+});
+test('reads an ID-only name or a single hidden nickname on a confirmed card',()=>{
+    const f=fixture();
+    const card=f.cards[0][0];
+    card.FindChildrenWithClassTraverse=()=>[];
+    card.FindChildTraverse=id=>id==='PlayerName'?{text:'Player by ID',visible:false}:null;
+    f.tick();f.tick();
+    assert.equal(f.packets()[0].teams[0].players[0].name,'Player by ID');
+});
+
+test('standalone end uses the last live match and waits for a native winner',()=>{
+    for (const [id, victory, side] of [['', 'Team1Victory', 2], ['150779937', 'Team2Victory', 3]]) {
+        const f=fixture({standalone:true});
+        f.setMatch(id);
+        const finals=()=>f.packets('[DOA-TELEMETRY-PART] ').filter(row=>row.kind==='match-end');
+        f.setFinished(victory);f.tick();assert.equal(finals().length,0);
+        f.setFinished(false);f.tick();f.tick();
+        f.setSpectator(false);f.setFinished(true);f.tick();
+        assert.equal(finals()[0].finalEvidence,'native-visible-match-end');
+        assert.equal(finals()[0].winningSide,undefined);
+        f.setFinished(victory);f.tick();
+        assert.equal(finals()[1].winningSide,side);
+        assert.equal(finals()[1].matchId,id || undefined);
+        f.setMatch('150779938');f.tick();
+        assert.equal(finals().length,2);
+    }
+});
+
+test('objective total comes only from the numeric label of this portrait', () => {
+    const helpers = fs.readFileSync(path.join(__dirname, '../observer_assist/panorama/spectator_slots.js'), 'utf8');
+    const read = vm.runInNewContext(helpers+';doaObjectiveDamage');
+    const card = values => ({FindChildrenWithClassTraverse: cls => cls === 'objDamageLabel' ? values : []});
+    const label = text => ({text,BHasClass:()=>false});
+    assert.equal(read(card([{text:'123',BHasClass:()=>true},label('12\u00a0345')])), 12345);
+    assert.equal(read(card([label('0')])), 0);
+    assert.equal(read(card([label('{i:objective_damage}')])), undefined);
+    assert.equal(read(card([label('1'),label('2')])), undefined);
 });

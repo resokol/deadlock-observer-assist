@@ -1429,8 +1429,8 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                      OR n.team_id=CASE r.side WHEN 2 THEN tm.amber_team_id ELSE tm.sapphire_team_id END)
             WHERE {where} ORDER BY played_at, r.match_id, r.side, r.slot''', values).fetchall()
 
-    def saved_live_kda(self, match_id):
-        """Last observed counters for a reconnect to an unfinished, unedited game."""
+    def saved_live_players(self, match_id):
+        """Last measured player totals for an unfinished, unedited match."""
         with self._lock:
             if self._db.execute('SELECT 1 FROM history_local_changes WHERE match_id=?', (match_id,)).fetchone():
                 return ()
@@ -1441,10 +1441,19 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
         for row in rows:
             counters = {key: int(row[key]) for key in ('kills', 'deaths', 'assists')
                         if row[key] is not None and row[key] >= 0 and float(row[key]).is_integer()}
+            for column, field in (('hero_damage','heroDamage'), ('objective_damage','objectiveDamage'),
+                                  ('healing','healing'), ('souls','souls')):
+                if row[column] is not None:
+                    counters[field] = row[column]
+            if row['broadcast_build']:
+                counters['ownedItemIds'] = json.loads(row['broadcast_build'])
             teams.setdefault(row['side'], []).append({
                 'name': row['name'], 'accountId': row['account_id'], 'heroId': row['hero_id'],
                 'hero': row['hero_name'], **counters})
         return rows[0]['duration_seconds'], teams
+
+    def saved_live_kda(self, match_id):
+        return self.saved_live_players(match_id)
 
     def latest_completed_match(self, tournament_id=None):
         with self._lock:

@@ -9,3 +9,15 @@ function doaSpectatorCards(team) {
     }
     return cards;
 }
+
+// Valve's top bar puts a localized heading and the measured value in the
+// same class. Only an unambiguous integer on this player's card is a total.
+function doaObjectiveDamage(card) {
+    const values = new Set();
+    for (const label of card.FindChildrenWithClassTraverse?.('objDamageLabel') || []) {
+        if (label.BHasClass?.('objDamageTitle') || typeof label.text !== 'string') continue;
+        const text = label.text.trim().replace(/[\s\u00a0\u202f]/g, '');
+        if (/^\d{1,9}$/.test(text)) values.add(Number(text));
+    }
+    return values.size === 1 ? [...values][0] : undefined;
+}

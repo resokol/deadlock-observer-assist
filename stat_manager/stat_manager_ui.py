@@ -646,7 +646,7 @@ class StatManagerWindow(QWidget):
             return round(n*60/seconds) if n is not None and seconds > 0 else None
         rows = []
         raw_names = []
-        from .stat_manager import matching_player_slot
+        from .hud_feed import matching_player_slot, merge_player_fields, player_values
         retained = {}
         if frame.get('matchId') and str(frame['matchId']) == str(self.match_id):
             for side, slot, known in self.slots:
@@ -656,25 +656,22 @@ class StatManagerWindow(QWidget):
                 if not isinstance(player, dict):
                     continue
                 raw_names.append(player.get('name'))
-                souls = player.get('souls', player.get('netWorth'))
                 side = team.get('side')
                 candidates = retained.get(side, {})
-                known = candidates.get(matching_player_slot(player, candidates), {})
-                def metric(*keys):
-                    return next((row[key] for row in (player, known) for key in keys
-                                 if number(row.get(key)) is not None), None)
-                kda_keys = ('kills', 'deaths', 'assists')
-                kda = [metric(key) for key in kda_keys]
-                if all(number(v) == 0 for v in kda) and any((number(known.get(k)) or 0) > 0 for k in kda_keys):
-                    kda = [known.get(k, v) for k, v in zip(kda_keys, kda)]
-                damage_rate = rate(metric('heroDamage'))
+                known = candidates.get(matching_player_slot(player, candidates))
+                row = player_values(player)
+                if known:
+                    merge_player_fields(row, player_values(known), same_tick=True)
+                souls = row.get('souls')
+                kda = [row.get(k) for k in ('kills','deaths','assists')]
+                damage_rate = rate(row.get('heroDamage'))
                 if damage_rate is None:
-                    damage_rate = metric('damagePerMinute')
+                    damage_rate = row.get('damagePerMinute')
                 team_name = team.get('name') or {2: 'Amber', 3: 'Sapphire'}.get(side, side)
                 rows.append((value(team_name), value(player.get('displayName') or player.get('name')),
                              value(player.get('hero')), '/'.join(value(v) for v in kda),
                              value(souls), value(rate(souls)), value(damage_rate),
-                             value(metric('heroHealing','healing')), value(metric('objectiveDamage'))))
+                             value(row.get('healing')), value(row.get('objectiveDamage'))))
         from observer_assist.pov_match_data import read_pov_snapshot
         order = read_pov_snapshot(self.snapshots.get('pov'), by_position=True)
         if (order and order.match_id and order.match_id == str(frame.get('matchId'))
@@ -2791,7 +2788,7 @@ class StatManagerWindow(QWidget):
                     return bool(report and report.get('applied') and error is None)
                 return False
             self.events.put((generation, kind, value))
-            if capture is not None and kind not in ('tournament_sync', 'tournament_sync_status'):
+            if capture is not None and kind in ('match','hud','pov','source_tv','panorama'):
                 try:
                     if capture.observe(kind, value):
                         terminal = kind=='match' and isinstance(value,dict) and (value.get('final') is True or value.get('matchEnded') is True)
@@ -2804,7 +2801,7 @@ class StatManagerWindow(QWidget):
             args.archive.parent.mkdir(parents=True, exist_ok=True)
             if self.history_store is not None:
                 store = self.history_store
-                args.load_saved_kda = store.saved_live_kda
+                args.load_saved_kda = store.saved_live_players
                 def save_final(records):
                     try:
                         if store.ingest_game_final_matches(records):
@@ -3068,6 +3065,9 @@ class StatManagerWindow(QWidget):
             self.set_status(value)
         elif kind == 'source_error':
             self.source_error(value)
+        elif kind == 'hud_stale':
+            self.source_indicator.setText(self.source_kind.currentText() + ' · ' + self.t('Ожидание данных'))
+            self.set_status('Ожидание сигнала · последние полученные данные')
         elif kind == 'source_ready':
             self.source_indicator.setText(self.source_kind.currentText() + ' · ' + self.t('Подключено'))
             self.source_error('')

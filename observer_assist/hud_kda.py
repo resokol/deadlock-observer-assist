@@ -577,30 +577,54 @@ def _cumulative_backfill(snapshot, history, current):
                    and 0 <= current - row['gameSeconds'] <= 60), None)
     if source is None:
         return snapshot
-    native_players = [p for t in snapshot['teams'] for p in t['players']]
-    native_zero = bool(native_players) and all(
-        all(p.get(field) in (None, 0) for field in STATS) for p in native_players)
+    age = current - source['gameSeconds']
     teams, changed = [], False
     for team in snapshot['teams']:
         players = []
         for player in team['players']:
             name = _name(player.get('name'))
             account = player.get('_accountId', player.get('accountId'))
-            candidates = [p for p in source['players']
-                          if p.get('team') == team['side'] and
-                          ((type(account) is int and account > 0 and p.get('accountId') == account) or
-                           (not account and name and _name(p.get('name')) == name))]
-            if len(candidates) != 1:
+            def matches(p):
+                if p.get('team') != team['side']:
+                    return False
+                other = p.get('accountId')
+                if account and other:
+                    return str(account) == str(other)
+                return bool(name and _name(p.get('name')) == name)
+
+            candidates = [p for p in source['players'] if matches(p)]
+            unique_native = account or sum(_name(p.get('name')) == name for p in team['players']) == 1
+            if len(candidates) != 1 or not unique_native:
                 players.append(player)
                 continue
             replay = candidates[0]
+            selected = snapshot.get('selected') or {}
+            if _name(selected.get('player')) == name and (
+                    selected.get('side', selected.get('team')) not in (None, team['side']) or
+                    selected.get('heroId') not in (None, 0, replay.get('heroId')) or
+                    selected.get('_accountId', selected.get('accountId')) not in (None, 0, replay.get('accountId'))):
+                players.append(player)
+                continue
+            if (player.get('heroId') and replay.get('heroId') and
+                    str(player['heroId']) != str(replay['heroId'])):
+                players.append(player)
+                continue
             fields = {}
+            reset = all(number(player.get(k)) == 0 for k in STATS)
             for field in (*STATS, 'heroDamage', 'heroHealing', 'selfHealing', 'objectiveDamage'):
                 value = replay.get(field)
-                native = player.get(field)
-                if type(value) is int and value >= 0 and (number(native) is None or
-                        field in STATS and native_zero and native == 0 and value > 0):
+                native = number(player.get(field))
+                if type(value) is int and value >= 0 and (native is None or
+                        field in STATS and reset and value > 0):
                     fields[field] = value
+            # A build can change in either direction. A delayed fragment is
+            # evidence of earlier totals only, never of the current inventory.
+            items = replay.get('ownedItems')
+            if (age <= 2 and player.get('ownedItemIds') is None and player.get('ownedItems') is None
+                    and isinstance(items,list) and len(items)<=128 and all(type(v) is int and v>0 for v in items)):
+                fields.update(ownedItemIds=items, inventoryGameSeconds=source['gameSeconds'])
+            if age <= 2 and not player.get('heroId') and type(replay.get('heroId')) is int and replay['heroId'] > 0:
+                fields['heroId'] = replay['heroId']
             if fields:
                 changed = True
                 players.append({**player, **fields,
@@ -643,7 +667,14 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             return _partial_roster_combat(_native_feed(_cumulative_backfill(snapshot, history, current), feed_memory), source, current, clock_anchor_ms, history)
         identities[key] = player
     native = [(team['side'], _name(player.get('name'))) for team in snapshot['teams'] for player in team['players']]
-    if len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities):
+    def conflicted(team, player):
+        other = identities.get((team['side'], _name(player.get('name'))), {})
+        account = player.get('_accountId') or player.get('accountId')
+        return (account and other.get('accountId') and str(account) != str(other['accountId']) or
+                player.get('heroId') and other.get('heroId') and str(player['heroId']) != str(other['heroId']))
+
+    if (len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities)
+            or any(conflicted(team, p) for team in snapshot['teams'] for p in team['players'])):
         return _partial_roster_combat(_native_feed(_cumulative_backfill(snapshot, history, current), feed_memory), source, current, clock_anchor_ms, history)
 
     age = current - source['gameSeconds']
@@ -660,9 +691,7 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             replay = identities[team['side'], _name(player.get('name'))]
             # Confirmed native counters win, including a genuine zero once
             # there is evidence that the native scoreboard is populated.
-            native_populated = any(
-                p.get(field) not in (None, 0)
-                for t in snapshot['teams'] for p in t['players'] for field in STATS)
+            native_populated = any(number(player.get(field)) not in (None, 0) for field in STATS)
             stats = {field: (player[field] if type(player.get(field)) is int and
                              (native_populated or player[field] > 0) else replay[field])
                      for field in STATS}
@@ -881,6 +910,10 @@ class BroadcastKda(QObject):
         self.process.readyReadStandardError.connect(self.process.readAllStandardError)
         self.source = None
         self._worker_source = None
+        self._try_match_id = False
+        self._relay_status = 'idle'
+        self.process.errorOccurred.connect(self._decoder_error)
+        self.process.finished.connect(self._decoder_finished)
         self.objective_status = {'reason': 'no-source'}
         self._retry_at = 0
         self.history = deque(maxlen=600)
@@ -913,6 +946,8 @@ class BroadcastKda(QObject):
     def update(self, source, snapshot):
         if source != self.source:
             self.source, self._retry_at = source, 0
+            self._try_match_id = False
+            self._relay_status = 'idle'
             self.history.clear()
             self._selection_proof.clear()
             self._feed_memory.clear()
@@ -932,7 +967,12 @@ class BroadcastKda(QObject):
             if node and (SOURCE_TV / 'node_modules' / '@deademx' / 'deadlock').is_dir():
                 self.process.readAllStandardOutput()
                 self._worker_source = source
-                self.process.start(node, [str(SOURCE_TV / 'reader.mjs'), source, '60'])
+                mid = self._relay_match(source)
+                address = mid if self._try_match_id and mid else source
+                self._relay_status = 'connecting'
+                self.process.start(node, [str(SOURCE_TV / 'reader.mjs'), address, '60'])
+            else:
+                self._relay_status = 'decoder-unavailable'
         if not snapshot:
             self._selection_proof.clear()
             return None
@@ -956,8 +996,25 @@ class BroadcastKda(QObject):
         result = fill_kda(snapshot, self.history, self._item_names, self._item_economy,
                         feed_memory=self._feed_memory, clock_anchor_ms=self._clock_anchor_ms,
                         interpolate_clock=self._clock_boundary_confirmed)
-        self.objective_status = objective_status(result, self.history, bool(source))
+        self.objective_status = {**objective_status(result, self.history, bool(source)),
+                                 'decoder': self._relay_status}
         return result
+
+    @staticmethod
+    def _relay_match(source):
+        value = urlsplit(source or '').path.rstrip('/').rsplit('/', 1)[-1].partition('_')[0]
+        return value if value.isascii() and value.isdecimal() and int(value) else None
+
+    def _decoder_error(self, _error=None):
+        if self.source and self._worker_source == self.source and self._relay_status != 'decoder-error':
+            self._relay_status = 'decoder-error'
+            # Retry a failed console URL through the existing exact-ID lookup.
+            # The operator's connection and the native telemetry remain active.
+            self._try_match_id = not self._try_match_id
+
+    def _decoder_finished(self, exit_code, _status):
+        if exit_code:
+            self._decoder_error()
 
     def _read(self):
         while self.process.canReadLine():
@@ -966,14 +1023,16 @@ class BroadcastKda(QObject):
                 continue
             try:
                 row = json.loads(line)
+                if row.get('type') == 'error':
+                    self._decoder_error()
+                    continue
                 seconds = row.get('gameSeconds')
                 if (row.get('type') == 'snapshot' and isinstance(row.get('players'), list) and
                         type(seconds) in (float, int) and math.isfinite(seconds) and seconds >= 0):
-                    match = urlsplit(self.source or '').path.rstrip('/').rsplit('/', 1)[-1].partition('_')[0]
-                    if not match.isascii() or not match.isdecimal() or str(row.get('matchId')) != match:
-                        for player in row['players']:
-                            player.pop('midBossHitAt', None)
-                            player.pop('patronHit', None)
+                    match = self._relay_match(self.source)
+                    if match is None or str(row.get('matchId')) != match:
+                        continue
+                    self._relay_status = 'receiving'
                     row['_receivedMs'] = time_ns() // 1_000_000
                     self.history.append(row)
             except (TypeError, ValueError, AttributeError):

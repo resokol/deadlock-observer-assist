@@ -824,6 +824,8 @@ class PanoramaTelemetryServer:
                 'version': 1,
                 'matchId': self._fight_match,
                 'telemetry': self._telemetry,
+                'statisticsStatus': {k:v for k,v in self.objective_status.items()
+                                     if k in ('reason','decoder','nativeSeconds','latestRelaySeconds','alignedRelaySeconds','ageSeconds')},
                 'match': self.stats(),
                 'heroes': self.hero_stats(),
                 'fightRecap': self.fight_recap(),

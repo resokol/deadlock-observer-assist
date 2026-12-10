@@ -15,16 +15,18 @@ from pathlib import Path, PureWindowsPath
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 from time import monotonic
-from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
 from observer_assist.json_transport import COMPACT_MEDIA, unpack_shared_logos
 
 if __package__:
+    from .hud_feed import HudReader, enrich_players, matching_player_slot, player_account, player_match_score, roster_assignments
     from .source_tv import match_snapshot, read_records, validate_match_id
     from .snapshot_archive import append_snapshot, recent_snapshots, compress_segment
 else:
+    from hud_feed import HudReader, enrich_players, matching_player_slot, player_account, player_match_score, roster_assignments
     from source_tv import match_snapshot, read_records, validate_match_id
     from snapshot_archive import append_snapshot, recent_snapshots, compress_segment
 
@@ -42,6 +44,10 @@ def panorama_endpoints(url):
     source = urlsplit(url)
     if source.scheme not in ('http', 'https') or not source.hostname:
         raise ValueError('Вставьте URL JSON из HUD Manager.')
+    if source.path.rstrip('/') in ('', *PANORAMA_ROUTES.values()):
+        # A copied field URL would otherwise project every endpoint down to a scalar.
+        source = source._replace(query=urlencode([(k, v) for k, v in parse_qsl(source.query, keep_blank_values=True)
+                                                   if k != 'field']))
     routes = {kind: urlunsplit(source._replace(path=path, fragment='')) for kind, path in PANORAMA_ROUTES.items()}
     if source.path.rstrip('/') not in ('', *PANORAMA_ROUTES.values()):
         routes['match'] = url
@@ -246,83 +252,6 @@ def number(value):
     return None
 
 
-def player_account(player):
-    accounts = set()
-    for key in ('accountId', '_accountId'):
-        value = player.get(key)
-        if value is None or value == '' or type(value) in (int, str) and str(value) == '0':
-            continue
-        if not re.fullmatch(r'[0-9]{1,20}', str(value)):
-            return None
-        account = int(value)
-        if account >= 76561197960265728:
-            account -= 76561197960265728
-        if not 0 < account <= 0xffffffff:
-            return None
-        accounts.add(account)
-    return next(iter(accounts)) if len(accounts) == 1 else None
-
-
-def player_match_score(player, candidate):
-    """Prefer a confirmed account, then a matching nickname and hero."""
-    account, other_account = player_account(player), player_account(candidate)
-    if account is not None and other_account is not None:
-        return 3 if account == other_account else 0
-    name, other_name = player.get('name'), candidate.get('name')
-    if (not isinstance(name, str) or not name or not isinstance(other_name, str) or
-            name.casefold() != other_name.casefold()):
-        return 0
-    hero, other_hero = player.get('heroId'), candidate.get('heroId')
-    if hero is not None and other_hero is not None:
-        return 2 if str(hero) == str(other_hero) else 0
-    # A native packet may contain the known hero label but lose the
-    # SourceTV numeric ID. Do not carry account identity to a different
-    # hero merely because another player shares the same nickname.
-    label, other_label = player.get('hero'), candidate.get('hero')
-    if isinstance(label, str) and label.strip() and isinstance(other_label, str) and other_label.strip():
-        return 2 if label.strip().casefold() == other_label.strip().casefold() else 0
-    return 1
-
-
-def matching_player_slot(player, candidates):
-    scores = {index: player_match_score(player, candidate) for index, candidate in candidates.items()}
-    highest = max(scores.values(), default=0)
-    if not highest:
-        return None
-    matches = [index for index, score in scores.items() if score == highest]
-    return matches[0] if len(matches) == 1 else None
-
-
-def roster_assignments(slots, roster, *, supplement):
-    """Reserve returning players' slots before assigning any new arrivals."""
-    incoming = {index: player for index, player in enumerate(roster[:6])
-                if isinstance(player, dict) and isinstance(player.get('name'), str) and player['name']}
-    available = dict(slots)
-    unassigned = dict(incoming)
-    reserved = {}
-    priorities = {index: max((player_match_score(player, current) for current in slots.values()), default=0)
-                  for index, player in incoming.items()}
-    for index in sorted(incoming, key=priorities.get, reverse=True):
-        position = matching_player_slot(incoming[index], available)
-        if position is not None and matching_player_slot(available[position], unassigned) == index:
-            reserved[index] = position, available.pop(position)
-            del unassigned[index]
-    # Compact frames omit known players without identifying which positions
-    # are vacant. Only a full roster can replace an unconfirmed occupant.
-    occupied = {position for position, _ in reserved.values()} if len(incoming) == 6 else slots.keys()
-    vacant = set(range(6)) - occupied
-    for index, player in incoming.items():
-        if index in reserved:
-            position, current = reserved[index]
-        elif not supplement and vacant and not priorities[index]:
-            position = index if index in vacant else min(vacant, key=lambda slot: (slot in slots, slot))
-            vacant.remove(position)
-            current = {}
-        else:
-            continue
-        yield position, player, current
-
-
 from observer_assist.match_lifecycle import VERIFIED_END, BOUND_END, OFFICIAL_END, bound_final, resumes_legacy_final
 
 @dataclass
@@ -491,8 +420,10 @@ class MatchState:
                     slots = self.players.get(side, {})
                     for slot, saved, current in roster_assignments(slots, roster, supplement=True):
                         reset = all(number(current.get(k)) == 0 for k in KDA)
-                        missing = {k: saved[k] for k in KDA if k in saved and
-                                   (current.get(k) is None or reset)}
+                        missing = {k: saved[k] for k in (*KDA, *DAMAGE_AND_HEALING, 'souls', 'ownedItemIds')
+                                   if k in saved and (current.get(k) is None or k in KDA and reset)}
+                        if 'healing' in missing:
+                            missing['heroHealing'] = missing['healing']
                         if missing:
                             slots[slot] = {**current, **missing}
                 if sum(len(slots) for slots in self.players.values()) == 12:
@@ -501,57 +432,58 @@ class MatchState:
             self._finish(snapshot)
         return True
 
+    def snapshot(self, frame, previous=None):
+        """Project the accepted roster and its clock for the UI, DB and exports."""
+        if not self.final and not any(t.get('players') for t in frame.get('teams') or []):
+            return frame
+        previous = previous if previous and str(previous.get('matchId')) == self.match_id else {}
+        metadata = {t['side']: t for t in previous.get('teams') or []}
+        for team in frame.get('teams') or []:
+            metadata[team['side']] = {**metadata.get(team['side'], {}), **team}
+        teams = [{**metadata.get(side, {}), 'side':side,
+                  'players':[slots[index] for index in sorted(slots)]}
+                 for side in (2, 3) if (slots := self.players.get(side))]
+        result = {**frame, 'teams':teams}
+        if self.match_id:
+            result['matchId'] = self.match_id
+        if self.clock is not None:
+            result['gameClock'] = f'{self.clock//60:02d}:{self.clock%60:02d}'
+        if self.sampled_at is not None:
+            result['sampledAt'] = self.sampled_at
+        if self.final:
+            result.update(final=True, winningSide=self.winner)
+        return result
+
     def supplement_hud(self, bundle):
-        """Fill absent per-player measurements from the same HUD and game clock."""
+        """Read a legacy detail response without giving it ownership of the match clock."""
         mid = self.match_id
         if not mid or self.clock is None or self.final or str(bundle.get('matchId')) != mid:
             return False
-        changed = False
-        supplied = set()
+        frame = self.snapshot({'matchId':mid, 'teams':[{'side':side, 'players':list(slots.values())}
+                                                       for side, slots in self.players.items()]})
         primary = bundle.get('match')
-        bound = isinstance(primary, dict) and str(primary.get('matchId') or '') == mid
+        bound = isinstance(primary, dict) and str(primary.get('matchId')) == mid
+        details = []
         for key in ('match', 'telemetry', 'heroes'):
-            frame = bundle.get(key)
-            if not isinstance(frame, dict) or frame.get('preview') or frame.get('terminalUnverified'):
-                continue
-            frame_mid = frame.get('matchId') or (mid if bound else None)
-            if str(frame_mid or '') != mid:
-                continue
-            seconds = self.observation_seconds(frame)
-            if seconds is None or not 0 <= self.clock - seconds <= 2:
-                continue
-            for team in frame.get('teams') or []:
-                if not isinstance(team, dict) or not isinstance(team.get('players'), list):
-                    continue
-                slots = self.players.get(team.get('side'), {})
-                for slot, sample, current in roster_assignments(slots, team['players'], supplement=True):
-                    updates = {}
-                    position = (team['side'], slot)
-                    zero_kda = all(number(sample.get(k)) == 0 for k in KDA)
-                    for field in (*KDA, 'heroDamage', 'objectiveDamage', 'healing'):
-                        value = sample.get(field)
-                        if field == 'healing' and value is None:
-                            value = sample.get('heroHealing')
-                        previous = number(current.get(field))
-                        if type(value) is not int or value < 0 or (position, field) in supplied:
-                            continue
-                        if field not in KDA or not zero_kda:
-                            supplied.add((position, field))
-                        if previous is None or value > previous:
-                            updates[field] = value
-                            if field == 'healing':
-                                updates['heroHealing'] = value
-                    items = sample.get('ownedItemIds', sample.get('ownedItems'))
-                    if (seconds == self.clock and isinstance(items, list) and len(items) <= 128
-                            and all(type(item) is int and item > 0 for item in items)
-                            and (position, 'items') not in supplied):
-                        supplied.add((position, 'items'))
-                        if current.get('ownedItemIds', current.get('ownedItems')) != items:
-                            updates['ownedItemIds'] = list(items)
-                    if updates:
-                        slots[slot] = {**current, **updates}
-                        changed = True
-        return changed
+            sample = bundle.get(key)
+            if isinstance(sample, dict) and (str(sample.get('matchId')) == mid or bound and not sample.get('matchId')):
+                details.append({**sample, 'matchId':mid})
+        # The existing state can contain a reset or an older cumulative total.
+        # Resolve the current HUD packet first, then merge it with the retained slots.
+        packet = HudReader().read('hud', bundle) if bound else None
+        if packet is not None and self.observation_seconds(packet) == self.clock:
+            # Comparing the two decoded inputs excludes alias normalization,
+            # which is not an observation from the detail response.
+            base = enrich_players(primary, ())
+            if packet == base:
+                return False
+            prior = self.player_slots()
+            self.update(packet, supplement=True)
+            return self.player_slots() != prior
+        merged = enrich_players(frame, details)
+        if merged['teams'] == frame['teams']:
+            return False
+        return self.update(merged, supplement=True)
 
     def mvp(self):
         sides = (self.winner,) if self.final and self.winner else (2, 3)
@@ -826,6 +758,7 @@ def run(args, *, stop=None, observe=None):
         default_profile = ExportProfile(DEFAULT_PROFILE.identifier, DEFAULT_PROFILE.name, selected_columns)
     profile_provider = getattr(args, 'profile_provider', None)
     snapshots = {}
+    hud_reader = HudReader() if endpoints else None
 
     def update_prediction(frame, *, notify=True):
         if frame is None and state.final and state.winner is not None:
@@ -853,7 +786,10 @@ def run(args, *, stop=None, observe=None):
     incoming = SimpleQueue()
     updates = SimpleQueue()
     stopped = Event()
-    last_stream = float('-inf')
+    last_atomic = float('-inf')
+    atomic_sections = set()
+    last_match_change = float('-inf')
+    stale_reported = False
     last_saved = {}
     match_problem = False
     tournament_status = None
@@ -888,14 +824,55 @@ def run(args, *, stop=None, observe=None):
             observe('tournament_sync_status', status)
             tournament_status = status
 
-    def from_stream(snapshot):
-        nonlocal last_stream
-        last_stream = monotonic()
-        incoming.put(('match', snapshot))
+    def save_observation(kind, raw_snapshot, rejected_match=False):
+        nonlocal compression
+        now = monotonic()
+        final = isinstance(raw_snapshot, dict) and raw_snapshot.get('final')
+        if raw_snapshot != previous.get(kind) and (final or rejected_match or now - last_saved.get(kind, float('-inf')) >= getattr(args, 'archive_interval', 2)):
+            limit = getattr(args, 'archive_limit', None)
+            rotated = append_snapshot(args.archive, kind, raw_snapshot, max_bytes=limit)
+            if (rotated is not None and getattr(args,'archive_compress',False) and limit
+                    and rotated.stat().st_size <= 2*limit and (compression is None or not compression.is_alive())):
+                # Do not compress the multi-GB legacy archive during a live
+                # match, and never block collection on diagnostic compression.
+                def compress_closed(path):
+                    try:
+                        compress_segment(path)
+                    except OSError as error:
+                        report(f'Archive compression: {type(error).__name__}')
+                compression=Thread(target=compress_closed,args=(rotated,),daemon=True)
+                compression.start()
+            previous[kind], last_saved[kind] = raw_snapshot, now
+
+    def present_match(frame):
+        nonlocal match_problem, last_match_change, stale_reported
+        if not isinstance(frame, dict):
+            return False
+        if hud_reader and state.match_id and not frame.get('matchId') and any(t.get('players') for t in frame['teams']):
+            return False
+        if not state.update(frame):
+            return False
+        previous_match = snapshots.get('match')
+        snapshot = state.snapshot(frame, previous_match) if hud_reader else frame
+        if state.final and state.older_same_match(frame):
+            snapshot = state.snapshot({**(previous_match or {}), **frame}, previous_match)
+        if previous_match and previous_match.get('matchId') != snapshot.get('matchId'):
+            for key in ('hud', 'heroes', 'recap', 'overlays', 'panorama', 'pov'):
+                snapshots.pop(key, None)
+        if snapshot != previous_match:
+            snapshots['match'] = snapshot
+            last_match_change = monotonic()
+            stale_reported = False
+            if match_problem and observe:
+                observe('source_ready', None)
+            match_problem = False
+            update_prediction(snapshot)
+            if observe:
+                observe('match', snapshot)
+        return True
 
     def receive(kind, snapshot):
-        nonlocal compression
-        nonlocal match_problem
+        nonlocal match_problem, last_atomic, atomic_sections
         if kind == 'tournament_sync':
             # Do not include tournament contents in outgoing live exports,
             # match state, or the ordinary observation JSONL.
@@ -903,7 +880,7 @@ def run(args, *, stop=None, observe=None):
                 receive_tournament(snapshot)
             return
         if isinstance(snapshot, Exception):
-            if kind == 'match':
+            if kind == 'match' and monotonic() - last_atomic > 5:
                 update_prediction(None)
                 hint = ('Включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.'
                         if not isinstance(snapshot, HTTPError) or snapshot.code != 403 else
@@ -925,61 +902,58 @@ def run(args, *, stop=None, observe=None):
                 report(snapshot)
             return
         raw_snapshot = snapshot
-        stale_native_end = (kind=='match' and isinstance(snapshot,dict) and
-                            snapshot.get('matchEnded') is True and state.older_same_match(snapshot))
-        rejected_match = kind == 'match' and (not isinstance(snapshot, dict) or not state.update(snapshot))
-        if stale_native_end and not rejected_match:
-            # The raw marker still goes to the JSONL archive below. Export
-            # the retained match clock and roster rather than MVP reset data.
-            previous_match = snapshots.get('match') or {}
-            teams = {}
-            for side, slot, player in state.player_slots():
-                teams.setdefault(side, [None]*6)[slot] = player
-            metadata = {team['side']:team for team in previous_match.get('teams',[])
-                        if isinstance(team,dict) and team.get('side') in (2,3)}
-            snapshot = {**previous_match, **snapshot,
-                        'gameClock': f'{state.clock//60:02d}:{state.clock%60:02d}' if state.clock is not None else None,
-                        'sampledAt': state.sampled_at, 'final':True,'winningSide':state.winner,
-                        'teams':[{**metadata.get(side,{}),'side':side,'players':players}
-                                 for side,players in teams.items()]}
-        if kind == 'hud' and isinstance(snapshot, dict):
-            state.supplement_hud(snapshot)
-        if kind == 'heroes' and isinstance(snapshot, dict):
-            state.update(snapshot, supplement=True)
-        if not rejected_match:
+        rejected_match = False
+        if kind == 'match':
+            frame = hud_reader.read(kind, snapshot) if hud_reader else snapshot
+            rejected_match = not present_match(frame)
+        else:
+            if kind == 'hud' and hud_reader and isinstance(snapshot, dict):
+                previous_atomic = hud_reader.atomic
+                frame = hud_reader.read(kind, snapshot)
+                if frame is None and (snapshot.get('matchId') or snapshot.get('preview')):
+                    return
+                if frame is not None:
+                    if not present_match(frame):
+                        return
+                    if frame != previous_atomic:
+                        last_atomic = monotonic()
+                    for key, label in (('match','match'), ('telemetry','panorama'), ('heroes','heroes')):
+                        raw = snapshot.get(key)
+                        if isinstance(raw,dict) and str(raw.get('matchId') or state.match_id) == state.match_id:
+                            save_observation(label, raw)
+                    status = snapshot.get('statisticsStatus')
+                    if isinstance(status, dict):
+                        save_observation('statisticsStatus', {'matchId':state.match_id, **status})
+                    atomic_sections = {kind for key, kind in (('heroes','heroes'), ('fightRecap','recap'))
+                                       if isinstance(snapshot.get(key), dict)}
+                    for key, target in (('heroes','heroes'), ('fightRecap','recap')):
+                        detail = snapshot.get(key)
+                        if target in atomic_sections and str(detail.get('matchId') or state.match_id) == state.match_id:
+                            snapshots[target] = detail
+                            if observe:
+                                observe(target, detail)
+            elif kind == 'heroes' and isinstance(snapshot, dict):
+                if state.supplement_hud({'matchId':snapshot.get('matchId'), 'heroes':snapshot}):
+                    primary = snapshots.get('match')
+                    if primary:
+                        present_match(state.snapshot(primary))
+            if kind in ('pov','heroes','overlays','panorama','hud','recap') and isinstance(snapshot, dict):
+                explicit = snapshot.get('matchId') or snapshot.get('panorama_match_id')
+                if explicit and state.match_id and str(explicit) != state.match_id:
+                    return
             snapshots[kind] = snapshot
-            if kind == 'match':
-                if match_problem:
-                    observe('source_ready', None)
-                    match_problem = False
-                update_prediction(snapshot)
             if observe:
                 observe(kind, snapshot)
         if kind == 'overlays':
             return  # Same live data in richer overlay shapes; no duplicate JSONL archive.
         if kind == 'hud':
-            if 'panorama' not in endpoints and isinstance(snapshot, dict) and 'telemetry' in snapshot:
+            if ('panorama' not in endpoints and isinstance(snapshot, dict) and isinstance(snapshot.get('telemetry'),dict)
+                    and str(snapshot['telemetry'].get('matchId') or state.match_id) == state.match_id):
                 snapshots['panorama'] = snapshot['telemetry']
                 if observe:
                     observe('panorama', snapshot['telemetry'])
             return  # This snapshot includes the per-source frames already archived below.
-        now = monotonic()
-        final = isinstance(raw_snapshot, dict) and raw_snapshot.get('final')
-        if raw_snapshot != previous.get(kind) and (final or rejected_match or now - last_saved.get(kind, float('-inf')) >= getattr(args, 'archive_interval', 2)):
-            limit = getattr(args, 'archive_limit', None)
-            rotated = append_snapshot(args.archive, kind, raw_snapshot, max_bytes=limit)
-            if (rotated is not None and getattr(args,'archive_compress',False) and limit
-                    and rotated.stat().st_size <= 2*limit and (compression is None or not compression.is_alive())):
-                # Do not compress the multi-GB legacy archive during a live
-                # match, and never block collection on diagnostic compression.
-                def compress_closed(path):
-                    try:
-                        compress_segment(path)
-                    except OSError as error:
-                        report(f'Archive compression: {type(error).__name__}')
-                compression=Thread(target=compress_closed,args=(rotated,),daemon=True)
-                compression.start()
-            previous[kind], last_saved[kind] = raw_snapshot, now
+        save_observation(kind, raw_snapshot, rejected_match)
 
     def from_source_tv(record):
         kind = record.get('type')
@@ -995,9 +969,11 @@ def run(args, *, stop=None, observe=None):
     if match_id:
         sources.append(Thread(target=follow_source_tv, args=(match_id, from_source_tv, stopped), daemon=True))
     else:
-        sources.append(Thread(target=match_events, args=(endpoints['match'], from_stream, stopped), daemon=True))
+        sources.append(Thread(target=match_events, args=(endpoints['match'], lambda v: incoming.put(('match', v)), stopped), daemon=True))
     for kind, url in endpoints.items():
-        skip = (lambda: monotonic() - last_stream < 2) if kind == 'match' else (lambda: False)
+        # The full LAN response always gets polled, including when SSE is stuck.
+        # Older HUDs keep the independent short and hero endpoints.
+        skip = lambda k=kind: k in {'match', *atomic_sections} and monotonic() - last_atomic < 3
         sources.append(Thread(target=poll_endpoint, args=(url, lambda value, kind=kind: incoming.put((kind, value)), stopped),
                               kwargs={'skip': skip}, daemon=True))
     final_sink = getattr(args, 'final_match_sink', None)
@@ -1042,6 +1018,10 @@ def run(args, *, stop=None, observe=None):
                     receive(*incoming.get_nowait())
             except Empty:
                 pass
+            if (hud_reader and observe and state.match_id and not state.final and not stale_reported and
+                    monotonic() - last_match_change > 6 and not match_problem):
+                observe('hud_stale', None)
+                stale_reported = True
             profile = (profile_provider() if profile_provider is not None and template is None else None)
             profile = profile or default_profile
             if not state.players and displayed is None and (template is not None or profile == DEFAULT_PROFILE):

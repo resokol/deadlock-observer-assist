@@ -78,3 +78,17 @@ test('the trailing combat hit schedules a bounded snapshot instead of waiting a 
     gate.combat(141,64);
     assert.equal(gate.wants(141),true);
 });
+
+test('replicated match clock follows pauses, late join and older recordings', async () => {
+    const { matchClockSeconds } = await import('../observer_assist/source_tv/match_events.mjs');
+    const fields = {m_nMatchClockUpdateTick:6000, m_flMatchClockAtLastUpdate:560, m_flGameStartTime:2};
+    const rules = {getField: key => fields[key.split('.').at(-1)]};
+    assert.equal(matchClockSeconds(rules, 6120, 60), 562);
+    fields.m_bServerPaused = true;
+    assert.equal(matchClockSeconds(rules, 6120, 60), 560);
+    fields.m_nMatchClockUpdateTick = undefined;
+    fields.m_nPauseStartTick = 0;
+    fields.m_nTotalPausedTicks = 60;
+    assert.equal(matchClockSeconds(rules, 6120, 60), 99);
+    assert.equal(matchClockSeconds(rules, 6120, 0), null);
+});

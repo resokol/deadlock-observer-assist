@@ -1,0 +1,39 @@
+"""Build the Mod Manager VPK using the two stock layout hooks verified in r4."""
+from argparse import ArgumentParser
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from observer_assist.build_panorama_health import ADDON_SCRIPT, read_resource, read_vpk, write_resource, write_vpk
+
+ROOT = Path(__file__).resolve().parents[1]
+LAYOUTS = ROOT / 'release/windows/standalone-stats-layout.vpk'
+MODULES = ROOT / 'observer_assist/panorama'
+
+
+def build(destination):
+    files = read_vpk(LAYOUTS, None)
+    if set(files) != {ADDON_SCRIPT, 'panorama/scripts/doa_match_id.vts_c', 'panorama/layout/base_hud.vxml_c',
+                      'panorama/layout/citadel_hud_and_db_overlay.vxml_c'}:
+        raise ValueError('Unexpected Mod Manager layout template')
+    kind, blocks = read_resource(files[ADDON_SCRIPT])
+    source = (MODULES / 'pov_roster.js').read_text(encoding='utf-8')
+    mode = 'const useHudMatchId = false;'
+    if source.count(mode) != 1:
+        raise ValueError('Standalone roster entry point changed')
+    source = source.replace(mode, 'const useHudMatchId = true;')
+    script = (MODULES / 'spectator_slots.js').read_text(encoding='utf-8') + '\n' + source
+    files[ADDON_SCRIPT] = write_resource(kind, {**blocks, b'DATA':script.encode('utf-8')})
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as temp:
+        stage = Path(temp) / destination.name
+        write_vpk(stage, files)
+        if read_vpk(stage, None) != files:
+            raise ValueError('Standalone statistics package failed readback')
+        stage.replace(destination)
+
+
+if __name__ == '__main__':
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('destination', type=Path)
+    build(parser.parse_args().destination)

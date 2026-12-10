@@ -48,7 +48,7 @@ class HistoryCapture:
         self.store = store
         self.season = season
         self.tournament_provider = tournament_provider
-        self.state = MatchState(load_saved_kda=store.saved_live_kda)
+        self.state = MatchState(load_saved_kda=store.saved_live_players)
         self.metadata = {}
         self.sources = {}
         self.fingerprint = None
@@ -74,8 +74,8 @@ class HistoryCapture:
                 self.store.observe_broadcast_match(match_id, frame.get('sampledAt'))
         elif kind in ('pov', 'panorama', 'source_tv', 'hud'):
             self.sources[kind] = frame
-            if kind == 'hud':
-                self.state.supplement_hud(frame)
+            # The match event has already incorporated combat fields from this
+            # publication. These documents can only corroborate account identity.
         elif kind == 'heroes':
             if not self.state.supplement_hud({'matchId':frame.get('matchId'), 'heroes':frame}):
                 return False

@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, ParserConfiguration } from '@deademx/deadlock';
-import { MatchEvents, SnapshotGate } from './match_events.mjs';
+import { MatchEvents, SnapshotGate, matchClockSeconds } from './match_events.mjs';
 import { bridgeEffects, ObjectiveCombat, StructureCombat, HeroDamageHits, midBossHealth, patronHealth } from './objectives.mjs';
 import { readLoadout, readOwnedItems } from './player_upgrades.mjs';
 
@@ -175,12 +175,7 @@ function readPlayers(demo, streaks, peaks, events, buffs, bossHits, patronHits, 
 
 function gameClock(demo, tick, tickRate) {
     const rules = demo.getEntitiesByClassName('CCitadelGameRulesProxy')[0];
-    const start = rules?.getField('m_pGameRules.m_flGameStartTime');
-    const totalPaused = rules?.getField('m_pGameRules.m_nTotalPausedTicks') ?? 0;
-    const pauseStart = rules?.getField('m_pGameRules.m_nPauseStartTick');
-    const currentPause = rules?.getField('m_pGameRules.m_bServerPaused') &&
-        Number.isInteger(pauseStart) && pauseStart > 0 ? Math.max(0, tick - pauseStart) : 0;
-    return Number.isFinite(start) && start > 0 ? (tick - totalPaused - currentPause) / tickRate - start : null;
+    return rules ? matchClockSeconds(rules, tick, tickRate) : null;
 }
 
 async function follow(input, historySeconds) {
@@ -301,7 +296,9 @@ async function follow(input, historySeconds) {
 }
 
 try {
-    await follow(process.argv[2], Math.min(90, Number(process.argv[3]) || 0));
+    if (process.argv[2] !== '--check-runtime') {
+        await follow(process.argv[2], Math.min(90, Number(process.argv[3]) || 0));
+    }
 } catch (error) {
     emit({ type: 'error', message: error.message });
     process.exitCode = 1;
