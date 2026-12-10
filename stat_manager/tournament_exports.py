@@ -24,6 +24,59 @@ def export_id(tournament_id, view, team_id=None, opponent_id=None):
     return '-'.join(map(str, ('tournament', tournament_id, view, *teams)))
 
 
+GRAPHICS_SECTIONS = {
+    'popular_heroes':'Популярные герои', 'winrate_leaders':'Лидеры по винрейту',
+    'mvp':'MVP последнего матча', 'last_match':'Итоги последнего матча',
+    'live_players':'Текущие игроки', 'records':'Рекорды', 'standings':'Турнирная таблица', 'series':'Серии и техвины',
+    'matches':'Матчи турнира', 'teamresults':'Результаты команд', 'players':'Статистика игроков',
+    'teams':'Статистика команд', 'heroes':'Статистика героев',
+}
+DEFAULT_GRAPHICS_SECTIONS = ('popular_heroes','winrate_leaders','mvp','last_match')
+
+
+def graphics_document(store, identifier, sections=DEFAULT_GRAPHICS_SECTIONS, live=None):
+    """Four on-air graphics based on one tournament and one completed match."""
+    from .export_profiles import profile_rows
+    from .report_exports import report_id, report_table
+    key = re.fullmatch(r'graphics-([1-9][0-9]{0,17})', identifier)
+    if store is None or not key:
+        return None
+    tid = int(key[1])
+    with store._lock:
+        tournament = next((t for t in store.tournaments() if t['id'] == tid), None)
+        if tournament is None:
+            return None
+        data={'tournament_id':tid, 'tournament':tournament['name']}
+        selected=set(sections)
+        if 'live_players' in selected:
+            data['live_players']=[]
+            if live and live.match_id and store.matches(match_id=live.match_id,tournament_id=tid,include_incomplete=True):
+                data['live_players']=profile_rows(*live.profiles['match-live-rates'])
+        if selected.intersection(('popular_heroes','winrate_leaders','heroes')):
+            heroes=profile_rows(*report_table(store, report_id(tid,'heroes')))
+            if 'heroes' in selected:
+                data['heroes']=heroes
+            if 'popular_heroes' in selected:
+                data['popular_heroes']=sorted(heroes,key=lambda h:(-h['picks'],str(h['hero_id'])))[:5]
+            if 'winrate_leaders' in selected:
+                rated=(h for h in heroes if h['result_samples'])
+                data['winrate_leaders']=sorted(rated,key=lambda h:(-h['wins']/h['result_samples'],
+                                               -h['result_samples'],str(h['hero_id'])))[:5]
+        if selected.intersection(('last_match','mvp')):
+            match=store.latest_completed_match(tid)
+            def rows(view):
+                return profile_rows(*compact_final_match_table(store,match['match_id'],view,stable=True))
+            if 'last_match' in selected:
+                data['last_match']=({'match_id':match['match_id'],'players':rows('players'),'teams':rows('teams')}
+                                    if match else None)
+            if 'mvp' in selected:
+                data['mvp']=next(iter(rows('mvp')),None) if match else None
+        for key in ('records','standings','series','matches','teamresults','players','teams'):
+            if key in selected:
+                data[key]=profile_rows(*report_table(store,report_id(tid,key)))
+        return data
+
+
 def tournament_table(store, identifier):
     if store is None:
         return None

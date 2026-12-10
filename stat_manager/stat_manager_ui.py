@@ -56,7 +56,7 @@ from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEd
 from contextlib import nullcontext
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
-from .tournament_exports import tournament_table, export_id, season_export_id
+from .tournament_exports import DEFAULT_GRAPHICS_SECTIONS, GRAPHICS_SECTIONS, graphics_document, tournament_table, export_id, season_export_id
 from .win_probability import win_probability
 
 
@@ -80,7 +80,7 @@ EXPORT_CATEGORIES = (
         ('match','Игроки · финал матча'),('match-teams','Команды · финал матча'),
         ('last-result','Итоги последнего матча'),('last-mvp','MVP последнего матча'))),
     ('broadcast','Для эфира',(
-        ('hud-live','Live · игроки'),('match-live-rates','Текущие игроки · показатели в минуту'),('hud-history','HUD Alt+2/3/7 · история турнира'))),
+        ('graphics','Графика турнира · единый JSON'),('hud-live','Live · игроки'),('match-live-rates','Текущие игроки · показатели в минуту'),('hud-history','HUD Alt+2/3/7 · история турнира'))),
 )
 EXPORT_CATEGORY_MODES = {key:modes for key,_,modes in EXPORT_CATEGORIES}
 EXPORT_MODE_CATEGORY = {mode:key for key,_,modes in EXPORT_CATEGORIES for mode,_ in modes}
@@ -120,6 +120,7 @@ class ExportSnapshot:
     payload_json: str
     profiles: MappingProxyType
     players: tuple
+    match_id: str | None = None
 
     @cached_property
     def encoded(self):
@@ -161,6 +162,9 @@ class StatManagerWindow(QWidget):
         self.snapshots = {'prediction': win_probability(None)}
         self.multi_selected_slot = max(1,self.settings.value('multi_selected_slot',1,type=int))
         self.multi_sources = []
+        self.graphics_choices=self.settings.value('graphics_sections',{},type=dict)
+        self.graphics_editing=False
+        self.graphics_scope=None
         self.multi_tables = {}
         self.multi_live_frames = ()
         self.parallel_active = False
@@ -1915,6 +1919,17 @@ class StatManagerWindow(QWidget):
         self.broadcast_cohort.setMinimumHeight(27)
         self.form_row(form,'Команды',self.broadcast_cohort)
         self.broadcast_cohort.currentIndexChanged.connect(self.update_broadcast_links)
+        self.graphics_panel=QWidget()
+        grid=QGridLayout(self.graphics_panel)
+        grid.setContentsMargins(0,0,0,0)
+        self.graphics_boxes={}
+        for i,(key,caption) in enumerate(GRAPHICS_SECTIONS.items()):
+            box=self.texts.bind(QCheckBox(),caption)
+            grid.addWidget(box,i//2,i%2)
+            self.graphics_boxes[key]=box
+            box.clicked.connect(self.graphics_selection_changed)
+        form.addRow(self.graphics_panel)
+        self.graphics_panel.hide()
         self.broadcast_form=form
         self.broadcast_description=self.dynamic_label()
         self.broadcast_description.setWordWrap(True)
@@ -2290,6 +2305,7 @@ class StatManagerWindow(QWidget):
             return slot+'-live-players' if slot and slot.startswith('hud-') else 'live-current' if slot=='current' else None
         tid=self.broadcast_tournament.currentData()
         if not tid:return None
+        if mode=='graphics':return f'graphics-{tid}'
         season,day=self._export_scope()
         cohort=self.broadcast_cohort.currentData() or 'all'
         selection={'qualified':cohort=='qualified',
@@ -2303,6 +2319,28 @@ class StatManagerWindow(QWidget):
         from .report_exports import report_id
         return report_id(tid,kind,season=season,day=day,**selection)
 
+    def graphics_selection_changed(self):
+        if not self.graphics_editing:
+            self.save_graphics_selection()
+
+    def save_graphics_selection(self):
+        if self.graphics_scope is None:return
+        keys=[key for key,box in self.graphics_boxes.items() if box.isChecked()]
+        choices={**self.graphics_choices,self.graphics_scope:keys}
+        self.settings.setValue('graphics_sections',choices)
+        try:
+            self.settings.sync()
+        except OSError:
+            self.settings.setValue('graphics_sections',self.graphics_choices)
+            self.set_status('Не удалось сохранить настройки.')
+            return
+        self.graphics_choices=choices
+        self.schedule_broadcast_preview(force=True)
+
+    def selected_graphics_document(self,identifier):
+        return graphics_document(self.history_store,identifier,
+                                 self.graphics_choices.get(identifier,DEFAULT_GRAPHICS_SECTIONS),getattr(self,'published',None))
+
     def choose_export_data(self, *, parent=None):
         dialog = QDialog(parent or self)
         dialog.setWindowTitle(self.t('Выбрать данные…'))
@@ -2314,9 +2352,16 @@ class StatManagerWindow(QWidget):
         done.clicked.connect(dialog.accept)
         layout.addWidget(done)
         self.feed_preview.setCurrentIndex(0)
+        self.graphics_editing=True
         try:
-            return dialog.exec() == QDialog.DialogCode.Accepted
+            accepted=dialog.exec() == QDialog.DialogCode.Accepted
+            if accepted and self.broadcast_mode.currentData()=='graphics':
+                self.save_graphics_selection()
+            return accepted
         finally:
+            self.graphics_editing=False
+            self.graphics_scope=None
+            self.update_broadcast_links()
             settings.insertWidget(index, self.export_selection)
             self.export_selection.show()
             dialog.deleteLater()
@@ -2442,7 +2487,7 @@ class StatManagerWindow(QWidget):
         def read_preview():
             from .export_preview import build_export_preview
             try:
-                result=build_export_preview(store,identifier,live_table)
+                result=build_export_preview(store,identifier,live_table,graphics_choices=self.graphics_choices,graphics_live=getattr(self,'published',None))
             except Exception as error:
                 self.events.put((None,'export_preview',(serial,None,str(error))))
             else:self.events.put((None,'export_preview',(serial,result,'')))
@@ -2476,7 +2521,12 @@ class StatManagerWindow(QWidget):
     def save_tournament_broadcast(self, file_format):
         identifier = self.tournament_broadcast_identifier()
         if not identifier:return
-        if identifier.startswith('dsm-overlay-'):
+        if identifier.startswith('graphics-'):
+            if file_format!='json':return
+            data=self.selected_graphics_document(identifier)
+            if data is None:return
+            document=json.dumps(data,ensure_ascii=False,indent=2)
+        elif identifier.startswith('dsm-overlay-'):
             if file_format!='json':return
             body=OverlayHistoryFeed(lambda:self.history_store)(identifier)
             if body is None:
@@ -2501,11 +2551,21 @@ class StatManagerWindow(QWidget):
 
     def update_broadcast_links(self, *_):
         mode=self.broadcast_mode.currentData()
-        tournament=mode not in ('match','match-teams','hud-live','last-result','last-mvp','match-live-rates')
-        for combo,visible in ((self.broadcast_tournament,tournament or mode in ('last-result','last-mvp')),(self.broadcast_match,not tournament and mode not in ('last-result','last-mvp','match-live-rates')),(self.broadcast_season,tournament)):
+        tournament=mode not in ('graphics','match','match-teams','hud-live','last-result','last-mvp','match-live-rates')
+        for combo,visible in ((self.broadcast_tournament,tournament or mode in ('graphics','last-result','last-mvp')),(self.broadcast_match,not tournament and mode not in ('graphics','last-result','last-mvp','match-live-rates')),(self.broadcast_season,tournament)):
             self.broadcast_form.setRowVisible(combo,visible)
         self.broadcast_form.setRowVisible(self.broadcast_cohort,tournament)
+        self.graphics_panel.setVisible(mode=='graphics')
+        tid=self.broadcast_tournament.currentData()
+        scope=f'graphics-{tid}' if mode=='graphics' and tid else None
+        self.graphics_panel.setEnabled(bool(scope))
+        if self.graphics_scope!=scope:
+            self.graphics_scope=scope
+            selected=self.graphics_choices.get(scope,DEFAULT_GRAPHICS_SECTIONS)
+            for key,box in self.graphics_boxes.items():
+                box.setChecked(key in selected)
         description={
+            'graphics':'Отметьте разделы для единой ссылки LAN JSON.',
             'match':'Одна строка на игрока завершённого матча. K, D, A отдельно.',
             'match-teams':'Две строки: итоговые показатели каждой стороны матча.',
             'hud-live':'Текущие игроки выбранного HUD. Для прямого эфира.',
@@ -2520,7 +2580,7 @@ class StatManagerWindow(QWidget):
         self.broadcast_description.setText(self.t(description.get(mode,'')))
         identifier = self.tournament_broadcast_identifier()
         for fmt, field in self.broadcast_links.items():
-            enabled=bool(identifier) and not (identifier and identifier.startswith('dsm-overlay-') and fmt=='csv')
+            enabled=bool(identifier) and not (identifier and identifier.startswith(('dsm-overlay-','graphics-')) and fmt=='csv')
             if enabled and self.export is not None:
                 if identifier=='live-current':
                     value=self.export.broadcast_url(VMIX_PLAYERS) if fmt=='json' else self.export.profile_url('default','csv')
@@ -2530,7 +2590,7 @@ class StatManagerWindow(QWidget):
                 field.setText(value);field.setCursorPosition(0)
             self.broadcast_copy[fmt].setEnabled(bool(value))
             self.broadcast_save[fmt].setEnabled(enabled)
-            visible=not (identifier and identifier.startswith('dsm-overlay-') and fmt=='csv')
+            visible=not (identifier and identifier.startswith(('dsm-overlay-','graphics-')) and fmt=='csv')
             self.broadcast_output_form.setRowVisible(self.broadcast_rows[fmt],visible and self.export is not None)
             self.broadcast_save[fmt].setVisible(visible)
         self.schedule_broadcast_preview()
@@ -3084,7 +3144,7 @@ class StatManagerWindow(QWidget):
         current=self.snapshots.get('match') or {}
         clock=current.get('gameClock') if str(current.get('matchId'))==str(self.match_id) else None
         tables['match-live-rates']=live_rates_table(self.slots,clock)
-        self.published = ExportSnapshot(raw, MappingProxyType({**tables,**self.multi_tables}), self.render_profile(DEFAULT_PROFILE))
+        self.published = ExportSnapshot(raw, MappingProxyType({**tables,**self.multi_tables}), self.render_profile(DEFAULT_PROFILE),self.match_id)
         if self.export_preview_visible() and (self.tournament_broadcast_identifier() or '').endswith(('live-current','live-players','match-live-rates')) and monotonic()-self._export_preview_live_at>=1:
             self._export_preview_live_at=monotonic()
             self.schedule_broadcast_preview(force=True)
@@ -3453,6 +3513,7 @@ class StatManagerWindow(QWidget):
                                       profiles_snapshot=lambda: self.published.profiles,
                                       history_profile=lambda key: tournament_table(self.history_store, key),
                                       manual_response=lambda identifier: self.manual_documents.get(identifier),
+                                      graphics=self.selected_graphics_document,
                                       overlay_history=OverlayHistoryFeed(lambda:self.history_store))
                 verify_export(server, server.broadcast_url(VMIX_PLAYERS))
                 message = ''

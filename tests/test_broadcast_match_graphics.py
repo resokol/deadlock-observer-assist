@@ -91,3 +91,60 @@ def test_scoring_editor_persists_per_tournament(tmp_path):
         dialog.close()
     with closing(HistoryStore(path)) as reopened:
         assert reopened.tournament_scoring(cup)==(2,-1)
+
+
+def test_combined_tournament_graphics_over_lan(tmp_path):
+    import json
+    from urllib.request import urlopen
+    from stat_manager.network_export import start_export
+    from stat_manager.tournament_exports import graphics_document
+
+    with closing(HistoryStore(tmp_path/'history.db')) as db:
+        cup=db.save_tournament('Cup')
+        other=db.save_tournament('Other')
+        match={'matchId':'12000001','teams':roster(),'gameClock':'10:00','matchEnded':True,'winningSide':2}
+        db.record_match(match,tournament_id=cup)
+        assert graphics_document(db,f'graphics-{other}')['last_match'] is None
+        db.record_match({**match,'matchId':'12000002'},tournament_id=other)
+        with closing(start_export('127.0.0.1/8','test',lambda:{},port=0,
+                                  graphics=lambda key:graphics_document(db,key))) as lan:
+            with urlopen(lan.profile_url(f'graphics-{cup}','json')) as response:
+                data=json.load(response)
+            assert data['last_match']['match_id']==data['mvp']['match_id']=='12000001'
+            assert len(data['last_match']['players'])==12 and len(data['last_match']['teams'])==2
+            assert len(data['popular_heroes'])==len(data['winrate_leaders'])==5
+            assert all(h['picks']==2 and h['win_rate']==50 for h in data['popular_heroes'])
+
+
+def test_checkboxes_save_only_selected_sections_at_same_url(tmp_path,monkeypatch):
+    import json
+    from urllib.request import urlopen
+    from PySide6.QtWidgets import QApplication,QDialog
+    from stat_manager.stat_manager_ui import StatManagerWindow
+    from stat_manager.network_export import start_export
+    app=QApplication.instance() or QApplication([])
+    path=tmp_path/'settings.json'
+    window=StatManagerWindow(path,start_workers=False)
+    try:
+        cup=window.history_store.save_tournament('Cup')
+        window.refresh_tournaments()
+        window.select_broadcast_mode('graphics')
+        window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
+        key=window.tournament_broadcast_identifier()
+        def choose(dialog):
+            for section,box in window.graphics_boxes.items():
+                box.setChecked(section in ('records','standings','live_players'))
+            return QDialog.DialogCode.Accepted
+        monkeypatch.setattr(QDialog,'exec',choose)
+        times=[10]
+        monkeypatch.setattr('stat_manager.network_export.monotonic',lambda:times[0])
+        with closing(start_export('127.0.0.1/8','test',lambda:{},port=0,graphics=window.selected_graphics_document)) as lan:
+            url=lan.profile_url(key,'json')
+            with urlopen(url) as r:assert 'mvp' in json.load(r)
+            window.choose_export_data()
+            times[0]+=4
+            with urlopen(url) as r:assert set(json.load(r))=={'tournament','tournament_id','records','standings','live_players'}
+    finally:window.close()
+    reopened=StatManagerWindow(path,start_workers=False)
+    try:assert 'records' in reopened.graphics_choices[key] and 'mvp' not in reopened.graphics_choices[key]
+    finally:reopened.close()

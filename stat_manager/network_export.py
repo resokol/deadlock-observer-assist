@@ -87,25 +87,32 @@ class OverlayHistoryFeed:
 
 
 def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, profiles_snapshot=None,
-                 history_profile=None, manual_response=None, encoded_snapshot=None, overlay_history=None):
+                 history_profile=None, manual_response=None, encoded_snapshot=None, overlay_history=None, graphics=None):
     # Historical report projections are substantially more expensive than live
     # snapshot reads. Share a short cache across multiple graphics clients.
     report_cache=OrderedDict()
     report_lock=Lock()
 
     def profile_response(identifier, file_format):
-        if identifier.startswith('report-') and history_profile is not None:
+        is_graphics=identifier.startswith('graphics-')
+        if is_graphics and (graphics is None or file_format!='json'):return None
+        if is_graphics or identifier.startswith('report-') and history_profile is not None:
             key=(identifier,file_format)
             with report_lock:
                 cached=report_cache.get(key)
                 if cached and monotonic()-cached[0]<3:
                     report_cache.move_to_end(key)
                     return cached[1]
-                table=history_profile(identifier)
-                if table is None:return None
-                from .export_profiles import csv_text,profile_rows
-                response=(csv_text(*table).encode('utf-8'),'text/csv; charset=utf-8') if file_format=='csv' else (
-                    json.dumps(profile_rows(*table),ensure_ascii=False).encode('utf-8'),'application/json; charset=utf-8')
+                if is_graphics:
+                    document=graphics(identifier)
+                    if document is None:return None
+                    response=(json.dumps(document,ensure_ascii=False).encode('utf-8'),'application/json; charset=utf-8')
+                else:
+                    table=history_profile(identifier)
+                    if table is None:return None
+                    from .export_profiles import csv_text,profile_rows
+                    response=(csv_text(*table).encode('utf-8'),'text/csv; charset=utf-8') if file_format=='csv' else (
+                        json.dumps(profile_rows(*table),ensure_ascii=False).encode('utf-8'),'application/json; charset=utf-8')
                 report_cache[key]=(monotonic(),response)
                 while len(report_cache)>32:report_cache.popitem(last=False)
                 return response
@@ -131,7 +138,7 @@ def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, 
                           port=port, all_snapshot=snapshot, allow_all_trailing_slash=True,
                           allow_routed_lan=True, encoded_all_snapshot=encoded_snapshot,
                           players_snapshot=players_snapshot, manual_response=manual_response,
-                          profile_response=profile_response if profiles_snapshot or history_profile or overlay_history else None)
+                          profile_response=profile_response if profiles_snapshot or history_profile or overlay_history or graphics else None)
 
 
 

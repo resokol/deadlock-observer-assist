@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 
 from .network_export import OverlayHistoryFeed
-from .tournament_exports import tournament_table
+from .tournament_exports import GRAPHICS_SECTIONS, DEFAULT_GRAPHICS_SECTIONS, graphics_document, tournament_table
 
 PREVIEW_ROWS = 5
 PREVIEW_LABELS = {
@@ -34,9 +34,20 @@ class ExportPreview:
     history: bool = False
 
 
-def build_export_preview(store, identifier, live_table=None):
+def build_export_preview(store, identifier, live_table=None, *, graphics_choices=None, graphics_live=None):
     if not identifier:
         return ExportPreview()
+    if identifier.startswith('graphics-'):
+        data=graphics_document(store,identifier,(graphics_choices or {}).get(identifier,DEFAULT_GRAPHICS_SECTIONS),graphics_live)
+        if data is None:return ExportPreview()
+        rows=[]
+        for key,label in GRAPHICS_SECTIONS.items():
+            if key in data:
+                section=data[key]
+                count=(len((section or {}).get('players',[])) if key=='last_match' else
+                       len(section) if isinstance(section,list) else int(section is not None))
+                rows.append((label,count))
+        return ExportPreview(('Раздел','Записей'),rows,len(rows))
     if identifier.startswith('dsm-overlay-'):
         body=OverlayHistoryFeed(lambda:store)(identifier)
         if not body:
