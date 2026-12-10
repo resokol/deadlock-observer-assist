@@ -5,7 +5,7 @@ from threading import Thread
 
 from PySide6.QtCore import QRegularExpression, QTimer
 from PySide6.QtGui import QRegularExpressionValidator
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit,
                                QPushButton, QSpinBox, QWidget)
 
 from observer_assist.hud_sync import DEFAULT_PORT, is_pairing_code
@@ -111,14 +111,10 @@ class DsmResultSync(QWidget):
         code = self._pairing.get('token', '')
         token = QLineEdit(code if is_pairing_code(code) else '')
         token.setObjectName('resultSyncCode')
-        token.setEchoMode(QLineEdit.EchoMode.Password)
         token.setValidator(QRegularExpressionValidator(QRegularExpression('[0-9]{0,6}'), token))
         token.setPlaceholderText(self.t('6 цифр для DSM'))
         token_row = QHBoxLayout()
         token_row.addWidget(token, 1)
-        show = QCheckBox(self.t('Показать код'))
-        show.toggled.connect(lambda enabled: token.setEchoMode(QLineEdit.EchoMode.Normal if enabled else QLineEdit.EchoMode.Password))
-        token_row.addWidget(show)
         copy = QPushButton(self.t('Копировать'))
         copy.clicked.connect(lambda: QApplication.clipboard().setText(token.text()) if token.text() else None)
         token_row.addWidget(copy)

@@ -1023,7 +1023,6 @@ class StatManagerWindow(QWidget):
                 self.panorama_form = form
                 self.lan_url_caption = form.labelForField(self.inputs['source'])
                 self.inputs['source'].setPlaceholderText('http://.../api/v1/stats?token=...')
-                self.inputs['source'].setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
                 self.additional_sources=QPlainTextEdit(self.settings.value('additional_huds','',type=str))
                 self.additional_sources.setObjectName('additionalHuds')
                 self.additional_sources.setMaximumHeight(100)

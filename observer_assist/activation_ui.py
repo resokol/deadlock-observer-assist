@@ -32,7 +32,8 @@ class ActivationDialog(QDialog):
         self.code = QLineEdit(placeholderText='Код dhma1_…')
         self.code.setAccessibleName('Код активации')
         self.code.setMaxLength(4096)
-        self.code.setEchoMode(QLineEdit.EchoMode.Password)
+        if access.product != 'dsm':
+            self.code.setEchoMode(QLineEdit.EchoMode.Password)
         self.code.returnPressed.connect(self._redeem)
         field = QHBoxLayout()
         field.addWidget(self.code, 1)
