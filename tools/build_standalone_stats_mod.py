@@ -31,6 +31,8 @@ def build(destination):
         raise ValueError('Standalone roster entry point changed')
     source = source.replace(mode, 'const useHudMatchId = true;')
     script = (MODULES / 'spectator_slots.js').read_text(encoding='utf-8') + '\n' + source
+    loader = (MODULES / 'external_loader.js').read_text(encoding='utf-8')
+    script = loader + '\nif (!doaLoadExternalSession()) {\n' + script + '\n}\n'
     files[ADDON_SCRIPT] = write_resource(kind, {**blocks, b'DATA':script.encode('utf-8')})
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
