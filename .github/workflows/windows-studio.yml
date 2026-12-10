@@ -24,7 +24,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm ci --prefix observer_assist/source_tv --ignore-scripts --no-audit
       - name: Prepare official release assets and build both products
-        run: ./.github/windows-studio/build.ps1
+        run: |
+          try { ./.github/windows-studio/build.ps1 }
+          catch {
+            $detail = ($_ | Out-String) -replace '[\r\n]+',' '
+            Write-Host "::error title=Package::$detail"
+            throw
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Deadlock-HUD-0.4.79-Stat-1.0.76

@@ -20,7 +20,13 @@ $node = (Get-Command node).Source
 $nodeDir = Join-Path $env:RUNNER_TEMP 'studio-node'
 New-Item $nodeDir -ItemType Directory | Out-Null
 Copy-Item $node "$nodeDir/node.exe"
-Copy-Item "$installDir/SourceTV/NODE-LICENSE.txt" "$nodeDir/LICENSE"
+$nodeLicense = Join-Path (Split-Path $node) 'LICENSE'
+if (Test-Path $nodeLicense) {
+    Copy-Item $nodeLicense "$nodeDir/LICENSE"
+} else {
+    $nodeVersion = & $node -p 'process.version'
+    Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$nodeVersion/LICENSE" -OutFile "$nodeDir/LICENSE"
+}
 $compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (!$compiler) { $compiler = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" }
 $out = Join-Path $root 'build/studio-packages'
