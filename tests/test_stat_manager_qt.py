@@ -42,7 +42,7 @@ def test_qt_shell_restores_legacy_settings(app, tmp_path):
     window = ui.StatManagerWindow(path, start_workers=False)
     try:
         assert isinstance(window, QWidget)
-        assert tuple(window.page_indexes) == ('connection','exports','database','analytics')
+        assert set(window.page_indexes) == {'connection','exports','database','analytics','settings'}
         assert window.source_kind.currentData() == 'source_tv'
         assert window.destination_mode.currentData() == 'csv'
         assert window.inputs['match_id'].text() == '1890'
@@ -537,7 +537,7 @@ def test_manual_json_uses_same_lan_server_and_local_overlay_tables(window, app, 
     assert not manual.url.text()
     window.open_section('exports')
     window.open_export_tool('overlays')
-    assert window.export_tabs.currentIndex() == window.export_advanced_tab
+    assert window.sections.currentIndex() == window.page_indexes['settings']
     assert window.overlay_tables.table.model().rowCount() == 7
     target = tmp_path / 'overlay.csv'
     assert window.overlay_tables.export_file(target)
@@ -816,11 +816,11 @@ def test_tournament_operator_queue_displays_all_ids_and_preserves_settings(windo
     assert window.settings.value('final_match_ids').splitlines()[-2:]==['114','115']
     assert not window.add_match_ids('x')
     assert window.queue_table.rowCount()==15
-    assert tuple(window.page_indexes)==('connection','exports','database','analytics')
+    assert set(window.page_indexes)=={'connection','exports','database','analytics','settings'}
     assert not window._internal_player_panel.isVisible()
     assert hasattr(window.sections.currentWidget(),'viewport')
     window.open_section('incoming')
-    assert window.sections.currentIndex()==window.page_indexes['exports']
+    assert window.sections.currentIndex()==window.page_indexes['settings']
     assert window.export_tool_selector.currentData()=='diagnostics'
     window.open_section('connection')
     window.resize(710,590);app.processEvents()
@@ -856,7 +856,7 @@ def test_tournament_selector_available_before_collection_with_hud_sync(window,ap
     assert window._auto_hud_tournament()
     assert window.capture_tournament.isEnabled()
     window.show()
-    window.open_section('connection')
+    window.open_settings('Турнир и этап')
     window.sections.currentWidget().ensureWidgetVisible(window.capture_tournament)
     app.processEvents()
     window.capture_tournament.showPopup()
@@ -1235,6 +1235,7 @@ def test_qualified_team_filter_in_standard_csv_export(window,app,monkeypatch,tmp
     window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
     window.select_broadcast_mode('players-total')
     window.show();app.processEvents()
+    window.open_settings('Выгрузки')
     assert window.broadcast_cohort.isVisible()
     window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('qualified'))
     assert window.tournament_broadcast_identifier().endswith('-qualified')
@@ -1268,6 +1269,7 @@ def test_export_stage_cohort_independent_of_stats_period(window,app,monkeypatch,
     window.broadcast_season.setCurrentIndex(window.broadcast_season.findData(season_export_id('Qualification')))
     window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('advanced:Main'))
     window.show();app.processEvents()
+    window.open_settings('Выгрузки')
     assert window.broadcast_cohort.isVisible() and window.broadcast_cohort.count()==3
     assert window.broadcast_cohort.currentData()=='advanced:Main'
     assert window.broadcast_season.currentData()==season_export_id('Qualification')
@@ -1329,7 +1331,7 @@ def test_export_categories_and_automatic_real_preview(window,app):
     app.processEvents()
     groups={'results':{'team-results','tournament','series'},
             'analytics':{'players-total','teams-total','heroes','records'},
-            'match':{'match','match-teams'},'broadcast':{'hud-live','hud-history'}}
+            'match':{'match','match-teams','last-result'},'broadcast':{'hud-live','hud-history'}}
     assert window.broadcast_category.count()==4
     for category,modes in groups.items():
         window.broadcast_category.setCurrentIndex(window.broadcast_category.findData(category))
@@ -1383,8 +1385,9 @@ def test_cloud_sync_dialog_pins_selected_scope_and_tools_menu(window,app,monkeyp
     identifier=window.tournament_broadcast_identifier()
     window.show();app.processEvents()
     assert not window.export_tabs.tabBar().isVisible()
-    assert window.export_tools_button.isVisible() and window.cloud_button.isVisible()
-    assert window.export_tools_button.menu().actions()
+    assert not window.cloud_button.isVisible()
+    window.open_settings('Выгрузки')
+    assert window.cloud_button.isVisible()
     window.open_export_tool('manual')
     assert window.export_tools.currentIndex()==window.export_page_indexes['manual']
     window.open_export_tool('data')
@@ -1485,10 +1488,10 @@ def test_live_workspace_does_not_overlap_on_small_windows(window, app, tmp_path)
         scroll.ensureWidgetVisible(window.live_table)
         app.processEvents()
         panel = scroll.widget()
-        widgets = [window.live_table, window.live_overlay, window.live_overlay_table, window.capture_tournament]
+        widgets = [window.live_table, window.live_overlay_table]
         bounds = [(w.mapTo(panel, w.rect().topLeft()).y(), w.height()) for w in widgets]
         assert all(y + h <= next_y for (y, h), (next_y, _) in zip(bounds, bounds[1:])), bounds
-        assert window.live_table.height() >= 342
+        assert window.live_table.height() >= 329
         assert scroll.verticalScrollBar().maximum() > 0
         assert window.grab().save(str(tmp_path / f'stat-{width}.png'))
 
@@ -1504,7 +1507,7 @@ def test_simple_stat_workspaces_and_live_capture(app,tmp_path):
         window.inputs['source'].setText('http://127.0.0.1:53558/api/v1/stats?token=test')
         window.start()
         assert window.sections.currentIndex()==window.page_indexes['connection']
-        assert window.sections.currentWidget().isAncestorOf(window.inputs['source'])
+        assert window.sections.widget(window.page_indexes['settings']).isAncestorOf(window.inputs['source'])
         frame={'matchId':'12345','gameClock':'10:00','teams':[
             {'side':side,'name':('Alpha' if side==2 else 'Beta'),'players':[
                 {'name':f'Player {side}-{i}','hero':'Haze','souls':6000+i*500,
@@ -1524,6 +1527,8 @@ def test_simple_stat_workspaces_and_live_capture(app,tmp_path):
                     scroll.verticalScrollBar().setValue(0)
                     app.processEvents()
                     assert scroll.horizontalScrollBar().maximum()==0
+                    assert window.live_table.horizontalScrollBar().maximum()==0
+                    assert window.live_table.verticalScrollBar().maximum()==0
                 assert window.grab().save(str(tmp_path/f'{page}-{width}.png'))
     finally:
         window.close()

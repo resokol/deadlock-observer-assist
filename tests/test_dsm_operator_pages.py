@@ -13,10 +13,10 @@ def test_operator_sections_and_narrow_navigation(tmp_path):
     window = StatManagerWindow(path, start_workers=False)
     try:
         assert window.sections.currentIndex() == window.page_indexes['connection']
-        assert tuple(window.page_indexes) == ('connection', 'exports', 'database')
-        assert window.sections.count() == 3
-        assert len(window.section_buttons.buttons()) == 3
-        assert tuple(window.database_tab_indexes) == ('records','history','import_gold','analytics')
+        assert set(window.page_indexes) == {'connection', 'exports', 'database', 'analytics', 'settings'}
+        assert window.sections.count() == 5
+        assert len(window.section_buttons.buttons()) == 5
+        assert tuple(window.database_tab_indexes) == ('records','history','import_gold')
         for width in (710, 1120):
             window.resize(width, 760)
             window.show()
@@ -36,8 +36,7 @@ def test_operator_sections_and_narrow_navigation(tmp_path):
         window.close()
     window = StatManagerWindow(path, start_workers=False)
     try:
-        assert window.sections.currentIndex() == window.page_indexes['database']
-        assert window.database_tabs.currentIndex() == window.database_tab_indexes['analytics']
+        assert window.sections.currentIndex() == window.page_indexes['analytics']
     finally:
         window.close()
 
@@ -141,14 +140,14 @@ def test_legacy_navigation_migrates_and_database_actions_are_contextual(tmp_path
         assert window.settings.value('database_tab') == 'import_gold'
         window.resize(710,590)
         window.show()
-        for key in ('records','history','import_gold','analytics'):
+        for key in ('records','history','import_gold'):
             window.open_section('database',tab=key)
             app.processEvents()
             assert window.width()==710
             assert window.database_tabs.currentIndex()==window.database_tab_indexes[key]
         window.open_section('connection')
         app.processEvents()
-        assert window.dashboard_match.isVisible() and not window.source_kind.isVisible()
+        assert window.match_label.isVisible() and not window.source_kind.isVisible()
         # File-writing controls are not a second connection setup.
         assert not window.destination_mode.isVisible()
         window.open_section('exports')
@@ -159,7 +158,7 @@ def test_legacy_navigation_migrates_and_database_actions_are_contextual(tmp_path
         window.destination_mode.setCurrentIndex(window.destination_mode.findData('csv'))
         window.inputs['csv'].clear()
         window.start()
-        assert window.sections.currentIndex()==window.page_indexes['exports']
+        assert window.sections.currentIndex()==window.page_indexes['settings']
         assert window.export_tool_selector.currentData()=='write'
     finally:
         window.close()
@@ -196,3 +195,73 @@ def test_portable_restore_switches_database_and_queue_on_restart(tmp_path):
     original=HistoryStore(old/'history.sqlite3')
     assert [r['name'] for r in original.tournaments()]==['Original cup']
     original.close()
+
+
+def test_latest_result_tracks_finals_across_restart(tmp_path):
+    from test_stat_history import frame
+    from stat_manager.tournament_exports import tournament_table
+
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / 'settings.json'
+    window = StatManagerWindow(path, start_workers=False)
+    window.history_store.record_match(frame('71'), observed_at='2026-12-10T12:00:00Z')
+    window.history_store.record_match(frame('72', final=False), observed_at='2026-12-10T13:00:00Z')
+    window.remember_collection(True)
+    window.close()
+    window = StatManagerWindow(path, start_workers=False)
+    try:
+        calls = []
+        window.start = lambda: calls.append(window.source_kind.currentData())
+        window.restore_connection()
+        assert calls == ['panorama']
+        window.open_section('analytics')
+        assert '71' in window.last_result.text()
+        window.select_broadcast_mode('last-result')
+        headers, rows = tournament_table(window.history_store, window.tournament_broadcast_identifier())
+        assert list(rows)[0][headers.index('match_id')] == '71'
+        window.stop()
+        window.restore_connection()
+        assert calls == ['panorama']
+        assert window.sections.currentIndex() == window.page_indexes['settings']
+    finally:
+        window.close()
+
+
+def test_reconnect_resumes_capture_into_same_match(tmp_path, monkeypatch):
+    from PySide6.QtTest import QTest
+    from stat_manager import stat_manager_ui as ui
+    from test_stat_history import frame
+
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / 'settings.json'
+    sessions = []
+    def collect(args, stop, observe):
+        sessions.append(args.source)
+        snapshot = frame('82', final=False)
+        snapshot['teams'][0]['players'][0]['kills'] = len(sessions)
+        observe('match', snapshot)
+        stop.wait(10)
+
+    monkeypatch.setattr(ui, 'run', collect)
+    for count in (1, 2):
+        window = StatManagerWindow(path)
+        try:
+            if count == 1:
+                window.start()
+            else:
+                window.restore_connection()
+            for _ in range(100):
+                matches = window.history_store.matches(include_incomplete=True)
+                if matches and matches[0]['players'][0]['kills'] == count:
+                    break
+                QTest.qWait(20)
+            assert len(matches) == 1
+            assert matches[0]['match_id'] == '82'
+            assert matches[0]['players'][0]['kills'] == count
+        finally:
+            window.close()
+            for _ in range(100):
+                if window.history_store is None:
+                    break
+                QTest.qWait(20)
+    assert sessions == ['http://127.0.0.1:53557/api/v1/stats'] * 2

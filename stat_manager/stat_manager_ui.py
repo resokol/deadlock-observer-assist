@@ -23,7 +23,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QPlainTextEdit, QSpinBox,
-    QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
+    QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
 )
 
 from observer_assist.activation_ui import ActivationAccess
@@ -65,7 +65,7 @@ SETTINGS = APP_DIR / 'settings.json'
 APP_ICON = Path(__file__).with_name('dsm.ico')
 THEMES = {'light': 'Светлая тема', 'dark': 'Тёмная тема'}
 PAGES = {'analytics': 'Аналитика', 'connection': 'Текущий матч', 'incoming': 'Входящие данные', 'players': 'Игроки',
-         'exports': 'Экспорт', 'manual_json': 'Ручной JSON', 'database': 'База данных'}
+         'settings': 'Настройки', 'exports': 'Экспорт', 'manual_json': 'Ручной JSON', 'database': 'База данных'}
 DATABASE_TABS = {'records': 'Записи', 'history': 'История', 'import_gold': 'Импорт', 'analytics': 'Аналитика'}
 EXPORT_CATEGORIES = (
     ('results','Результаты турнира',(
@@ -77,7 +77,8 @@ EXPORT_CATEGORIES = (
         ('teams-total','Команды · средние и итоги'),
         ('heroes','Герои · пики и винрейт'),('records','Рекорды'))),
     ('match','Отдельный матч',(
-        ('match','Игроки · финал матча'),('match-teams','Команды · финал матча'))),
+        ('match','Игроки · финал матча'),('match-teams','Команды · финал матча'),
+        ('last-result','Итоги последнего матча'))),
     ('broadcast','Для эфира',(
         ('hud-live','Live · игроки'),('hud-history','HUD Alt+2/3/7 · история турнира'))),
 )
@@ -246,7 +247,7 @@ class StatManagerWindow(QWidget):
         self.connection_notice = self.dynamic_label()
         self.connection_notice.hide()
         layout.addWidget(self.connection_notice)
-        self.gold_sync_notice = self.button('Конфликт Gold · открыть подключение', lambda: self.open_section('connection'))
+        self.gold_sync_notice = self.button('Конфликт Gold · открыть подключение', lambda: self.open_settings('Подключение'))
         self.gold_sync_notice.hide()
         layout.addWidget(self.gold_sync_notice)
 
@@ -266,19 +267,46 @@ class StatManagerWindow(QWidget):
         self.section_buttons.idClicked.connect(self.sections.setCurrentIndex)
         self.page_indexes = {}
 
+        self.settings_layout = self.add_page('settings', scrolling=True)
+        self.settings_category = QComboBox()
+        self.settings_layout.addWidget(self.settings_category)
+        self.settings_stack = QStackedWidget()
+        self.settings_layout.addWidget(self.settings_stack)
+        self.settings_layout.addStretch()
+        self.categories = {}
+        for title in ('Подключение', 'Очередь матчей', 'Турнир и этап', 'Выгрузки', 'Инструменты экспорта', 'База данных', 'Интерфейс'):
+            panel = QWidget()
+            body = QVBoxLayout(panel)
+            body.setAlignment(Qt.AlignmentFlag.AlignTop)
+            self.categories[title] = body
+            self.settings_stack.addWidget(panel)
+            self.settings_category.addItem(self.t(title))
+        self.settings_category.currentIndexChanged.connect(self.select_settings_category)
+        self.select_settings_category(0)
+        for widget in self.appearance_controls:
+            self.categories['Интерфейс'].addWidget(widget)
         self.build_connection()
         self.build_players()
         self.build_exports()
         self.build_database(history_error)
 
-        footer = QHBoxLayout()
-        self.status = self.dynamic_label()
-        footer.addWidget(self.status, 1)
+        indicators = QHBoxLayout()
+        indicators.setSpacing(18)
         self.match_label = self.dynamic_label()
-        footer.addWidget(self.match_label)
+        self.match_label.setObjectName('operatorCardTitle')
+        indicators.addWidget(self.match_label)
+        self.source_indicator = self.dynamic_label()
+        self.source_indicator.setText(self.t('Источник · ожидание'))
+        indicators.addWidget(self.source_indicator)
+        self.db_indicator = self.dynamic_label()
+        self.db_indicator.setText(self.t('БД · ожидание записи' if self.history_store else 'БД недоступна'))
+        indicators.addWidget(self.db_indicator)
+        indicators.addStretch()
         self.tournament_indicator = self.dynamic_label()
-        footer.addWidget(self.tournament_indicator)
-        layout.addLayout(footer)
+        indicators.addWidget(self.tournament_indicator)
+        layout.insertLayout(1, indicators)
+        self.status = self.dynamic_label()
+        layout.addWidget(self.status)
 
         self.sections.currentChanged.connect(self.section_changed)
         self.set_theme(self.settings.value('theme', 'dark', type=str), save=False)
@@ -300,7 +328,14 @@ class StatManagerWindow(QWidget):
         self.timer.start()
         self.cloud_timer=QTimer(self,interval=2500)
         self.cloud_timer.timeout.connect(self.cloud_sync_tick)
-        if self.start_workers:self.cloud_timer.start()
+        if self.start_workers:
+            self.cloud_timer.start()
+
+    def restore_connection(self):
+        if self.settings.value('resume_collection', False, type=bool):
+            self.start()
+        else:
+            self.open_settings('Подключение')
 
     @property
     def active_profile(self):
@@ -350,6 +385,7 @@ class StatManagerWindow(QWidget):
             group.addButton(button)
             theme_row.addWidget(button)
             self.theme_buttons[value] = button
+        self.appearance_controls = (theme, self.language.selector, self.updates)
         controls.addWidget(theme)
         controls.addWidget(self.language.selector)
         controls.addWidget(self.updates)
@@ -416,9 +452,9 @@ class StatManagerWindow(QWidget):
         key = next(key for key, page in self.page_indexes.items() if page == index)
         self.settings.setValue('section', key)
         self.section_buttons.button(index).setChecked(True)
-        if key == 'exports' and self.start_workers and self.interface_job is None and len(self.interface_choices) == 1:
+        if key in ('exports','settings') and self.start_workers and self.interface_job is None and len(self.interface_choices) == 1:
             self.refresh_interfaces()
-        if key == 'exports':
+        if key in ('exports','settings'):
             self.refresh_broadcast_choices()
             self.overlay_tables.refresh()
         if key == 'exports':
@@ -428,6 +464,7 @@ class StatManagerWindow(QWidget):
         if key == 'connection':
             self.render_dashboard()
         if key == 'analytics':
+            self.refresh_last_result()
             self.analytics_panel.refresh_tournaments()
 
     def database_tab_changed(self, index):
@@ -445,22 +482,25 @@ class StatManagerWindow(QWidget):
             self.analytics_panel.refresh_tournaments()
 
     def arrange(self, width, *, force=False):
-        wide = width >= 870
-        self.workspace.setDirection(QBoxLayout.Direction.TopToBottom)
-        if not force and getattr(self, '_wide_navigation', None) == wide:
-            return
-        self._wide_navigation = wide
-        columns = 4
-        for button in self.section_buttons.buttons():
-            self.navigation.removeWidget(button)
-        for col in range(5):
-            self.navigation.setColumnStretch(col, int(col < columns))
-        visible=[self.section_buttons.button(self.page_indexes[key])
-                 for key in ('connection','database','analytics','exports')]
-        for index,button in enumerate(visible):
-            self.navigation.addWidget(button,index//columns,index%columns)
-        self.rail.setMinimumWidth(0)
-        self.rail.setMaximumWidth(16777215)
+        self.workspace.setDirection(QBoxLayout.Direction.LeftToRight)
+        for index, key in enumerate(('connection', 'database', 'analytics', 'exports', 'settings')):
+            if key in self.page_indexes:
+                button = self.section_buttons.button(self.page_indexes[key])
+                self.navigation.addWidget(button, index, 0)
+        self.rail.setFixedWidth(121 if width < 870 else 134)
+        if hasattr(self, 'live_table'):
+            self.fit_live_columns(width)
+
+    def select_settings_category(self, index):
+        self.settings_stack.setCurrentIndex(index)
+        for i in range(self.settings_stack.count()):
+            policy = QSizePolicy.Policy.Preferred if i == index else QSizePolicy.Policy.Ignored
+            self.settings_stack.widget(i).setSizePolicy(policy, policy)
+        self.settings_stack.updateGeometry()
+
+    def open_settings(self, category):
+        self.open_section('settings')
+        self.settings_category.setCurrentIndex(list(self.categories).index(category))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -507,7 +547,7 @@ class StatManagerWindow(QWidget):
         self.form_row(form, caption, widget)
         return field
 
-    def build_session_overview(self, layout):
+    def build_session_overview(self):
         self.dashboard_status = self.dynamic_label()
         self.dashboard_status.setObjectName('operatorStatus')
         self.dashboard_match = self.dynamic_label()
@@ -515,26 +555,28 @@ class StatManagerWindow(QWidget):
         self.dashboard_source = self.dynamic_label()
         self.dashboard_context = self.dynamic_label()
         self.dashboard_export = self.dynamic_label()
-        card = QFrame()
-        card.setObjectName('operatorCard')
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(14, 10, 14, 10)
-        card_layout.setSpacing(4)
-        card_layout.addWidget(self.dashboard_match)
-        card_layout.addWidget(self.dashboard_source)
-        card_layout.addWidget(self.dashboard_context)
-        for widget in (self.dashboard_status,self.dashboard_export):
-            widget.setParent(card);widget.hide()
-        layout.addWidget(card)
+        for widget in (self.dashboard_match, self.dashboard_status, self.dashboard_source,
+                       self.dashboard_context, self.dashboard_export):
+            widget.setParent(self)
+            widget.hide()
 
     def build_live_workspace(self, layout):
         self.live_heading = self.texts.bind(label(''), '\u0422\u0435\u043a\u0443\u0449\u0438\u0435 \u0438\u0433\u0440\u043e\u043a\u0438')
         self.live_heading.setObjectName('operatorCardTitle')
-        layout.addWidget(self.live_heading)
+        heading = QHBoxLayout()
+        heading.addWidget(self.live_heading, 1)
+        self.player_lookup = QLineEdit()
+        self.player_lookup.setClearButtonEnabled(True)
+        self.texts.bind(self.player_lookup, 'Найти игрока по нику', 'setPlaceholderText')
+        self.player_lookup.setFixedWidth(180)
+        self.player_lookup.textChanged.connect(self.find_live_player)
+        heading.addWidget(self.player_lookup)
+        layout.addLayout(heading)
         self.live_table = table_view(self)
         self.live_table.setObjectName('liveMatchPlayers')
-        self.live_table.setMinimumHeight(342)
-        self.live_table.verticalHeader().setDefaultSectionSize(25)
+        self.live_table.verticalHeader().setMinimumSectionSize(21)
+        self.live_table.setMinimumHeight(329)
+        self.live_table.verticalHeader().setDefaultSectionSize(23)
         self.live_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.live_table.horizontalHeader().setStretchLastSection(False)
         self.live_table.setAlternatingRowColors(True)
@@ -552,7 +594,7 @@ class StatManagerWindow(QWidget):
         for i, key in enumerate(('stats','hero-stats','player-card','fight-recap','purchases','overview','tournament-analytics'), 1):
             self.live_overlay.addItem(f'Alt+{i}  /  {key}', key)
         row.addWidget(self.live_overlay, 1)
-        layout.addLayout(row)
+        self.categories['Интерфейс'].addLayout(row)
         self.live_overlay_table = table_view(self)
         self.live_overlay_table.setMinimumHeight(180)
         self.live_overlay_table.horizontalHeader().setStretchLastSection(True)
@@ -560,10 +602,19 @@ class StatManagerWindow(QWidget):
         self.live_overlay_table.hide()
         self.live_overlay.currentIndexChanged.connect(lambda *_: self.render_live_workspace())
 
+    def find_live_player(self, query):
+        query = query.strip().casefold()
+        for row, values in enumerate(self.live_table.model().rows):
+            if query and query in str(values[1]).casefold():
+                self.live_table.selectRow(row)
+                return
+        self.live_table.clearSelection()
+        self.live_table.setCurrentIndex(self.live_table.model().index(-1, -1))
+
     def _show_live_player(self, *_):
         model = self.live_table.model()
         index = self.live_table.currentIndex()
-        if not index.isValid():
+        if not index.isValid() or index.row() >= len(model.rows):
             self.live_player_detail.clear()
             self.live_player_detail.hide()
             return
@@ -609,17 +660,31 @@ class StatManagerWindow(QWidget):
             by_name = dict(zip(raw_names, rows))
             rows = [by_name[name] for name in order.names]
         headers = ('\u041a\u043e\u043c\u0430\u043d\u0434\u0430','\u0418\u0433\u0440\u043e\u043a','\u0413\u0435\u0440\u043e\u0439','K/D/A','\u0414\u0443\u0448\u0438','\u0414\u0443\u0448\u0438/\u043c\u0438\u043d','\u0423\u0440\u043e\u043d/\u043c\u0438\u043d','\u041b\u0435\u0447\u0435\u043d\u0438\u0435','\u041e\u0431\u044a\u0435\u043a\u0442\u044b')
-        self.live_table.model().replace(tuple(self.t(h) for h in headers), rows)
+        self.live_table.model().replace(tuple(self.t(h) for h in headers), rows,
+                                        export_headers=tuple(self.t(h) for h in headers))
+        if self.player_lookup.text().strip():
+            self.find_live_player(self.player_lookup.text())
         self._show_live_player()
-        header = self.live_table.horizontalHeader()
-        for column in (1, 2):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
+        self.fit_live_columns(self.width())
         selected = self.live_overlay.currentData()
         self.live_overlay_table.setVisible(bool(selected))
         if selected:
             data = overlay_data(snapshot_payload(self.snapshots, []))
             fields = list(iter_fields(data[selected])) if selected in data else []
             self.live_overlay_table.model().replace(('\u041f\u043e\u043b\u0435','\u0418\u0433\u0440\u043e\u043a','\u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435'), fields)
+
+    def fit_live_columns(self, width):
+        header = self.live_table.horizontalHeader()
+        compact = width < 900
+        if not header.count() or getattr(self, '_compact_live_columns', None) == compact:
+            return
+        self._compact_live_columns = compact
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed if compact else QHeaderView.ResizeMode.ResizeToContents)
+        if compact:
+            for column, pixels in ((0, 60), (3, 43), (4, 48), (5, 50), (6, 50), (7, 45), (8, 45)):
+                header.resizeSection(column, pixels)
+        for column in (1, 2):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
 
     def build_sync_group(self, layout):
         group, form = self.group('Синхронизация турнира')
@@ -646,7 +711,7 @@ class StatManagerWindow(QWidget):
         layout.addWidget(group)
 
     def build_database(self, history_error):
-        layout = self.add_page('database')
+        layout = self.add_page('database', scrolling=True)
         self.database_tabs = QTabWidget()
         self.database_tab_indexes = {}
         self.database_panel = DatabasePanel(self.history_store, self.t, self, open_error=history_error)
@@ -678,7 +743,7 @@ class StatManagerWindow(QWidget):
             self.database_tab_indexes[key] = self.database_tabs.addTab(content,self.t(DATABASE_TABS[key]))
         setup = self.button('Настройка турниров…', self.configure_tournaments)
         setup.setEnabled(self.history_store is not None)
-        self.database_tabs.setCornerWidget(setup, Qt.Corner.TopRightCorner)
+        self.categories['Турнир и этап'].addWidget(setup)
         storage_controls=database_directory_controls(self,self.database_storage,self.t)
         backup_button=self.button('Резервная копия…',lambda:None)
         backup_button.setObjectName('portableBackup')
@@ -691,13 +756,35 @@ class StatManagerWindow(QWidget):
         backup_button.setMenu(backup_menu)
         self.backup_button=backup_button
         storage_controls.layout().itemAt(1).layout().addWidget(backup_button)
-        layout.addWidget(storage_controls)
+        self.categories['База данных'].addWidget(storage_controls)
         layout.addWidget(self.database_tabs,1)
-        initial = self.settings.value('database_tab', 'records', type=str)
+        initial = self.settings.value('database_tab', 'history', type=str)
         self.database_tabs.setCurrentIndex(self.database_tab_indexes.get(initial,0))
         self.database_tabs.currentChanged.connect(self.database_tab_changed)
-        analytics_layout = self.add_page('analytics')
-        analytics_layout.addWidget(self.analytics_panel, 1)
+        analytics_layout = self.add_page('analytics', scrolling=True)
+        tabs = QTabWidget()
+        self.analysis_tabs = tabs
+        analytics_layout.addWidget(tabs)
+        summary = QWidget()
+        body = QVBoxLayout(summary)
+        self.last_result = self.dynamic_label()
+        body.addWidget(self.last_result)
+        self.last_players = table_view(self)
+        self.last_players.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        body.addWidget(self.last_players)
+        tabs.addTab(summary, self.t('Итоги последнего матча'))
+        tabs.addTab(self.analytics_panel, self.t('Аналитика турнира'))
+
+    def refresh_last_result(self):
+        match = self.history_store.latest_completed_match() if self.history_store else {}
+        winner = match.get('winner_team') or {2: 'Amber', 3: 'Sapphire'}.get(match.get('winning_side'), '—')
+        self.last_result.setText(f"Match ID {match['match_id']}  ·  {self.t('Победитель')} {winner}"
+                                 if match else self.t('Нет завершённых матчей'))
+        rows = [(p.get('team_name') or {2:'Amber',3:'Sapphire'}.get(p.get('side'), '—'),
+                 p.get('name'), *(p.get(k) for k in ('kills','deaths','assists')))
+                for p in match.get('players', ())]
+        self.last_players.model().replace((self.t('Команда'), self.t('Игрок'), 'K', 'D', 'A'), rows)
+
 
     def create_portable_backup(self):
         if self.backup_job is not None or not self.history_store:
@@ -825,7 +912,6 @@ class StatManagerWindow(QWidget):
             values = {**values, 'clock': self.t('таймер недоступен')}
         final_only=self.source_kind.currentData()=='final_ids'
         self.dashboard_match.setText(self.t('Сбор финалов по Match ID') if final_only else self.t(title, **values))
-        self.dashboard_source.setVisible(not final_only)
         self.dashboard_export.hide()
         self.dashboard_source.setText(self.t('Источник: {name} · Игроков: {count}',
             name=self.source_kind.currentText() or '—', count=self.live_table.model().rowCount() or len(self.slots)))
@@ -837,7 +923,7 @@ class StatManagerWindow(QWidget):
             context = self.t('Новые матчи: {name}', name=self.capture_tournament.currentText())
         self.dashboard_context.setText(context)
         if hasattr(self,'tournament_indicator'):
-            self.tournament_indicator.setText(context)
+            self.tournament_indicator.setText(' · '.join(filter(None, (context, self.stage_context))))
         profile = self.active_profile.name
         if self.active_id == 'default' and profile == DEFAULT_PROFILE.name:
             profile = self.t(profile)
@@ -900,21 +986,14 @@ class StatManagerWindow(QWidget):
     def build_connection(self):
         layout = self.add_page('connection', scrolling=True)
         self.inputs = {}
-        # Daily workflow first: context and source on the left; a scrollable
-        # full queue on the right. Stack them on smaller windows.
-        self.lan_entry = QWidget()
-        self.lan_entry_layout = QVBoxLayout(self.lan_entry)
-        self.lan_entry_layout.setContentsMargins(0, 0, 0, 0)
-        self.build_session_overview(layout)
+        self.build_session_overview()
         self.build_live_workspace(layout)
-        layout.addWidget(self.lan_entry)
-        self.connection_dialog=QDialog(self)
-        self.connection_dialog.setWindowTitle(self.t('Настройки подключения'))
-        self.connection_dialog.resize(760,580)
-        controls=QVBoxLayout(self.connection_dialog)
+
+        self.connection_shortcut = self.button('Настройки подключения…', lambda: self.open_settings('Подключение'))
+        layout.addWidget(self.connection_shortcut)
+        controls=self.categories['Подключение']
         controls.setContentsMargins(12,12,12,12)
         controls.setSpacing(8)
-        queue_layout=layout
         source_group, source_form = self.group('Источник данных')
         self.source_group = source_group
         self.source_kind = QComboBox()
@@ -941,14 +1020,8 @@ class StatManagerWindow(QWidget):
                           default='http://127.0.0.1:53557/api/v1/stats' if source == 'panorama' else '')
             form.addRow(self.texts.bind(label('', subtle=True), hint))
             if source=='panorama':
-                taken = form.takeRow(self.inputs['source'])
-                caption_widget = taken.labelItem.widget()
-                caption_widget.setParent(self.lan_entry)
-                self.lan_entry_layout.addWidget(caption_widget)
-                self.lan_url_caption = caption_widget
-                self.lan_action_row = QHBoxLayout()
-                self.lan_action_row.addWidget(self.inputs['source'], 1)
-                self.lan_entry_layout.addLayout(self.lan_action_row)
+                self.panorama_form = form
+                self.lan_url_caption = form.labelForField(self.inputs['source'])
                 self.inputs['source'].setPlaceholderText('http://.../api/v1/stats?token=...')
                 self.inputs['source'].setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
                 self.additional_sources=QPlainTextEdit(self.settings.value('additional_huds','',type=str))
@@ -956,7 +1029,8 @@ class StatManagerWindow(QWidget):
                 self.additional_sources.setMaximumHeight(100)
                 self.texts.bind(self.additional_sources,'По одному LAN URL на строку','setPlaceholderText')
                 self.form_row(form,'Дополнительные HUD Manager',self.additional_sources)
-                form.addRow(self.button('Турниры источников…',self.configure_source_contexts))
+                self.source_context_button = self.button('Турниры источников…',self.configure_source_contexts)
+                form.addRow(self.source_context_button)
             self.source_stack.addWidget(panel)
         final_panel=QWidget()
         final_layout=QVBoxLayout(final_panel)
@@ -1015,19 +1089,14 @@ class StatManagerWindow(QWidget):
         context_actions=QHBoxLayout()
         context_actions.addWidget(self.button('Команды и составы…',self.configure_tournaments))
         context_actions.addWidget(self.button('Журнал турнира…',self.open_tournament_journal))
-        self.lan_action_row.addWidget(self.button('Настройки подключения…',self.connection_dialog.exec))
+
         history_form.addRow(context_actions)
-        layout.addWidget(history_group)
-        self.queue_toggle = self.button('\u041e\u0447\u0435\u0440\u0435\u0434\u044c \u043c\u0430\u0442\u0447\u0435\u0439', lambda: None)
-        self.queue_toggle.setCheckable(True)
+        self.categories['Турнир и этап'].addWidget(history_group)
         self.queue_panel = QWidget()
         queue_body = QVBoxLayout(self.queue_panel)
         queue_body.setContentsMargins(0, 0, 0, 0)
         self.build_queue_workspace(queue_body)
-        layout.addWidget(self.queue_toggle)
-        layout.addWidget(self.queue_panel)
-        self.queue_panel.hide()
-        self.queue_toggle.toggled.connect(self.queue_panel.setVisible)
+        self.categories['Очередь матчей'].addWidget(self.queue_panel)
         controls.addWidget(source_group)
         self.advanced_connection=self.texts.bind(QCheckBox(),'Расширенные настройки подключения')
         self.advanced_connection.setChecked(self.settings.value('advanced_connection',False,type=bool))
@@ -1035,7 +1104,7 @@ class StatManagerWindow(QWidget):
         controls.addWidget(self.advanced_connection)
         self.build_sync_group(controls)
         controls.addStretch(1)
-        controls.addWidget(self.button('Закрыть',self.connection_dialog.accept))
+
         self.source_kind.currentIndexChanged.connect(self.show_connection_options)
         self.source_kind.currentIndexChanged.connect(lambda *_: self.render_dashboard())
 
@@ -1636,12 +1705,14 @@ class StatManagerWindow(QWidget):
         self.source_form.setRowVisible(self.archive_mode,advanced)
         self.batch_form.setRowVisible(self.decoder_limit,advanced or self.decoder_limit.value()>0)
         self.batch_form.setRowVisible(self.decoder_hint,advanced)
+        self.panorama_form.setRowVisible(self.additional_sources, advanced or bool(self.additional_sources.toPlainText().strip()))
+        self.panorama_form.setRowVisible(self.source_context_button, advanced)
         self.sync_group.setVisible(advanced)
         self.queue_group.setVisible(source!='source_tv')
         self.append_ids_button.setVisible(source!='source_tv')
         self.render_final_queue()
 
-        self.batch_panel.setVisible(source!='source_tv')
+        self.batch_panel.setVisible(source=='final_ids' or source=='panorama' and (advanced or bool(self.final_ids_edit.toPlainText().strip())))
         mode = self.destination_mode.currentData()
         self.csv_destination.setVisible(mode == 'csv')
         self.sheet_destination.setVisible(mode == 'sheets')
@@ -1656,7 +1727,7 @@ class StatManagerWindow(QWidget):
         self.multi_selector.setObjectName('broadcastHud')
         self.multi_selector.setVisible(False)
         self.multi_selector.currentIndexChanged.connect(self.choose_parallel_source)
-        self.connection_dialog.layout().insertWidget(0,self.multi_selector)
+        self.categories['Подключение'].insertWidget(0,self.multi_selector)
         self.multi_status=self.dynamic_label()
         self.multi_status.setWordWrap(True)
         self.multi_status.hide()
@@ -1721,20 +1792,10 @@ class StatManagerWindow(QWidget):
     def build_exports(self):
         from .qt_manual_json import OverlayTablesPanel
 
-        page = self.add_page('exports')
+        page = self.add_page('exports', scrolling=True)
         heading=page.takeAt(0).widget()
         heading_row=QHBoxLayout();heading_row.addWidget(heading,1)
-        self.export_tools_button=self.button('Инструменты',lambda:None)
-        tools_menu=QMenu(self.export_tools_button)
-        self.export_tools_button.setMenu(tools_menu)
-        for key,caption in (
-            ('data','К выгрузкам'),('profiles','Профили выгрузки'),('write','Запись Live-профиля'),
-            ('overlays','CSV оверлеев'),('manual','Ручной JSON'),('compatibility','Старые ссылки'),
-            ('diagnostics','Диагностика')):
-            action=tools_menu.addAction('')
-            self.texts.bind(action,caption)
-            action.triggered.connect(lambda _=False,k=key:self.open_export_tool(k))
-        heading_row.addWidget(self.export_tools_button)
+        heading_row.addWidget(self.button('Настройки выгрузки', lambda: self.open_settings('Выгрузки')))
         page.addLayout(heading_row)
         network, network_form = self.group('LAN-выдача')
         network_controls = QHBoxLayout()
@@ -1755,7 +1816,7 @@ class StatManagerWindow(QWidget):
         link_controls.addWidget(self.export_links_update)
         self.lan_notice = self.dynamic_label()
         network_form.addRow(self.lan_notice)
-        page.addWidget(network)
+        self.categories['Выгрузки'].addWidget(network)
         self.export_tabs=QTabWidget()
         self.export_tabs.tabBar().hide()
         self.export_page_indexes={}
@@ -1843,14 +1904,14 @@ class StatManagerWindow(QWidget):
         self.broadcast_description=self.dynamic_label()
         self.broadcast_description.setWordWrap(True)
         form.addRow(self.broadcast_description)
-        data_layout.addWidget(tournament)
+        self.categories['Выгрузки'].addWidget(tournament)
 
         self.broadcast_preview_count=self.dynamic_label()
         self.broadcast_preview_count.setWordWrap(True)
         data_layout.addWidget(self.broadcast_preview_count)
         self.broadcast_preview_table=table_view(self)
         self.broadcast_preview_table.setMinimumHeight(88)
-        self.broadcast_preview_table.setMaximumHeight(165)
+
         self.broadcast_preview_table.verticalHeader().setDefaultSectionSize(23)
         self.broadcast_preview_table.horizontalHeader().setDefaultSectionSize(118)
         data_layout.addWidget(self.broadcast_preview_table,1)
@@ -1873,7 +1934,16 @@ class StatManagerWindow(QWidget):
             save_row.addWidget(save,1)
         self.cloud_button=self.button('',self.open_cloud_sync)
         self.update_cloud_button()
-        save_row.addWidget(self.cloud_button,1)
+        self.categories['Выгрузки'].addWidget(self.cloud_button)
+        self.feed_preview = QComboBox()
+        self.feed_preview.setAccessibleName(self.t('Предпросмотр выгрузки'))
+        data_layout.insertWidget(0, self.feed_preview)
+        self.refresh_preview_feeds()
+        self.feed_preview.currentIndexChanged.connect(self.update_broadcast_links)
+        self.feed_status = self.dynamic_label()
+        data_layout.insertWidget(1, self.feed_status)
+        self.feed_preview.currentIndexChanged.connect(self.render_feed_status)
+        self.render_feed_status()
         output_form.addRow(save_row)
         for file_format in ('csv','json'):
             row=QHBoxLayout()
@@ -1948,6 +2018,10 @@ class StatManagerWindow(QWidget):
         self.add_write_export_tab()
         self.export_tool_selector.currentIndexChanged.connect(self._select_export_tool)
         self._refresh_export_tools()
+        self.categories['Инструменты экспорта'].addWidget(self.export_tool_selector)
+        self.export_tool_selector.show()
+        self.categories['Инструменты экспорта'].addWidget(self.export_tools)
+
 
     def _refresh_export_tools(self):
         options(self.export_tool_selector,[(key,self.t(caption)) for key,caption in (
@@ -1958,18 +2032,24 @@ class StatManagerWindow(QWidget):
 
     def open_export_tool(self,key):
         if key=='data':
+            self.open_section('exports')
             self.export_tabs.setCurrentIndex(0)
             return
         self.export_tool_selector.setCurrentIndex(self.export_tool_selector.findData(key))
-        self.export_tabs.setCurrentIndex(self.export_advanced_tab)
+        self.open_settings('Инструменты экспорта')
         self._select_export_tool()
 
     def _select_export_tool(self,*_):
         key=self.export_tool_selector.currentData()
         if key not in self.export_page_indexes:return
         self.export_tools.setCurrentIndex(self.export_page_indexes[key])
+        for index in range(self.export_tools.count()):
+            active = index == self.export_tools.currentIndex()
+            width_policy = QSizePolicy.Policy.Preferred if active else QSizePolicy.Policy.Ignored
+            self.export_tools.widget(index).setSizePolicy(width_policy, QSizePolicy.Policy.Preferred)
+        self.export_tools.updateGeometry()
         self.export_tool_heading.setText(self.export_tool_selector.currentText())
-        self._export_tab_changed(self.export_tabs.currentIndex())
+        self._export_tab_changed(self.export_advanced_tab)
 
     def _export_tab_changed(self,index):
         if index==self.export_page_indexes.get('data'):
@@ -1983,6 +2063,10 @@ class StatManagerWindow(QWidget):
 
     def retranslate(self, *_):
         self.texts.update()
+        for index, key in enumerate(self.categories):
+            self.settings_category.setItemText(index, self.t(key))
+        self.analysis_tabs.setTabText(0, self.t('Итоги последнего матча'))
+        self.analysis_tabs.setTabText(1, self.t('Аналитика турнира'))
         options(self.source_kind, [(key, self.t(name)) for name, key in SOURCE_IDS.items()],
                 self.source_kind.currentData() or self.settings.value('source_kind'))
         options(self.archive_mode, [(key,self.t(label)) for key,label in (
@@ -2153,8 +2237,30 @@ class StatManagerWindow(QWidget):
         if ident=='season-all':return None,None
         return ('' if ident=='season-unnamed' else bytes.fromhex(ident[7:]).decode('utf-8')),None
 
+    def render_feed_status(self, *_):
+        index = self.feed_preview.currentIndex()
+        bindings = [b for b in self.cloud_bindings if b.enabled]
+        binding = bindings[index-1] if 0 < index <= len(bindings) else None
+        self.feed_status.setVisible(binding is not None)
+        if binding:
+            status = self.cloud_statuses.get(binding.id)
+            stamp = datetime.fromtimestamp(status.last_sync).strftime('%H:%M:%S') if status and status.last_sync else '—'
+            message = status.message if status and status.state == 'error' else ''
+            self.feed_status.setText(' · '.join(filter(None, (f'Google Sheets · {binding.tab}', stamp, message))))
+
+    def refresh_preview_feeds(self):
+        bindings = [(b.dataset, f'{b.tab} · {b.title}') for b in self.cloud_bindings if b.enabled]
+        options(self.feed_preview, [('', self.t('Выбранный набор данных')), *bindings],
+                self.feed_preview.currentData() if self.feed_preview.count() else (bindings[0][0] if bindings else ''))
+
     def tournament_broadcast_identifier(self):
+        if (hasattr(self, 'feed_preview') and self.sections.currentIndex() == self.page_indexes['exports']
+                and self.feed_preview.currentData()):
+            return self.feed_preview.currentData()
         mode=self.broadcast_mode.currentData()
+        if mode == 'last-result':
+            tournament = self.broadcast_tournament.currentData()
+            return f'match-latest-final-players-{tournament}' if tournament else 'match-latest-final-players'
         if mode in ('match','match-teams'):
             match_id=self.broadcast_match.currentData()
             suffix='players' if mode=='match' else 'teams'
@@ -2191,6 +2297,8 @@ class StatManagerWindow(QWidget):
         parts=[self.broadcast_mode.currentText()]
         if mode in ('match','match-teams','hud-live'):
             parts.append(self.broadcast_match.currentText())
+        elif mode == 'last-result':
+            parts.append(self.broadcast_tournament.currentText())
         else:
             parts.extend((self.broadcast_tournament.currentText(),self.broadcast_season.currentText(),self.broadcast_cohort.currentText()))
         title=' · '.join(p for p in parts if p)
@@ -2219,6 +2327,8 @@ class StatManagerWindow(QWidget):
                 else:self.settings.setValue(k,v)
             return False
         self.cloud_bindings=tuple(bindings)
+        self.refresh_preview_feeds()
+        self.render_feed_status()
         self.update_cloud_button()
         if self.start_workers:self.cloud_sync_tick()
         return True
@@ -2243,6 +2353,7 @@ class StatManagerWindow(QWidget):
         self.cloud_job=None
         self.cloud_statuses=statuses
         if self.cloud_dialog is not None:self.cloud_dialog.refresh_status()
+        self.render_feed_status()
 
     def export_preview_visible(self):
         return (hasattr(self,'export_tabs') and self.sections.currentIndex()==self.page_indexes.get('exports')
@@ -2337,8 +2448,8 @@ class StatManagerWindow(QWidget):
 
     def update_broadcast_links(self, *_):
         mode=self.broadcast_mode.currentData()
-        tournament=mode not in ('match','match-teams','hud-live')
-        for combo,visible in ((self.broadcast_tournament,tournament),(self.broadcast_match,not tournament),(self.broadcast_season,tournament)):
+        tournament=mode not in ('match','match-teams','hud-live','last-result')
+        for combo,visible in ((self.broadcast_tournament,tournament or mode=='last-result'),(self.broadcast_match,not tournament and mode!='last-result'),(self.broadcast_season,tournament)):
             self.broadcast_form.setRowVisible(combo,visible)
         self.broadcast_form.setRowVisible(self.broadcast_cohort,tournament)
         description={
@@ -2356,7 +2467,7 @@ class StatManagerWindow(QWidget):
         self.broadcast_description.setText(self.t(description.get(mode,'')))
         identifier = self.tournament_broadcast_identifier()
         for fmt, field in self.broadcast_links.items():
-            enabled=bool(identifier) and not (mode=='hud-history' and fmt=='csv')
+            enabled=bool(identifier) and not (identifier and identifier.startswith('dsm-overlay-') and fmt=='csv')
             if enabled and self.export is not None:
                 if identifier=='live-current':
                     value=self.export.broadcast_url(VMIX_PLAYERS) if fmt=='json' else self.export.profile_url('default','csv')
@@ -2366,7 +2477,7 @@ class StatManagerWindow(QWidget):
                 field.setText(value);field.setCursorPosition(0)
             self.broadcast_copy[fmt].setEnabled(bool(value))
             self.broadcast_save[fmt].setEnabled(enabled)
-            visible=not (mode=='hud-history' and fmt=='csv')
+            visible=not (identifier and identifier.startswith('dsm-overlay-') and fmt=='csv')
             self.broadcast_output_form.setRowVisible(self.broadcast_rows[fmt],visible and self.export is not None)
             self.broadcast_save[fmt].setVisible(visible)
         self.schedule_broadcast_preview()
@@ -2488,7 +2599,7 @@ class StatManagerWindow(QWidget):
                 if parallel and self.history_store is None:
                     raise ValueError('Для параллельного сбора нужна локальная база DSM.')
         except ValueError as error:
-            self.open_section('connection')
+            self.open_settings('Подключение')
             self.source_error(str(error))
             return
         if not self.save_settings():
@@ -2536,6 +2647,7 @@ class StatManagerWindow(QWidget):
         self.match_id = self.mvp = None
         self.template_active = template is not None
         self.display_match = ('Ожидание данных', {})
+        self.db_indicator.setText(self.t('БД · ожидание записи' if self.history_store else 'БД недоступна'))
         self.source_error('')
         self.set_status('Поиск трансляции SourceTV…' if match_id else
                         'Ожидание финалов по Match ID…' if not sources and ids else 'Подключение к HUD Manager…')
@@ -2549,6 +2661,7 @@ class StatManagerWindow(QWidget):
                                  daemon=True)
             self.set_collecting(True)
             self.worker.start()
+            self.remember_collection(True)
         self.open_section('connection')
 
     def collect(self, args, generation, stop, capture):
@@ -2615,6 +2728,8 @@ class StatManagerWindow(QWidget):
             self.events.put((generation, 'stopped', None))
 
     def set_collecting(self, collecting):
+        self.source_indicator.setText(self.source_kind.currentText() + ' · ' + self.t('Ожидание данных'))
+        self.connection_shortcut.setVisible(not collecting)
         self.source_group.setEnabled(not collecting)
         self.inputs['source'].setEnabled(not collecting)
         self.destination_group.setEnabled(not collecting)
@@ -2634,7 +2749,15 @@ class StatManagerWindow(QWidget):
                                   else 'Автоматическая синхронизация отключена.')
         self.render_dashboard()
 
+    def remember_collection(self, active):
+        self.settings.setValue('resume_collection', active)
+        try:
+            self.settings.sync()
+        except OSError as error:
+            self.set_status('Не удалось сохранить настройки: {error}', error=str(error))
+
     def stop(self):
+        self.remember_collection(False)
         self.stop_event.set()
         if self.end_prediction():
             self.update_views()
@@ -2706,6 +2829,7 @@ class StatManagerWindow(QWidget):
             return
         if self.sections.currentIndex() == self.page_indexes['analytics']:
             if final_changed:
+                self.refresh_last_result()
                 self.analytics_panel.refresh_tournaments()
             return
         if self.sections.currentIndex() != self.page_indexes['database']:
@@ -2780,6 +2904,8 @@ class StatManagerWindow(QWidget):
             self.template_table=tuple(tuple(r) for r in value.get('template_table',()))
             self.display_match=('Матч {match}',{'match':self.match_id}) if self.match_id else ('Ожидание данных',{})
             if value['sources']:
+                self.source_indicator.setText(self.source_kind.currentText() + ' · ' + self.t(
+                    'Подключено' if value.get('active') else 'Ожидание данных'))
                 status='Данные получены.' if self.match_id else 'Ожидание данных'
                 if not value.get('active') and self.match_id:
                     status='Ожидание сигнала · последние полученные данные'
@@ -2825,6 +2951,7 @@ class StatManagerWindow(QWidget):
         elif kind == 'source_error':
             self.source_error(value)
         elif kind == 'source_ready':
+            self.source_indicator.setText(self.source_kind.currentText() + ' · ' + self.t('Подключено'))
             self.source_error('')
         elif kind == 'mvp':
             self.mvp = value
@@ -2842,6 +2969,9 @@ class StatManagerWindow(QWidget):
             self.base_rows = state.player_rows()
             return True
         elif kind in ('history', 'history_error'):
+            db_status = self.t('БД · ошибка записи') if kind == 'history_error' else (
+                self.t('БД · сохранено') + ' ' + datetime.now().strftime('%H:%M:%S'))
+            self.db_indicator.setText(db_status)
             if kind == 'history_error':
                 self.set_status('Не удалось обновить историю: {error}', error=value)
             elif (value == 'final' or self.sections.currentIndex()==self.page_indexes['exports'] or
@@ -2851,6 +2981,7 @@ class StatManagerWindow(QWidget):
                 self._history_urgent |= value == 'final'
         elif kind != 'player_data':
             if kind == 'match' and isinstance(value, dict):
+                self.source_indicator.setText(self.source_kind.currentText() + ' · ' + self.t('Подключено'))
                 self._native_match_received=monotonic()
                 if value.get('matchId'):
                     self.display_match = ('Матч {match}', {'match': value['matchId']})
@@ -2867,6 +2998,8 @@ class StatManagerWindow(QWidget):
         return False
 
     def source_error(self, message, **values):
+        if message:
+            self.source_indicator.setText(self.t('Источник · нет связи'))
         self.source_message = message, values
         prefix = 'Источник матча недоступен ('
         if message.startswith(prefix):
@@ -2896,7 +3029,7 @@ class StatManagerWindow(QWidget):
         payload = snapshot_payload(self.snapshots, [self.preview[0], *self.preview[1]] if self.preview[0] else [])
         raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
         self.published = ExportSnapshot(raw, MappingProxyType({**tables,**self.multi_tables}), self.render_profile(DEFAULT_PROFILE))
-        if self.export_preview_visible() and self.broadcast_mode.currentData()=='hud-live' and monotonic()-self._export_preview_live_at>=1:
+        if self.export_preview_visible() and (self.tournament_broadcast_identifier() or '').endswith(('live-current','live-players')) and monotonic()-self._export_preview_live_at>=1:
             self._export_preview_live_at=monotonic()
             self.schedule_broadcast_preview(force=True)
         from .qt_manual_json import overlay_data
@@ -2905,7 +3038,9 @@ class StatManagerWindow(QWidget):
             self._overlay_source_keys = available
             if self.sections.currentIndex() == self.page_indexes['exports']:
                 self.overlay_tables.refresh()
-        if self.sections.currentIndex()==self.page_indexes['exports'] and self.export_tabs.currentIndex()==self.export_advanced_tab and self.export_tool_selector.currentData()=='diagnostics':
+        if (self.sections.currentIndex() == self.page_indexes['settings']
+                and self.settings_stack.currentWidget() is self.categories['Инструменты экспорта'].parentWidget()
+                and self.export_tool_selector.currentData() == 'diagnostics'):
             self.refresh_incoming(payload)
         self.render_players()
         self.render_live_workspace()
@@ -3357,6 +3492,7 @@ def main():
             window.close()
             return 0
         window.updates.attach_license(access)
+    window.restore_connection()
     window.show()
     return app.exec()
 

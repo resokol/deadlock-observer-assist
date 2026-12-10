@@ -29,6 +29,14 @@ def tournament_table(store, identifier):
     if identifier.startswith('report-'):
         from .report_exports import report_table
         return report_table(store,identifier)
+    latest = re.fullmatch(r'match-latest-final-players(?:-([1-9][0-9]{0,17}))?', identifier)
+    if latest:
+        match = store.latest_completed_match(int(latest[1]) if latest[1] else None)
+        if match:
+            table = compact_final_match_table(store, match['match_id'], 'players', stable=True)
+            if table is not None:
+                return table
+        return final_columns('players'), []
     pending = re.fullmatch(r'id-([1-9][0-9]{0,19})-final-(players|teams)',identifier)
     if pending:
         return compact_final_match_table(store,pending[1],pending[2],stable=True) or (final_columns(pending[2]),[])

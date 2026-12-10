@@ -1364,6 +1364,15 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                      OR n.team_id=CASE r.side WHEN 2 THEN tm.amber_team_id ELSE tm.sapphire_team_id END)
             WHERE {where} ORDER BY played_at, r.match_id, r.side, r.slot''', values).fetchall()
 
+    def latest_completed_match(self, tournament_id=None):
+        with self._lock:
+            where, values = self._filter(tournament_id=tournament_id)
+            row = self._db.execute(f"""SELECT m.match_id FROM matches m
+                LEFT JOIN tournament_matches tm USING(match_id)
+                WHERE {where} AND EXISTS (SELECT 1 FROM player_results r WHERE r.match_id=m.match_id)
+                ORDER BY COALESCE(m.started_at + m.duration_seconds, m.last_observed) DESC, m.match_id DESC LIMIT 1""", values).fetchone()
+            return self.matches(match_id=row[0])[0] if row else {}
+
     def matches(self, **filters):
         """Return one dictionary per match, with the filtered player results."""
         with self._lock:

@@ -250,11 +250,15 @@ class HistoryPanel(QWidget):
         primary.addWidget(self.period, 1)
         self.advanced_button = self.texts.bind(QPushButton(), 'Доп. фильтры')
         self.advanced_button.setCheckable(True)
-        primary.addWidget(self.advanced_button)
+
         reset = self.texts.bind(QPushButton(), 'Сбросить')
         reset.clicked.connect(self.reset)
         primary.addWidget(reset)
-        filters.addLayout(primary)
+        detail = QWidget()
+        detail_layout = QVBoxLayout(detail)
+        detail_layout.addLayout(primary)
+        detail.setVisible(False)
+        self.advanced_button.toggled.connect(detail.setVisible)
 
         scope = QGridLayout()
         scope.setVerticalSpacing(3)
@@ -271,6 +275,13 @@ class HistoryPanel(QWidget):
             scope.addWidget(field, 1, column)
             scope.setColumnStretch(column, 1)
         filters.addLayout(scope)
+        scope.addWidget(self.advanced_button, 1, 3)
+        filters.addWidget(detail)
+        for column in (1, 2):
+            for row in (0, 1):
+                widget = scope.itemAtPosition(row,column).widget()
+                widget.hide()
+                self.advanced_button.toggled.connect(widget.setVisible)
         self.tournament_filter.currentIndexChanged.connect(self.scope_changed)
         self.team_filter.currentIndexChanged.connect(self.scope_changed)
         self.opponent_filter.currentIndexChanged.connect(self.refresh)
@@ -346,7 +357,7 @@ class HistoryPanel(QWidget):
             sync_actions.append((self._menu_action(self.sync_menu, caption, button.click), button))
         self.sync_menu.aboutToShow.connect(lambda: self._sync_action_states(sync_actions))
         self._sync_action_states(sync_actions)
-        layout.addLayout(actions)
+        detail_layout.addLayout(actions)
         layout.addWidget(self.result_sync)
 
         search = QHBoxLayout()
@@ -373,7 +384,7 @@ class HistoryPanel(QWidget):
         self.summary_table = searchable_table(self.tabs)
         self.match_table = searchable_table(self.tabs)
         self.column_filter=column_filter_button(self.match_table,self.t,self,self._column_filter_changed)
-        search.addWidget(self.column_filter)
+        detail_layout.addWidget(self.column_filter)
         self.team_table = searchable_table(self.tabs)
         self._table_keys = {}
         self._table_columns = {}
@@ -381,6 +392,8 @@ class HistoryPanel(QWidget):
                               (self.team_table, 'Команды')):
             view.sortByColumn(0, Qt.SortOrder.AscendingOrder)
             self.tabs.addTab(view, self.t(caption))
+        self.tabs.setCurrentWidget(self.match_table)
+        self.match_table.sortByColumn(1, Qt.SortOrder.DescendingOrder)
         self.match_table.doubleClicked.connect(self.open_match)
         self.match_table.selectionModel().currentChanged.connect(self._update_open_match)
         self.tabs.currentChanged.connect(self._update_open_match)
@@ -629,9 +642,10 @@ class HistoryPanel(QWidget):
     def _update_open_match(self, *_):
         match=self.selected_match()
         self.open_match_button.setEnabled(match is not None)
+        self.open_match_button.setVisible(match is not None)
         available=bool(self.review_match and match and match.get('final') and match.get('tournament_id'))
         self.review_button.setEnabled(available)
-        self.review_button.setVisible(self.tabs.currentWidget() is self.match_table)
+        self.review_button.setVisible(available)
         self.column_filter.setVisible(self.tabs.currentWidget() is self.match_table)
 
     def confirm_selected(self):

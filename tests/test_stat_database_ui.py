@@ -146,7 +146,7 @@ def test_database_page_is_integrated_at_minimum_window_size(tmp_path, app):
     try:
         window.resize(710,590)
         window.show()
-        window.open_section('database')
+        window.open_section('database',tab='records')
         app.processEvents()
         assert window.sections.currentIndex() == window.page_indexes['database']
         assert window.database_panel.isVisible()
@@ -169,7 +169,7 @@ def test_real_database_edit_backup_hide_and_restore_are_auditable(tmp_path, app,
         store = window.history_store
         store.record_match({'matchId':'987654321','final':True,'winningSide':2,'durationSeconds':100,
                             'teams':[{'side':2,'players':[{'name':'Ada','accountId':42,'kills':3}]}]})
-        window.open_section('database')
+        window.open_section('database',tab='records')
         panel = window.database_panel
         panel.query.setText('987654321')
         panel.table.setCurrentIndex(panel.table.model().index(0,0))
