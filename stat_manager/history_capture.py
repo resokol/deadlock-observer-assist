@@ -3,7 +3,7 @@
 from collections import defaultdict
 from time import monotonic
 
-from .history import _account
+from .history import _account, first_blood
 from .stat_manager import MatchState
 
 
@@ -114,6 +114,9 @@ class HistoryCapture:
                 self.sources = {kind: value for kind,value in self.sources.items()
                                 if any(str(source.get('matchId'))==match_id for source in roster_frames(value))}
             self.metadata={}
+        blood=first_blood(frame)
+        if blood and ('firstBlood' not in self.metadata or blood['gameSeconds'] is not None):
+            self.metadata['firstBlood']=blood
         if not older:
             self.metadata.update({key: frame[key] for key in
                                   ('startedAt','startTime','sampledAt','durationSeconds','gameClock')

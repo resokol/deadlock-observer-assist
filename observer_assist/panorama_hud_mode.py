@@ -297,6 +297,8 @@ class PanoramaTelemetryServer:
 
     def publish(self, value, broadcast_url=None, *, hud_value=_FOLLOW_RAW_TELEMETRY, match_id=None, pov_value=None, native_value=None):
         value = _player_status(value)
+        if value and value.get('firstBloodMatchId') and str(match_id or (broadcast_url or '').rsplit('/',1)[-1].partition('_')[0]) != value['firstBloodMatchId']:
+            value = {k:v for k,v in value.items() if k not in ('firstBlood','firstBloodMatchId')}
         public = public_telemetry(value)
         graphic = public if hud_value is _FOLLOW_RAW_TELEMETRY else public_telemetry(_player_status(hud_value))
         if match_id is None and broadcast_url:

@@ -30,6 +30,26 @@ def _numeric(value):
     return result if result is not None and isfinite(result) and result >= 0 else None
 
 
+def first_blood(snapshot):
+    event = snapshot.get('firstBlood')
+    if isinstance(event, dict) and event.get('side') in (2,3) and isinstance(event.get('name'),str) and event['name'].strip():
+        seconds = _numeric(event.get('gameSeconds'))
+        return {'name':event['name'], 'side':event['side'], 'gameSeconds':seconds}
+    # A complete scoreboard with exactly one credited kill identifies its owner,
+    # even in JSON-only mode. Its sample clock is not the time of the kill.
+    teams = snapshot.get('teams')
+    if not isinstance(teams,list) or len(teams)!=2 or [t.get('side') for t in teams if isinstance(t,dict)] not in ([2,3],[3,2]):
+        return None
+    if any(not isinstance(t.get('players'),list) or len(t['players'])!=6 for t in teams):
+        return None
+    rows = [(t['side'],p) for t in teams for p in t['players']]
+    if any(not isinstance(p,dict) or not p.get('name') or type(p.get('kills')) is not int or p['kills']<0 for _,p in rows):
+        return None
+    if sum(p['kills'] for _,p in rows)==1:
+        side,player=next((side,p) for side,p in rows if p['kills'])
+        return {'name':player['name'],'side':side,'gameSeconds':None}
+
+
 def _timestamp(value):
     if value is None:
         return datetime.now(utc_timezone.utc).timestamp()
@@ -147,6 +167,10 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 CREATE TABLE IF NOT EXISTS tournaments (
                     id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
                 );
+                CREATE TABLE IF NOT EXISTS tournament_scoring (
+                    tournament_id INTEGER PRIMARY KEY REFERENCES tournaments(id) ON DELETE CASCADE,
+                    win_points INTEGER NOT NULL, loss_points INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS tournament_teams (
                     id INTEGER PRIMARY KEY, tournament_id INTEGER NOT NULL REFERENCES tournaments(id),
                     name TEXT NOT NULL COLLATE NOCASE, UNIQUE(tournament_id, name), UNIQUE(tournament_id, id)
@@ -230,6 +254,13 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 );
             ''')
             columns = {row[1] for row in self._db.execute('PRAGMA table_info(matches)')}
+            for column,kind in [('first_blood_player','TEXT'),('first_blood_side','INTEGER'),('first_blood_seconds','REAL')]:
+                if column not in columns:
+                    self._db.execute(f'ALTER TABLE matches ADD COLUMN {column} {kind}')
+            if 'broadcast_build' not in {row[1] for row in self._db.execute('PRAGMA table_info(player_results)')}:
+                self._db.execute('ALTER TABLE player_results ADD COLUMN broadcast_build TEXT')
+            if 'hero_name' not in {row[1] for row in self._db.execute('PRAGMA table_info(player_results)')}:
+                self._db.execute('ALTER TABLE player_results ADD COLUMN hero_name TEXT')
             if 'result_source' not in columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
@@ -673,6 +704,11 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                         ELSE matches.result_source END
             ''', (match_id, stamp, stamp, started, season, final, winner, duration, sampled,
                   'source' if final else ''))
+            blood=first_blood(snapshot)
+            if blood:
+                self._db.execute('''UPDATE matches SET first_blood_player=?,first_blood_side=?,first_blood_seconds=?
+                    WHERE match_id=? AND (first_blood_player IS NULL OR (first_blood_seconds IS NULL AND ? IS NOT NULL))''',
+                    (blood['name'],blood['side'],blood['gameSeconds'],match_id,blood['gameSeconds']))
             if not existing and tournament_id:
                 self._db.execute('''INSERT INTO tournament_matches (match_id, tournament_id)
                     SELECT ?, id FROM tournaments WHERE id=?''', (match_id, tournament_id))
@@ -757,6 +793,14 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 ''', (match_id, side, slot, identity, name,
                       hero_id,
                       *values.values()))
+                hero_name=player.get('heroName') or player.get('hero')
+                if isinstance(hero_name,str) and hero_name.strip():
+                    self._db.execute('UPDATE player_results SET hero_name=? WHERE match_id=? AND identity=?',
+                                     (hero_name,match_id,identity))
+                items=player.get('ownedItemIds',player.get('ownedItems'))
+                if isinstance(items,list) and len(items)<=128 and all(type(i) is int and i>0 for i in items):
+                    self._db.execute('UPDATE player_results SET broadcast_build=? WHERE match_id=? AND identity=?',
+                                     (json.dumps(items),match_id,identity))
             self._detect_match_teams(match_id)
             if _on_record is not None:
                 _on_record(self._db)
@@ -1009,16 +1053,28 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
             teams[row['team_id']]['accounts'].append(row['account_id'])
         return list(teams.values())
 
-    def save_tournament(self, name, tournament_id=None):
+    def tournament_scoring(self,tournament_id):
+        with self._lock:
+            points=self._db.execute('SELECT win_points,loss_points FROM tournament_scoring WHERE tournament_id=?',
+                                    (tournament_id,)).fetchone()
+            return tuple(points) if points else (3,0)
+
+    def save_tournament(self, name, tournament_id=None, *, scoring=None):
         name = name.strip()
         if not name:
             raise ValueError('Enter a tournament name.')
+        if scoring is not None and (len(scoring)!=2 or any(type(n) is not int or not -(2**31)<=n<2**31 for n in scoring)):
+            raise ValueError('Укажите целое число очков за победу и поражение.')
         with self._lock, self._db:
             try:
                 if tournament_id is None:
-                    return self._db.execute('INSERT INTO tournaments (name) VALUES (?)', (name,)).lastrowid
-                if not self._db.execute('UPDATE tournaments SET name=? WHERE id=?', (name, tournament_id)).rowcount:
+                    tournament_id=self._db.execute('INSERT INTO tournaments (name) VALUES (?)', (name,)).lastrowid
+                elif not self._db.execute('UPDATE tournaments SET name=? WHERE id=?', (name, tournament_id)).rowcount:
                     raise ValueError('Tournament not found.')
+                if scoring is not None:
+                    self._db.execute('INSERT INTO tournament_scoring VALUES (?,?,?) ON CONFLICT(tournament_id) DO UPDATE SET '
+                                     'win_points=excluded.win_points, loss_points=excluded.loss_points',
+                                     (tournament_id,*scoring))
             except sqlite3.IntegrityError as error:
                 raise ValueError('A tournament with this name already exists.') from error
             return tournament_id
@@ -1349,7 +1405,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
     def _results(self, **filters):
         where, values = self._filter(**filters)
         return self._db.execute(f'''SELECT r.*, p.account_id, COALESCE(n.nickname,p.name) AS current_name, n.nickname AS tournament_nickname,
-                m.final, m.winning_side, m.season, m.duration_seconds, m.result_source,
+                m.final, m.winning_side, m.season, m.duration_seconds, m.result_source, m.first_blood_player, m.first_blood_side, m.first_blood_seconds,
                 tm.tournament_id, t.name AS tournament, tm.amber_team_id, tm.sapphire_team_id, tm.manual AS teams_manual,
                 a.name AS amber_team, s.name AS sapphire_team,
                 CASE r.side WHEN 2 THEN a.name WHEN 3 THEN s.name END AS team_name,
@@ -1385,9 +1441,9 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     key: row[key] for key in ('match_id', 'season', 'final', 'winning_side', 'result_source',
                                               'duration_seconds', 'played_at', 'tournament_id', 'tournament',
                                               'amber_team_id', 'sapphire_team_id', 'teams_manual', 'amber_team', 'sapphire_team',
-                                              'winner_team')})
+                                              'winner_team','first_blood_player','first_blood_side','first_blood_seconds')})
                 match.setdefault('players', []).append({key: row[key] for key in (
-                    'identity', 'account_id', 'name', 'hero_id', 'side', 'slot', 'team_name', *METRICS)})
+                    'identity', 'account_id', 'name', 'hero_id', 'side', 'slot', 'team_name', 'broadcast_build','hero_name', *METRICS)})
             return list(matches.values())
 
     def summary(self, **filters):

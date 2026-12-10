@@ -34,6 +34,7 @@ def match_snapshot(match_id, record):
         clock = f'{minute:02d}:{second:02d}'
     return {'version': 1, 'status': 'live' if any(teams.values()) else 'waiting',
             'matchId': match_id, 'gameClock': clock,
+            **({'firstBlood':record['firstBlood']} if str(record.get('matchId'))==str(match_id) and record.get('firstBlood') else {}),
             'teams': [{'side': side, 'players': rows} for side, rows in teams.items()]}
 
 

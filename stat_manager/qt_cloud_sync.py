@@ -8,7 +8,7 @@ from .cloud_sync import CloudBinding, service_account_email, supported_dataset, 
 
 
 class CloudSyncDialog(QDialog):
-    def __init__(self,parent,translate,*,dataset,title,bindings,defaults,persist,statuses):
+    def __init__(self,parent,translate,*,dataset,title,bindings,defaults,persist,statuses,choose_dataset=None):
         super().__init__(parent)
         self.t=translate
         self.dataset,self.title=dataset,title
@@ -21,7 +21,20 @@ class CloudSyncDialog(QDialog):
         form=QFormLayout()
         selected=QLabel(title if supported_dataset(dataset) else self.t('Выберите табличный набор данных.'))
         selected.setWordWrap(True)
-        form.addRow(self.t('Выбранный набор'),selected)
+        dataset_row=QHBoxLayout()
+        dataset_row.addWidget(selected,1)
+        if choose_dataset:
+            choose=QPushButton(self.t('Выбрать данные…'))
+            def select_dataset():
+                selection=choose_dataset(self)
+                if selection:
+                    self.dataset,self.title,tab=selection
+                    selected.setText(self.title)
+                    self.tab.setText(tab)
+                    self.connect_button.setEnabled(supported_dataset(self.dataset))
+            choose.clicked.connect(select_dataset)
+            dataset_row.addWidget(choose)
+        form.addRow(self.t('Выбранный набор'),dataset_row)
         self.link=QLineEdit(defaults.get('spreadsheet',''))
         self.link.setPlaceholderText('https://docs.google.com/spreadsheets/d/…')
         form.addRow(self.t('Ссылка Google Sheets'),self.link)

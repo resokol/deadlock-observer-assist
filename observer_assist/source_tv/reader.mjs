@@ -287,7 +287,7 @@ async function follow(input, historySeconds) {
         if (!players.length) return;
         gate.sent(packet.tick, sync.tps);
         emit({ type: 'snapshot', tick: packet.tick, gameSeconds: seconds, ...(matchId !== 'match' && {matchId}),
-               players, midBossHealth: midBossHealth(demo), patronHealth: patronHealth(demo), events: events.kills });
+               players, ...(events.firstBlood && {firstBlood:events.firstBlood}), midBossHealth: midBossHealth(demo), patronHealth: patronHealth(demo), events: events.kills });
     });
     try {
         await parser.parse(Readable.from(fragments()), DemoSource.HTTP_BROADCAST);

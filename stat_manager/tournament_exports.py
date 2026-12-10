@@ -1,5 +1,6 @@
 """Stable table schemas for LAN tournament feeds and local exports."""
 
+import json
 import re
 
 from .history import METRICS
@@ -29,14 +30,14 @@ def tournament_table(store, identifier):
     if identifier.startswith('report-'):
         from .report_exports import report_table
         return report_table(store,identifier)
-    latest = re.fullmatch(r'match-latest-final-players(?:-([1-9][0-9]{0,17}))?', identifier)
+    latest = re.fullmatch(r'match-latest-final-(players|mvp)(?:-([1-9][0-9]{0,17}))?', identifier)
     if latest:
-        match = store.latest_completed_match(int(latest[1]) if latest[1] else None)
+        match = store.latest_completed_match(int(latest[2]) if latest[2] else None)
         if match:
-            table = compact_final_match_table(store, match['match_id'], 'players', stable=True)
+            table = compact_final_match_table(store, match['match_id'], latest[1], stable=True)
             if table is not None:
                 return table
-        return final_columns('players'), []
+        return final_columns(latest[1]), []
     pending = re.fullmatch(r'id-([1-9][0-9]{0,19})-final-(players|teams)',identifier)
     if pending:
         return compact_final_match_table(store,pending[1],pending[2],stable=True) or (final_columns(pending[2]),[])
@@ -347,12 +348,28 @@ def final_match_table(store, match_id):
 
 
 
+def live_rates_table(slots, clock):
+    from observer_assist.match_analytics import player_rates
+    columns=('team_name','name','hero','kills','deaths','assists','souls','souls_per_minute',
+             'damage_per_minute','healing','objective_damage')
+    rows=[]
+    for side,slot,p in sorted(slots,key=lambda r:(r[0],r[1])):
+        rates=player_rates(p,clock)
+        values=('Amber' if side==2 else 'Sapphire',p.get('name'),p.get('hero') or p.get('heroId'),
+                p.get('kills'),p.get('deaths'),p.get('assists'),p.get('souls'),p.get('soulsPerMinute',rates['soulsPerMinute']),
+                p.get('damagePerMinute',rates['damagePerMinute']),p.get('healing',p.get('heroHealing')),p.get('objectiveDamage'))
+        rows.append(tuple(global_cell(v) for v in values))
+    return columns,tuple(rows)
+
+
 def final_columns(view):
     shared = ('match_id','tournament','duration_seconds','winner_team','team_name','side','won')
+    blood=('first_blood_player','first_blood_side','first_blood_seconds')
+    series=('series_team_a','series_score_a','series_team_b','series_score_b','best_of','series_winner')
     if view == 'teams':
-        return (*shared,'players',*METRICS)
+        return (*shared,'players',*METRICS,*blood,*series)
     return (*shared,'name','account_id','hero_id','hero_name',*METRICS,
-            'accuracy_pct','headshot_rate_pct','kill_participation_pct','self_healing','best_kill_streak_observed')
+            'accuracy_pct','headshot_rate_pct','kill_participation_pct','self_healing','best_kill_streak_observed','build_item_ids',*blood,*series,*(f'item_{i}' for i in range(1,13)),'team_total_souls')
 
 
 def compact_final_match_table(store, match_id, view, *, stable=False):
@@ -367,8 +384,17 @@ def compact_final_match_table(store, match_id, view, *, stable=False):
         return None
     ctx = {'match_id': match_id, 'tournament': match.get('tournament'),
            'duration_seconds': match.get('duration_seconds'),
-           'winner_team': match.get('winner_team')}
-    rich = dict(_rich_rows(store, {match_id})) if view == 'players' else {}
+           'winner_team': match.get('winner_team') or {2:'Amber',3:'Sapphire'}.get(match['winning_side'])}
+    ctx.update({k:match.get(k) for k in ('first_blood_player','first_blood_side','first_blood_seconds')})
+    if match.get('tournament_id'):
+        tid=match['tournament_id']
+        series=next((r for r in store.tournament_series(tid) if match_id in r['match_ids']),None)
+        if series:
+            names={t['id']:t['name'] for t in store.team_statuses(tid)}
+            ctx.update(series_team_a=names.get(series['team_a_id']),series_team_b=names.get(series['team_b_id']),
+                       series_score_a=series['score_a'],series_score_b=series['score_b'],best_of=series['best_of'],
+                       series_winner=names.get(series['winner_team_id']))
+    rich = dict(_rich_rows(store, {match_id})) if view != 'teams' else {}
     rows = []
     def present(value):
         if type(value) is float:
@@ -384,6 +410,8 @@ def compact_final_match_table(store, match_id, view, *, stable=False):
             continue
         team = {'team_name': match.get(prefix+'_team') or prefix.title(), 'side': side,
                 'won': int(match['winning_side']==side) if match['winning_side'] in (2,3) else None}
+        if len(group)==6 and all(p.get('souls') is not None for p in group):
+            team['team_total_souls']=sum(p['souls'] for p in group)
         if view == 'teams':
             totals = {key: sum(p[key] for p in group) if all(p.get(key) is not None for p in group) else None
                       for key in METRICS}
@@ -391,14 +419,28 @@ def compact_final_match_table(store, match_id, view, *, stable=False):
         else:
             for p in group:
                 extra = rich.get((match_id,str(p['account_id']),side,str(p['hero_id'])),{})
+                items=json.loads(p['broadcast_build']) if p.get('broadcast_build') else extra.get('ownedItems')
                 rows.append({**ctx, **team, 'name': p['name'], 'account_id': p['account_id'],
-                             'hero_id': p['hero_id'], 'hero_name': extra.get('heroName'),
+                             'hero_id': p['hero_id'], 'hero_name': extra.get('heroName') or p.get('hero_name'),
+                             'build_item_ids':json.dumps(items) if isinstance(items,list) else None,
+                             **({f'item_{i}':item for i,item in enumerate(items[:12],1)} if isinstance(items,list) else {}),
                              **{k:p.get(k) for k in METRICS},
                              'accuracy_pct':percent(extra.get('accuracy')),
                              'headshot_rate_pct':percent(extra.get('headshotRate')),
                              'kill_participation_pct':percent(extra.get('killParticipation')),
                              'self_healing':extra.get('selfHealing'),
                              'best_kill_streak_observed':extra.get('bestKillStreakObserved')})
+    if view=='mvp':
+        from .stat_manager import MatchState
+        state=MatchState()
+        state.winner=match['winning_side']
+        state.final=True
+        for row in rows:
+            side=row['side']
+            slots=state.players.setdefault(side,{})
+            slots[len(slots)]={**row,'heroDamage':row['hero_damage'],'objectiveDamage':row['objective_damage']}
+        choice=state.mvp() if state.winner else None
+        rows=[choice[1]] if choice else []
     columns = final_columns(view) if stable else tuple(k for k in dict.fromkeys(k for row in rows for k in row)
                     if any(row.get(k) is not None and row.get(k) != '' for row in rows))
     return columns, [[present(row.get(k)) for k in columns] for row in rows]

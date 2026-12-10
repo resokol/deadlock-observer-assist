@@ -17,7 +17,7 @@ from time import monotonic, time
 from uuid import uuid4
 
 from .match_lifecycle import VERIFIED_END, BOUND_END, OFFICIAL_END, bound_final, resumes_legacy_final
-from stat_manager.history import HistoryStore
+from stat_manager.history import HistoryStore, first_blood
 from stat_manager.stat_manager import MatchState, player_account
 
 
@@ -60,6 +60,9 @@ def _frame(value, match_id):
     if not _teams(value.get('teams')) and value.get('final') is not True and value.get('matchEnded') is not True:
         return None
     snapshot = deepcopy(value)
+    blood=first_blood(value)
+    if blood:
+        snapshot['firstBlood']=blood
     teams = _teams(snapshot.get('teams'))
     for team in teams:
         for player in team['players']:

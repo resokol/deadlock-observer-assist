@@ -71,16 +71,16 @@ EXPORT_CATEGORIES = (
     ('results','Результаты турнира',(
         ('team-results','Результаты команд · победы и поражения'),
         ('tournament','Результаты матчей · по Match ID'),
-        ('series','Серии и техвины'))),
+        ('standings','Турнирная таблица · очки за серии'),('series','Серии и техвины'))),
     ('analytics','Аналитика турнира',(
         ('players-total','Игроки · средние и итоги'),
         ('teams-total','Команды · средние и итоги'),
         ('heroes','Герои · пики и винрейт'),('records','Рекорды'))),
     ('match','Отдельный матч',(
         ('match','Игроки · финал матча'),('match-teams','Команды · финал матча'),
-        ('last-result','Итоги последнего матча'))),
+        ('last-result','Итоги последнего матча'),('last-mvp','MVP последнего матча'))),
     ('broadcast','Для эфира',(
-        ('hud-live','Live · игроки'),('hud-history','HUD Alt+2/3/7 · история турнира'))),
+        ('hud-live','Live · игроки'),('match-live-rates','Текущие игроки · показатели в минуту'),('hud-history','HUD Alt+2/3/7 · история турнира'))),
 )
 EXPORT_CATEGORY_MODES = {key:modes for key,_,modes in EXPORT_CATEGORIES}
 EXPORT_MODE_CATEGORY = {mode:key for key,_,modes in EXPORT_CATEGORIES for mode,_ in modes}
@@ -2261,15 +2261,17 @@ class StatManagerWindow(QWidget):
                 and self.feed_preview.currentData()):
             return self.feed_preview.currentData()
         mode=self.broadcast_mode.currentData()
-        if mode == 'last-result':
+        if mode in ('last-result','last-mvp'):
             tournament = self.broadcast_tournament.currentData()
-            return f'match-latest-final-players-{tournament}' if tournament else 'match-latest-final-players'
+            key='match-latest-final-'+('mvp' if mode=='last-mvp' else 'players')
+            return f'{key}-{tournament}' if tournament else key
         if mode in ('match','match-teams'):
             match_id=self.broadcast_match.currentData()
             suffix='players' if mode=='match' else 'teams'
             if match_id and match_id.startswith(('hud-','id-')):
                 return match_id+'-final-'+suffix
             return 'match-'+match_id+'-final-'+suffix if match_id else None
+        if mode=='match-live-rates':return 'match-live-rates'
         if mode=='hud-live':
             slot=self.broadcast_match.currentData()
             return slot+'-live-players' if slot and slot.startswith('hud-') else 'live-current' if slot=='current' else None
@@ -2282,14 +2284,14 @@ class StatManagerWindow(QWidget):
         if mode=='hud-history':
             from observer_assist.dsm_overlay_history import lan_history_id
             return lan_history_id(tid,season=season,day=day,**selection)
-        kind={'tournament':'matches','team-results':'teamresults','players-total':'players','teams-total':'teams',
+        kind={'tournament':'matches','standings':'standings','team-results':'teamresults','players-total':'players','teams-total':'teams',
               'heroes':'heroes','records':'records','series':'series'}.get(mode)
-        if not kind or kind in ('series','teamresults') and day is not None:return None
+        if not kind or kind in ('series','teamresults','standings') and day is not None:return None
         from .report_exports import report_id
         return report_id(tid,kind,season=season,day=day,**selection)
 
-    def choose_export_data(self):
-        dialog = QDialog(self)
+    def choose_export_data(self, *, parent=None):
+        dialog = QDialog(parent or self)
         dialog.setWindowTitle(self.t('Выбрать данные…'))
         layout = QVBoxLayout(dialog)
         settings = self.categories['Выгрузки']
@@ -2300,7 +2302,7 @@ class StatManagerWindow(QWidget):
         layout.addWidget(done)
         self.feed_preview.setCurrentIndex(0)
         try:
-            dialog.exec()
+            return dialog.exec() == QDialog.DialogCode.Accepted
         finally:
             settings.insertWidget(index, self.export_selection)
             self.export_selection.show()
@@ -2313,18 +2315,23 @@ class StatManagerWindow(QWidget):
         self.export_cloud_button.setText(self.cloud_button.text())
         self.export_cloud_button.setToolTip(self.cloud_button.toolTip())
 
-    def open_cloud_sync(self):
-        from .qt_cloud_sync import CloudSyncDialog
-        identifier=self.tournament_broadcast_identifier()
+    def cloud_dataset_title(self):
         mode=self.broadcast_mode.currentData()
         parts=[self.broadcast_mode.currentText()]
         if mode in ('match','match-teams','hud-live'):
             parts.append(self.broadcast_match.currentText())
-        elif mode == 'last-result':
+        elif mode=='match-live-rates':
+            return parts[0]
+        elif mode in ('last-result','last-mvp'):
             parts.append(self.broadcast_tournament.currentText())
         else:
             parts.extend((self.broadcast_tournament.currentText(),self.broadcast_season.currentText(),self.broadcast_cohort.currentText()))
-        title=' · '.join(p for p in parts if p)
+        return ' · '.join(p for p in parts if p)
+
+    def open_cloud_sync(self):
+        from .qt_cloud_sync import CloudSyncDialog
+        identifier=self.tournament_broadcast_identifier()
+        title=self.cloud_dataset_title()
         defaults={'spreadsheet':self.settings.value('cloud_last_spreadsheet',self.inputs['sheet'].text(),type=str),
                   'credentials':self.settings.value('cloud_last_credentials',self.inputs['credentials'].text(),type=str),
                   'tab':('DSM - '+self.broadcast_mode.currentText())[:100]}
@@ -2333,8 +2340,11 @@ class StatManagerWindow(QWidget):
             binding = enabled[self.feed_preview.currentIndex() - 1]
             title = binding.title
             defaults.update(spreadsheet=binding.spreadsheet, credentials=binding.credentials, tab=binding.tab)
+        def choose_dataset(parent):
+            if self.choose_export_data(parent=parent):
+                return self.tournament_broadcast_identifier(), self.cloud_dataset_title(), ('DSM - '+self.broadcast_mode.currentText())[:100]
         dialog=CloudSyncDialog(self,self.t,dataset=identifier,title=title,bindings=self.cloud_bindings,
-            defaults=defaults,persist=self.persist_cloud_bindings,statuses=lambda:self.cloud_statuses)
+            choose_dataset=choose_dataset,defaults=defaults,persist=self.persist_cloud_bindings,statuses=lambda:self.cloud_statuses)
         self.cloud_dialog=dialog
         dialog.exec()
         self.cloud_dialog=None
@@ -2367,7 +2377,9 @@ class StatManagerWindow(QWidget):
         bindings=self.cloud_bindings
         store=self.history_store
         tables=dict(self.multi_tables)
-        if hasattr(self,'published'):tables['live-current']=self.published.players
+        if hasattr(self,'published'):
+            tables['live-current']=self.published.players
+            tables['match-live-rates']=self.published.profiles['match-live-rates']
         def provide(identifier):
             return tables.get(identifier) if identifier in tables else tournament_table(store,identifier)
         def sync():
@@ -2413,7 +2425,7 @@ class StatManagerWindow(QWidget):
         self._export_preview_started_at=monotonic()
         store=self.history_store
         live_table=(self.published.players if identifier=='live-current' and hasattr(self,'published')
-                    else self.multi_tables.get(identifier))
+                    else self.published.profiles.get(identifier) if hasattr(self,'published') else None)
         def read_preview():
             from .export_preview import build_export_preview
             try:
@@ -2459,7 +2471,7 @@ class StatManagerWindow(QWidget):
                 return
             document=body.decode('utf-8')
         else:
-            table = self.published.players if identifier=='live-current' else self.multi_tables.get(identifier) or tournament_table(self.history_store, identifier)
+            table = self.published.players if identifier=='live-current' else self.published.profiles.get(identifier) or tournament_table(self.history_store, identifier)
             if table is None:
                 self.set_status('Выберите источник итоговой статистики.')
                 return
@@ -2476,8 +2488,8 @@ class StatManagerWindow(QWidget):
 
     def update_broadcast_links(self, *_):
         mode=self.broadcast_mode.currentData()
-        tournament=mode not in ('match','match-teams','hud-live','last-result')
-        for combo,visible in ((self.broadcast_tournament,tournament or mode=='last-result'),(self.broadcast_match,not tournament and mode!='last-result'),(self.broadcast_season,tournament)):
+        tournament=mode not in ('match','match-teams','hud-live','last-result','last-mvp','match-live-rates')
+        for combo,visible in ((self.broadcast_tournament,tournament or mode in ('last-result','last-mvp')),(self.broadcast_match,not tournament and mode not in ('last-result','last-mvp','match-live-rates')),(self.broadcast_season,tournament)):
             self.broadcast_form.setRowVisible(combo,visible)
         self.broadcast_form.setRowVisible(self.broadcast_cohort,tournament)
         description={
@@ -3055,8 +3067,12 @@ class StatManagerWindow(QWidget):
                         ) if self.template_active else tables[self.active_id]
         payload = snapshot_payload(self.snapshots, [self.preview[0], *self.preview[1]] if self.preview[0] else [])
         raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
+        from .tournament_exports import live_rates_table
+        current=self.snapshots.get('match') or {}
+        clock=current.get('gameClock') if str(current.get('matchId'))==str(self.match_id) else None
+        tables['match-live-rates']=live_rates_table(self.slots,clock)
         self.published = ExportSnapshot(raw, MappingProxyType({**tables,**self.multi_tables}), self.render_profile(DEFAULT_PROFILE))
-        if self.export_preview_visible() and (self.tournament_broadcast_identifier() or '').endswith(('live-current','live-players')) and monotonic()-self._export_preview_live_at>=1:
+        if self.export_preview_visible() and (self.tournament_broadcast_identifier() or '').endswith(('live-current','live-players','match-live-rates')) and monotonic()-self._export_preview_live_at>=1:
             self._export_preview_live_at=monotonic()
             self.schedule_broadcast_preview(force=True)
         from .qt_manual_json import overlay_data

@@ -8,16 +8,16 @@ from .history import METRICS
 from .export_profiles import export_side
 from .table_layout import global_cell
 
-REPORT_KINDS=('matches','teamresults','players','teams','heroes','records','series')
+REPORT_KINDS=('matches','teamresults','players','teams','heroes','records','series','standings')
 TEAM_RESULT_FIELDS=('team_name','stage','played_matches','wins','losses','technical_wins','technical_losses',
                     'series_wins','series_losses','stage_outcome','result_status','team_id')
-MATCH_FIELDS=('match_id','played_at','season','amber_team','sapphire_team','winner_team','winning_side','duration_seconds')
+MATCH_FIELDS=('match_id','played_at','season','amber_team','sapphire_team','winner_team','winning_side','duration_seconds','first_blood_player','first_blood_side','first_blood_seconds')
 AVERAGES=tuple('avg_'+m for m in METRICS)
 TOTALS=tuple('total_'+m for m in METRICS if m!='souls_per_minute')
 PLAYER_FIELDS=('identity','account_id','name','team_names','matches','wins','result_samples','win_rate','kda_x100','avg_dps',*TOTALS,*AVERAGES)
 TEAM_FIELDS=('team_id','name','matches','wins','losses','result_samples','win_rate',*TOTALS,*AVERAGES)
 HERO_FIELDS=('hero_id','picks','wins','result_samples','win_rate','avg_dps',*AVERAGES)
-RECORD_FIELDS=('metric','value','match_id','identity','name','team_name','hero_id')
+RECORD_FIELDS=('metric','value','match_id','identity','name','team_name','hero_id','samples')
 SERIES_FIELDS=('series_id','title','season','team_a','team_b','best_of','score_a','score_b','status','winner_team','match_ids')
 
 
@@ -118,6 +118,18 @@ def _report_table(store,identifier):
                 bool(selected.intersection((series['team_a_id'],series['team_b_id']))))
     def own_player(match,player):
         return selected is None or match['amber_team_id' if player['side']==2 else 'sapphire_team_id'] in selected
+    if kind=='standings':
+        if day is not None:return None
+        columns=('rank','team_name','series_played','wins','losses','points')
+        headers,results=_team_results(store,tid,season,selected)
+        win_points,loss_points=store.tournament_scoring(tid)
+        standings=[]
+        for values in results:
+            team=dict(zip(headers,values))
+            wins,losses=team['series_wins'],team['series_losses']
+            standings.append((team['team_name'],wins+losses,wins,losses,wins*win_points+losses*loss_points))
+        standings.sort(key=lambda row:(-row[4],-row[2],row[0].casefold()))
+        return columns,[[rank,*row] for rank,row in enumerate(standings,1)]
     if kind=='teamresults':
         # Technical results don't have a match start timestamp.
         if day is not None:return None
@@ -186,12 +198,12 @@ def _report_table(store,identifier):
             eligible=[p for p in performances if p.get(metric) is not None]
             if eligible:
                 best=max(eligible,key=lambda p:(p[metric],p['match_id'],p['identity']))
-                records.append({**best,'metric':'kda_x100' if metric=='kda' else metric,'value':best[metric]*(100 if metric=='kda' else 1)})
+                records.append({**best,'samples':len(eligible),'metric':'kda_x100' if metric=='kda' else metric,'value':best[metric]*(100 if metric=='kda' else 1)})
         timed=[m for m in matches if m.get('duration_seconds')]
         for metric,fn in (('shortest_match',min),('longest_match',max)):
             if timed:
                 best=fn(timed,key=lambda m:(m['duration_seconds'],m['match_id']))
-                records.append({'metric':metric,'value':best['duration_seconds'],'match_id':best['match_id']})
+                records.append({'samples':len(timed),'metric':metric,'value':best['duration_seconds'],'match_id':best['match_id']})
         return _table(RECORD_FIELDS,records)
     groups=defaultdict(list)
     for p in performances:
@@ -228,7 +240,7 @@ def _encode_day_archive(store,tid,day):
     for m in matches:
         for p in m['players']:
             performances.append({'match_id':m['match_id'],**{k:_rounded(p.get(k)) for k in ('identity','account_id','name','hero_id',*METRICS)},'side':export_side(p['side'])})
-    tables={kind:profile_rows(*report_table(store,report_id(tid,kind,day=day))) for kind in REPORT_KINDS if kind not in ('series','teamresults')}
+    tables={kind:profile_rows(*report_table(store,report_id(tid,kind,day=day))) for kind in REPORT_KINDS if kind not in ('series','teamresults','standings')}
     return json.dumps({'schema':'deadlock-day-archive','version':2,'tournament':event['name'],'day':day.isoformat(),
                        'receivedMatchCount':len(match_ids),'includedMatchCount':len(match_ids)-len(unmatched),
                        'unassignedMatches':unmatched,'matchPlayers':performances,**tables},ensure_ascii=False,allow_nan=False,

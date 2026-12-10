@@ -631,6 +631,8 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
                    and (not snapshot.get('matchId') or str(snapshot['matchId'])==str(row.get('matchId')))), None)
     if source is None:
         return _native_feed(_cumulative_backfill(snapshot, history, current), feed_memory)
+    if source.get('firstBlood') and source.get('matchId'):
+        snapshot = {**snapshot, 'firstBlood':source['firstBlood'], 'firstBloodMatchId':str(source['matchId'])}
     if clock_anchor_ms is None:
         clock_anchor_ms = history[-1].get('_receivedMs')
     identities = {}

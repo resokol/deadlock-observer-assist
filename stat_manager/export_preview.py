@@ -7,6 +7,8 @@ from .tournament_exports import tournament_table
 
 PREVIEW_ROWS = 5
 PREVIEW_LABELS = {
+    'first_blood_player':'First Blood','first_blood_side':'Сторона First Blood','first_blood_seconds':'First Blood, с',
+    'points':'Очки','rank':'Место','series_played':'Сыграно серий','build_item_ids':'Сборка','samples':'Замеры',
     'match_id':'Match ID','played_at':'Дата матча','season':'Этап','stage':'Этап',
     'team_name':'Команда','team_names':'Команды','name':'Ник / название',
     'team_id':'ID команды','identity':'ID игрока','account_id':'Steam ID',
@@ -53,5 +55,5 @@ def build_export_preview(store, identifier, live_table=None):
     if table is None:
         return ExportPreview()
     headers,rows=table
-    visible = rows if identifier == 'live-current' or identifier.endswith('-live-players') else rows[:PREVIEW_ROWS]
+    visible = rows if identifier in ('live-current','match-live-rates') or identifier.endswith(('-live-players','-final-players')) or identifier.startswith('match-latest-final-players') else rows[:PREVIEW_ROWS]
     return ExportPreview(tuple(headers), tuple(map(tuple, visible)), len(rows))

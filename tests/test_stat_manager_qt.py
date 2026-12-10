@@ -1329,9 +1329,9 @@ def test_export_categories_and_automatic_real_preview(window,app):
     window.open_export_tool('data')
     window.show()
     app.processEvents()
-    groups={'results':{'team-results','tournament','series'},
+    groups={'results':{'team-results','tournament','series','standings'},
             'analytics':{'players-total','teams-total','heroes','records'},
-            'match':{'match','match-teams','last-result'},'broadcast':{'hud-live','hud-history'}}
+            'match':{'match','match-teams','last-result','last-mvp'},'broadcast':{'hud-live','hud-history','match-live-rates'}}
     assert window.broadcast_category.count()==4
     for category,modes in groups.items():
         window.broadcast_category.setCurrentIndex(window.broadcast_category.findData(category))

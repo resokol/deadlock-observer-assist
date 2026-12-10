@@ -69,6 +69,7 @@ def official_final(document,ident,*,names=None,decoder_names=None):
     def count(n):
         return n if type(n) is int and 0<=n<=0xffffffff else None
     rates=_final_shot_rates(document,ident)
+    kill_samples={}
     for p in players:
         if not isinstance(p,dict):
             return None
@@ -100,6 +101,12 @@ def official_final(document,ident,*,names=None,decoder_names=None):
                 value=count(p.get(field))
             if value is not None:
                 row[key]=value
+        for sample in stats:
+            if not isinstance(sample,dict):continue
+            at=count(sample.get('time_stamp_s'))
+            kills=count(sample.get('kills'))
+            if at is not None and at<=duration and kills is not None:
+                kill_samples.setdefault(at,{}).setdefault(account,set()).add(kills)
         row.update(rates.get((account,hero,side),{}))
         groups[side].append((slot,row))
     if not all(groups.values()) or any(len(x)>6 for x in groups.values()):
@@ -110,6 +117,16 @@ def official_final(document,ident,*,names=None,decoder_names=None):
               'durationSeconds':duration,'gameClock':gameclock,'terminalGameClock':gameclock,
               'teams':[{'side':side,'players':[p for _,p in sorted(rows,key=lambda x:x[0])]}
                        for side,rows in groups.items()]}
+    if len(accounts)==12:
+        for at,values in sorted(kill_samples.items()):
+            if len(values)!=12 or any(len(v)!=1 for v in values.values()):continue
+            if sum(next(iter(v)) for v in values.values())!=1:continue
+            killer=next(a for a,k in values.items() if k=={1})
+            for side,rows in groups.items():
+                for _,p in rows:
+                    if p['accountId']==killer:
+                        snapshot['firstBlood']={'name':p['name'],'side':side}
+            break
     start=info.get('start_time')
     if type(start) is int and 0<start<253402300799:
         snapshot['startedAt']=start

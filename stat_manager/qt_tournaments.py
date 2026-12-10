@@ -5,7 +5,7 @@ from sqlite3 import Error as SqliteError
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit, QPushButton, QGridLayout, QLabel, QVBoxLayout, QScrollArea, QWidget,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit, QPushButton, QGridLayout, QLabel, QVBoxLayout, QScrollArea, QWidget, QSpinBox,
 )
 
 from .qt_widgets import label, options
@@ -81,6 +81,10 @@ class TournamentSetupDialog(TournamentDialog):
         self.accounts.setMaximumHeight(140)
         self.form.addRow(self.t('Турнир'), self.tournament)
         self.form.addRow(self.t('Название турнира'), self.tournament_name)
+        self.win_points,self.loss_points=QSpinBox(),QSpinBox()
+        for box,caption in ((self.win_points,'Очки за победу в серии'),(self.loss_points,'Очки за поражение в серии')):
+            box.setRange(-(2**31),2**31-1)
+            self.form.addRow(self.t(caption),box)
         self.form.addRow(self.action('Сохранить турнир', self.save_tournament))
         self.form.addRow(self.t('Команда'), self.team)
         self.form.addRow(self.t('Название команды'), self.team_name)
@@ -111,6 +115,9 @@ class TournamentSetupDialog(TournamentDialog):
     def show_tournament(self):
         key = self.tournament.currentData()
         self.tournament_name.setText(self.tournament.currentText() if key else '')
+        win,loss=self.store.tournament_scoring(key)
+        self.win_points.setValue(win)
+        self.loss_points.setValue(loss)
         self.teams = {row['id']: row for row in self.store.tournament_teams(key, active_only=True)} if key else {}
         options(self.team, [(None, self.t('Новая команда')), *identity_choices(self.teams.values())])
         self.show_team()
@@ -137,7 +144,7 @@ class TournamentSetupDialog(TournamentDialog):
 
     def save_tournament(self):
         key = self.apply(lambda: self.store.save_tournament(self.tournament_name.text(),
-                                                           self.tournament.currentData()))
+                                                           self.tournament.currentData(),scoring=(self.win_points.value(),self.loss_points.value())))
         if key:
             self.load(key)
 

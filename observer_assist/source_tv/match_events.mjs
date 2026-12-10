@@ -39,6 +39,7 @@ export class SnapshotGate {
 export class MatchEvents {
     #purchases = new Map();
     #kills = [];
+    firstBlood = null;
     #lastTick;
     #ordinal = 0;
 
@@ -75,6 +76,8 @@ export class MatchEvents {
             const assistsComplete = Array.isArray(assistIndices) && assists.length === assistIndices.length;
             const firstBlood = data.firstBlood === true;
             const souls = data.killfeedGold;
+            if (firstBlood && killer && !this.firstBlood)
+                this.firstBlood = {name:killer.name, side:killer.team, gameSeconds};
             this.#kills.push({
                 id, kind, gameSeconds, killer, victim, assists, assistsComplete,
                 ...(firstBlood && { firstBlood }),

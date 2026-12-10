@@ -139,6 +139,7 @@ def match_stats(telemetry, broadcast_url=None):
         'matchId': match if live or final else None,
         'sampledAt': data.get('sampledAt') if live or final else None,
         'gameClock': data.get('gameClock') if live or final else None,
+        **({'firstBlood':data['firstBlood']} if (live or final) and data.get('firstBlood') else {}),
         **({'final': True, 'winningSide': winner} if final else {}),
         **({'matchEnded': True} if ended else {}),
         **({'finalEvidence':data['finalEvidence']} if ended and data.get('finalEvidence')=='native-visible-match-end' else {}),

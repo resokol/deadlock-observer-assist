@@ -27,7 +27,7 @@ KINDS = {
     'unidentified': 'Неопознанные наблюдения',
 }
 COLUMNS = {
-    'matches': ('match_id', 'status', 'outcome', 'matchup', 'duration_seconds', 'played_at', 'tournament', 'season'),
+    'matches': ('match_id', 'status', 'outcome', 'matchup', 'duration_seconds', 'played_at', 'tournament', 'season','first_blood_player'),
     'players': ('match_id', 'name', 'account_id', 'access', 'team_name', 'tournament', 'side', 'hero_id', *METRICS),
     'tournaments': ('name', 'access', 'id'),
     'teams': ('name', 'tournament', 'access', 'account_count', 'id'),
@@ -39,7 +39,7 @@ HEADERS = {
     'amber_team': 'Команда Amber', 'sapphire_team': 'Команда Sapphire', 'outcome': 'Результат',
     'access': 'Доступ', 'id': 'ID', 'account_count': 'Игроков в составе', 'side': 'Сторона',
     'confirmed_identity': 'Сопоставленная запись',
-    'status': 'Статус', 'matchup': 'Команды',
+    'first_blood_player':'First Blood', 'status': 'Статус', 'matchup': 'Команды',
 }
 MATCH_STATUS = {'active': 'Все активные', 'intermediate': 'Промежуточные', 'final': 'Финальные', 'review': 'Требуют подтверждения', 'deleted': 'Удалённые'}
 KEYS = {
