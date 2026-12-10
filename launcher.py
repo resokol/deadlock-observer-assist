@@ -24,7 +24,7 @@ def main():
         from observer_assist.game_icons import main as build_icons
 
         return build_icons(sys.argv[2:])
-    if len(sys.argv) in (3, 4) and sys.argv[1] == '--restore-panorama-pack':
+    if len(sys.argv) in (3, 4, 5) and sys.argv[1] == '--restore-panorama-pack':
         from pathlib import Path
         from observer_assist.panorama_mount import watch
 

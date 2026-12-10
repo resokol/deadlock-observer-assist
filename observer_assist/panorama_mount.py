@@ -186,7 +186,7 @@ def restore(installed, mounted=None):
                     pass
 
 
-def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
+def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None, external=False):
     normal, minimap = packs()
     if numbers not in ('off', *NUMBER_MODES):
         raise RuntimeError('Неизвестный режим номеров на миникарте.')
@@ -206,7 +206,10 @@ def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
         selected = _configure_pack(selected, normalize_native_hud_options(native_hud), citadel / 'pak01_dir.vpk')
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
-    return _mount_selected(citadel, normal, selected, data_only=False)
+    if external:
+        from .panorama_external import build_session_pack
+        selected = build_session_pack(selected, _configured_directory())
+    return _mount_selected(citadel, normal, selected, data_only=False, external=external)
 
 
 def mount_data(citadel):
@@ -219,7 +222,7 @@ def mount_data(citadel):
     return _mount_selected(citadel, selected, selected, data_only=True)
 
 
-def _mount_selected(citadel, seed, selected, *, data_only):
+def _mount_selected(citadel, seed, selected, *, data_only, external=False):
     # A previous launch may have lost its watcher. Only a recognized pack
     # belonging to the other mode may be removed, and only before Steam starts.
     private = citadel / panorama_search_path.SESSION
@@ -228,7 +231,7 @@ def _mount_selected(citadel, seed, selected, *, data_only):
     other = private / ('pak88_dir.vpk' if data_only else 'pak01_dir.vpk')
     if other.is_file():
         restore(other)
-    installed, search_path_change = panorama_search_path.plan(citadel, data_only=data_only)
+    installed, search_path_change = panorama_search_path.plan(citadel, data_only=data_only, private_only=external)
     if installed.is_symlink() or installed.parent.is_symlink():
         raise PanoramaConflict(installed)
     if installed.parent.name == panorama_search_path.SESSION and installed.parent.exists():
@@ -250,7 +253,8 @@ def _mount_selected(citadel, seed, selected, *, data_only):
     try:
         if search_path_change:
             panorama_search_path.replace(citadel / 'gameinfo.gi', *search_path_change)
-        subprocess.Popen([*argv, str(installed), mounted], creationflags=subprocess.DETACHED_PROCESS,
+        owner = [str(os.getpid())] if external else []
+        subprocess.Popen([*argv, str(installed), mounted, *owner], creationflags=subprocess.DETACHED_PROCESS,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, ValueError, RuntimeError):
         restore(installed, mounted)
@@ -258,7 +262,24 @@ def _mount_selected(citadel, seed, selected, *, data_only):
     return installed
 
 
-def watch(installed, mounted=None):
+def _owner_alive(pid):
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    process = kernel.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
+    if not process:
+        return False
+    try:
+        return kernel.WaitForSingleObject(process, 0) == 258  # WAIT_TIMEOUT
+    finally:
+        kernel.CloseHandle(process)
+
+
+def watch(installed, mounted=None, owner=None):
     from .steam import is_deadlock_running
 
     deadline = time.monotonic() + 90
@@ -267,6 +288,8 @@ def watch(installed, mounted=None):
     failures = 0
     while True:
         try:
+            if owner and (not installed.exists() or _file_id(installed) != mounted.partition('|')[2]):
+                return
             running = is_deadlock_running()
         except (OSError, subprocess.SubprocessError):
             time.sleep(2)
@@ -275,7 +298,8 @@ def watch(installed, mounted=None):
             seen, absent = True, 0
         else:
             absent += 1
-            if (seen and absent >= 2) or (not seen and time.monotonic() >= deadline):
+            expired = not seen and (not _owner_alive(owner) if owner else time.monotonic() >= deadline)
+            if (seen and absent >= 2) or expired:
                 try:
                     restore(installed, mounted)
                     return

@@ -338,6 +338,12 @@ class HudManager(QWidget):
         self.panorama_enabled.setChecked(self.settings.value('panoramaEnabled', True, type=bool))
         if not self.panorama_enabled.isChecked():
             self._start_panorama_log()
+        from .panorama_external import ExternalProfile
+        self._external_profile = ExternalProfile() if sys.platform == 'win32' else None
+        self._external_timer = QTimer(self, interval=5000)
+        self._external_timer.timeout.connect(self._prepare_external_profile)
+        if self._external_profile:
+            self._external_timer.start()
         self._set_work_mode(self.settings.value('hudWorkMode') == 'json')
         self.language = LanguageController(self, self.settings)
         self._header_actions.insertWidget(1, self.language.selector)
@@ -460,6 +466,7 @@ class HudManager(QWidget):
             self._close_desktop_hud()
         else:
             overlay.setChecked(self.settings.value('desktopHudEnabled', False, type=bool))
+        self._prepare_external_profile()
 
     def _statistics_panel(self):
         sources = QGroupBox('Данные матча')
@@ -867,17 +874,7 @@ class HudManager(QWidget):
             self._desktop_hud.close()
             self._desktop_hud = None
 
-    def _launch(self):
-        self.status.show()
-        if self._json_only:
-            try:
-                steam.launch_deadlock(False, panorama_health=self.panorama_enabled.isChecked(), data_only=True)
-            except (OSError, RuntimeError, ValueError) as exc:
-                self.status.setText(ui_text(self, 'Ошибка запуска: {error}', error=ui_text(self, str(exc))))
-                self._launch_warning(str(exc))
-                return
-            self.status.setText(ui_text(self, 'Команда обычного запуска отправлена в Steam.'))
-            return
+    def _full_launch_options(self):
         selective = self.selective_hud.isChecked()
         options = {}
         speed = self.spectator_camera.launch_speed()
@@ -920,11 +917,44 @@ class HudManager(QWidget):
                 native['minimapTeamColors'] = {'left': colors['leftColor'], 'right': colors['rightColor']}
                 if self.minimap_colors.currentData() != 'hud':
                     native['nativeMinimapColors'] = True
+        native_options = normalize_native_hud_options(native)
+        contour = self.custom_minimap_backdrop.isChecked()
+        if native_options or contour or selective or options.get('panorama_health') or options.get('minimap_numbers'):
+            options['native_hud'] = {**(native_options or {}), 'customMinimapBackdrop': contour}
+        return selective, options
+
+    def _prepare_external_profile(self):
+        if not self._external_profile:
+            return
         try:
-            native_options = normalize_native_hud_options(native)
-            contour = self.custom_minimap_backdrop.isChecked()
-            if native_options or contour or selective or options.get('panorama_health') or options.get('minimap_numbers'):
-                options['native_hud'] = {**(native_options or {}), 'customMinimapBackdrop': contour}
+            try:
+                game = steam.find_deadlock_citadel()
+            except (OSError, RuntimeError):
+                return
+            options = None
+            if not self._json_only and self.panorama_enabled.isChecked():
+                selective, launch = self._full_launch_options()
+                options = (selective, launch.get('minimap_numbers', 'off'), launch.get('native_hud'))
+            self._external_profile.update(game, options)
+        except (OSError, ValueError, RuntimeError) as exc:
+            message = ui_text(self, 'Профиль Mod Manager: {error}', error=str(exc))
+            if self.status.text() != message:
+                self.status.setText(message)
+                self.status.show()
+
+    def _launch(self):
+        self.status.show()
+        if self._json_only:
+            try:
+                steam.launch_deadlock(False, panorama_health=self.panorama_enabled.isChecked(), data_only=True)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.status.setText(ui_text(self, 'Ошибка запуска: {error}', error=ui_text(self, str(exc))))
+                self._launch_warning(str(exc))
+                return
+            self.status.setText(ui_text(self, 'Команда обычного запуска отправлена в Steam.'))
+            return
+        try:
+            selective, options = self._full_launch_options()
             try:
                 steam.launch_deadlock(selective, **options)
             except PanoramaConflict as conflict:
@@ -1171,6 +1201,12 @@ class HudManager(QWidget):
             return
         if self._help_dialog is not None:
             self._help_dialog.close()
+        self._external_timer.stop()
+        if self._external_profile is not None:
+            try:
+                self._external_profile.close()
+            except (OSError, RuntimeError, ValueError):
+                pass  # The session watcher will also clean up after the game exits.
         self._restore_after_capture = False
         self.observer_enabled.setChecked(False)
         self.source_tv.stop()

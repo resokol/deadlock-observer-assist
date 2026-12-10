@@ -57,7 +57,16 @@ def _owned(body):
     return None
 
 
-def plan(citadel, *, data_only=False):
+def has_mod_profile(citadel):
+    data = (citadel / 'gameinfo.gi').read_bytes()
+    start, end = _paths(data)
+    body = data[start:end]
+    return bool(re.search(rb'(?i)(?:^|[\s{])"?Game"?\s+"?citadel[/\\]addons\d*[/\\]profile_[^\s"}]+',
+                          re.sub(rb'//[^\r\n]*|/\*.*?\*/', b' ', body, flags=re.S)) or
+                b'deadlock mod manager - start' in data.lower())
+
+
+def plan(citadel, *, data_only=False, private_only=False):
     config = citadel / 'gameinfo.gi'
     data = config.read_bytes()
     start, end = _paths(data)
@@ -91,7 +100,7 @@ def plan(citadel, *, data_only=False):
         raise ValueError('В SearchPaths не найден основной каталог Game citadel.')
     roles = tuple(key for key in (b'Mod', b'Write') if not any(k == key.lower() for k, _ in entries))
     legacy = citadel / 'addons' / 'pak88_dir.vpk'
-    if not data_only and games[0] == b'citadel/addons' and not roles and not any(
+    if not data_only and not private_only and games[0] == b'citadel/addons' and not roles and not any(
             p.name.lower() != legacy.name for p in legacy.parent.glob('*_dir.vpk')):
         return legacy, None
     newline = b'\r\n' if b'\r\n' in data else b'\n'

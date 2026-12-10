@@ -22,7 +22,7 @@ SETUP_INSTRUCTIONS = """
 установленного HUD Manager в активный профиль модов и включите его. Оставьте одну версию мода данных.
 Если другой мод заменяет те же панели Panorama, поставьте мод данных выше в порядке загрузки.
 В параметрах запуска игры включите <code>-condebug</code>, затем запустите Deadlock из Mod Manager.
-HUD Manager читает <code>game/citadel/console.log</code> при обоих способах запуска.</p>
+До запуска игры выберите режим в HUD Manager. В режиме «HUD и JSON» менеджер подготавливает выбранные игровые панели для активного профиля. При смене режима перезапустите игру, чтобы Panorama загрузила соответствующие ресурсы. HUD Manager читает <code>game/citadel/console.log</code> при обоих способах запуска.</p>
 <p>При запуске из HUD Manager параметр <code>-condebug</code> и путь загрузки
 в <code>gameinfo.gi</code> применяются автоматически. Для внешнего запуска пути SearchPaths задаёт Mod Manager.</p>
 """
@@ -42,7 +42,7 @@ The desktop preview switches to real match data when the game window opens.</p>
 <p>Import <code>HUD-Player-Positions-and-Stats-r6.vpk</code> from your HUD Manager installation's
 <code>ModManager</code> folder, enable it in the active profile and keep one version of the data mod.
 Give it priority over mods replacing the same Panorama layouts. Enable <code>-condebug</code> in
-game launch options before starting Deadlock. HUD Manager reads <code>game/citadel/console.log</code>.</p>
+game launch options before starting Deadlock. HUD Manager reads <code>game/citadel/console.log</code>. Select the HUD Manager mode before starting the game. HUD and JSON prepares the selected native HUD for the active mod profile. Restart the game after changing modes to load the new native resources.</p>
 <p>Launching from HUD Manager automatically supplies <code>-condebug</code> and the temporary
 <code>gameinfo.gi</code> search path. Mod Manager handles its profiles' SearchPaths on external launches.</p>
 """
