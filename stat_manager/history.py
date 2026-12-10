@@ -1429,6 +1429,23 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                      OR n.team_id=CASE r.side WHEN 2 THEN tm.amber_team_id ELSE tm.sapphire_team_id END)
             WHERE {where} ORDER BY played_at, r.match_id, r.side, r.slot''', values).fetchall()
 
+    def saved_live_kda(self, match_id):
+        """Last observed counters for a reconnect to an unfinished, unedited game."""
+        with self._lock:
+            if self._db.execute('SELECT 1 FROM history_local_changes WHERE match_id=?', (match_id,)).fetchone():
+                return ()
+            rows = self._results(match_id=match_id, include_incomplete=True)
+        if not rows or rows[0]['final'] or rows[0]['duration_seconds'] is None:
+            return ()
+        teams = {}
+        for row in rows:
+            counters = {key: int(row[key]) for key in ('kills', 'deaths', 'assists')
+                        if row[key] is not None and row[key] >= 0 and float(row[key]).is_integer()}
+            teams.setdefault(row['side'], []).append({
+                'name': row['name'], 'accountId': row['account_id'], 'heroId': row['hero_id'],
+                'hero': row['hero_name'], **counters})
+        return rows[0]['duration_seconds'], teams
+
     def latest_completed_match(self, tournament_id=None):
         with self._lock:
             where, values = self._filter(tournament_id=tournament_id)

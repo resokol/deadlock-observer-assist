@@ -663,12 +663,16 @@ class StatManagerWindow(QWidget):
                 def metric(*keys):
                     return next((row[key] for row in (player, known) for key in keys
                                  if number(row.get(key)) is not None), None)
+                kda_keys = ('kills', 'deaths', 'assists')
+                kda = [metric(key) for key in kda_keys]
+                if all(number(v) == 0 for v in kda) and any((number(known.get(k)) or 0) > 0 for k in kda_keys):
+                    kda = [known.get(k, v) for k, v in zip(kda_keys, kda)]
                 damage_rate = rate(metric('heroDamage'))
                 if damage_rate is None:
                     damage_rate = metric('damagePerMinute')
                 team_name = team.get('name') or {2: 'Amber', 3: 'Sapphire'}.get(side, side)
                 rows.append((value(team_name), value(player.get('displayName') or player.get('name')),
-                             value(player.get('hero')), '/'.join(value(player.get(k)) for k in ('kills','deaths','assists')),
+                             value(player.get('hero')), '/'.join(value(v) for v in kda),
                              value(souls), value(rate(souls)), value(damage_rate),
                              value(metric('heroHealing','healing')), value(metric('objectiveDamage'))))
         from observer_assist.pov_match_data import read_pov_snapshot
@@ -2800,6 +2804,7 @@ class StatManagerWindow(QWidget):
             args.archive.parent.mkdir(parents=True, exist_ok=True)
             if self.history_store is not None:
                 store = self.history_store
+                args.load_saved_kda = store.saved_live_kda
                 def save_final(records):
                     try:
                         if store.ingest_game_final_matches(records):

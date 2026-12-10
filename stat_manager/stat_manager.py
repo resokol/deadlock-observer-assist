@@ -10,6 +10,7 @@ from ipaddress import IPv4Address, IPv4Network
 from math import isfinite
 from copy import deepcopy
 from dataclasses import dataclass, field
+from typing import Callable
 from pathlib import Path, PureWindowsPath
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
@@ -339,6 +340,9 @@ class MatchState:
     sampled_at: int | None = None
     retired_match_ids: set[str] = field(default_factory=set, init=False, repr=False)
 
+    load_saved_kda: Callable | None = field(default=None, repr=False, compare=False)
+    _saved_kda: tuple = field(default=(), init=False, repr=False, compare=False)
+
     @staticmethod
     def observation_seconds(snapshot):
         clock = re.fullmatch(r'(\d+):([0-5]\d)', str(snapshot.get('gameClock')))
@@ -451,6 +455,8 @@ class MatchState:
             self.clock = None
         if not supplement:
             if match_id:
+                if self.load_saved_kda and self.match_id != match_id:
+                    self._saved_kda = self.load_saved_kda(match_id) if not final else ()
                 self.match_id = match_id
             if seconds is not None and (has_players or final):
                 self.clock = seconds
@@ -478,6 +484,19 @@ class MatchState:
                 if peak:
                     updates['bestKillStreakObserved'] = max(peak)
                 slots[index] = {**current, **updates}
+        if self._saved_kda and not final and seconds is not None:
+            saved_clock, teams = self._saved_kda
+            if seconds >= saved_clock:
+                for side, roster in teams.items():
+                    slots = self.players.get(side, {})
+                    for slot, saved, current in roster_assignments(slots, roster, supplement=True):
+                        reset = all(number(current.get(k)) == 0 for k in KDA)
+                        missing = {k: saved[k] for k in KDA if k in saved and
+                                   (current.get(k) is None or reset)}
+                        if missing:
+                            slots[slot] = {**current, **missing}
+                if sum(len(slots) for slots in self.players.values()) == 12:
+                    self._saved_kda = ()
         if final and not supplement:
             self._finish(snapshot)
         return True
@@ -508,14 +527,16 @@ class MatchState:
                 for slot, sample, current in roster_assignments(slots, team['players'], supplement=True):
                     updates = {}
                     position = (team['side'], slot)
-                    for field in ('heroDamage', 'objectiveDamage', 'healing'):
+                    zero_kda = all(number(sample.get(k)) == 0 for k in KDA)
+                    for field in (*KDA, 'heroDamage', 'objectiveDamage', 'healing'):
                         value = sample.get(field)
                         if field == 'healing' and value is None:
                             value = sample.get('heroHealing')
                         previous = number(current.get(field))
                         if type(value) is not int or value < 0 or (position, field) in supplied:
                             continue
-                        supplied.add((position, field))
+                        if field not in KDA or not zero_kda:
+                            supplied.add((position, field))
                         if previous is None or value > previous:
                             updates[field] = value
                             if field == 'healing':
@@ -795,7 +816,7 @@ def run(args, *, stop=None, observe=None):
     if match_id:
         match_id = validate_match_id(match_id)
     endpoints = {} if match_id else panorama_endpoints(args.source)
-    state = MatchState()
+    state = MatchState(load_saved_kda=getattr(args, 'load_saved_kda', None))
     selected_columns = getattr(args, 'player_columns', getattr(args, 'selected_columns', None))
     if isinstance(selected_columns, tuple):
         selected_columns = list(selected_columns)

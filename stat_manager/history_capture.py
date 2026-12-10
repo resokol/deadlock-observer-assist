@@ -48,7 +48,7 @@ class HistoryCapture:
         self.store = store
         self.season = season
         self.tournament_provider = tournament_provider
-        self.state = MatchState()
+        self.state = MatchState(load_saved_kda=store.saved_live_kda)
         self.metadata = {}
         self.sources = {}
         self.fingerprint = None

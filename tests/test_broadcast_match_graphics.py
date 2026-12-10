@@ -263,3 +263,52 @@ def test_hud_supplement_checks_clock_identity_and_genuine_zero():
     assert not send('12000001','05:00',[{'side':3,'players':sample['players']}])
     assert send('12000001','05:00',[sample])
     assert state.players[2][0]['heroDamage']==0 and state.players[2][0]['healing']==22
+
+
+def test_kda_after_stat_restart_and_partial_hud_roster(tmp_path):
+    import copy
+    from stat_manager.stat_manager import MatchState
+
+    path = tmp_path / 'history.db'
+    teams = roster()
+    for i, player in enumerate(p for t in teams for p in t['players']):
+        player.update(kills=i, deaths=i//2, assists=i+1)
+    frame = {'matchId':'12000001','teams':teams,'gameClock':'05:00','status':'live'}
+    with closing(HistoryStore(path)) as db:
+        db.record_match(frame)
+
+    with closing(HistoryStore(path)) as db:
+        state = HistoryCapture(db, season='').state
+        partial = copy.deepcopy(frame)
+        partial['gameClock'] = '05:05'
+        for team in partial['teams']:
+            team['players'].reverse()
+            for p in team['players']:
+                for k in ('kills','deaths','assists'):
+                    p.pop(k)
+        assert state.update(partial)
+        assert state.players[2][0]['kills'] == 5
+        assert state.players[3][0]['assists'] == 12
+        richer = copy.deepcopy(frame)
+        richer['gameClock'] = partial['gameClock']
+        richer['teams'][0]['players'][5]['kills'] = 7
+        assert state.supplement_hud({'matchId':frame['matchId'],'match':partial,'telemetry':richer})
+        assert state.player_rows()[0][4:7] == (7,2,6)
+        assert state.update({**partial,'matchId':'12000002'})
+        assert 'kills' not in state.players[2][0]
+        before = MatchState(load_saved_kda=db.saved_live_kda)
+        assert before.update({**partial,'gameClock':'04:59'})
+        assert 'kills' not in before.players[2][0]
+
+
+def test_fresh_hud_counters_fill_reset_kda_without_saved_match():
+    from stat_manager.stat_manager import MatchState
+    primary = {'matchId':'12000001','gameClock':'05:00','teams':[
+        {'side':2,'players':[{'name':'Player','kills':0,'deaths':0,'assists':0}]}]}
+    same = {**primary,'teams':[{'side':2,'players':[{'name':'Player','kills':3,'deaths':0,'assists':1}]}]}
+    state = MatchState()
+    assert state.update(primary)
+    assert state.supplement_hud({'matchId':'12000001','match':primary,'telemetry':same})
+    assert state.player_rows()[0][4:7]==(3,0,1)
+    assert state.update(primary)
+    assert state.player_rows()[0][4:7]==(3,0,1)
