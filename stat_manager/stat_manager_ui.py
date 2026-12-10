@@ -1794,7 +1794,9 @@ class StatManagerWindow(QWidget):
         page = self.add_page('exports', scrolling=True)
         heading=page.takeAt(0).widget()
         heading_row=QHBoxLayout();heading_row.addWidget(heading,1)
-        heading_row.addWidget(self.button('Настройки выгрузки', lambda: self.open_settings('Выгрузки')))
+        heading_row.addWidget(self.button('Выбрать данные…', self.choose_export_data))
+        self.export_cloud_button = self.button('', self.open_cloud_sync)
+        heading_row.addWidget(self.export_cloud_button)
         page.addLayout(heading_row)
         network, network_form = self.group('LAN-выдача')
         network_controls = QHBoxLayout()
@@ -1903,6 +1905,7 @@ class StatManagerWindow(QWidget):
         self.broadcast_description=self.dynamic_label()
         self.broadcast_description.setWordWrap(True)
         form.addRow(self.broadcast_description)
+        self.export_selection = tournament
         self.categories['Выгрузки'].addWidget(tournament)
 
         self.broadcast_preview_count=self.dynamic_label()
@@ -2284,10 +2287,30 @@ class StatManagerWindow(QWidget):
         from .report_exports import report_id
         return report_id(tid,kind,season=season,day=day,**selection)
 
+    def choose_export_data(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.t('Выбрать данные…'))
+        layout = QVBoxLayout(dialog)
+        settings = self.categories['Выгрузки']
+        index = settings.indexOf(self.export_selection)
+        layout.addWidget(self.export_selection)
+        done = QPushButton(self.t('Готово'))
+        done.clicked.connect(dialog.accept)
+        layout.addWidget(done)
+        self.feed_preview.setCurrentIndex(0)
+        try:
+            dialog.exec()
+        finally:
+            settings.insertWidget(index, self.export_selection)
+            self.export_selection.show()
+            dialog.deleteLater()
+
     def update_cloud_button(self):
         count=sum(b.enabled for b in self.cloud_bindings)
         self.cloud_button.setText(self.t('Автообновление… ({count})',count=count) if count else self.t('Автообновление…'))
         self.cloud_button.setToolTip(self.t('Автоматически обновлять выбранные наборы в Google Sheets.'))
+        self.export_cloud_button.setText(self.cloud_button.text())
+        self.export_cloud_button.setToolTip(self.cloud_button.toolTip())
 
     def open_cloud_sync(self):
         from .qt_cloud_sync import CloudSyncDialog
@@ -2304,6 +2327,11 @@ class StatManagerWindow(QWidget):
         defaults={'spreadsheet':self.settings.value('cloud_last_spreadsheet',self.inputs['sheet'].text(),type=str),
                   'credentials':self.settings.value('cloud_last_credentials',self.inputs['credentials'].text(),type=str),
                   'tab':('DSM - '+self.broadcast_mode.currentText())[:100]}
+        if self.sections.currentIndex() == self.page_indexes['exports'] and self.feed_preview.currentData():
+            enabled = [binding for binding in self.cloud_bindings if binding.enabled]
+            binding = enabled[self.feed_preview.currentIndex() - 1]
+            title = binding.title
+            defaults.update(spreadsheet=binding.spreadsheet, credentials=binding.credentials, tab=binding.tab)
         dialog=CloudSyncDialog(self,self.t,dataset=identifier,title=title,bindings=self.cloud_bindings,
             defaults=defaults,persist=self.persist_cloud_bindings,statuses=lambda:self.cloud_statuses)
         self.cloud_dialog=dialog

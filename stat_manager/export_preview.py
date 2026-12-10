@@ -53,4 +53,5 @@ def build_export_preview(store, identifier, live_table=None):
     if table is None:
         return ExportPreview()
     headers,rows=table
-    return ExportPreview(tuple(headers),tuple(tuple(row) for row in rows[:PREVIEW_ROWS]),len(rows))
+    visible = rows if identifier == 'live-current' or identifier.endswith('-live-players') else rows[:PREVIEW_ROWS]
+    return ExportPreview(tuple(headers), tuple(map(tuple, visible)), len(rows))

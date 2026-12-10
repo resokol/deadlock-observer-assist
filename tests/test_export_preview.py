@@ -23,3 +23,11 @@ def test_preview_uses_exact_report_rows_and_header_count(tmp_path):
         assert hist.rows[0][3]=='A'
         live=build_export_preview(db,'live-current',(('name','kills'),(('Player',3),)))
         assert live.rows==(('Player',3),) and live.total==1
+
+
+def test_live_preview_includes_both_complete_teams_in_export_order():
+    rows = tuple((side, f'Player {slot}') for side in ('Amber', 'Sapphire') for slot in range(6))
+    for dataset in ('live-current', 'hud-2-live-players'):
+        preview = build_export_preview(None, dataset, (('Team', 'Name'), rows))
+        assert preview.rows == rows
+        assert preview.total == 12

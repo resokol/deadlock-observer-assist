@@ -2210,6 +2210,7 @@ CATALOG.update({
     'Блок добавлен. JSON обновлён по прежней ссылке.': 'Block added. JSON updated at the same URL.',
     'Выше ↑': 'Move up ↑',
     'Готово': 'Done',
+    'Выбрать данные…': 'Choose data…',
     'Данные': 'Data',
     'Ниже ↓': 'Move down ↓',
     'Порядок блоков (сверху вниз)': 'Block order (top to bottom)',
