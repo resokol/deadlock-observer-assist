@@ -2084,8 +2084,10 @@ def test_live_partial_native_ability_counts_survive_relay(hud, tmp_path, package
     sample['selected']['abilitySlots']=[{'key':'2','name':'Power','stacks':7,'charges':0,'level':2}]
     sample['selected']['loadout']=[{'id':123,'slot':1}, {'id':456,'slot':2}]
     server.telemetry=sample
-    view.setUrl(QUrl(server.url+'/hud/packages/'+package_id+'/'))
-    wait_for(lambda: js(page, "document.querySelector('#ability-slots .ability-stacks:not([hidden])')?.textContent?.includes('7')"))
+    # The fixture already displays battle-report. Wait for the new document
+    # before asserting against the live frame, even when the package is unchanged.
+    view.setUrl(QUrl(server.url+'/hud/packages/'+package_id+'/?ability-counts=1'))
+    wait_for(lambda: js(page, "location.search === '?ability-counts=1' && document.querySelector('#ability-slots .ability-stacks:not([hidden])')?.textContent?.includes('7')"))
     assert js(page, "document.querySelector('#ability-slots .ability-charges:not([hidden])')?.textContent") == '0'
     assert js(page, "document.querySelector('#ability-slots .ability-stacks:not([hidden])').getBoundingClientRect().width > 0")
     sample['selected']['abilitySlots'][0].update(stacks=8,charges=1)
