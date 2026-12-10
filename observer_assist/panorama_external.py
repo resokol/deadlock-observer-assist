@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import os
+import re
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
@@ -47,6 +48,26 @@ def build_session_pack(selected, cache):
     return target
 
 
+def has_staged_data_mod(game):
+    """DMM can write GameInfo only on Play, after already installing the VPK."""
+    profiles = [p for p in game.glob('addons*/profile_*') if p.is_dir() and
+                re.fullmatch(r'addons\d*', p.parent.name, flags=re.IGNORECASE)]
+    if not profiles:
+        return False
+    shipped = panorama_mount.standalone_pack()
+    if not shipped.is_file():
+        return False
+    payload = shipped.read_bytes()
+    for profile in profiles:
+        for candidate in profile.glob('*.vpk'):
+            try:
+                if candidate.stat().st_size == len(payload) and candidate.read_bytes() == payload:
+                    return True
+            except FileNotFoundError:
+                continue  # The operator may have just changed or removed this profile.
+    return False
+
+
 class ExternalProfile:
     """Keep one owned session ready before external launch. Never edit a DMM profile."""
     def __init__(self):
@@ -70,7 +91,9 @@ class ExternalProfile:
             if panorama_search_path.plan(game, private_only=True)[1] is None:
                 self.config_receipt = current
                 return
-        if not panorama_search_path.has_mod_profile(game) or steam.is_deadlock_running():
+        if not (panorama_search_path.has_mod_profile(game) or has_staged_data_mod(game)):
+            return
+        if steam.is_deadlock_running():
             return
         selective, numbers, native = options
         installed = panorama_mount.mount(game, minimap_only=selective, numbers=numbers,
