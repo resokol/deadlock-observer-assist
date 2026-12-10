@@ -641,6 +641,11 @@ class StatManagerWindow(QWidget):
             return round(n*60/seconds) if n is not None and seconds > 0 else None
         rows = []
         raw_names = []
+        from .stat_manager import matching_player_slot
+        retained = {}
+        if frame.get('matchId') and str(frame['matchId']) == str(self.match_id):
+            for side, slot, known in self.slots:
+                retained.setdefault(side, {})[slot] = known
         for team in frame.get('teams') or []:
             for player in team.get('players') or []:
                 if not isinstance(player, dict):
@@ -648,11 +653,19 @@ class StatManagerWindow(QWidget):
                 raw_names.append(player.get('name'))
                 souls = player.get('souls', player.get('netWorth'))
                 side = team.get('side')
+                candidates = retained.get(side, {})
+                known = candidates.get(matching_player_slot(player, candidates), {})
+                def metric(*keys):
+                    return next((row[key] for row in (player, known) for key in keys
+                                 if number(row.get(key)) is not None), None)
+                damage_rate = rate(metric('heroDamage'))
+                if damage_rate is None:
+                    damage_rate = metric('damagePerMinute')
                 team_name = team.get('name') or {2: 'Amber', 3: 'Sapphire'}.get(side, side)
                 rows.append((value(team_name), value(player.get('displayName') or player.get('name')),
                              value(player.get('hero')), '/'.join(value(player.get(k)) for k in ('kills','deaths','assists')),
-                             value(souls), value(rate(souls)), value(rate(player.get('heroDamage'))),
-                             value(player.get('heroHealing')), value(player.get('objectiveDamage'))))
+                             value(souls), value(rate(souls)), value(damage_rate),
+                             value(metric('heroHealing','healing')), value(metric('objectiveDamage'))))
         from observer_assist.pov_match_data import read_pov_snapshot
         order = read_pov_snapshot(self.snapshots.get('pov'), by_position=True)
         if (order and order.match_id and order.match_id == str(frame.get('matchId'))
