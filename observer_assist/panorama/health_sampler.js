@@ -954,7 +954,7 @@ const nativeHudOptions = null;
     function playerRows(team, side, now, spectating, offset = null) {
         const result = [];
         for (const [index,row] of doaSpectatorCards(team).entries()) {
-            const name = labelText(firstLabel(row, 'PlayerName'));
+            const name = doaPlayerName(row);
             if (!name) continue;
             const portrait = row.FindChildTraverse('HeroImageArea') || row;
             const position = portrait.GetPositionWithinWindow?.();
@@ -971,13 +971,7 @@ const nativeHudOptions = null;
                 name,
                 cameraSlot: offset === null ? undefined : offset + index + 1,
                 portraitX: Number.isFinite(portraitX) ? portraitX : undefined,
-                hero: labelText(firstLabel(row, 'HeroName')),
-                souls: soulLabel(row, 'SoulsValue'),
-                objectiveDamage: matchEnded ? undefined : doaObjectiveDamage(row),
-                level: readNumber(firstLabel(row, 'HeroLevelLabel')),
-                kills: matchEnded ? undefined : readNumber(firstLabel(row, 'kills')),
-                deaths: matchEnded ? undefined : readNumber(firstLabel(row, 'deaths')),
-                assists: matchEnded ? undefined : readNumber(firstLabel(row, 'assists')),
+                ...doaCardStats(row, !matchEnded),
                 respawn: labelText(firstLabel(row, 'RespawnTimer')),
                 hpPercent,
                 nativeInvestment: spectating?nativeInvestment(row):undefined,

@@ -64,37 +64,6 @@
         }
         return findVisible(hud,'TopBar');
     }
-    function playerName(card) {
-        const labels = [...(card.FindChildrenWithClassTraverse?.('PlayerName') || [])];
-        const byId = card.FindChildTraverse?.('PlayerName');
-        if (byId) labels.push(byId);
-        const texts = items => new Set(items.map(label => label?.text?.trim?.())
-            .filter(name => name && name.length <= 160 && !/^\{[^}]+\}$/.test(name)));
-        const shown = texts(labels.filter(label => label && label.visible !== false));
-        const names = shown.size ? shown : texts(labels);
-        return names.size === 1 ? [...names][0] : '';
-    }
-    function field(panel, key) {
-        const direct = panel?.FindChildTraverse?.(key);
-        const labels = panel?.FindChildrenWithClassTraverse?.(key) || [];
-        const values = new Set([direct, ...labels].map(p => p?.text?.trim?.())
-            .filter(value => value && value.length <= 160 && !/^\{[^}]+\}$/.test(value)));
-        return values.size === 1 ? [...values][0] : undefined;
-    }
-    function cardStats(card) {
-        const result = {};
-        const objective = doaObjectiveDamage(card);
-        if (objective !== undefined) result.objectiveDamage = objective;
-        const hero = field(card, 'HeroName');
-        if (hero) result.hero = hero;
-        const souls = field(card, 'SoulsValue');
-        if (souls) result.souls = souls;
-        for (const [key,label] of [['level','HeroLevelLabel'], ['kills','kills'], ['deaths','deaths'], ['assists','assists']]) {
-            const text = field(card,label);
-            if (/^\d{1,7}$/.test(text)) result[key] = Number(text);
-        }
-        return result;
-    }
     let previousMatch, lifecycle = 0;
     let lastLive = null;
     function standaloneEnd(hud, end, now) {
@@ -157,12 +126,12 @@
                 const players=[];
                 for (const [index,card] of cards.entries()) {
                     if (!valid(card)) continue;
-                    const name=playerName(card);
+                    const name=doaPlayerName(card);
                     if (!name || name.length>160 || /^\{[^}]+\}$/.test(name)) continue;
                     const portrait=card.FindChildTraverse?.('HeroImageArea') || card;
                     let coord;
                     try {const pos=portrait.GetPositionWithinWindow?.();coord=pos?.x ?? pos?.[0];} catch (_) {}
-                    players.push({...(useHudMatchId ? cardStats(card) : {}),name,cameraSlot: (side===2?0:6)+index+1,
+                    players.push({...(useHudMatchId ? doaCardStats(card) : {}),name,cameraSlot: (side===2?0:6)+index+1,
                                   ...(Number.isFinite(coord)?{portraitX:coord}:{})});
                     if (card.BHasClass?.('SpectatorTarget')) focused.push({player:name,side});
                 }
@@ -188,7 +157,7 @@
             }
             if (useHudMatchId) {
                 if (previousMatch !== matchId) { previousMatch = matchId; lifecycle++; }
-                const clock = field(top, 'GameTime') || field(hud, 'GameTime');
+                const clock = doaPanelField(top, 'GameTime') || doaPanelField(hud, 'GameTime');
                 lastLive = {hud, matchId, seen:now, clock:/^\d{1,4}:[0-5]\d$/.test(clock) ? clock : null};
                 packet({...roster,kind:'roster',nativeMatchLive:true,matchEnded:false,
                     ...(matchId ? {matchId,matchLifecycle:lifecycle} : {}),

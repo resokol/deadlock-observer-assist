@@ -6,91 +6,45 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser, QTextEdit
 
 
 SETUP_INSTRUCTIONS = """
-<h2>Первый запуск на новом ПК</h2>
-<p>Эта памятка доступна в кнопке «Помощь» в верхней части HUD Manager.</p>
-<h3>1. Подготовьте игру</h3>
-<p>Установите Steam и Deadlock. Запустите игру хотя бы один раз, затем полностью
-закройте её. В HUD Manager версии 0.4.11 и новее при запуске игры кнопкой
-«Запустить Deadlock» параметр <code>-condebug</code> добавляется автоматически:
-он нужен для записи консольного лога.</p>
-<h3>2. Проверьте пути загрузки модификаций</h3>
-<p>Редактируйте файл только при закрытой игре. Сначала сохраните резервную копию
-<code>game/citadel/gameinfo.gi</code> из папки установки Deadlock.</p>
-<p>Внутри <code>FileSystem → SearchPaths</code> добавьте следующие три строки
-<b>перед</b> существующими <code>Game citadel</code> и <code>Game core</code>:
-сохраните все остальные записи и их порядок.</p>
-<p style="font-family: monospace;">
-Mod&nbsp;&nbsp; citadel<br>
-Write&nbsp;&nbsp; citadel<br>
-Game&nbsp;&nbsp; citadel/addons<br>
-Game&nbsp;&nbsp; citadel<br>
-Game&nbsp;&nbsp; core
-</p>
-<p>Последние две строки показаны как ориентир: они уже должны быть в файле,
-не добавляйте их повторно. Не заменяйте весь блок этим примером.</p>
-<p><b>Почему нужны все три строки:</b> если добавить только
-<code>Game citadel/addons</code>, игра может выбрать <code>addons</code> как
-<code>primarydir</code> и завершиться с ошибкой <code>FATAL user_keys_default</code>.
-Явные <code>Mod citadel</code> и <code>Write citadel</code> сохраняют базовую
-директорию игры и правильное место записи лога. После обновлений Deadlock пути
-могут сброситься — при проблемах проверьте этот файл снова.</p>
-<h3>3. Настройте HUD Manager</h3>
-<p>Выберите в шапке режим <b>«HUD и JSON»</b>. В разделе <b>«Статистика»</b>
-включите <b>«Читать данные из Deadlock (Panorama)»</b>. В разделе <b>«HUD»</b> выберите активный HUD
-и включите <b>«Оверлей на рабочем столе»</b>.</p>
-<p>Для выдачи позиций в POV Manager без графики выберите «Только JSON» и включите
-чтение Panorama. Нажмите «Запустить Deadlock» в HUD Manager. Пакет Panorama подключается на время игры.</p>
-<h3>4. Откройте матч</h3>
-<p>Запустите Deadlock через HUD Manager. В настройках игры выберите оконный режим
-без рамки, войдите в наблюдение за матчем и выберите героя. Для появления данных
-может потребоваться несколько секунд.</p>
-<h3>Если данные или оверлей не появились</h3>
-<ul>
-<li><b>Данные Panorama пустые:</b> убедитесь, что игра запущена через менеджер,
-включены «Читать данные из Deadlock (Panorama)», открыт матч в режиме наблюдателя и выбран герой.
-Проверьте запись консольного лога и строки SearchPaths, особенно после обновления
-игры. Перед повторным редактированием полностью закройте Deadlock.</li>
-<li><b>Данные есть, но оверлей не виден:</b> проверьте режим «HUD и JSON»,
-активный HUD, флажок «Оверлей на рабочем столе» и выбранный монитор.
-Игра должна работать в оконном режиме без рамки.</li>
-</ul>
+<h2>Запуск и данные матча</h2>
+<p>На новом компьютере установите Steam и Deadlock, один раз запустите игру и закройте её.</p>
+<p>Выберите режим в шапке HUD Manager и откройте матч наблюдателем.</p>
+<h3>Только JSON</h3>
+<p>Кнопка «Запустить Deadlock» подключает временный пакет данных. Миникарта и игровые панели сохраняют штатный вид.
+В разделе «Данные» включите доступ по локальной сети и скопируйте отдельные ссылки для POV Manager и Stat Manager.</p>
+<h3>HUD и JSON</h3>
+<p>В разделе HUD выберите оформление, монитор и «Оверлей на рабочем столе». Для оверлея игра должна
+работать в оконном режиме без рамки. При запуске из HUD Manager на время игры подключается
+<code>pak88_dir.vpk</code> с выбранными настройками миникарты. До запуска виден предпросмотр.
+В игре HUD показывает данные открытого матча.</p>
+<h3>Запуск через Deadlock Mod Manager</h3>
+<p>Добавьте <code>HUD-Player-Positions-and-Stats-r6.vpk</code> из папки <code>ModManager</code>
+установленного HUD Manager в активный профиль модов и включите его. Оставьте одну версию мода данных.
+Если другой мод заменяет те же панели Panorama, поставьте мод данных выше в порядке загрузки.
+В параметрах запуска игры включите <code>-condebug</code>, затем запустите Deadlock из Mod Manager.
+HUD Manager читает <code>game/citadel/console.log</code> при обоих способах запуска.</p>
+<p>При запуске из HUD Manager параметр <code>-condebug</code> и путь загрузки
+в <code>gameinfo.gi</code> применяются автоматически. Для внешнего запуска пути SearchPaths задаёт Mod Manager.</p>
 """
 
-
 SETUP_EN = """
-<h2>First launch on a new PC</h2>
-<h3>1. Prepare the game</h3>
-<p>Install Steam and Deadlock. Launch Deadlock once, then close it completely.
-When you use <b>Launch Deadlock</b>, HUD Manager adds <code>-condebug</code>
-to the launch command so the game writes its console log.</p>
-<h3>2. Check the mod search paths</h3>
-<p>Click Launch Deadlock in HUD Manager. The Panorama package is mounted for that game session.</p>
-<pre>Mod   citadel
-Write citadel
-Game  citadel/addons
-Game  citadel
-Game  core</pre>
-<p>The last two lines show where to insert the new entries. They already exist.
-Adding only <code>Game citadel/addons</code> can make the game select
-<code>addons</code> as its <code>primarydir</code> and fail with
-<code>FATAL user_keys_default</code>. The Mod and Write entries set the base and log directories.
-Game updates may reset these paths.</p>
-<h3>3. Set up HUD Manager</h3>
-<p>Select <b>HUD and JSON</b>. Open <b>Statistics</b> and enable reading Deadlock
-data from Panorama. In <b>HUD</b>, select the active package and enable the desktop overlay.</p>
-<p>For POV Manager without graphics, select «JSON only» and enable Panorama.
-With the game closed, the manager prepares its normal Panorama package.
-Once ready, launch Deadlock from Steam or Deadlock Mod Manager with
-<code>-condebug</code>. External packages are not overwritten.</p>
-<h3>4. Open a match</h3>
-<p>Launch Deadlock from the manager, select borderless windowed mode, spectate a match,
-and select a hero. Data can take a few seconds to arrive.</p>
-<h3>Troubleshooting</h3>
-<p><b>No Panorama data.</b> Check the launch method, Panorama setting, spectator mode,
-selected hero and console log. Recheck SearchPaths after a game update. Close Deadlock
-before editing again.</p>
-<p><b>Data is available but the overlay is hidden.</b> Check HUD and JSON mode, the active
-package, the desktop overlay checkbox and its monitor, and borderless windowed mode.</p>
+<h2>Game launch and match data</h2>
+<p>On a new PC, install Steam and Deadlock, start the game once, then close it.</p>
+<p>Select a mode in HUD Manager and open a match as a spectator.</p>
+<h3>JSON only</h3>
+<p>Launch Deadlock attaches a temporary data-only package and preserves the in-game minimap and panels.
+Enable LAN access under Data and copy the individual URLs for POV Manager and Stat Manager.</p>
+<h3>HUD and JSON</h3>
+<p>Select a HUD, a monitor and the desktop overlay. Use borderless windowed mode for Deadlock.
+A managed launch mounts <code>pak88_dir.vpk</code> with your selected minimap options until the game exits.
+The desktop preview switches to real match data when the game window opens.</p>
+<h3>External launch with Deadlock Mod Manager</h3>
+<p>Import <code>HUD-Player-Positions-and-Stats-r6.vpk</code> from your HUD Manager installation's
+<code>ModManager</code> folder, enable it in the active profile and keep one version of the data mod.
+Give it priority over mods replacing the same Panorama layouts. Enable <code>-condebug</code> in
+game launch options before starting Deadlock. HUD Manager reads <code>game/citadel/console.log</code>.</p>
+<p>Launching from HUD Manager automatically supplies <code>-condebug</code> and the temporary
+<code>gameinfo.gi</code> search path. Mod Manager handles its profiles' SearchPaths on external launches.</p>
 """
 
 

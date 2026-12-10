@@ -3,7 +3,8 @@ from argparse import ArgumentParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from observer_assist.build_panorama_health import ADDON_SCRIPT, read_resource, read_vpk, write_resource, write_vpk
+from observer_assist.build_panorama_health import (ADDON_SCRIPT, OVERLAY_LAYOUT, _layout_resource,
+                                                  read_resource, read_vpk, write_resource, write_vpk)
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYOUTS = ROOT / 'release/windows/standalone-stats-layout.vpk'
@@ -15,6 +16,14 @@ def build(destination):
     if set(files) != {ADDON_SCRIPT, 'panorama/scripts/doa_match_id.vts_c', 'panorama/layout/base_hud.vxml_c',
                       'panorama/layout/citadel_hud_and_db_overlay.vxml_c'}:
         raise ValueError('Unexpected Mod Manager layout template')
+    # The full HUD hides the debug label. The data-only package must leave
+    # every native panel, including this label and the minimap, as shipped.
+    original = files[OVERLAY_LAYOUT]
+    xml = read_resource(original)[1][b'DATA'][6:]
+    hidden = b'<Label id="ClientServerDebugStats" style="opacity: 0;"'
+    if xml.count(hidden) != 1:
+        raise ValueError('Unexpected match identity layout')
+    files[OVERLAY_LAYOUT] = _layout_resource(original, xml.replace(hidden, b'<Label id="ClientServerDebugStats"'))
     kind, blocks = read_resource(files[ADDON_SCRIPT])
     source = (MODULES / 'pov_roster.js').read_text(encoding='utf-8')
     mode = 'const useHudMatchId = false;'

@@ -67,7 +67,7 @@ class HudManager(QWidget):
         self.hud_packages = HudPackages(hud_directory if hud_directory is not None else
                                         Path(data_home) / 'DeadlockHUDManager' / 'HUDs')
         self._health_timer = QTimer(self, timerType=Qt.TimerType.PreciseTimer)
-        self._health_timer.timeout.connect(self._poll_panorama_health)
+        self._health_timer.timeout.connect(self._tick_panorama_log)
         if release:
             current = release[0]['version']
         else:
@@ -335,7 +335,7 @@ class HudManager(QWidget):
         self.resize(min(1180, max(600, available.width() - 48)),
                     min(760, max(370, available.height() - 64)))
         self._arrange_workspace(self.width())
-        self.panorama_enabled.setChecked(self.settings.value('panoramaEnabled', False, type=bool))
+        self.panorama_enabled.setChecked(self.settings.value('panoramaEnabled', True, type=bool))
         if not self.panorama_enabled.isChecked():
             self._start_panorama_log()
         self._set_work_mode(self.settings.value('hudWorkMode') == 'json')
@@ -362,8 +362,8 @@ class HudManager(QWidget):
         self.json_mode = QPushButton('Только JSON')
         left.addWidget(self._header_switch('modeSwitch', 'modeChoice', 'Режим работы HUD Manager',
                                            (self.hud_mode, self.json_mode)))
-        self.hud_mode.clicked.connect(lambda: self._set_work_mode(False))
-        self.json_mode.clicked.connect(lambda: self._set_work_mode(True))
+        self.hud_mode.clicked.connect(lambda: self._set_work_mode(False, selected=True))
+        self.json_mode.clicked.connect(lambda: self._set_work_mode(True, selected=True))
         logo = QLabel()
         logo.setPixmap(QIcon(str(APP_ICON)).pixmap(QSize(30, 30)))
         left.addWidget(logo)
@@ -439,8 +439,12 @@ class HudManager(QWidget):
         self.dark_theme.setIcon(theme_icon(theme, 'dark'))
         self.settings.setValue('windowTheme', theme)
 
-    def _set_work_mode(self, json_only):
+    def _set_work_mode(self, json_only, *, selected=False):
         self._json_only = json_only
+        if selected or json_only:
+            self.panorama_enabled.setChecked(True)
+        self.live_stats.set_graphics_available(not json_only)
+        self._refresh_local_minimap()
         (self.json_mode if json_only else self.hud_mode).setChecked(True)
         self.settings.setValue('hudWorkMode', 'json' if json_only else 'hud')
         index = self._statistics_section if json_only else self._hud_section
@@ -865,6 +869,15 @@ class HudManager(QWidget):
 
     def _launch(self):
         self.status.show()
+        if self._json_only:
+            try:
+                steam.launch_deadlock(False, panorama_health=self.panorama_enabled.isChecked(), data_only=True)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.status.setText(ui_text(self, 'Ошибка запуска: {error}', error=ui_text(self, str(exc))))
+                self._launch_warning(str(exc))
+                return
+            self.status.setText(ui_text(self, 'Команда обычного запуска отправлена в Steam.'))
+            return
         selective = self.selective_hud.isChecked()
         options = {}
         speed = self.spectator_camera.launch_speed()
@@ -1035,10 +1048,17 @@ class HudManager(QWidget):
                 self._start_overlay_server()
         except (OSError, RuntimeError, ValueError) as exc:
             self.panorama_status.setText(str(exc))
+            self._health_timer.start(2000)
             return
         self._poll_panorama_health()
         minimap = self.minimap_numbers.currentData() != 'off'
         self._health_timer.start(20 if enabled else 50 if minimap else 500)
+
+    def _tick_panorama_log(self):
+        if self._health_log is None or (self.panorama_enabled.isChecked() and self._telemetry is None):
+            self._start_panorama_log()
+        else:
+            self._poll_panorama_health()
 
     def _poll_panorama_health(self):
         enabled = self.panorama_enabled.isChecked()
@@ -1114,8 +1134,10 @@ class HudManager(QWidget):
                     self.panorama_status.setText(ui_text(self,messages[reason],count=pov_status.get('players',0)))
                 elif isinstance(diagnostic,str) and diagnostic:
                     self.panorama_status.setText(ui_text(self,'Ошибка Panorama: {error}',error=diagnostic))
+                elif isinstance(self._health_log, PanoramaHealthLog) and self._health_log.log_mtime is None:
+                    self.panorama_status.setText(ui_text(self, 'Журнал Deadlock ещё не создан. Для запуска через Mod Manager включите -condebug.'))
                 else:
-                    self.panorama_status.setText(ui_text(self, 'Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.'))
+                    self.panorama_status.setText(ui_text(self, 'Жду данные Panorama. Откройте матч наблюдателем. При внешнем запуске проверьте мод данных в активном профиле и -condebug.'))
             return
         player, hp, maximum = sample
         description = f'Panorama · {player} · {hp} / {maximum} HP'
@@ -1124,7 +1146,7 @@ class HudManager(QWidget):
         self.panorama_status.setText(description)
 
     def _refresh_local_minimap(self):
-        mode = self.minimap_numbers.currentData()
+        mode = 'off' if self._json_only else self.minimap_numbers.currentData()
         markers = ()
         if self._health_log is not None and mode != 'off' and self.minimap_for_observer.isChecked():
             markers = self._health_log.minimap_markers()

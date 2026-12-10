@@ -212,8 +212,8 @@ def export_value(value):
 
 
 class HistoryPanel(QWidget):
-    def __init__(self, store, translate, parent=None, *, open_error='', configure_tournaments=None,
-                 copy_tournament_url=None, show_result_config=True, current_match=lambda:None,review_match=None,
+    def __init__(self, store, translate, parent=None, *, open_error='',
+                 copy_tournament_url=None, show_result_config=True, current_match=lambda:None,
                  assignment_context=lambda: (None, None)):
         super().__init__(parent)
         self.store = store
@@ -228,7 +228,6 @@ class HistoryPanel(QWidget):
         self.copy_tournament_url = copy_tournament_url
         self.assignment_context = assignment_context
         self.current_match = current_match
-        self.review_match = review_match
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -340,8 +339,6 @@ class HistoryPanel(QWidget):
             self._menu_action(self.export_menu, 'URL турнира · CSV', lambda: self.copy_tournament('csv')),
         ]
         self.tournament_menu = self._menu_button(actions, 'Турниры')
-        if configure_tournaments is not None:
-            self._menu_action(self.tournament_menu, 'Настройка турниров', configure_tournaments).setEnabled(self.store is not None)
         self._menu_action(self.tournament_menu, 'Турнир для матчей…', self.edit_tournament).setEnabled(self.store is not None)
         self.result_sync = DsmResultSync(self.store, self.t, self)
         self.sync_menu = self._menu_button(actions, 'HUD')
@@ -374,9 +371,6 @@ class HistoryPanel(QWidget):
         self.open_match_button.clicked.connect(self.open_match)
         self.open_match_button.setEnabled(False)
         search.addWidget(self.open_match_button)
-        self.review_button=self.texts.bind(QPushButton(),'Подтвердить матч…')
-        self.review_button.clicked.connect(self.confirm_selected)
-        search.addWidget(self.review_button)
         layout.addLayout(search)
 
         self.notice = label('', subtle=True)
@@ -645,15 +639,7 @@ class HistoryPanel(QWidget):
         match=self.selected_match()
         self.open_match_button.setEnabled(match is not None)
         self.open_match_button.setVisible(match is not None)
-        available=bool(self.review_match and match and match.get('final') and match.get('tournament_id'))
-        self.review_button.setEnabled(available)
-        self.review_button.setVisible(available)
         self.column_filter.setVisible(self.tabs.currentWidget() is self.match_table)
-
-    def confirm_selected(self):
-        match=self.selected_match()
-        if self.review_match and match and match.get('final') and match.get('tournament_id'):
-            self.review_match(match['match_id'])
 
     @staticmethod
     def summary_cells(row, fields=SUMMARY_FIELDS):
@@ -690,9 +676,9 @@ class HistoryPanel(QWidget):
         match = self.selected_match()
         if match is None:
             return
-        if self.review_match and needs_roster_review(match):
-            self.review_match(match['match_id'])
-            return
+        self.show_match_details(match)
+
+    def show_match_details(self, match):
         dialog = QDialog(self)
         dialog.setWindowTitle(f"{self.t('Матчи')} · #{match['match_id']}")
         dialog.resize(970, 530)

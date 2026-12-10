@@ -472,6 +472,7 @@ class PanoramaHealthLog:
     def __init__(self, path):
         self.path = Path(path)
         self._offset = None
+        self.log_mtime = None
         self._file = None
         self._pending = b''
         self.sampler_error = None
@@ -543,6 +544,7 @@ class PanoramaHealthLog:
             self._minimap = None
         try:
             stat = self.path.stat()
+            self.log_mtime = stat.st_mtime
             if self._offset is None or stat.st_ino != self._file or stat.st_size < self._offset:
                 self._offset, self._file = 0, stat.st_ino
                 self._pending = b''
@@ -642,6 +644,7 @@ class PanoramaHealthLog:
                         if snapshot is not None:
                             self._accept(snapshot, now)
         except FileNotFoundError:
+            self.log_mtime = None
             self.broadcast_url = self._native_match = None
             self._minimap = None
             self._clear()

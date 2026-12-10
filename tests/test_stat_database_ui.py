@@ -126,13 +126,15 @@ def test_edit_dialog_validates_values_and_preserves_missing_or_immutable_fields(
     assert store.calls[-1] == ('edit_player_result','10','steam:42',{'metrics':{'kills':4.0,'assists':None},'confirmed':True})
 
 
-def test_roster_removal_preserves_other_accounts_and_unknown_observations_read_only(panel, monkeypatch):
+def test_rosters_and_unknown_observations_are_read_only(panel, monkeypatch):
     widget, store = panel
     widget.kind.setCurrentIndex(widget.kind.findData('rosters'))
     widget.table.setCurrentIndex(widget.table.model().index(0,0))
     monkeypatch.setattr(widget, '_confirm_delete', lambda *_: True)
     widget.delete_selected()
-    assert store.calls[-1] == ('edit_team',1,3,'Team A',['43'],True)
+    assert not store.calls
+    assert not widget.edit_button.isEnabled()
+    assert not widget.delete_button.isEnabled()
     widget.kind.setCurrentIndex(widget.kind.findData('unidentified'))
     widget.table.setCurrentIndex(widget.table.model().index(0,0))
     assert widget.selected_record()['name'] == 'Unknown'

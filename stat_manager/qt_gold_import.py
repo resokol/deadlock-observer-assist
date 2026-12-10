@@ -28,7 +28,7 @@ class GoldImportPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         description = self.texts.bind(label('', subtle=True),
-            'Импорт архива HUD Manager (.json или .csv). Проверка не изменяет историю. Совпадающие матчи не дублируются, конфликты не перезаписываются.')
+            'Восстановление записанных матчей из архива HUD Manager. Турниры и составы поступают из подключённого HUD Manager.')
         layout.addWidget(description)
         self.import_final_button = self.texts.bind(QPushButton(), 'Импорт финала матча из файла…')
         self.import_final_button.clicked.connect(self.choose_final_file)
@@ -51,7 +51,7 @@ class GoldImportPanel(QWidget):
         grid.setContentsMargins(14, 14, 14, 14)
         self.values = {}
         for i, (key, caption) in enumerate((
-            ('tournaments', 'Турниры'), ('teams', 'Команды'), ('players', 'Игроки'),
+            ('players', 'Игроки'),
             ('matches', 'Матчи'), ('new_matches', 'Новые матчи'), ('existing_matches', 'Уже сохранены'),
         )):
             cell = QVBoxLayout()
@@ -137,10 +137,10 @@ class GoldImportPanel(QWidget):
         store = self.store
 
         def work():
-            from .hud_import import parse_hud_import, preview_hud_import, apply_hud_import
+            from .hud_import import parse_match_archive, preview_hud_import, apply_hud_import
             try:
                 if operation == 'preview':
-                    document = parse_hud_import(payload)
+                    document = parse_match_archive(payload)
                     report = preview_hud_import(store, document)
                 else:
                     document = payload

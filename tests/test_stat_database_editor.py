@@ -60,17 +60,19 @@ def test_match_delete_is_recoverable_and_retains_player_correction(tmp_path):
     store.close()
 
 
-def test_team_delete_detaches_and_tournament_delete_is_recoverable(tmp_path):
+def test_legacy_teams_are_readonly_and_local_tournament_hide_is_recoverable(tmp_path):
     store = HistoryStore(tmp_path/'history.db')
     tid = store.save_tournament('Cup')
     left = store.save_team(tid, 'Left', ['22'])
     right = store.save_team(tid, 'Right', ['33'])
     store.record_match(frame(), tournament_id=tid)
     assert store.matches()[0]['amber_team_id'] == left
-    store.edit_team(tid, left, 'Corrected', ['22'], confirmed=True)
+    with pytest.raises(ValueError,match='HUD Manager'):
+        store.edit_team(tid, left, 'Corrected', ['22'], confirmed=True)
+    with pytest.raises(ValueError,match='HUD Manager'):
+        store.delete_team(tid, left, confirmed=True)
     assert store.database_records('teams')[0]['tournament'] == 'Cup'
-    store.delete_team(tid, left, confirmed=True)
-    assert store.matches()[0]['amber_team_id'] is None
+    assert store.matches()[0]['amber_team_id'] == left
     assert store.matches()[0]['sapphire_team_id'] == right
     store.delete_tournament(tid, confirmed=True)
     assert not store.matches() and not store.tournaments()

@@ -457,6 +457,18 @@ class LiveStatsPanel(QGroupBox):
         finally:
             self._update_graphics_labels(self.graphics_enabled.isChecked())
 
+    def set_graphics_available(self, available):
+        self.graphics_panel.setEnabled(available)
+        if available:
+            self._graphics_timer.start()
+        else:
+            self._graphics_timer.stop()
+            self.graphics.stop()
+            self.graphics_enabled.blockSignals(True)
+            self.graphics_enabled.setChecked(False)
+            self.graphics_enabled.blockSignals(False)
+            self._update_graphics_labels(False)
+
     def _set_graphics_enabled(self, enabled):
         try:
             if enabled:

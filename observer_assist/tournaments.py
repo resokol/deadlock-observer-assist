@@ -40,6 +40,13 @@ def validate_nickname_scale(value):
     return value
 
 
+def validate_series_points(points):
+    if (not isinstance(points, dict) or set(points) != {'win', 'loss'} or
+            any(type(n) is not int or not -(2**31) <= n < 2**31 for n in points.values())):
+        raise ValueError('Некорректные очки за серию.')
+    return points
+
+
 def validate_team_logo(value):
     """Accept only small, canonical, non-interlaced RGB/RGBA PNGs.
 
@@ -422,7 +429,8 @@ class TournamentStore:
 
     def create(self, name):
         with self._lock:
-            data = {'id': uuid4().hex, 'name': _name(name), 'teams': [], 'matches': []}
+            data = {'id': uuid4().hex, 'name': _name(name), 'teams': [], 'matches': [],
+                    'seriesPoints': {'win': 3, 'loss': 0}}
             self._save(data)
             return data['id']
 
@@ -671,6 +679,13 @@ class TournamentStore:
                 player.pop('nicknameScale', None)
             else:
                 player['nicknameScale'] = percent
+            self._save(data)
+
+    def set_series_points(self, tournament_id, win, loss):
+        points = validate_series_points({'win': win, 'loss': loss})
+        with self._lock:
+            data = self._require(tournament_id)
+            data['seriesPoints'] = points
             self._save(data)
 
     def set_team_logo(self, tournament_id, team_id, value):
@@ -1553,6 +1568,8 @@ def validate_tournament(data):
     if not isinstance(data, dict) or not isinstance(data.get('id'), str):
         raise ValueError('Некорректная база турнира.')
     _name(data.get('name'))
+    if 'seriesPoints' in data:
+        validate_series_points(data['seriesPoints'])
     teams, matches = data.get('teams'), data.get('matches')
     if not isinstance(teams, list) or not isinstance(matches, list) or len(matches) > MAX_MATCHES:
         raise ValueError('Некорректные составы или матчи турнира.')

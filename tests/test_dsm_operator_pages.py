@@ -85,7 +85,9 @@ def test_manual_import_preview_apply_and_conflict(tmp_path):
         wait_for_import(panel)
         assert not panel.apply_button.isEnabled()
         assert len(window.history_store.matches()) == 1
-        assert window.analytics_panel.tournament.count() == 1
+        assert window.history_store.tournaments() == []
+        assert len(window.history_store.matches()[0]['players']) == 2
+        assert window.analytics_panel.tournament.count() == 0
 
         conflicting = tournament()
         conflicting['matches'][0]['winner'] = 3

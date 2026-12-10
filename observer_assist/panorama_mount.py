@@ -11,8 +11,18 @@ import sys
 import tempfile
 import time
 
+from . import panorama_search_path
 from .native_hud_config import normalize_native_hud_options, rewrite_native_hud_pack
 from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
+
+
+STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r6.vpk'
+
+
+def standalone_pack():
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).parent / 'ModManager' / STANDALONE_NAME
+    return _cached_packs()[0].parent / 'ModManager' / STANDALONE_NAME
 
 
 NUMBER_MODES = ('overlay', 'replace', 'local')
@@ -120,7 +130,9 @@ def _known_packs(current):
         sources.extend((directory / 'normal.vpk', directory / 'minimap.vpk')
                        for directory in root.iterdir() if directory.is_dir())
     # A game launched with an older installation can leave its own pack mounted.
-    return [path for normal, minimap in dict.fromkeys(sources)
+    standalone = standalone_pack()
+    previous = standalone.parent.glob('HUD-Player-Positions-and-Stats-r[0-9]*.vpk')
+    return [standalone, *previous] + [path for normal, minimap in dict.fromkeys(sources)
             for path in (normal, *_variants(normal, minimap))] + list(_configured_directory().glob('*/*.vpk'))
 
 
@@ -164,7 +176,14 @@ def restore(installed, mounted=None):
     if any((not name or path.name == name) and path.is_file() and _digest(path) == digest
            for path in _known_packs(packs())):
         if installed.is_file() and _file_id(installed) == file_id:
+            if installed.parent.name == panorama_search_path.SESSION:
+                panorama_search_path.remove(installed.parent.parent)
             installed.unlink()
+            if installed.parent.name == panorama_search_path.SESSION:
+                try:
+                    installed.parent.rmdir()
+                except OSError:
+                    pass
 
 
 def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
@@ -181,32 +200,60 @@ def mount(citadel, *, minimap_only=True, numbers='off', native_hud=None):
     selected = next((path for path in paths if path.is_file()), paths[-1])
     if numbers != 'off' and not selected.is_file():
         raise RuntimeError('Пакет Panorama для выбранного режима номеров не установлен.')
-    installed = citadel / 'addons' / 'pak88_dir.vpk'
     if not all(path.is_file() for path in (normal, selected)):
         raise RuntimeError('Установите базовый и выбранный пакеты Panorama.')
     try:
         selected = _configure_pack(selected, normalize_native_hud_options(native_hud), citadel / 'pak01_dir.vpk')
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
+    return _mount_selected(citadel, normal, selected, data_only=False)
+
+
+def mount_data(citadel):
+    selected = standalone_pack()
+    if not selected.is_file():
+        if getattr(sys, 'frozen', False):
+            raise RuntimeError('Не найден пакет данных Panorama в папке ModManager приложения.')
+        from tools.build_standalone_stats_mod import build
+        build(selected)
+    return _mount_selected(citadel, selected, selected, data_only=True)
+
+
+def _mount_selected(citadel, seed, selected, *, data_only):
+    # A previous launch may have lost its watcher. Only a recognized pack
+    # belonging to the other mode may be removed, and only before Steam starts.
+    private = citadel / panorama_search_path.SESSION
+    if data_only:
+        restore(citadel / 'addons' / 'pak88_dir.vpk')
+    other = private / ('pak88_dir.vpk' if data_only else 'pak01_dir.vpk')
+    if other.is_file():
+        restore(other)
+    installed, search_path_change = panorama_search_path.plan(citadel, data_only=data_only)
     if installed.is_symlink() or installed.parent.is_symlink():
         raise PanoramaConflict(installed)
+    if installed.parent.name == panorama_search_path.SESSION and installed.parent.exists():
+        if any(path != installed for path in installed.parent.iterdir()):
+            raise RuntimeError('Папка сессии HUD Manager содержит посторонние файлы.')
     if not installed.exists():
-        _seed(installed, normal)
+        _seed(installed, seed)
     installed_digest = _digest(installed)
     if not any(path.is_file() and _digest(path) == installed_digest
-               for path in _known_packs((normal, minimap))):
+               for path in _known_packs(packs())):
         raise PanoramaConflict(installed)
     _replace(installed, selected)
+    mounted = selected.name + '|' + _file_id(installed)
     argv = [sys.executable]
     if getattr(sys, 'frozen', False):
         argv.append('--restore-panorama-pack')
     else:
         argv.extend(['-m', 'observer_assist.panorama_mount'])
     try:
-        subprocess.Popen([*argv, str(installed), selected.name + '|' + _file_id(installed)], creationflags=subprocess.DETACHED_PROCESS,
+        if search_path_change:
+            panorama_search_path.replace(citadel / 'gameinfo.gi', *search_path_change)
+        subprocess.Popen([*argv, str(installed), mounted], creationflags=subprocess.DETACHED_PROCESS,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
-        restore(installed)
+    except (OSError, ValueError, RuntimeError):
+        restore(installed, mounted)
         raise
     return installed
 

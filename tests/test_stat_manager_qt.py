@@ -922,7 +922,7 @@ def test_active_analytics_refreshes_when_new_final_is_saved(window,monkeypatch):
     assert refreshed==[True]
 
 
-def test_queue_refreshes_saved_match_on_roster_confirmation(window,monkeypatch):
+def test_queue_refreshes_saved_match_when_hud_data_changes(window,monkeypatch):
     from test_parallel_stat_manager import frame
     db=window.history_store
     tid=db.save_tournament('Cup')
@@ -934,15 +934,8 @@ def test_queue_refreshes_saved_match_on_roster_confirmation(window,monkeypatch):
     feed(window,'final_queue',{'matches':[('479','saved')],'decoders':0,'maximum':0})
     assert window.queue_table.item(0,2).text()==window.t('Команды не сопоставлены')
 
-    class Setup:
-        changed=True
-        def __init__(self,*args):pass
-        def exec(self):
-            db.assign_matches(['479'],tid,amber_team_id=left,sapphire_team_id=right)
-        def deleteLater(self):pass
-
-    monkeypatch.setattr(ui,'TournamentSetupDialog',Setup)
-    window.configure_tournaments()
+    db.assign_matches(['479'],tid,amber_team_id=left,sapphire_team_id=right)
+    window.gold_data_changed()
     assert window.queue_table.item(0,2).text()=='Divine — WASTED'
     assert window.queue_table.item(0,4).text()=='Divine'
     assert len(db.matches(match_id='479'))==1
@@ -986,10 +979,10 @@ def test_queue_review_opens_specific_unconfirmed_match_and_column_filters(window
     window.final_ids_edit.setPlainText('479\n480')
     feed(window,'final_queue',{'matches':[('479','saved'),('480','saved')],'decoders':0,'maximum':0})
     calls=[]
-    monkeypatch.setattr(window,'review_saved_match',lambda mid,**kw:calls.append((mid,kw)))
+    monkeypatch.setattr(window.history_panel,'show_match_details',lambda match:calls.append(match['match_id']))
     window.queue_table.selectRow(0)
-    window.review_queue_match()
-    assert calls==[('479',{'only_pending':True})]
+    window.open_queue_match(0,0)
+    assert calls==['479']
     panel=window.database_panel
     panel.refresh()
     proxy=panel.table.model()
@@ -1134,14 +1127,16 @@ def test_queue_id_search_filters_view_not_collection(window,app,monkeypatch):
     window.queue_search.setText('14903870')
     assert window._selected_queue_id()=='14903870'
     calls=[]
-    monkeypatch.setattr(window,'review_saved_match',lambda mid,**kwargs:calls.append(mid))
-    window.review_queue_match()
+    monkeypatch.setattr(window.history_panel,'show_match_details',lambda match:calls.append(match['match_id']))
+    if window._selected_queue_id():
+        window.open_queue_match(table.currentRow(),0)
     assert calls==['14903870']
     window.render_final_queue()
     assert [not table.isRowHidden(i) for i in range(3)]==[True,False,False]
     window.queue_search.setText('000000')
     assert all(table.isRowHidden(i) for i in range(3))
-    window.review_queue_match()
+    if window._selected_queue_id():
+        window.open_queue_match(table.currentRow(),0)
     assert calls==['14903870']
     window.queue_search.clear()
     assert all(not table.isRowHidden(i) for i in range(3))
@@ -1577,3 +1572,16 @@ def test_current_match_displays_retained_kda_after_reconnect(window):
     frame['matchId']='151268431'
     window.render_live_workspace()
     assert model.rows[0][3]=='8/-/-'
+
+
+def test_stat_does_not_offer_local_tournament_or_roster_authoring(window):
+    from PySide6.QtWidgets import QPushButton
+    texts = {button.text() for button in window.findChildren(QPushButton)}
+    assert not {'Настройка турниров…', 'Подтвердить матч…', 'Сохранить команду',
+                'Импорт составов из таблицы…', 'Создать турнир'} & texts
+    store = window.history_store
+    legacy = store.save_tournament('Legacy season')
+    club = store.save_team(legacy, 'Old club', [555])
+    record = next(team for team in store.database_records('teams') if team['id'] == club)
+    assert record['editable'] is False
+    assert store.tournament_teams(legacy)[0]['accounts'] == ['555']

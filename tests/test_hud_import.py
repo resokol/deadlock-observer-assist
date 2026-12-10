@@ -276,3 +276,36 @@ def test_invalid_metric_does_not_replace_saved_matches_and_retry_imports_full_to
         assert winners == {'123': 2, '456': 3}
     finally:
         store.close()
+
+
+def test_manual_archive_cannot_create_a_tournament_or_register_a_roster(tmp_path):
+    import json
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtTest import QSignalSpy
+    from stat_manager.qt_gold_import import GoldImportPanel
+    from observer_assist.hud_export import full_export
+    from observer_assist.tournaments import TournamentStore
+    app = QApplication.instance() or QApplication([])
+    hud = TournamentStore(tmp_path/'hud.sqlite3')
+    stat = HistoryStore(tmp_path/'stat.sqlite3')
+    try:
+        cup = hud.create('Cup')
+        team = hud.add_team(cup, 'From HUD')
+        hud.add_player(cup, team, 'Player', '123')
+        file = tmp_path/'from-hud.json'
+        file.write_text(json.dumps(full_export(None, (), (hud.get(cup),))))
+        dialog = GoldImportPanel(stat, str)
+        done = QSignalSpy(dialog.finished)
+        dialog.select_file(file)
+        import time
+        until = time.monotonic() + 3
+        while dialog.busy and time.monotonic() < until:
+            app.processEvents()
+            time.sleep(.005)
+        assert done.count() == 1
+        assert dialog.document is None
+        assert not dialog.apply_button.isEnabled()
+        assert stat.tournaments() == []
+    finally:
+        hud.close()
+        stat.close()

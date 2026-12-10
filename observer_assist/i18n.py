@@ -237,6 +237,12 @@ URL для POV Manager скопирован.	POV Manager URL copied.
 XQuery скопирован. Вставьте его в источник XML/JSON в CharacterWorks.	XQuery copied. Paste it into the CharacterWorks XML/JSON source.
 Ссылка скопирована. Добавьте её в OBS как источник «Браузер».	URL copied. Add it to OBS as a Browser source.
 Чтение данных установленного Deadlock доступно в Windows.	Reading data from an installed Deadlock is available on Windows.
+Журнал Deadlock ещё не создан. Для запуска через Mod Manager включите -condebug.	No Deadlock console log yet. Enable -condebug when launching from Mod Manager.
+Жду данные Panorama. Откройте матч наблюдателем. При внешнем запуске проверьте мод данных в активном профиле и -condebug.	Waiting for Panorama. Spectate a match. For an external launch, check the data mod in the active profile and -condebug.
+Очки за победу в серии	Points for a series win
+Очки за поражение в серии	Points for a series loss
+Турниры, команды и составы редактируются в HUD Manager.	Tournaments, teams and rosters are managed in HUD Manager.
+Восстановление записанных матчей из архива HUD Manager. Турниры и составы поступают из подключённого HUD Manager.	Restore recorded matches from a HUD Manager archive. The connected HUD Manager provides tournaments and rosters.
 Жду данные Panorama. Откройте матч в режиме наблюдателя и выберите игрока.	Waiting for Panorama. Open a match in spectator mode and select a player.
 Проверяю пакет Panorama для внешнего запуска…	Checking the Panorama package for external launch…
 Panorama подготовлена для запуска через Steam или Mod Manager.	Panorama is ready for launch from Steam or Mod Manager.

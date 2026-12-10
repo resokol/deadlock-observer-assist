@@ -64,7 +64,7 @@ OBSERVER_SPEED_MAX = 1200
 
 
 def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off', native_hud=None,
-                    observer_speed=None):
+                    observer_speed=None, data_only=False):
     if sys.platform != 'win32':
         raise RuntimeError('Запуск Deadlock через менеджер доступен в Windows.')
     try:
@@ -84,7 +84,10 @@ def launch_deadlock(selective_hud, panorama_health=False, minimap_numbers='off',
 
     panorama_installed = os.environ.get('LOCALAPPDATA') and panorama_mount.packs()[0].is_file()
     installed = None
-    if native_hud:
+    if data_only:
+        if panorama_health:
+            installed = panorama_mount.mount_data(find_deadlock_citadel())
+    elif native_hud:
         installed = panorama_mount.mount(find_deadlock_citadel(), minimap_only=selective_hud,
                                         numbers=minimap_numbers, native_hud=native_hud)
     elif minimap_numbers != 'off':

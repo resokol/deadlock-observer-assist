@@ -47,7 +47,7 @@ from .qt_history import HistoryPanel
 from .qt_database import DatabasePanel
 from .qt_gold_import import GoldImportPanel
 from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
-from .qt_tournaments import TournamentSetupDialog, RosterReviewDialog, needs_roster_review, choice, identity_choices
+from .qt_tournaments import needs_roster_review, choice, identity_choices
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
 from .source_tv import validate_match_id
 from .multi_hud import hud_urls, run_parallel, source_key
@@ -739,9 +739,7 @@ class StatManagerWindow(QWidget):
         self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
                                           copy_tournament_url=self.copy_tournament_url,
                                           show_result_config=False,current_match=self._all_current_native_matches,
-                                          assignment_context=lambda: (self.display_match[1].get('match'), self.tournament_context),
-                                          review_match=self.review_saved_match)
-        self.database_panel.review_match=self.review_saved_match
+                                          assignment_context=lambda: (self.display_match[1].get('match'), self.tournament_context))
         self.history_panel.result_sync.set_settings(self.settings)
         self.gold_import_panel = GoldImportPanel(self.history_store, self.t, self)
         self.gold_import_panel.imported.connect(self.gold_data_changed)
@@ -1103,9 +1101,6 @@ class StatManagerWindow(QWidget):
         history_form.addRow(self.capture_tournament_hint)
         self.capture_tournament_hint.hide()
         context_actions=QHBoxLayout()
-        setup = self.button('Настройка турниров…', self.configure_tournaments)
-        setup.setEnabled(self.history_store is not None)
-        context_actions.addWidget(setup)
         context_actions.addWidget(self.button('Журнал турнира…',self.open_tournament_journal))
 
         history_form.addRow(context_actions)
@@ -1235,56 +1230,21 @@ class StatManagerWindow(QWidget):
         self.append_ids_button=self.button('Добавить Match ID…',self.append_match_ids,primary=True)
         actions.addWidget(self.append_ids_button,0,0,1,2)
         actions.addWidget(self.button('Открыть сохранённые матчи',lambda:self.open_section('database',tab='records')),1,1)
-        self.review_queue_button=self.button('Подтвердить матч…',lambda:self.review_queue_match())
-        actions.addWidget(self.review_queue_button,1,0)
         self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.queue_table.customContextMenuRequested.connect(self.queue_id_context_menu)
         self.queue_search.textChanged.connect(self.filter_queue_ids)
-        self.queue_table.cellDoubleClicked.connect(lambda *_:self.review_queue_match(force_selected=True))
+        self.queue_table.cellDoubleClicked.connect(self.open_queue_match)
         panel.addLayout(actions)
         self.queue_hint=self.dynamic_label()
         self.queue_hint.setParent(self.queue_group);self.queue_hint.hide()
         layout.addWidget(self.queue_group,1)
 
-    def review_saved_match(self, match_id=None, *, only_pending=False):
-        if not self.history_store:return
-        ident=str(match_id) if match_id else None
-        rows=self.history_store.matches(match_id=ident) if ident else []
-        match=rows[0] if rows else None
-        tid=match.get('tournament_id') if match else self.tournament_context
-        if not tid:
-            self.source_error('Сначала выберите турнир для новых матчей.')
-            return
-        if ident and (not match or not match.get('final') or not match.get('tournament_id')):
-            self.source_error('Матч ещё не сохранён или не назначен турниру.')
-            return
-        dialog=RosterReviewDialog(self,self.history_store,tid,match_id=ident,only_pending=only_pending)
-        if dialog.exec()==QDialog.DialogCode.Accepted:
-            self.database_data_changed()
-            if self.sections.currentIndex()==self.page_indexes['database']:
-                self.database_panel.refresh()
-        dialog.deleteLater()
-
-    def review_queue_match(self, *, force_selected=False):
-        selected=self.queue_table.currentRow()
-        cell=self.queue_table.item(selected,0) if selected>=0 else None
-        ident=cell.text() if cell else None
-        item=self._queue_details.get(ident)
-        query=self.queue_search.text().strip()
-        if item and (force_selected or query or needs_roster_review(item)):
-            self.review_saved_match(ident,only_pending=True)
-            return
-        # No valid selected final: open the first visible match needing attention.
-        for row in range(self.queue_table.rowCount()):
-            if self.queue_table.isRowHidden(row):continue
-            candidate=self.queue_table.item(row,0).text()
-            match=self._queue_details.get(candidate)
-            if needs_roster_review(match):
-                self.review_saved_match(candidate,only_pending=True)
-                return
-        if item:
-            self.review_saved_match(ident)
-        else:self.source_error('Нет сохранённых матчей для подтверждения.')
+    def open_queue_match(self, row, _column):
+        cell = self.queue_table.item(row, 0)
+        if cell and self.history_store:
+            matches = self.history_store.matches(match_id=cell.text())
+            if matches:
+                self.history_panel.show_match_details(matches[0])
 
     def open_tournament_journal(self):
         if not self.history_store or not self.tournament_context:
@@ -1674,9 +1634,6 @@ class StatManagerWindow(QWidget):
         self.filter_queue_ids()
         if hasattr(self,'append_ids_button'):
             self.append_ids_button.setEnabled(self.worker is None or self.parallel_active)
-        if hasattr(self,'review_queue_button'):
-            self.review_queue_button.setText(self.t('Подтвердить матч…')+(f' ({review})' if review else ''))
-            self.review_queue_button.setEnabled(bool(saved))
 
     def add_write_export_tab(self):
         page = QWidget()
@@ -2169,19 +2126,6 @@ class StatManagerWindow(QWidget):
                                         values,max(0,values.index(current) if current in values else 0),True)
         if ok:
             self.season_input.setText(selected.strip())
-
-    def configure_tournaments(self):
-        if self.history_store is None:
-            return
-        event = self.history_panel.tournament_filter.currentData() or self.tournament_context
-        dialog = TournamentSetupDialog(self, self.history_store, self.t, event)
-        dialog.exec()
-        if dialog.changed:
-            self.database_data_changed()
-            if (self.sections.currentIndex() == self.page_indexes['database'] and
-                    self.database_tabs.currentIndex() == self.database_tab_indexes['records']):
-                self.database_panel.refresh()
-        dialog.deleteLater()
 
     def refresh_export_categories(self):
         category=self.broadcast_category.currentData() or 'results'

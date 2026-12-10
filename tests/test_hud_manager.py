@@ -78,6 +78,7 @@ def test_launch_mounts_the_number_variant_and_can_restore_it(monkeypatch, tmp_pa
     normal = tmp_path / 'normal.vpk'
     normal.write_bytes(b'normal')
     (tmp_path / pack).write_bytes(b'custom')
+    (tmp_path / 'gameinfo.gi').write_text('GameInfo { FileSystem { SearchPaths { Mod citadel Write citadel Game citadel/addons Game citadel } } }')
     mounted = tmp_path / 'addons' / 'pak88_dir.vpk'
     mounted.parent.mkdir()
     if '-midboss' in pack:
@@ -132,6 +133,7 @@ def test_release_replaces_known_old_panorama_pack_with_current_bundle(monkeypatc
     (current / 'minimap-logo-fast-pause-rift-midboss-local.vpk').write_bytes(b'current minimap')
     (legacy / 'normal.vpk').write_bytes(b'older normal')
     (legacy / 'minimap-logo-fast-pause-rift-local.vpk').write_bytes(b'older minimap')
+    (tmp_path / 'gameinfo.gi').write_text('GameInfo { FileSystem { SearchPaths { Mod citadel Write citadel Game citadel/addons Game citadel } } }')
     mounted = tmp_path / 'addons' / 'pak88_dir.vpk'
     mounted.parent.mkdir()
     mounted.write_bytes(b'older minimap')
@@ -182,7 +184,8 @@ def test_help_is_always_accessible_and_reuses_modeless_dialog(app, settings, tmp
         assert dialog.parent() is manager
         assert dialog.instructions.isReadOnly()
         assert dialog.instructions.horizontalScrollBar().maximum() == 0
-        assert dialog.instructions.verticalScrollBar().maximum() > 0
+        assert 'Mod Manager' in dialog.instructions.toPlainText()
+        assert '-condebug' in dialog.instructions.toPlainText()
         dialog.close()
         assert not dialog.isVisible()
         manager.help_button.click()
@@ -249,7 +252,7 @@ def test_manager_passes_the_selected_mode_and_remembers_it(app, settings, monkey
         assert not window.selective_hud.isChecked()
         window.selective_hud.click()
         window.launch_button.click()
-        start.assert_called_once_with(True, native_hud={'customMinimapBackdrop': False})  # The custom HUD renders structures from telemetry.
+        start.assert_called_once_with(True, panorama_health=True, native_hud={'customMinimapBackdrop': False})  # The custom HUD renders structures from telemetry.
         assert 'Steam' in window.status.text()
     finally:
         window.close()
@@ -281,7 +284,7 @@ def test_manager_passes_battle_report_colors_to_panorama(app, settings, monkeypa
         assert manager.hud_library.install_package(archive)
         manager.hud_packages.set_settings('battle-report', {'leftColor': '#da2222', 'rightColor': '#266baa'})
         manager.launch_button.click()
-        start.assert_called_once_with(False, native_hud={
+        start.assert_called_once_with(False, panorama_health=True, native_hud={
             'minimapBackground': True, 'elements': {}, 'customMinimapBackdrop': False,
             'minimapTeamColors': {'left': '#da2222', 'right': '#266baa'}, 'nativeMinimapColors': True,
         })
@@ -304,7 +307,7 @@ def test_manager_remembers_the_minimap_number_mode(app, settings, monkeypatch):
         window.minimap_numbers.setCurrentIndex(window.minimap_numbers.findData('replace'))
         window.minimap_for_observer.setChecked(False)
         window.launch_button.click()
-        start.assert_called_once_with(False, minimap_numbers='replace', native_hud={'customMinimapBackdrop': False})
+        start.assert_called_once_with(False, panorama_health=True, minimap_numbers='replace', native_hud={'customMinimapBackdrop': False})
     finally:
         window.close()
 
@@ -327,7 +330,7 @@ def test_manager_can_exclude_minimap_labels_from_broadcast(app, settings, monkey
         window.minimap_in_broadcast.setChecked(False)
         window.minimap_for_observer.setChecked(False)
         window.launch_button.click()
-        start.assert_called_once_with(False, minimap_numbers='local', native_hud={'customMinimapBackdrop': False})
+        start.assert_called_once_with(False, panorama_health=True, minimap_numbers='local', native_hud={'customMinimapBackdrop': False})
     finally:
         window.close()
 
@@ -837,6 +840,7 @@ def test_stock_battle_report_rift_notice_respects_objectives_and_variant(app, se
 def test_primary_observer_director_enables_panorama_without_legacy_image_calibration(app, settings, monkeypatch):
     from observer_assist import hud_manager
     monkeypatch.setattr(hud_manager,'create_panel',lambda:pytest.fail('legacy image recognizer opened'))
+    settings.setValue('panoramaEnabled', False)
     window=HudManager(settings)
     try:
         assert not window.panorama_enabled.isChecked()
@@ -1022,5 +1026,155 @@ def test_three_workspace_layout_at_operator_sizes(app, settings, tmp_path):
                     assert window.tournaments.name.width() > window.tournaments.create.width()
                     assert window.tournaments.team_name.width() > window.tournaments.add_team.width()
                 assert window.grab().save(str(tmp_path/f'{key}-{width}.png'))
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('profile', [None, 'citadel/addons/profile_default'])
+def test_managed_pack_is_in_an_active_search_path_before_base_and_profile(tmp_path, monkeypatch, profile):
+    import re
+    citadel = tmp_path / 'game' / 'citadel'
+    citadel.mkdir(parents=True)
+    pack = tmp_path / 'normal.vpk'
+    pack.write_bytes(b'full telemetry')
+    configuration = citadel / 'gameinfo.gi'
+    profile_block = (f'      // Deadlock Mod Manager - Start\r\n      Game "{profile}"\r\n'
+                     '      Mod citadel\r\n      Write citadel\r\n      // Deadlock Mod Manager - End\r\n') if profile else ''
+    original = ('"GameInfo"\r\n{\r\n  // SearchPaths {}\r\n  FileSystem\r\n  {\r\n'
+                '    "SearchPaths" // game mounts\r\n    {\r\n      Game_Language citadel_*LANGUAGE*\r\n'
+                '      Game_LowViolence citadel_lv [$WIN32]\r\n'
+                + profile_block + '      Game citadel\r\n      Game core\r\n    }\r\n  }\r\n}\r\n').encode()
+    configuration.write_bytes(original)
+    if profile:
+        other = citadel.parent / profile / 'pak01_dir.vpk'
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b'standalone mod owned by the operator')
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setattr(panorama_mount, 'packs', lambda: (pack, tmp_path / 'minimap.vpk'))
+    monkeypatch.setattr(panorama_mount.subprocess, 'Popen', Mock())
+    monkeypatch.setattr(panorama_mount.subprocess, 'DETACHED_PROCESS', 8, raising=False)
+
+    installed = panorama_mount.mount(citadel, minimap_only=False)
+    try:
+        # Source 2 resolves the first Game directory providing the resource.
+        roots = re.findall(r'(?im)^\s*Game\s+"?([^\s"]+)', configuration.read_text())
+        first = citadel.parent / roots[0]
+        mounted_config = configuration.read_bytes()
+        assert mounted_config.index(b'[$WIN32]') < mounted_config.index(b'// Deadlock HUD Manager - session start')
+        if profile:
+            assert mounted_config.index(b'// Deadlock HUD Manager - session end') < mounted_config.index(b'// Deadlock Mod Manager - Start')
+        assert installed.parent == first
+        assert first != (citadel.parent / profile if profile else citadel)
+        assert installed.read_bytes() == b'full telemetry'
+        assert (b'Write' in configuration.read_bytes() and b'Mod' in configuration.read_bytes())
+        configuration.write_bytes(configuration.read_bytes() + b'// external edit\r\n')
+    finally:
+        panorama_mount.restore(installed)
+    assert configuration.read_bytes() == original + b'// external edit\r\n'
+    assert not installed.exists()
+    if profile:
+        assert other.read_bytes() == b'standalone mod owned by the operator'
+
+
+def test_failed_watcher_start_restores_private_search_path_and_pack(monkeypatch, tmp_path):
+    game = tmp_path / 'citadel'
+    game.mkdir()
+    config = game / 'gameinfo.gi'
+    stock = b'GameInfo { FileSystem { SearchPaths { Game citadel Game core } } }'
+    config.write_bytes(stock)
+    pack = tmp_path / 'normal.vpk'
+    pack.write_bytes(b'pack')
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setattr(panorama_mount, 'packs', lambda: (pack, tmp_path / 'minimap.vpk'))
+    monkeypatch.setattr(panorama_mount.subprocess, 'DETACHED_PROCESS', 8, raising=False)
+    monkeypatch.setattr(panorama_mount.subprocess, 'Popen', Mock(side_effect=OSError('watcher unavailable')))
+    with pytest.raises(OSError, match='watcher unavailable'):
+        panorama_mount.mount(game, minimap_only=False)
+    assert config.read_bytes() == stock
+    assert not list(game.rglob('*.vpk'))
+
+
+def test_reader_attaches_when_steam_library_appears_after_hud_start(app, settings, monkeypatch, tmp_path):
+    import observer_assist.hud_manager as manager_module
+    from types import SimpleNamespace
+    available = False
+    def locate():
+        if not available:
+            raise RuntimeError('Steam library is not mounted')
+        return tmp_path
+    monkeypatch.setattr(manager_module, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(steam, 'find_deadlock_citadel', locate)
+    monkeypatch.setattr(manager_module, 'PanoramaTelemetryServer', partial(PanoramaTelemetryServer, port=0))
+    settings.setValue('panoramaEnabled', True)
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        assert window._health_timer.isActive()
+        available = True
+        (tmp_path / 'console.log').touch()
+        window._health_timer.timeout.emit()
+        with (tmp_path / 'console.log').open('a') as log:
+            log.write('[DOA-MATCH-ID] 151906704\n')
+        window._health_timer.timeout.emit()
+        assert window._observed_match_id == '151906704'
+    finally:
+        window.close()
+
+
+def test_data_only_launch_uses_telemetry_pack_and_stock_minimap(app, settings, monkeypatch, tmp_path):
+    import observer_assist.hud_manager as manager_module
+    from observer_assist.build_panorama_health import read_resource, read_vpk, OVERLAY_LAYOUT
+    from tools.build_standalone_stats_mod import build
+    game = tmp_path / 'game' / 'citadel'
+    game.mkdir(parents=True)
+    (game / 'gameinfo.gi').write_bytes(b'GameInfo { FileSystem { SearchPaths { Game citadel Game core } } }')
+    bundled = tmp_path / 'ModManager' / 'HUD-Player-Positions-and-Stats-r6.vpk'
+    build(bundled)
+    monkeypatch.setattr(panorama_mount, 'standalone_pack', lambda: bundled, raising=False)
+    monkeypatch.setattr(steam, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setattr(steam, 'find_deadlock_citadel', lambda: game)
+    monkeypatch.setattr(steam, 'find_steam', lambda: tmp_path / 'steam.exe')
+    monkeypatch.setattr(steam, 'is_deadlock_running', lambda: False)
+    start = Mock()
+    monkeypatch.setattr(steam.subprocess, 'Popen', start)
+    monkeypatch.setattr(steam.subprocess, 'DETACHED_PROCESS', 8, raising=False)
+    settings.setValue('panoramaEnabled', True)
+    settings.setValue('selectiveHud', True)
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    warnings = []
+    monkeypatch.setattr(window, '_launch_warning', warnings.append)
+    try:
+        window.json_mode.click()
+        window.custom_minimap_backdrop.setChecked(True)
+        window.launch_button.click()
+        assert not warnings
+        assert '-condebug' in start.call_args.args[0]
+        installed, = game.rglob('*.vpk')
+        assert installed.name != 'pak88_dir.vpk'
+        assert installed.read_bytes() == bundled.read_bytes()
+        files = read_vpk(installed, None)
+        assert not any('minimap' in name for name in files)
+        assert b'opacity:' not in read_resource(files[OVERLAY_LAYOUT])[1][b'DATA']
+        panorama_mount.restore(installed)
+        assert not list(game.rglob('*.vpk'))
+    finally:
+        window.close()
+
+
+def test_json_mode_suspends_all_local_graphics_and_reuses_preferences(app, settings, monkeypatch, tmp_path):
+    settings.setValue('panoramaEnabled', False)
+    settings.setValue('observerGraphicsEnabled', True)
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        window.json_mode.click()
+        app.processEvents()
+        assert window.panorama_enabled.isChecked()
+        assert not window.live_stats.graphics_panel.isEnabled()
+        assert not window.live_stats.graphics_enabled.isChecked()
+        assert settings.value('observerGraphicsEnabled', type=bool)
+        window.hud_mode.click()
+        assert window.live_stats.graphics_panel.isEnabled()
+        app.processEvents()
+        assert window.live_stats.graphics_enabled.isChecked()
     finally:
         window.close()

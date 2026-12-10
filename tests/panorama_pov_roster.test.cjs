@@ -53,7 +53,7 @@ function fixture({standalone=false, intermediateIdentity=false, staleTop=false, 
     end.BHasClass=c=>finished&&['ShowMatchEnd','MatchFinished',finished].includes(c);
     root.FindChildTraverse=id=>({TopBar:staleTop?obsolete:top, minimap_persp:staleTop?minimap:null, MatchEnd:end,
         ClientServerDebugStats:intermediateIdentity?null:{text:'Match ID '+matchId}})[id]||null;
-    vm.runInNewContext(standalone ? script.replace('const useHudMatchId = false;', 'const useHudMatchId = true;') : script, {$:{GetContextPanel:()=>root,Schedule:(_,fn)=>next=fn,Msg:s=>messages.push(s)},
+    vm.runInNewContext(standalone ? script.replace('const useHudMatchId = false;', 'const useHudMatchId = true;') : script, {$:{GetContextPanel:()=>root,Localize:(token,p)=>p.dialog?.[token] ?? token,Schedule:(_,fn)=>next=fn,Msg:s=>messages.push(s)},
         Date:{now:()=>clock},Math});
     const tick=()=>{clock+=750;next();};
     const packets=(marker='[DOA-POV-ROSTER-PART] ')=>{
@@ -143,4 +143,33 @@ test('objective total comes only from the numeric label of this portrait', () =>
     assert.equal(read(card([label('0')])), 0);
     assert.equal(read(card([label('{i:objective_damage}')])), undefined);
     assert.equal(read(card([label('1'),label('2')])), undefined);
+});
+
+test('a destroyed objective label cannot suppress the spectator lineup', () => {
+    const f = fixture({standalone: true});
+    const card = f.cards[0][0];
+    const original = card.FindChildrenWithClassTraverse;
+    card.FindChildrenWithClassTraverse = key => key === 'objDamageLabel'
+        ? [{BHasClass() { throw new Error('Panorama panel has been deleted'); }}]
+        : original(key);
+    f.tick();
+    f.tick();
+    const [frame] = f.packets('[DOA-TELEMETRY-PART] ');
+    assert.ok(frame, 'no roster was emitted');
+    assert.equal(frame.teams.flatMap(team => team.players).length, 12);
+    assert.equal(frame.teams[0].players[0].objectiveDamage, undefined);
+    assert.equal(f.packets()[0].teams[1].players[5].cameraSlot, 12);
+});
+
+test('standalone can read bound scoreboard values before labels are constructed', () => {
+    const f = fixture({standalone: true});
+    f.cards[0][0].dialog = {'{s:player_name}': 'Reserve', '{s:hero_name}': 'Ivy',
+        '{i:kills}':'3', '{i:deaths}':'0', '{i:assists}':'5', '{s:gold}':'2.0<span>k</span>'};
+    f.cards[0][0].FindChildrenWithClassTraverse = () => [];
+    f.tick(); f.tick();
+    const [frame] = f.packets('[DOA-TELEMETRY-PART] ');
+    assert.ok(frame);
+    const p = frame.teams[0].players[0];
+    assert.deepEqual([p.name,p.cameraSlot,p.kills,p.deaths,p.assists,p.hero,p.souls], ['Reserve',1,3,0,5,'Ivy','2.0k']);
+    assert.equal(p.objectiveDamage, undefined);
 });

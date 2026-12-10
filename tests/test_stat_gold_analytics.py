@@ -175,6 +175,7 @@ def test_actual_manager_narrow_analytics_controls_fit(app, tmp_path):
         window.resize(710, 760)
         window.show()
         window.open_section('analytics')
+        window.analysis_tabs.setCurrentWidget(window.analytics_panel)
         for language in ('ru', 'en'):
             window.language.set_language(language)
             app.processEvents()

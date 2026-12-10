@@ -9,7 +9,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Signal, QSignalBlocke
 from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, ArchivedRosterError,
                           RosterTransferError, RosterIdentityError, TournamentHistory,
@@ -114,6 +114,12 @@ class TournamentPanel(QWidget):
         entry_row.addWidget(self.name, 1)
         entry_row.addWidget(self.create)
         form.addRow(entry_row)
+        self.win_points, self.loss_points = QSpinBox(), QSpinBox()
+        for field, caption in ((self.win_points, 'Очки за победу в серии'), (self.loss_points, 'Очки за поражение в серии')):
+            field.setRange(-(2**31), 2**31-1)
+            field.setKeyboardTracking(False)
+            field.editingFinished.connect(self._save_series_points)
+            form.addRow(caption, field)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         form.addRow(self.summary)
@@ -279,7 +285,7 @@ class TournamentPanel(QWidget):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self._editors = (self.tournament, self.name, self.create, self.team_name, self.add_team,
+        self._editors = (self.tournament, self.name, self.create, self.win_points, self.loss_points, self.team_name, self.add_team,
                          self.player_name, self.player_account, self.add_player, self.add_player_by_account, self.amber, self.sapphire,
                          self.winner, self.swap_sides_button, self.record, self.import_players, self.import_rosters, self.rename_team,
                          self.upload_logo, self.clear_logo, self.edit_nickname, self.edit_nickname_scale,
@@ -317,6 +323,11 @@ class TournamentPanel(QWidget):
                       self.settings.value('tournament/sapphire', '', type=str))
 
     def _display(self, data, amber=None, sapphire=None):
+        points = (data or {}).get('seriesPoints', {'win': 3, 'loss': 0})
+        for control, key in ((self.win_points, 'win'), (self.loss_points, 'loss')):
+            with QSignalBlocker(control):
+                control.setValue(points[key])
+                control.setEnabled(bool(data) and not self._slave)
         rows = [(t['id'], t['name']) for t in data['teams'] if not t.get('archived')] if data else []
         if not self._slave:
             active = {ident for ident, _ in rows}
@@ -859,6 +870,12 @@ class TournamentPanel(QWidget):
         self.status.clear()
         self._refresh_local()
         return True
+
+    def _save_series_points(self):
+        points = {'win': self.win_points.value(), 'loss': self.loss_points.value()}
+        data = self.history.data or {}
+        if data and not self._slave and points != data.get('seriesPoints'):
+            self._action(lambda: self.store.set_series_points(data['id'], points['win'], points['loss']))
 
     def _create(self):
         def create():

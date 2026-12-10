@@ -115,7 +115,7 @@ class DatabaseEditor:
                                          WHERE m.tournament_id=?''', (tournament_id,)).fetchone():
                 reason = 'Результаты связаны с Main. Очистка и удаление действуют только в DSM.'
             else:
-                reason = ''
+                reason = 'Турниры, команды и составы редактируются в HUD Manager.'
             return {'editable': exists and not reason, 'reason': reason,
                     'deletable': exists and not hidden and not pending,
                     'clearable': exists and not hidden and not pending and count > 0,
@@ -148,7 +148,7 @@ class DatabaseEditor:
                     rows.append({**tournament, **status})
                     continue
                 for team in self.tournament_teams(tid):
-                    context = {'tournament': tournament['name'], 'tournament_id': tid, **status}
+                    context = {'tournament': tournament['name'], 'tournament_id': tid, **status, 'deletable': False}
                     if kind == 'teams':
                         rows.append({**team, **context})
                     else:

@@ -75,22 +75,24 @@ def test_choose_another_feed_from_open_sync_dialog(tmp_path,monkeypatch):
 
 
 def test_scoring_editor_persists_per_tournament(tmp_path):
+    from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
-    from stat_manager.qt_tournaments import TournamentSetupDialog
-    app=QApplication.instance() or QApplication([])
-    path=tmp_path/'history.db'
-    with closing(HistoryStore(path)) as db:
-        cup=db.save_tournament('Cup')
-        other=db.save_tournament('Other')
-        dialog=TournamentSetupDialog(None,db,str,cup)
+    from observer_assist.tournament_panel import TournamentPanel
+    from observer_assist.tournaments import TournamentStore
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path/'hud.ini'), QSettings.Format.IniFormat)
+    with closing(TournamentStore(tmp_path/'hud.db')) as store:
+        cup = store.create('Cup')
+        other = store.create('Other')
+        settings.setValue('tournament/active', cup)
+        dialog = TournamentPanel(store, settings, lambda: None)
         dialog.win_points.setValue(2)
         dialog.loss_points.setValue(-1)
-        dialog.save_tournament()
-        dialog.load(other)
-        assert (dialog.win_points.value(),dialog.loss_points.value())==(3,0)
+        dialog.loss_points.editingFinished.emit()
+        assert store.get(cup)['seriesPoints'] == {'win':2,'loss':-1}
+        dialog.tournament.setCurrentIndex(dialog.tournament.findData(other))
+        assert (dialog.win_points.value(), dialog.loss_points.value()) == (3, 0)
         dialog.close()
-    with closing(HistoryStore(path)) as reopened:
-        assert reopened.tournament_scoring(cup)==(2,-1)
 
 
 def test_combined_tournament_graphics_over_lan(tmp_path):
@@ -312,3 +314,19 @@ def test_fresh_hud_counters_fill_reset_kda_without_saved_match():
     assert state.player_rows()[0][4:7]==(3,0,1)
     assert state.update(primary)
     assert state.player_rows()[0][4:7]==(3,0,1)
+
+
+def test_hud_owns_series_points_and_stat_uses_the_received_tournament(tmp_path):
+    from observer_assist.tournaments import TournamentStore
+    from observer_assist.hud_export import full_export
+    from stat_manager.hud_import import parse_hud_import, apply_hud_import
+    with closing(TournamentStore(tmp_path/'hud.sqlite3')) as hud, closing(HistoryStore(tmp_path/'stat.sqlite3')) as stat:
+        cup = hud.create('Studio Cup')
+        hud.set_series_points(cup, 5, -1)
+        doc = parse_hud_import(full_export(None, (), (hud.get(cup),)))
+        apply_hud_import(stat, doc)
+        (saved,) = stat.tournaments()
+        assert stat.tournament_scoring(saved['id']) == (5, -1)
+        hud.set_series_points(cup, 2, 0)
+        apply_hud_import(stat, parse_hud_import(full_export(None, (), (hud.get(cup),))))
+        assert stat.tournament_scoring(saved['id']) == (2, 0)

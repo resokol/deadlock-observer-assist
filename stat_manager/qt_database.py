@@ -2,14 +2,13 @@
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
-import re
 from sqlite3 import Error as SqliteError
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from .history import METRICS
@@ -51,8 +50,6 @@ DELETE_EFFECTS = {
     'matches': 'Матч и его локальные показатели будут удалены и не восстановятся при повторном получении данных. Исходный финальный снимок HUD и другие матчи сохранятся.',
     'players': 'Будут удалены показатели этого игрока только в выбранном матче.',
     'tournaments': 'Турнир, составы и матчи будут убраны из локального DSM. Повторный импорт не восстановит их автоматически. HUD Main не изменится. Турнир можно восстановить.',
-    'teams': 'Команда и её состав будут удалены. Матчи сохранятся, ссылки на эту команду будут сняты.',
-    'rosters': 'Будет удалена только привязка аккаунта к составу команды.',
 }
 
 
@@ -160,8 +157,8 @@ class DatabaseEditDialog(QDialog):
             else:
                 form.addRow(label(self.t('Подтвердите результат незавершённого матча во вкладке «История».'), subtle=True))
         elif kind == 'players':
-            self._line(form, 'name', 'Игрок')
-            self._line(form, 'account_id', 'Аккаунт Steam', readonly=bool(record.get('account_id')))
+            self._line(form, 'name', 'Игрок', readonly=True)
+            self._line(form, 'account_id', 'Аккаунт Steam', readonly=True)
             self._line(form, 'hero_id', 'ID героя')
             if record.get('account_id'):
                 form.addRow(label(self.t('Подтверждённый Steam ID нельзя заменить.'), subtle=True))
@@ -178,18 +175,8 @@ class DatabaseEditDialog(QDialog):
                 metrics.addWidget(field, row*2+1, col)
             metrics.setColumnStretch(0, 1)
             metrics.setColumnStretch(1, 1)
-        elif kind in ('teams', 'tournaments'):
-            self._line(form, 'name', 'Название')
-            if kind == 'teams':
-                field = QPlainTextEdit('\n'.join(str(value) for value in record.get('accounts', ())))
-                field.setAccessibleName(self.t('Аккаунты состава'))
-                field.setPlaceholderText(self.t('Один Steam Account ID или SteamID64 в строке'))
-                field.setMinimumHeight(100)
-                self.fields['accounts'] = field
-                self.original['accounts'] = list(record.get('accounts') or ())
-                form.addRow(self.t('Аккаунты состава'), field)
-        elif kind == 'rosters':
-            self._line(form, 'account_id', 'Аккаунт Steam')
+        else:
+            raise ValueError(self.t('Эта запись доступна только для чтения.'))
         self.notice = label('', subtle=True)
         self.notice.setProperty('i18nUserData', True)
         layout.addWidget(self.notice)
@@ -225,22 +212,16 @@ class DatabaseEditDialog(QDialog):
         for key, widget in self.fields.items():
             if isinstance(widget, QComboBox):
                 value = widget.currentData()
-            elif isinstance(widget, QPlainTextEdit):
-                value = [item for item in re.split(r'[,;\s]+', widget.toPlainText().strip()) if item]
             else:
                 if widget.isReadOnly():
                     continue
                 value = widget.text().strip()
                 if key in METRICS or key == 'duration_seconds':
                     value = _numeric_text(value, self.t(HEADERS[key]), self.t)
-                elif key in ('hero_id', 'account_id') and not value:
+                elif key == 'hero_id' and not value:
                     value = None
-                elif key == 'name' and not value:
-                    raise ValueError(self.t('Введите название или имя.'))
             if value != self.original[key]:
                 values[key] = value
-        if self.kind == 'rosters' and 'account_id' in values and not values['account_id']:
-            raise ValueError(self.t('Введите Steam Account ID или SteamID64.'))
         metrics = {key: values.pop(key) for key in METRICS if key in values}
         if metrics:
             values['metrics'] = metrics
@@ -267,7 +248,6 @@ class DatabasePanel(QWidget):
         self.records = []
         self._match_scope = None
         self.current_live_match = None
-        self.review_match = None
         self.last_backup = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -305,15 +285,12 @@ class DatabasePanel(QWidget):
         self.edit_button = self.texts.bind(QPushButton(), 'Изменить запись…')
         self.edit_button.setObjectName('primary')
         self.edit_button.clicked.connect(self.edit_selected)
-        self.review_button=self.texts.bind(QPushButton(),'Подтвердить матч…')
-        self.review_button.clicked.connect(self.confirm_selected)
         self.delete_button = self.texts.bind(QPushButton(), 'Удалить запись…')
         self.delete_button.clicked.connect(self.delete_selected)
         self.clear_button = self.texts.bind(QPushButton(), 'Очистить результаты…')
         self.clear_button.clicked.connect(self.clear_selected_tournament)
         self.players_button = self.texts.bind(QPushButton(), 'Игроки матча…')
         self.players_button.clicked.connect(self.open_match_players)
-        actions.addWidget(self.review_button)
         actions.addWidget(self.edit_button)
         actions.addWidget(self.delete_button)
         actions.addWidget(self.players_button)
@@ -336,7 +313,7 @@ class DatabasePanel(QWidget):
         self.status_filter.currentIndexChanged.connect(self.refresh)
         self.query.textChanged.connect(self._filter)
         self.table.selectionModel().currentChanged.connect(self._selection_changed)
-        self.table.doubleClicked.connect(lambda _: self.open_selected())
+        self.table.doubleClicked.connect(lambda _: self.edit_selected())
         self.table.model().modelReset.connect(self._count)
         self.table.model().rowsInserted.connect(self._count)
         self.table.model().rowsRemoved.connect(self._count)
@@ -383,11 +360,9 @@ class DatabasePanel(QWidget):
     def _selection_changed(self, *_):
         row = self.selected_record()
         live = bool(row and self._is_current_live(row))
-        allowed = bool(self.store and row and row.get('editable') and not live)
-        self.edit_button.setEnabled(allowed)
         kind = self.kind.currentData()
-        self.review_button.setVisible(kind=='matches')
-        self.review_button.setEnabled(bool(self.review_match and kind=='matches' and row and row.get('final') and row.get('tournament_id') and not row.get('hidden') and not live))
+        allowed = bool(kind in ('matches', 'players') and self.store and row and row.get('editable') and not live)
+        self.edit_button.setEnabled(allowed)
         deletable = bool(self.store and row and
             (row.get('deletable', row.get('editable')) if kind in ('matches','tournaments') else row.get('editable') and not live))
         restorable = bool(self.store and row and kind in ('matches', 'tournaments') and row.get('restorable'))
@@ -510,13 +485,6 @@ class DatabasePanel(QWidget):
         self._status_choices()
         self._show_rows(self._selection_key())
 
-    def _team(self, row):
-        team = next((item for item in self.store.database_records('teams')
-                     if item['id'] == row['team_id'] and item['tournament_id'] == row['tournament_id']),None)
-        if not team or not team.get('editable') or row['account_id'] not in team.get('accounts',()):
-            raise ValueError(self.t('Запись больше недоступна. Обновите список.'))
-        return team
-
     def _complete(self, result):
         self.refresh()
         path = result.get('backupPath')
@@ -541,34 +509,16 @@ class DatabasePanel(QWidget):
         if kind == 'matches':
             result = self.store.edit_match(row['match_id'], **fields, confirmed=True)
         elif kind == 'players':
+            if fields.keys() - {'hero_id', 'metrics'}:
+                raise ValueError(self.t('Эта запись доступна только для чтения.'))
             result = self.store.edit_player_result(row['match_id'], row['identity'], **fields, confirmed=True)
-        elif kind == 'tournaments':
-            result = self.store.edit_tournament(row['id'], fields['name'], confirmed=True)
-        elif kind == 'teams':
-            result = self.store.edit_team(row['tournament_id'], row['id'], fields.get('name',row['name']),
-                                          fields.get('accounts',row['accounts']), confirmed=True)
-        elif kind == 'rosters':
-            team = self._team(row)
-            accounts = [fields['account_id'] if value == row['account_id'] else value for value in team['accounts']]
-            result = self.store.edit_team(row['tournament_id'],row['team_id'],team['name'],accounts,confirmed=True)
         else:
             raise ValueError(self.t('Эта запись доступна только для чтения.'))
         self._complete(result)
 
-    def confirm_selected(self):
-        row=self.selected_record()
-        if self.review_match and row and self.kind.currentData()=='matches' and row.get('final') and row.get('tournament_id') and not row.get('hidden') and not self._is_current_live(row):
-            self.review_match(row['match_id'])
-
-    def open_selected(self):
-        row=self.selected_record()
-        if self.kind.currentData()=='matches' and self.review_match and needs_roster_review(row):
-            self.confirm_selected()
-        else:self.edit_selected()
-
     def edit_selected(self):
         row = self.selected_record()
-        if row and row.get('editable') and self.store and not self._is_current_live(row):
+        if self.kind.currentData() in ('matches', 'players') and row and row.get('editable') and self.store and not self._is_current_live(row):
             DatabaseEditDialog(self,self.kind.currentData(),row,self.t,self.apply_edit).exec()
 
     def _is_current_live(self, row):
@@ -641,12 +591,8 @@ class DatabasePanel(QWidget):
                 result = self.store.delete_player_result(row['match_id'],row['identity'],confirmed=True)
             elif kind == 'tournaments':
                 result = self.store.delete_tournament(row['id'],confirmed=True)
-            elif kind == 'teams':
-                result = self.store.delete_team(row['tournament_id'],row['id'],confirmed=True)
             else:
-                team = self._team(row)
-                accounts = [value for value in team['accounts'] if value != row['account_id']]
-                result = self.store.edit_team(row['tournament_id'],row['team_id'],team['name'],accounts,confirmed=True)
+                return
         except (ValueError, OSError, SqliteError) as error:
             self._show_notice(self.t(str(error)))
             return

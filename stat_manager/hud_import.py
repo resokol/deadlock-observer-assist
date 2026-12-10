@@ -346,6 +346,42 @@ def parse_hud_import(source):
     return deepcopy(result)
 
 
+def parse_match_archive(source):
+    """Restore historical match rows without installing a tournament directory."""
+    document = parse_hud_import(source)
+    history = {str(r['match']['match_id']): r for r in document['history']}
+    for tournament in document.pop('tournaments'):
+        people = {p['id']: p for team in tournament['teams'] for p in team['players']}
+        for result in tournament['matches']:
+            ident = str(result['id'])
+            record = history.get(ident)
+            if record is None:
+                sides = {2: [], 3: []}
+                for measurement in result['players']:
+                    person = people[measurement['playerId']]
+                    sides[measurement['side']].append({**measurement, 'name': person['name'],
+                                                       'accountId': person.get('accountId')})
+                snapshot = {'matchId': ident, 'durationSeconds': result.get('durationSeconds'),
+                            'teams': [{'side': side, 'players': rows} for side, rows in sides.items()]}
+                record = _current_record(snapshot, set())
+                if record is None:
+                    now = time()
+                    record = {'match': {'match_id': ident, 'first_observed': now, 'last_observed': now},
+                              'players': [], 'snapshot': snapshot}
+                history[ident] = record
+            match = record['match']
+            if match.get('winning_side') not in (None, result['winner']):
+                _fail(f'Противоречивый результат матча {ident} в архиве.')
+            match.update(final=1, winning_side=result['winner'], result_source='operator')
+            if result.get('durationSeconds') is not None:
+                match['duration_seconds'] = result['durationSeconds']
+            if record.get('snapshot') is not None:
+                record['snapshot'].update(final=True, winningSide=result['winner'])
+    if not history:
+        _fail('В файле нет записанных матчей. Турниры и составы поступают из HUD Manager.')
+    return {**document, 'tournaments': [], 'history': list(history.values())}
+
+
 class _Conflict(ValueError):
     pass
 
@@ -475,6 +511,12 @@ def _tournament_mapping(db, tournament):
     db.execute('''INSERT INTO hud_gold_tournaments(source_id,local_id,payload) VALUES (?,?,?)
                   ON CONFLICT(source_id) DO UPDATE SET payload=excluded.payload''',
                (ident, local_id, _json(merged)))
+    points = tournament.get('seriesPoints')
+    if points is not None:
+        db.execute("""INSERT INTO tournament_scoring(tournament_id,win_points,loss_points)
+                      VALUES (?,?,?) ON CONFLICT(tournament_id) DO UPDATE SET
+                      win_points=excluded.win_points,loss_points=excluded.loss_points""",
+                   (local_id, points['win'], points['loss']))
     return local_id, merged
 
 
