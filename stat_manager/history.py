@@ -13,6 +13,7 @@ from observer_assist.hud_sync import lan_address
 from observer_assist.tournament_result_sync import build_request
 
 from .stat_manager import number
+from .hero_names import panorama_hero_id
 from .database_editor import DatabaseEditor
 from .series_journal import SeriesJournal,SERIES_SCHEMA
 
@@ -261,6 +262,13 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 self._db.execute('ALTER TABLE player_results ADD COLUMN broadcast_build TEXT')
             if 'hero_name' not in {row[1] for row in self._db.execute('PRAGMA table_info(player_results)')}:
                 self._db.execute('ALTER TABLE player_results ADD COLUMN hero_name TEXT')
+            unresolved = self._db.execute("""SELECT DISTINCT hero_name FROM player_results
+                WHERE hero_id IS NULL AND hero_name IS NOT NULL AND match_id NOT IN (SELECT match_id FROM history_local_changes)""").fetchall()
+            for (name,) in unresolved:
+                ident = panorama_hero_id(name)
+                if ident is not None:
+                    self._db.execute("""UPDATE player_results SET hero_id=? WHERE hero_name=?
+                        AND hero_id IS NULL AND hero_name IS NOT NULL AND match_id NOT IN (SELECT match_id FROM history_local_changes)""", (str(ident), name))
             if 'result_source' not in columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN result_source TEXT NOT NULL DEFAULT ''")
                 self._db.execute("UPDATE matches SET result_source='source' WHERE final=1")
@@ -795,8 +803,9 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                       *values.values()))
                 hero_name=player.get('heroName') or player.get('hero')
                 if isinstance(hero_name,str) and hero_name.strip():
-                    self._db.execute('UPDATE player_results SET hero_name=? WHERE match_id=? AND identity=?',
-                                     (hero_name,match_id,identity))
+                    self._db.execute('''UPDATE player_results SET hero_name=?, hero_id=COALESCE(hero_id, ?)
+                                         WHERE match_id=? AND identity=?''',
+                                     (hero_name, panorama_hero_id(hero_name), match_id, identity))
                 items=player.get('ownedItemIds',player.get('ownedItems'))
                 if isinstance(items,list) and len(items)<=128 and all(type(i) is int and i>0 for i in items):
                     self._db.execute('UPDATE player_results SET broadcast_build=? WHERE match_id=? AND identity=?',

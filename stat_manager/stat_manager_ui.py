@@ -121,6 +121,7 @@ class ExportSnapshot:
     profiles: MappingProxyType
     players: tuple
     match_id: str | None = None
+    graphics_players: tuple = ()
 
     @cached_property
     def encoded(self):
@@ -3144,7 +3145,8 @@ class StatManagerWindow(QWidget):
         current=self.snapshots.get('match') or {}
         clock=current.get('gameClock') if str(current.get('matchId'))==str(self.match_id) else None
         tables['match-live-rates']=live_rates_table(self.slots,clock)
-        self.published = ExportSnapshot(raw, MappingProxyType({**tables,**self.multi_tables}), self.render_profile(DEFAULT_PROFILE),self.match_id)
+        self.published = ExportSnapshot(raw, MappingProxyType({**tables,**self.multi_tables}), self.render_profile(DEFAULT_PROFILE),
+                                        self.match_id,live_rates_table(self.slots, clock, graphics=True))
         if self.export_preview_visible() and (self.tournament_broadcast_identifier() or '').endswith(('live-current','live-players','match-live-rates')) and monotonic()-self._export_preview_live_at>=1:
             self._export_preview_live_at=monotonic()
             self.schedule_broadcast_preview(force=True)

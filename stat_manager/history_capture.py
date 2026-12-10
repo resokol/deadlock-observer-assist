@@ -74,6 +74,11 @@ class HistoryCapture:
                 self.store.observe_broadcast_match(match_id, frame.get('sampledAt'))
         elif kind in ('pov', 'panorama', 'source_tv', 'hud'):
             self.sources[kind] = frame
+            if kind == 'hud':
+                self.state.supplement_hud(frame)
+        elif kind == 'heroes':
+            if not self.state.supplement_hud({'matchId':frame.get('matchId'), 'heroes':frame}):
+                return False
         else:
             return False
         return self.record()

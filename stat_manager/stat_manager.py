@@ -482,6 +482,56 @@ class MatchState:
             self._finish(snapshot)
         return True
 
+    def supplement_hud(self, bundle):
+        """Fill absent per-player measurements from the same HUD and game clock."""
+        mid = self.match_id
+        if not mid or self.clock is None or self.final or str(bundle.get('matchId')) != mid:
+            return False
+        changed = False
+        supplied = set()
+        primary = bundle.get('match')
+        bound = isinstance(primary, dict) and str(primary.get('matchId') or '') == mid
+        for key in ('match', 'telemetry', 'heroes'):
+            frame = bundle.get(key)
+            if not isinstance(frame, dict) or frame.get('preview') or frame.get('terminalUnverified'):
+                continue
+            frame_mid = frame.get('matchId') or (mid if bound else None)
+            if str(frame_mid or '') != mid:
+                continue
+            seconds = self.observation_seconds(frame)
+            if seconds is None or not 0 <= self.clock - seconds <= 2:
+                continue
+            for team in frame.get('teams') or []:
+                if not isinstance(team, dict) or not isinstance(team.get('players'), list):
+                    continue
+                slots = self.players.get(team.get('side'), {})
+                for slot, sample, current in roster_assignments(slots, team['players'], supplement=True):
+                    updates = {}
+                    position = (team['side'], slot)
+                    for field in ('heroDamage', 'objectiveDamage', 'healing'):
+                        value = sample.get(field)
+                        if field == 'healing' and value is None:
+                            value = sample.get('heroHealing')
+                        previous = number(current.get(field))
+                        if type(value) is not int or value < 0 or (position, field) in supplied:
+                            continue
+                        supplied.add((position, field))
+                        if previous is None or value > previous:
+                            updates[field] = value
+                            if field == 'healing':
+                                updates['heroHealing'] = value
+                    items = sample.get('ownedItemIds', sample.get('ownedItems'))
+                    if (seconds == self.clock and isinstance(items, list) and len(items) <= 128
+                            and all(type(item) is int and item > 0 for item in items)
+                            and (position, 'items') not in supplied):
+                        supplied.add((position, 'items'))
+                        if current.get('ownedItemIds', current.get('ownedItems')) != items:
+                            updates['ownedItemIds'] = list(items)
+                    if updates:
+                        slots[slot] = {**current, **updates}
+                        changed = True
+        return changed
+
     def mvp(self):
         sides = (self.winner,) if self.final and self.winner else (2, 3)
         candidates = [(side, player) for side in sides
@@ -871,6 +921,8 @@ def run(args, *, stop=None, observe=None):
                         'sampledAt': state.sampled_at, 'final':True,'winningSide':state.winner,
                         'teams':[{**metadata.get(side,{}),'side':side,'players':players}
                                  for side,players in teams.items()]}
+        if kind == 'hud' and isinstance(snapshot, dict):
+            state.supplement_hud(snapshot)
         if kind == 'heroes' and isinstance(snapshot, dict):
             state.update(snapshot, supplement=True)
         if not rejected_match:

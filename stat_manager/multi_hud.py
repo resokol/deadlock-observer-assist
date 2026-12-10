@@ -347,6 +347,12 @@ class MultiState:
                 self.history_changed=True
                 self.history_final |= match.capture.state.final
             match.snapshots['pov']=value
+        elif kind=='heroes':
+            if frame_id(value) != mid:
+                return
+            match.snapshots['heroes'] = value
+            if match.capture.observe('heroes', value):
+                self.history_changed = True
         elif kind=='hud':
             if str(value.get('matchId') or '')!=mid or frame_id(value.get('match'))!=mid:
                 return
@@ -502,6 +508,8 @@ def run_parallel(args,store,stop,observe,*,selection,tournament_provider,season,
                 if mid==state.selected_mid:
                     for kind in ('hud','overlays'):
                         schedule((kind,slot,mid),aux_pool,lambda u=urls[slot][kind]:fetch(u),2,now)
+                else:
+                    schedule(('heroes',slot,mid),aux_pool,lambda u=urls[slot]['heroes']:fetch(u),2,now)
             for match in state.matches.values():
                 if match.raw is not None and match.raw!=match.last_archived and (
                         terminal(match.raw) or now-match.last_archive>=args.archive_interval):

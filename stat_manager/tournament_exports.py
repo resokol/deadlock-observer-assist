@@ -4,6 +4,7 @@ import json
 import re
 
 from .history import METRICS
+from .hero_names import panorama_hero_id
 from .table_layout import global_cell
 
 
@@ -51,7 +52,7 @@ def graphics_document(store, identifier, sections=DEFAULT_GRAPHICS_SECTIONS, liv
         if 'live_players' in selected:
             data['live_players']=[]
             if live and live.match_id and store.matches(match_id=live.match_id,tournament_id=tid,include_incomplete=True):
-                data['live_players']=profile_rows(*live.profiles['match-live-rates'])
+                data['live_players']=profile_rows(*(live.graphics_players or live.profiles['match-live-rates']))
         if selected.intersection(('popular_heroes','winrate_leaders','heroes')):
             heroes=profile_rows(*report_table(store, report_id(tid,'heroes')))
             if 'heroes' in selected:
@@ -401,16 +402,24 @@ def final_match_table(store, match_id):
 
 
 
-def live_rates_table(slots, clock):
+def live_rates_table(slots, clock, *, graphics=False):
     from observer_assist.match_analytics import player_rates
     columns=('team_name','name','hero','kills','deaths','assists','souls','souls_per_minute',
              'damage_per_minute','healing','objective_damage')
+    if graphics:
+        columns += ('hero_id', 'hero_damage', 'build_item_ids')
     rows=[]
     for side,slot,p in sorted(slots,key=lambda r:(r[0],r[1])):
         rates=player_rates(p,clock)
         values=('Amber' if side==2 else 'Sapphire',p.get('name'),p.get('hero') or p.get('heroId'),
                 p.get('kills'),p.get('deaths'),p.get('assists'),p.get('souls'),p.get('soulsPerMinute',rates['soulsPerMinute']),
                 p.get('damagePerMinute',rates['damagePerMinute']),p.get('healing',p.get('heroHealing')),p.get('objectiveDamage'))
+        if graphics:
+            hero_id = p.get('heroId')
+            if hero_id is None:
+                hero_id = panorama_hero_id(p.get('heroName') or p.get('hero'))
+            items = p.get('ownedItemIds', p.get('ownedItems'))
+            values += (hero_id, p.get('heroDamage'), items)
         rows.append(tuple(global_cell(v) for v in values))
     return columns,tuple(rows)
 

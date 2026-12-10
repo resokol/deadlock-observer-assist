@@ -148,3 +148,118 @@ def test_checkboxes_save_only_selected_sections_at_same_url(tmp_path,monkeypatch
     reopened=StatManagerWindow(path,start_workers=False)
     try:assert 'records' in reopened.graphics_choices[key] and 'mvp' not in reopened.graphics_choices[key]
     finally:reopened.close()
+
+
+def test_hud_auxiliary_counters_reach_all_twelve_export_rows(tmp_path):
+    from stat_manager.multi_hud import MultiState
+    from stat_manager.tournament_exports import graphics_document
+
+    teams = roster()
+    for team in teams:
+        for i, p in enumerate(team['players']):
+            p.pop('heroDamage')
+            p.pop('ownedItems')
+            p.pop('heroId')
+            p['hero'] = ['Абрамс', 'Mo & Krill', 'Леди Гайст', 'Paradox', 'The Doorman', 'Буся'][i]
+    mid = '13010001'
+    match = {'matchId':mid, 'gameClock':'05:00', 'status':'live', 'teams':teams}
+    import copy
+    rich = copy.deepcopy(match)
+    for i, p in enumerate(p for t in rich['teams'] for p in t['players']):
+        p.update(heroDamage=1000+i, objectiveDamage=i, heroHealing=200+i, ownedItemIds=[800+i])
+    with closing(HistoryStore(tmp_path/'db')) as db:
+        cup = db.save_tournament('Cup')
+        state = MultiState(['http://127.0.0.1:1234'],db,tournament_provider=lambda:cup)
+        state.observe(1,match,0)
+        state.reconcile(0)
+        state.select(1)
+        state.auxiliary(1,mid,'hud',{'matchId':mid,'match':match,'heroes':rich,'telemetry':rich})
+        published = state.publication(0)
+        rows = profile_rows(*published['tables']['hud-1-live-players'])
+        assert [(r['Урон'],r['Объекты'],r['Лечение']) for r in rows] == [(1000+i,i,200+i) for i in range(12)]
+        state.observe(1,{**match,'matchEnded':True,'winningSide':2},1)
+        state.reconcile(1)
+        doc = graphics_document(db,f'graphics-{cup}')
+        players = doc['last_match']['players']
+        assert len(players)==12
+        assert {str(p['hero_id']) for p in players} == {'6','18','4','10','69','88'}
+        assert {p['item_1'] for p in players} == set(range(800,812))
+        assert {p['hero_damage'] for p in players} == set(range(1000,1012))
+
+
+def test_panorama_hero_names_recover_old_rows_and_keep_supplied_ids(tmp_path):
+    import sqlite3
+    from stat_manager.hero_names import panorama_hero_id
+
+    assert panorama_hero_id('  МО  и Мелкий ') == 18
+    assert panorama_hero_id('unrecognized hero') is None
+    path = tmp_path/'old.db'
+    with closing(HistoryStore(path)) as db:
+        teams = roster()
+        for side in teams:
+            for p in side['players']:
+                p['hero'] = 'MCGINNIS'
+        db.record_match({'matchId':'12000001','teams':teams})
+    with closing(sqlite3.connect(path)) as sql, sql:
+        sql.execute("UPDATE player_results SET hero_id=NULL WHERE side=2")
+    with closing(HistoryStore(path)) as db:
+        players = db.matches(include_incomplete=True)[0]['players']
+        assert {p['hero_id'] for p in players if p['side']==2} == {'8'}
+        assert {p['hero_id'] for p in players if p['side']==3} == {str(i) for i in range(1,7)}
+
+
+def test_graphics_live_http_uses_same_player_measurements(tmp_path):
+    import json
+    from urllib.request import urlopen
+    from PySide6.QtWidgets import QApplication
+    from stat_manager.stat_manager_ui import StatManagerWindow
+    from stat_manager.tournament_exports import graphics_document
+    from stat_manager.network_export import start_export
+
+    app = QApplication.instance() or QApplication([])
+    w = StatManagerWindow(tmp_path/'settings.json',start_workers=False)
+    try:
+        cup = w.history_store.save_tournament('Cup')
+        teams = roster()
+        for team in teams:
+            for i, p in enumerate(team['players']):
+                p.pop('heroId')
+                p.update(hero='Швейцар',heroHealing=i,objectiveDamage=2*i)
+        mid = '13010001'
+        match = {'matchId':mid,'teams':teams,'gameClock':'05:00','status':'live'}
+        w.history_store.record_match(match,tournament_id=cup)
+        w.receive('match',match)
+        w.receive('player_slots',(mid,[(t['side'],i,p) for t in teams for i,p in enumerate(t['players'])]))
+        w.update_views()
+        def provide(identifier):
+            return graphics_document(w.history_store,identifier,('live_players',),w.published)
+        with closing(start_export('127.0.0.1/8','test',lambda:{},port=0,graphics=provide)) as lan:
+            with urlopen(lan.profile_url(f'graphics-{cup}','json')) as r:
+                rows = json.load(r)['live_players']
+        assert len(rows)==12
+        for i,row in enumerate(rows):
+            assert row['hero_id']==69 and row['hero_damage']==300
+            assert row['healing']==i%6 and row['objective_damage']==2*(i%6)
+            assert json.loads(row['build_item_ids'])==[100+i%6,200+i%6]
+    finally:
+        w.close()
+
+
+def test_hud_supplement_checks_clock_identity_and_genuine_zero():
+    from stat_manager.stat_manager import MatchState
+
+    state = MatchState()
+    primary = {'matchId':'12000001','gameClock':'05:00','teams':roster()}
+    for t in primary['teams']:
+        for p in t['players']:
+            p['heroDamage'] = 0
+    assert state.update(primary)
+    sample = {'side':2,'players':[{'name':'2-0','heroDamage':900,'heroHealing':22}]}
+    def send(mid, clock, teams):
+        return state.supplement_hud({'matchId':primary['matchId'],'match':primary,
+            'heroes':{'matchId':mid,'gameClock':clock,'teams':teams}})
+    assert not send('12000002','05:00',[sample])
+    assert not send('12000001','04:50',[sample])
+    assert not send('12000001','05:00',[{'side':3,'players':sample['players']}])
+    assert send('12000001','05:00',[sample])
+    assert state.players[2][0]['heroDamage']==0 and state.players[2][0]['healing']==22
