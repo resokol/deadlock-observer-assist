@@ -720,6 +720,7 @@ class StatManagerWindow(QWidget):
         self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
                                           copy_tournament_url=self.copy_tournament_url,
                                           show_result_config=False,current_match=self._all_current_native_matches,
+                                          assignment_context=lambda: (self.display_match[1].get('match'), self.tournament_context),
                                           review_match=self.review_saved_match)
         self.database_panel.review_match=self.review_saved_match
         self.history_panel.result_sync.set_settings(self.settings)
@@ -741,9 +742,6 @@ class StatManagerWindow(QWidget):
             content_layout.setContentsMargins(8, 8, 8, 8)
             content_layout.addWidget(widget, 1)
             self.database_tab_indexes[key] = self.database_tabs.addTab(content,self.t(DATABASE_TABS[key]))
-        setup = self.button('Настройка турниров…', self.configure_tournaments)
-        setup.setEnabled(self.history_store is not None)
-        self.categories['Турнир и этап'].addWidget(setup)
         storage_controls=database_directory_controls(self,self.database_storage,self.t)
         backup_button=self.button('Резервная копия…',lambda:None)
         backup_button.setObjectName('portableBackup')
@@ -915,7 +913,7 @@ class StatManagerWindow(QWidget):
         self.dashboard_export.hide()
         self.dashboard_source.setText(self.t('Источник: {name} · Игроков: {count}',
             name=self.source_kind.currentText() or '—', count=self.live_table.model().rowCount() or len(self.slots)))
-        if self._auto_hud_tournament() and self._parallel_tournament_fallback():
+        if self._auto_hud_tournament() and (self._parallel_tournament_fallback() or self.tournament_context and not self._hud_context_name):
             context=self.t('Турнир по умолчанию: {name} · точный контекст HUD имеет приоритет',name=self.capture_tournament.currentText())
         elif self._auto_hud_tournament():
             context = self.t('Турнир HUD: {name}', name=self._hud_context_name or self.t('Ожидание данных'))
@@ -1086,10 +1084,13 @@ class StatManagerWindow(QWidget):
         history_form.addRow(self.capture_tournament_hint)
         self.capture_tournament_hint.hide()
         context_actions=QHBoxLayout()
-        context_actions.addWidget(self.button('Команды и составы…',self.configure_tournaments))
+        setup = self.button('Настройка турниров…', self.configure_tournaments)
+        setup.setEnabled(self.history_store is not None)
+        context_actions.addWidget(setup)
         context_actions.addWidget(self.button('Журнал турнира…',self.open_tournament_journal))
 
         history_form.addRow(context_actions)
+        history_form.addRow(self.button('Турнир для матчей…', lambda: self.history_panel.edit_tournament(use_current=True)))
         self.categories['Турнир и этап'].addWidget(history_group)
         self.queue_panel = QWidget()
         queue_body = QVBoxLayout(self.queue_panel)
@@ -2680,9 +2681,8 @@ class StatManagerWindow(QWidget):
                         'Ожидание финалов по Match ID…' if not sources and ids else 'Подключение к HUD Manager…')
         self.update_views()
         if self.start_workers:
-            automatic = self._auto_hud_tournament()
             capture = (HistoryCapture(self.history_store, season=inputs['season'], minimum_interval=1.0,
-                                      tournament_provider=lambda: 0 if automatic else self.tournament_context)
+                                      tournament_provider=lambda: self.tournament_context)
                        if self.history_store and not parallel else None)
             self.worker = Thread(target=self.collect, args=(args, self.generation, self.stop_event, capture),
                                  daemon=True)

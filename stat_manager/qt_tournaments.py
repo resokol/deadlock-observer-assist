@@ -338,7 +338,7 @@ class MatchAssignmentDialog(TournamentDialog):
         self.form.addRow(label(self.t('Для матчей со сменой сторон оставьте обе команды на автоопределении или настройте игры по одной.'), subtle=True))
         self.tournament.currentIndexChanged.connect(self.load_sides)
         options(self.tournament, [(0, self.t('Обычные матчи')), *identity_choices(store.tournaments())],
-                (match.get('tournament_id') or 0) if match else tournament_id)
+                (match.get('tournament_id') if match else None) or tournament_id or 0)
         self.load_sides()
         if match and match.get('teams_manual'):
             self.amber.setCurrentIndex(max(0, self.amber.findData(match.get('amber_team_id'))))

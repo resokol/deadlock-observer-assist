@@ -213,7 +213,8 @@ def export_value(value):
 
 class HistoryPanel(QWidget):
     def __init__(self, store, translate, parent=None, *, open_error='', configure_tournaments=None,
-                 copy_tournament_url=None, show_result_config=True, current_match=lambda:None,review_match=None):
+                 copy_tournament_url=None, show_result_config=True, current_match=lambda:None,review_match=None,
+                 assignment_context=lambda: (None, None)):
         super().__init__(parent)
         self.store = store
         self.open_error = open_error
@@ -225,6 +226,7 @@ class HistoryPanel(QWidget):
         self.matches = []
         self.teams = []
         self.copy_tournament_url = copy_tournament_url
+        self.assignment_context = assignment_context
         self.current_match = current_match
         self.review_match = review_match
 
@@ -814,11 +816,16 @@ class HistoryPanel(QWidget):
         dialog.exec()
         dialog.deleteLater()
 
-    def edit_tournament(self):
+    def edit_tournament(self, *, use_current=False):
         if self.store is None:
             return
-        dialog = MatchAssignmentDialog(self, self.store, self.t, self.selected_match(),
-                                       self.tournament_filter.currentData())
+        current_id, fallback = self.assignment_context()
+        match = None if use_current else self.selected_match()
+        if match is None and current_id:
+            records = self.store.matches(match_id=str(current_id), include_incomplete=True)
+            match = next(iter(records), {'match_id': str(current_id)})
+        dialog = MatchAssignmentDialog(self, self.store, self.t, match,
+                                       fallback or self.tournament_filter.currentData())
         if dialog.exec():
             self.refresh()
         dialog.deleteLater()

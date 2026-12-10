@@ -247,6 +247,10 @@ def test_reconnect_resumes_capture_into_same_match(tmp_path, monkeypatch):
         window = StatManagerWindow(path)
         try:
             if count == 1:
+                tid = window.history_store.save_tournament('TEST_TOURNEY')
+                window.refresh_tournaments()
+                window.capture_tournament.setCurrentIndex(window.capture_tournament.findData(tid))
+                assert window._auto_hud_tournament()
                 window.start()
             else:
                 window.restore_connection()
@@ -257,6 +261,7 @@ def test_reconnect_resumes_capture_into_same_match(tmp_path, monkeypatch):
                 QTest.qWait(20)
             assert len(matches) == 1
             assert matches[0]['match_id'] == '82'
+            assert matches[0]['tournament_id'] == tid
             assert matches[0]['players'][0]['kills'] == count
         finally:
             window.close()
