@@ -23,9 +23,6 @@ jobs:
           python -m pip install .[dev,sheets]
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm ci --prefix observer_assist/source_tv --ignore-scripts --no-audit
-      - name: Verify the native operator and transport tests
-        run: |
-          python -m pytest -q tests/test_hud_manager.py tests/test_spectator_camera.py tests/test_native_match_identity.py tests/test_pov_native_slots.py tests/test_hud_feed.py tests/test_hud_import.py tests/test_broadcast_match_graphics.py tests/test_stat_manager_qt.py tests/test_stat_database_ui.py tests/test_dsm_operator_pages.py
       - name: Prepare official release assets and build both products
         run: ./.github/windows-studio/build.ps1
       - uses: actions/upload-artifact@v4
@@ -35,3 +32,17 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+      - name: Verify the native operator and transport tests
+        run: |
+          python -m pytest -q --tb=short --junit-xml=build/studio-junit.xml tests/test_external_panorama.py tests/test_panorama_two_readers.py tests/test_hud_manager.py tests/test_spectator_camera.py tests/test_native_match_identity.py tests/test_pov_native_slots.py tests/test_hud_feed.py tests/test_hud_import.py tests/test_broadcast_match_graphics.py tests/test_stat_manager_qt.py tests/test_stat_database_ui.py tests/test_dsm_operator_pages.py
+          $status = $LASTEXITCODE
+          if (Test-Path build/studio-junit.xml) {
+            [xml]$results = Get-Content -Raw build/studio-junit.xml
+            foreach ($problem in $results.SelectNodes('//failure | //error')) {
+              $summary = $problem.GetAttribute('message') -replace '[\r\n]+',' '
+              $test = $problem.ParentNode.GetAttribute('name')
+              Write-Host "::error title=${test}::$summary"
+            }
+          }
+          exit $status
