@@ -1,3 +1,5 @@
+import { installEngraving } from './engraving.js';
+
 const get = id => document.getElementById(id);
 const canvasWidth = 480;
 const canvasHeight = 110;
@@ -26,6 +28,9 @@ export function installPaperTheme(variant) {
     const hud = get('hud');
     hud.classList.add('emd-paper');
     hud.classList.toggle('paper-full', fullLayout);
+    installEngraving(hud);
+    get('hero-name').after(get('player-level'));
+    get('insecure-value').closest('dd').previousElementSibling.textContent = 'Незащ. души';
     scaleStage();
     addEventListener('resize', scaleStage);
     if (fullLayout) {
@@ -59,18 +64,18 @@ const demo = [
     [
         ['bars', 'Haze', 2, 0, 5, '6.3k', 20],
         ['spayss', 'Apollo', 4, 0, 2, '8.0k', 93],
-        ['sai', 'Abrams', 2, 0, 5, '6.8k', 64],
-        ['MikaelS', 'Lady Geist', 3, 0, 3, '6.9k', 71],
-        ['Crow', 'Mo And Krill', 0, 1, 0, '6.0k', 48],
+        ['sai', 'Solomon', 2, 0, 5, '6.8k', 64],
+        ['MikaelS', 'Silver', 3, 0, 3, '6.9k', 71],
+        ['Crow', 'Mo & Krill', 0, 1, 0, '6.0k', 48],
         ['goVnOZhui', 'Pocket', 2, 2, 1, '7.1k', 55],
     ],
     [
         ['yasinzeinab', 'Bebop', 0, 4, 0, '4.7k', 60],
         ['Xyr0', 'Calico', 0, 3, 0, '4.4k', 0],
-        ['p1rantel', 'The Doorman', 0, 1, 0, '5.1k', 66],
+        ['p1rantel', 'Sinclair', 0, 1, 0, '5.1k', 66],
         ['fendam', 'Warden', 0, 4, 0, '7.8k', 0],
-        ['empty dreams', 'Sinclair', 2, 0, 1, '7.8k', 73],
-        ['CokE', 'Ivy', 1, 1, 1, '4.6k', 33],
+        ['empty dreams', 'Ivy', 2, 0, 1, '7.8k', 73],
+        ['CokE', 'Graves', 1, 1, 1, '4.6k', 33],
     ],
 ];
 
@@ -89,7 +94,7 @@ export function paperPreview(state) {
             },
             players: lineup.map(([name, hero, kills, deaths, assists, souls, hpPercent], slot) => ({
                 name, hero, kills, deaths, assists, souls, hpPercent, level: slot ? 9 : 10,
-                ultimate: { unlocked: true, ready: [1, 2, 4, 5].includes(slot) },
+                ultimate: { unlocked: true, ready: (index === 0 ? [1, 2, 4] : [1, 3]).includes(slot) },
                 ...(index === 0 && slot === 1 ? {killStreak: 4} : {}),
                 ...(index === 0 && slot === 3 ? {killStreak: 3} : {}),
                 ...(index === 1 && slot === 1 ? {respawn: 5} : {}),
@@ -113,7 +118,7 @@ export function paperPreview(state) {
                 killStreak:0, bulletShield:[], techShield:[], inventoryGameSeconds:undefined, ownedItemIds:undefined, purchaseHistory:[],
                 nativeInvestment: {weapon:7200, vitality:4800, spirit:5700},
                 itemSlots: [], passiveItemSlots: [
-                    {name:'Extra Health'}, {name:'Extra Spirit'}, {name:'Bullet Lifesteal'}, {name:'Rapid Rounds'},
+                    {name:'Extra Regen'}, {name:'Extra Spirit'}, {name:'Battle Vest'}, {name:'Swift Striker'},
                 ],
                 abilitySlots},
             events:[{id:'emd-paper-preview-kill', kind:'kill', actor:'MikaelS', actorSide:2,
@@ -176,9 +181,12 @@ function drawHealth(health) {
         context.stroke();
     }
     for (const angle of [left, right]) {
-        const point = radius => [centerX + Math.cos(angle) * radius, centerY + Math.sin(angle) * radius];
+        const point = (radius, offset = 0) => [
+            centerX + Math.cos(angle + offset) * radius, centerY + Math.sin(angle + offset) * radius,
+        ];
         context.beginPath();
         context.moveTo(...point(376));
+        context.lineTo(...point(398, angle === left ? -.024 : .024));
         context.lineTo(...point(421));
         context.strokeStyle = '#c9ae80';
         context.stroke();
@@ -259,6 +267,7 @@ export function paintPaperTheme(state) {
         new URL(document.referrer).searchParams.get('editorMinimap') === '1';
     const sample = map.firstElementChild;
     sample.hidden = !state.preview || editorOwnsMap;
-    if (!sample.hidden && !sample.hasAttribute('src')) sample.src = '/hud-minimap.png?preview=1';
+    map.toggleAttribute('data-preview-map', !sample.hidden);
+    if (!sample.hidden && !sample.hasAttribute('src')) sample.src = 'map-preview.png';
     if (sample.hidden) sample.removeAttribute('src');
 }

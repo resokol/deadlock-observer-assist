@@ -22,7 +22,7 @@ def build(destination: Path) -> None:
                 value = source.read(name)
                 if name == 'hud.json':
                     manifest = json.loads(value)
-                    manifest.update(id=PACKAGE_ID, name='EMD.ONE · Бумажная сводка', version='1.0.0')
+                    manifest.update(id=PACKAGE_ID, name='EMD.ONE · Бумажная сводка', version='1.1.0')
                     value = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 if name == 'panel.json':
                     panel = json.loads(value)
@@ -42,6 +42,30 @@ def build(destination: Path) -> None:
                                         '<link rel="stylesheet" href="paper.css">\n'
                                         '<script defer src="/hud-client.js"></script>')
                     value = html.encode()
+                if name == 'overlay.js':
+                    script = value.decode()
+                    # Reference demo includes the event throughout preview;
+                    # live packets still use the shared event lifetime.
+                    marker = "const ordered = orderFeed(telemetry, claimEvent ? [...events,claimEvent] : events);"
+                    if script.count(marker) != 1:
+                        raise ValueError('Battle Report timeline changed. Review the preset integration.')
+                    script = script.replace(marker, """const ordered = telemetry?.matchId === 'emd-paper-preview'
+        ? events : orderFeed(telemetry, claimEvent ? [...events,claimEvent] : events);""")
+                    script = script.replace("const catalog = preview ? undefined : gameAtlas;", "const catalog = gameAtlas;")
+                    script = script.replace("if (latest && !latest.preview)", "if (latest)")
+                    script = script.replace("latest.preview ? undefined : gameAtlas", "gameAtlas")
+                    script = script.replace("const previewStart = performance.now();\n", "")
+                    # The design reference is a frozen scoreboard. The normal
+                    # live renderer still receives every incoming cooldown.
+                    script = script.replace(
+                        "const elapsed = preview ? ((performance.now() - previewStart) / 1000) % 32 : 0;",
+                        "const elapsed = 0;",
+                    )
+                    script = script.replace(
+                        "renderLoadout(selected, true, observedHero(selected, teams ?? []));",
+                        "renderLoadout(selected, true, observedHero(selected, teams ?? []), gameAtlas);",
+                    )
+                    value = script.encode()
                 if name == 'battle-report.js':
                     script = value.decode()
                     # Reuse the stock HTML, assets, controls, and renderer. The
@@ -63,8 +87,11 @@ def build(destination: Path) -> None:
     });""")
                     value = script.encode()
                 out.writestr(name, value)
-            for name in ('paper.css', 'paper.js', 'parchment.png', 'newsprint.png'):
+            for name in ('paper.css', 'paper.js', 'engraving.js', 'parchment.png', 'newsprint.png'):
                 out.write(ROOT / name, name)
+            # Use the sharper existing native map example for the frozen
+            # test scene. Live play still supplies the game window's map.
+            out.write(ROOT.parents[1] / 'tests' / 'fixtures' / 'second-minimap.png', 'map-preview.png')
 
 
 if __name__ == '__main__':
