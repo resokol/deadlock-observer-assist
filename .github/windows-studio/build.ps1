@@ -34,13 +34,10 @@ if ($inno.ExitCode) { throw "Inno Setup installer exited with $($inno.ExitCode)"
 $compiler = Join-Path $compilerRoot 'ISCC.exe'
 $out = Join-Path $root 'build/studio-packages'
 $hud = Get-Content "$PSScriptRoot/dhm-client-config.json" -Raw | ConvertFrom-Json
-$stat = Get-Content "$PSScriptRoot/dsm-client-config.json" -Raw | ConvertFrom-Json
 & ./release/windows/build.ps1 -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -Assets $assets -LicensePublicKey $hud.licenseKey -UpdatePublicKey $hud.updateKey -Channel $hud.channel -Activation $hud.activation -WithoutActivation -SetupArchX64 -OutDir $out
-& ./release/windows/build-companions.ps1 -Product dsm -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -LicensePublicKey $stat.licenseKey -StatUpdatePublicKey $stat.updateKey -StatChannel $stat.channel -Activation $stat.activation -WithoutActivation -OutDir $out
 Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r7.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r7.zip"
 $products = @(
-    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.87.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' },
-    @{ Setup='Deadlock-Stat-Manager-Setup-1.0.81.exe'; App='DeadlockStatManager.exe'; Dir='check-stat' }
+    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.87.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
 )
 foreach ($product in $products) {
     $dest = Join-Path $env:RUNNER_TEMP $product.Dir
