@@ -426,3 +426,96 @@ def test_auto_hud_context_keeps_manual_intake_tournament_available(tmp_path, app
         assert window.capture_tournament.isEnabled()
     finally:
         window.close()
+
+
+def test_sourcetv_live_status_recovers_after_stat_restart(tmp_path, app, monkeypatch):
+    from observer_assist.match_stats import match_stats
+    from stat_manager.source_tv import match_snapshot
+    from stat_manager.history_capture import HistoryCapture
+    import stat_manager.stat_manager_ui as ui
+
+    def live(mid, seconds):
+        record = {'gameSeconds': seconds, 'players': [
+            {'team': side, 'name': f'Player {side}-{i}', 'accountId': side*100+i,
+             'kills': i, 'objectiveDamage': seconds}
+            for side in (2,3) for i in range(1,7)]}
+        snapshot = match_snapshot(mid, record)
+        return match_stats({**snapshot, 'kdaSource':'sourcetv', 'sampledAt':100000+seconds},
+                           f'http://localhost/{mid}_0')
+
+    class Worker:
+        def is_alive(self):
+            return True
+
+    settings = tmp_path/'settings.json'
+    first = live('152384529',243)
+    assert first['status']=='live' and 'nativeMatchLive' not in first
+    before = ui.StatManagerWindow(settings, start_workers=False)
+    try:
+        HistoryCapture(before.history_store,season='').observe('match',first)
+        before.history_store.record_match(live('152384530',100))
+    finally:
+        before.close()
+
+    now = [1000.]
+    monkeypatch.setattr(ui,'monotonic',lambda:now[0])
+    window = ui.StatManagerWindow(settings, start_workers=False)
+    try:
+        window.open_section('database',tab='records')
+        panel = window.database_panel
+        panel.query.setText('152384529')
+        def status():
+            model = panel.table.model()
+            assert model.rowCount()==1
+            return model.index(0,1).data()
+        def feed(frame):
+            now[0] += 1
+            window.events.put((window.generation,'match',frame))
+            window.refresh()
+        assert status()=='Промежуточный'
+
+        window.worker = Worker()
+        # A resumed stream must mark the same durable row live, even when
+        # the UI has not yet received another history-write notification.
+        second = live('152384529',244)
+        feed(second)
+        assert status()=='Идёт матч'
+        assert window._all_current_native_matches() is None
+        assert panel._is_current_live({'match_id':'152384529'})
+        assert not panel._is_current_live({'match_id':'152384530'})
+        assert not panel.edit_button.isEnabled()
+        capture = HistoryCapture(window.history_store,season='')
+        capture.observe('match',second)
+        rows = window.history_store.database_records('matches')
+        assert len([r for r in rows if r['match_id']=='152384529'])==1
+        assert not next(r for r in rows if r['match_id']=='152384529')['final']
+
+        # No fresh frames: the visible table reverts without a DB write.
+        now[0] += 6
+        window.refresh()
+        assert status()=='Промежуточный'
+        feed(live('152384529',250))
+        assert status()=='Идёт матч'
+
+        # A live source for another match cannot keep this row live.
+        feed(live('152384530',101))
+        assert status()=='Промежуточный'
+        panel.query.setText('152384530')
+        assert status()=='Идёт матч'
+        feed({**live('152384530',102),'status':'waiting','teams':[]})
+        assert status()=='Промежуточный'
+        feed(live('152384530',103))
+        assert status()=='Идёт матч'
+        feed({**live('152384530',104),'nativeMatchLive':False})
+        assert status()=='Промежуточный'
+        feed({**live('152384530',105),'final':True})
+        assert status()=='Промежуточный'
+        feed(live('152384530',106))
+        assert status()=='Идёт матч'
+        window.stop_event.set()
+        now[0] += 1
+        window.refresh()
+        assert status()=='Промежуточный'
+    finally:
+        window.worker = None
+        window.close()

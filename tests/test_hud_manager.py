@@ -484,7 +484,18 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
         bridge = window._start_overlay_server()
-        pov_url = window.live_stats._export.pov_url
+        # Both clipboard buttons must supply a URL understood by the
+        # currently installed companion versions, without key input.
+        from urllib.parse import parse_qs, urlsplit
+        window.live_stats.copy_json.click()
+        stat_url = QApplication.clipboard().text()
+        assert stat_url == window.live_stats._export.url
+        assert not urlsplit(stat_url).query
+        window.live_stats.copy_pov_json.click()
+        pov_url = QApplication.clipboard().text()
+        assert pov_url == window.live_stats._export.pov_url
+        keys = parse_qs(urlsplit(pov_url).query).get('token',[])
+        assert len(keys)==1 and keys[0]==settings.value('statsExportToken')
         checkbox = window.hud_library.desktop_overlay
         assert checkbox.isChecked()
         window.json_mode.click()
@@ -925,7 +936,8 @@ def test_data_workspace_has_only_match_source_and_two_lan_links(app, settings, t
     monkeypatch.setattr('observer_assist.live_stats_panel.lan_interfaces',
                         lambda: [('Test interface', IPv4Interface('127.0.0.1/8'))])
     stat_url = 'http://127.0.0.1:53558/api/v1/stats'
-    pov_url = 'http://127.0.0.1:53558/api/v1/pov/match'
+    pov_url = 'http://127.0.0.1:53558/api/v1/pov/match?token=test'
+    settings.setValue('statsExportToken','test')
     export = Mock(url=stat_url, pov_url=pov_url, address='127.0.0.1', port=53558)
     monkeypatch.setattr('observer_assist.live_stats_panel.StatsLanServer', Mock(return_value=export))
     window = HudManager(settings, hud_directory=tmp_path/'HUDs')
@@ -1232,8 +1244,12 @@ def test_json_mode_suspends_all_local_graphics_and_reuses_preferences(app, setti
 
 def test_manual_sourcetv_statistics_reach_lan_without_fabricating_pov_and_native_wins(app,settings,tmp_path,monkeypatch):
     from stat_manager.hud_feed import HudReader
-    from stat_manager.stat_manager import get_json
+    from stat_manager.stat_manager import get_json, panorama_endpoints
     monkeypatch.setattr(HudManager,'_start_panorama_log',lambda *_:None)
+    monkeypatch.setattr('observer_assist.live_stats_panel.StatsLanServer',partial(StatsLanServer,port=0))
+    monkeypatch.setattr('observer_assist.live_stats_panel.lan_interfaces',
+                        lambda:[('Loopback',IPv4Interface('127.0.0.1/8'))])
+    settings.setValue('statsExportEnabled',True)
     settings.setValue('showHudMonitor',False)
     settings.setValue('observerGraphicsEnabled',False)
     window=HudManager(settings,hud_directory=tmp_path/'HUDs')
@@ -1247,15 +1263,19 @@ def test_manual_sourcetv_statistics_reach_lan_without_fabricating_pov_and_native
         source.consume({'type':'snapshot','matchId':mid,'gameSeconds':946,'players':rows})
         server=window._telemetry
         assert server is not None and server._hud_telemetry is None
-        lan=StatsLanServer('127.0.0.1/8',None,server.stats,read_only_local=True,port=0,
-                          all_snapshot=server.all_stats,pov_snapshot=server.pov_match)
+        lan=window.live_stats._export
         try:
-            frame=HudReader().read('match',get_json(lan.url))
+            window.live_stats.copy_json.click()
+            stat_url=QApplication.clipboard().text()
+            window.live_stats.copy_pov_json.click()
+            pov_url=QApplication.clipboard().text()
+            assert stat_url==lan.url and pov_url==lan.pov_url
+            frame=HudReader().read('hud',get_json(panorama_endpoints(stat_url)['hud']))
             assert frame['matchId']==mid and frame['gameClock']=='15:46'
             assert len([p for t in frame['teams'] for p in t['players']])==12
             assert [p['objectiveDamage'] for p in frame['teams'][0]['players']]==[0,500,1000,1500,2000,2500]
             assert frame['kdaSource']=='sourcetv' and window._observed_match_id==mid
-            assert get_json(lan.pov_url)['status']!='live'
+            assert get_json(pov_url)['status']!='live'
             log=Mock(match_id=None,broadcast_url=None)
             log.poll.return_value=None;log.telemetry.return_value=None;log.pov_telemetry.return_value=None
             log.minimap_state.return_value=None;log.drain_final_matches.return_value=[]
@@ -1275,5 +1295,5 @@ def test_manual_sourcetv_statistics_reach_lan_without_fabricating_pov_and_native
             assert server.stats()['matchId']==mid
             source.stop()
             assert server.stats()['status']=='waiting'
-        finally:lan.close()
+        finally:window.live_stats.stop()
     finally:window.close()

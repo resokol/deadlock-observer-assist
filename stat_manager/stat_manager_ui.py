@@ -50,7 +50,7 @@ from .qt_settings import JsonSettings, MODE_IDS, SOURCE_IDS, migrate_settings
 from .qt_tournaments import needs_roster_review, choice, identity_choices
 from .qt_widgets import CATEGORIES, LAYOUTS, ColumnDialog, TextBindings, column_caption, label, options, select, table_view
 from .source_tv import validate_match_id
-from .multi_hud import hud_urls, run_parallel, source_key
+from .multi_hud import hud_urls, run_parallel, source_key, valid_frame, terminal
 from .portable_backup import create_backup, restore_backup, schedule_restore, apply_restore, PENDING_RESTORE
 from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEdit, QueueRefresh
 from contextlib import nullcontext
@@ -174,6 +174,7 @@ class StatManagerWindow(QWidget):
         self._queue_details = {}
         self._advanced_navigation = False
         self._native_match_received = float('-inf')
+        self._database_live_ids = frozenset()
         self.prediction_stopped = False
         self.slots = []
         self.match_id = None
@@ -737,7 +738,7 @@ class StatManagerWindow(QWidget):
         self.database_tab_indexes = {}
         self.database_panel = DatabasePanel(self.history_store, self.t, self, open_error=history_error)
         self.database_panel.changed.connect(self.database_data_changed)
-        self.database_panel.current_live_match=self._all_current_native_matches
+        self.database_panel.current_live_match=self._current_database_matches
         self.history_panel = HistoryPanel(self.history_store, self.t, self, open_error=history_error,
                                           copy_tournament_url=self.copy_tournament_url,
                                           show_result_config=False,current_match=self._all_current_native_matches,
@@ -2866,6 +2867,17 @@ class StatManagerWindow(QWidget):
             return
         if changed:
             self.update_views()
+        # Live status can change without a durable history write (reconnect,
+        # disconnect, or a frozen stream). Refresh the visible records once
+        # on that transition, including when no more events arrive.
+        current = self._current_database_matches()
+        current = current if isinstance(current,(list,tuple)) else [current]
+        ids = frozenset(str(frame['matchId']) for frame in current if frame)
+        if ids != self._database_live_ids:
+            self._database_live_ids = ids
+            if (self.sections.currentIndex()==self.page_indexes['database'] and
+                    self.database_tabs.currentIndex()==self.database_tab_indexes['records']):
+                self.history_dirty = True
         self._flush_history_refresh()
 
     def _flush_history_refresh(self):
@@ -2905,6 +2917,27 @@ class StatManagerWindow(QWidget):
                 monotonic()-self._native_match_received <= 5 and isinstance(value,dict) and
                 value.get('nativeMatchLive') is True and value.get('matchEnded') is False and
                 value.get('matchId')):
+            return value
+        return None
+
+    def _current_database_matches(self):
+        # The DB status is an operator-facing indication of live collection,
+        # not evidence that can reopen a durable final or certify match end.
+        # Explicit SourceTV in HUD Manager has no nativeMatchLive flag.
+        if (self.worker is None or not self.worker.is_alive() or self.stop_event.is_set()
+                or monotonic()-self._native_match_received > 5):
+            return None
+        if self.parallel_active:
+            return self.multi_live_frames
+        value = self.snapshots.get('match')
+        if not isinstance(value,dict) or terminal(value):
+            return None
+        native = self._current_native_match()
+        if native is not None:
+            return native
+        if (value.get('nativeMatchLive') is None and value.get('status')=='live'
+                and (value.get('kdaSource')=='sourcetv' or self.source_kind.currentData()=='source_tv')
+                and valid_frame(value)):
             return value
         return None
 
@@ -3009,6 +3042,7 @@ class StatManagerWindow(QWidget):
         elif kind == 'source_error':
             self.source_error(value)
         elif kind == 'hud_stale':
+            self._native_match_received = float('-inf')
             self.source_indicator.setText(self.source_kind.currentText() + ' · ' + self.t('Ожидание данных'))
             self.set_status('Ожидание сигнала · последние полученные данные')
         elif kind == 'source_ready':

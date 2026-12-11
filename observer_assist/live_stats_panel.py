@@ -1,9 +1,10 @@
 """Controls for the independent OBS table and the LAN statistics feed."""
 
 from ipaddress import IPv4Interface
+from secrets import token_urlsafe
 import sys
 
-from PySide6.QtCore import Qt, QTimer, QUrl, QSignalBlocker
+from PySide6.QtCore import Qt, QTimer, QUrl, QSignalBlocker, QSettings
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
@@ -480,9 +481,20 @@ class LiveStatsPanel(QGroupBox):
         if not address:
             self._status('Локальный IPv4-адрес не найден.')
             return
+        # POV 2.8.17 requires one nonempty token in its copied URL even
+        # on a read-only local HUD. Preserve the old persisted value so
+        # already copied POV links keep working; there is no key control.
+        token = self.settings.value('statsExportToken', '', type=str)
+        if not token or not token.isascii():
+            token = token_urlsafe(24)
+            self.settings.setValue('statsExportToken', token)
+            self.settings.sync()
+            if self.settings.status() != QSettings.Status.NoError:
+                self._status('Не удалось сохранить код подключения.')
+                return
         try:
             bridge = self.start_server()
-            self._export = StatsLanServer(address, None, bridge.stats, read_only_local=True, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
+            self._export = StatsLanServer(address, token, bridge.stats, read_only_local=True, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
                                           assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats,
                                           all_snapshot=bridge.all_stats, pov_snapshot=bridge.pov_match,
                                           player_card_snapshot=bridge.player_card, analytics_snapshot=bridge.tournament_analytics,

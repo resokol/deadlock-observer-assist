@@ -2,10 +2,18 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from urllib.error import HTTPError
+import os
+import importlib
+import importlib.util
+import sys
 import shutil
 import subprocess
 
 import pytest
+
+
 from observer_assist.build_panorama_health import ADDON_SCRIPT, compose_sampler, read_resource, read_vpk, write_resource, write_vpk
 from observer_assist.hud_match_backup import MatchBackup
 from observer_assist.match_stats import StatsLanServer
@@ -15,14 +23,34 @@ from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
 from observer_assist.pov_match_data import read_pov_snapshot
 from stat_manager.history import HistoryStore
 from stat_manager.hud_feed import HudReader
-from stat_manager.stat_manager import MatchState, final_matches_endpoint, get_final_matches_page, get_json
+from stat_manager.stat_manager import MatchState, final_matches_endpoint, get_final_matches_page, get_json, panorama_endpoints
 from tools.build_standalone_stats_mod import LAYOUTS, build
+
+
+@pytest.fixture(scope='session')
+def installed_pov_reader():
+    """Optionally exercise the exact staged POV build, not a reimplemented reader."""
+    location = os.environ.get('DHM_TEST_POV_PACKAGE')
+    if not location:
+        yield None
+        return
+    from PySide6.QtWidgets import QApplication
+    package = Path(location)
+    alias = '_installed_pov_qa'
+    spec = importlib.util.spec_from_file_location(alias, package/'__init__.py',
+                                                   submodule_search_locations=[str(package)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[alias] = module
+    spec.loader.exec_module(module)
+    remote = importlib.import_module(alias+'.pov_remote')
+    app = QApplication.instance() or QApplication([])
+    yield remote.PovRemote
 
 
 @pytest.mark.parametrize('mode', ['managed-full', 'standalone-data', 'external-full'])
 @pytest.mark.parametrize('identity', ['explicit', 'hud-only'])
 @pytest.mark.parametrize('read_only',[False,True])
-def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,read_only):
+def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,read_only,installed_pov_reader):
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js is required to run the native Panorama scripts')
@@ -52,8 +80,21 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
             # The fixture reuses historical match IDs with synthetic results.
             # Exercise native terminal updates, not the public metadata API.
             winner_metadata=lambda _ident: None)))
-        lan = resources.enter_context(closing(StatsLanServer('127.0.0.1/8', None if read_only else 'test', hud.stats, port=0, read_only_local=read_only,
-            pov_snapshot=hud.pov_match, final_match_page=hud.final_match_page)))
+        lan = resources.enter_context(closing(StatsLanServer('127.0.0.1/8', 'test', hud.stats, port=0, read_only_local=read_only,
+            pov_snapshot=hud.pov_match, all_snapshot=hud.all_stats, final_match_page=hud.final_match_page)))
+        # POV 2.8.17 checks the token before issuing any HTTP request.
+        # DSM 1.0.79/80 instead uses a bare stats URL in read-only mode.
+        assert parse_qs(urlsplit(lan.pov_url).query)=={'token':['test']}
+        assert bool(urlsplit(lan.url).query) is not read_only
+        with pytest.raises(HTTPError) as rejected:
+            get_json(lan.pov_url.replace('token=test','token=wrong'))
+        assert rejected.value.code==403
+        if installed_pov_reader:
+            remote = installed_pov_reader(by_position=True)
+            resources.callback(remote.stop)
+            assert remote.set_url(lan.pov_url)
+        else:
+            remote = None
         clients = resources.enter_context(ThreadPoolExecutor(2))
         stat, state = HudReader(), MatchState()
         subprocess.run([node, fixture, tmp_path, entry, session, identity], check=True)
@@ -69,10 +110,28 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
             hud.publish(sampler.telemetry(), match_id=sampler.match_id, pov_value=sampler.pov_telemetry())
             backup.flush()
             if step in ('live', 'next'):
-                stats = clients.submit(get_json, lan.url)
-                positions = clients.submit(get_json, lan.pov_url)
-                frame = stat.read('match', stats.result())
-                pov = read_pov_snapshot(positions.result(), by_position=True)
+                # DSM's production reader uses the atomic endpoint derived
+                # from the copied (tokenless) stats URL, and may fall back to
+                # the individual routes, including POV, without a key.
+                routes = panorama_endpoints(lan.url)
+                stats = clients.submit(get_json, routes['hud'])
+                legacy = clients.submit(get_json, routes['match'])
+                if remote:
+                    # Exercise actual Qt URL validation, polling, response
+                    # parsing, and match-change handling in installed POV.
+                    from PySide6.QtTest import QTest
+                    for _ in range(150):
+                        if remote.snapshot and remote.snapshot.match_id == mid:
+                            break
+                        QTest.qWait(20)
+                    pov = remote.snapshot
+                    assert pov is not None
+                else:
+                    positions = clients.submit(get_json, lan.pov_url)
+                    pov = read_pov_snapshot(positions.result(), by_position=True)
+                frame = stat.read('hud', stats.result())
+                assert legacy.result()['matchId']==mid
+                assert get_json(routes['pov'])['panorama_match_id']==mid
                 assert frame['matchId'] == pov.match_id == mid
                 names = tuple(p['name'] for team in frame['teams'] for p in team['players'])
                 assert names == pov.names and len(names) == 12

@@ -401,7 +401,7 @@ def test_hud_stats_lan_starts_automatically_without_operator_token(tmp_path, mon
     panel=LiveStatsPanel(settings,Mock())
     try:
         panel.start_automatic_lan()
-        assert panel.share.isChecked() and factory.call_args.args[1] is None
+        assert panel.share.isChecked() and factory.call_args.args[1]=='legacy-private-key'
         assert factory.call_args.kwargs['read_only_local'] is True
         assert not hasattr(panel,'stats_token')
         assert settings.value('statsExportToken')=='legacy-private-key'
