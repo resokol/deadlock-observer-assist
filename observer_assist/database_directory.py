@@ -156,13 +156,15 @@ def choose_database_directory(parent, storage, tr):
 def database_directory_controls(parent, storage, tr):
     from PySide6.QtCore import Qt, QUrl
     from PySide6.QtGui import QDesktopServices
-    from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMessageBox
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy
     panel = QWidget(parent)
     layout = QVBoxLayout(panel)
     layout.setContentsMargins(0,0,0,0)
     current = QLabel()
     current.setTextFormat(Qt.TextFormat.PlainText)
     current.setWordWrap(True)
+    # Long Windows database paths must not force the workspace wider.
+    current.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     current.setProperty('i18nUserData',True)
     current.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     layout.addWidget(current)
@@ -181,6 +183,7 @@ def database_directory_controls(parent, storage, tr):
         if storage.error:
             text += '\n' + tr('Не удалось перенести базу; используется прежняя папка.') + ' ' + storage.error
         current.setText(text)
+        current.setToolTip(text)
 
     def choose():
         choose_database_directory(parent, storage, tr)

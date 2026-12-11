@@ -153,7 +153,8 @@ class HudManager(QWidget):
 
         series = QGroupBox('Серия матчей')
         series_layout = QVBoxLayout(series)
-        controls = QHBoxLayout()
+        controls = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.series_controls=controls
         self.series_best_of = QComboBox()
         self.series_best_of.setProperty("numericSetting", True)
         for games in range(1, 10):
@@ -836,6 +837,7 @@ class HudManager(QWidget):
         self.hud_library.set_workspace_width(width)
         wide = width >= 900
         content_width=width-(235 if wide else 40)
+        self.series_controls.setDirection(QBoxLayout.Direction.LeftToRight if content_width>=850 else QBoxLayout.Direction.TopToBottom)
         if hasattr(self,'desk'):
             for page in (self.desk.teams,self.desk.players,self.desk.matches,self.desk.tournaments):
                 page.set_workspace_width(content_width)

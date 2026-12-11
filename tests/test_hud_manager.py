@@ -12,7 +12,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import pytest
 from PySide6.QtCore import QRect, QSettings
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from observer_assist import minimap_local, panorama_mount, steam, win32
 from observer_assist.capture import WindowSnapshot
@@ -869,7 +869,7 @@ def test_swap_minimap_palette_changes_colors_only(app, settings, tmp_path):
 
 
 def test_operator_workspace_has_quick_links_and_collapsible_settings(app, settings, tmp_path):
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
     window=HudManager(settings,hud_directory=tmp_path/'HUDs')
     try:
         tid=window.tournament_store.create('Cup')
@@ -1015,7 +1015,10 @@ def test_broadcast_desk_layout_at_operator_sizes(app, settings, tmp_path):
                 window._open_section(index)
                 app.processEvents()
                 page=window.sections.currentWidget()
-                assert page.horizontalScrollBar().maximum()==0, (index,size,page.horizontalScrollBar().maximum())
+                assert page.horizontalScrollBar().maximum()==0, (index,size,page.horizontalScrollBar().maximum(),
+                    sorted([(w.minimumSizeHint().width(),type(w).__name__,w.objectName(),
+                             w.text() if hasattr(w,'text') else w.title() if hasattr(w,'title') else '')
+                            for w in page.widget().findChildren(QWidget) if w.isVisibleTo(page.widget())],reverse=True)[:8])
                 assert page.widget().width()>=page.viewport().width()-2
             assert all(window._rail.rect().contains(b.geometry()) for b in [window._quick_button,*(window._sections.button(i) for i in window._primary_sections)])
     finally:
