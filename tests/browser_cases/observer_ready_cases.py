@@ -303,12 +303,16 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
             const p=d.querySelector('.roster-portrait[data-streak="4"]');
             if (!p) return null;
             const style=d.defaultView.getComputedStyle(p,'::before');
-            return style.animationName==='hud-streak-flow' && style.backgroundImage.includes('/hud-streak-ring.svg')
-                ? style.backgroundPositionX : null;
+            const reduced=d.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            return style.backgroundImage.includes('/hud-streak-ring.svg') &&
+                style.animationName===(reduced?'none':'hud-streak-flow')
+                ? JSON.stringify({reduced:reduced,position:style.backgroundPositionX}) : null;
         })()"""
+        import json
         for surface in (capture.page,desktop_page):
             first=wait_for(lambda:js(surface,flame_position))
-            wait_for(lambda:(value:=js(surface,flame_position)) and value!=first)
+            if not json.loads(first)['reduced']:
+                wait_for(lambda:(value:=js(surface,flame_position)) and value!=first)
     finally:
         capture.close()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

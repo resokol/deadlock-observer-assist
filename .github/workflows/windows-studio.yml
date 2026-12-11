@@ -38,7 +38,14 @@ jobs:
           exit $status
       - name: Verify actual overlay WebEngine rendering and transition
         run: |
-          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant or renders_readable_structures"
+          # Native HWND style checks require the Windows platform plugin,
+          # not Qt's synthetic offscreen window IDs.
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QTWEBENGINE_DISABLE_SANDBOX = '1'
+          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "renders_readable_structures"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify Panorama scripts
         run: |
