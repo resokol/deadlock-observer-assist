@@ -4,6 +4,41 @@ from collections import Counter, defaultdict
 from observer_assist.broadcast_competition import resolve_series, standings, swiss_standings
 
 
+
+def _stage_names(series,groups):
+    primary=('Группа '+groups[series['group']] if series.get('group') in groups else
+             'Swiss' if series.get('swissRound') else 'Плей-офф' if series.get('bracket') else series.get('label') or '')
+    names={primary,series.get('label') or ''}
+    if series.get('swissRound'):
+        names.add(f"Swiss · Раунд {series['swissRound']}")
+    return primary,names
+
+
+def calendar_stages(store,tid):
+    """Expose the HUD's planned stages even before their first completed map."""
+    tournament=store.hud_tournament_data(tid)
+    plan=(tournament or {}).get('competition') or {}
+    groups={g['id']:g['name'] for g in plan.get('groups',[])}
+    stages=defaultdict(set)
+    for group in groups.values():stages['Группа '+group]
+    if plan.get('swiss'):stages['Swiss']
+    for s in plan.get('series',[]):
+        _,names=_stage_names(s,groups)
+        for name in names-{''}:
+            stages[name].update(str(mid) for mid in s.get('matches',[]))
+    return dict(stages)
+
+
+def calendar_scoped_matches(store,tid,season=None,**filters):
+    if season is None:return store.matches(tournament_id=tid,**filters)
+    ids=calendar_stages(store,tid).get(season,set())
+    if not ids:return store.matches(tournament_id=tid,season=season,**filters)
+    # A named calendar phase can contain several rounds; exact map bindings
+    # supplement the stored stage labels without guessing from names/dates.
+    return [m for m in store.matches(tournament_id=tid,**filters)
+            if m['season']==season or m['match_id'] in ids]
+
+
 def calendar_report(store,tid,season,selected):
     tournament=store.hud_tournament_data(tid)
     if not tournament or not (plan:=tournament.get('competition')) or not plan.get('series'):
@@ -16,8 +51,8 @@ def calendar_report(store,tid,season,selected):
     results=defaultdict(Counter)
     for s in resolve_series(tournament):
         a,b=s['teams']
-        stage=('Группа '+groups[s['group']] if s['group'] in groups else 'Swiss' if s.get('swissRound') else 'Плей-офф' if s['bracket'] else s['label'] or '')
-        if season is not None and season not in (stage,s['label']):continue
+        stage,names_for_stage=_stage_names(s,groups)
+        if season is not None and season not in names_for_stage:continue
         if selected is not None and not selected.intersection((mapping.get(a),mapping.get(b))):continue
         if s['status'] in ('cancelled','bye'):continue
         series.append({'series_id':s['id'],'title':s['label'],'season':stage,'team_a':names.get(a),'team_b':names.get(b),
@@ -38,7 +73,7 @@ def calendar_report(store,tid,season,selected):
                      'series_wins':count['wins'],'series_losses':count['losses'],'series_draws':count['draws'],
                      'stage_outcome':None,'result_status':'confirmed' if count['played'] else 'no_result'})
     maps=defaultdict(Counter)
-    for match in store.matches(tournament_id=tid,season=season):
+    for match in calendar_scoped_matches(store,tid,season):
         if match['winning_side'] not in (2,3):continue
         for side,key in [(2,'amber_team_id'),(3,'sapphire_team_id')]:
             if match[key] is not None:

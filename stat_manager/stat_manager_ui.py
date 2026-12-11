@@ -2233,7 +2233,9 @@ class StatManagerWindow(QWidget):
     def refresh_broadcast_scopes(self,*_):
         tid=self.broadcast_tournament.currentData()
         matches=self.history_store.matches(tournament_id=tid) if self.history_store and tid else []
-        stages=list(dict.fromkeys([*(self.history_store.journal_stages(tid) if self.history_store and tid else []),
+        from .hud_competition_reports import calendar_stages
+        stages=list(dict.fromkeys([*(calendar_stages(self.history_store,tid) if self.history_store and tid else []),
+                *(self.history_store.journal_stages(tid) if self.history_store and tid else []),
                 *(m['season'] for m in matches), *([self.season_input.text().strip()] if tid==self.tournament_context and self.season_input.text().strip() else [])]))
         choices=[('season-all',self.t('Весь турнир'))]+[(season_export_id(s),s or self.t('Без сезона')) for s in stages]
         zone=self.history_store.timezone if self.history_store else None
@@ -2278,7 +2280,8 @@ class StatManagerWindow(QWidget):
             for entry in store.sheet_roster_entries(tid):
                 if entry.team in names and entry.account:
                     players[f'account:{entry.account}']=f'{entry.name} · {entry.team}'
-            for match in store.matches(tournament_id=tid,season=season,start=day,end=day):
+            from .hud_competition_reports import calendar_scoped_matches
+            for match in calendar_scoped_matches(store,tid,season,start=day,end=day):
                 for p in match['players']:
                     if selected is not None and match['amber_team_id' if p['side']==2 else 'sapphire_team_id'] not in selected:
                         continue

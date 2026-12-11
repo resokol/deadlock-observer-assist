@@ -53,7 +53,8 @@ class ReportScope:
 
     def matches(self,store,*,include_incomplete=False):
         if self.missing:return []
-        rows=store.matches(tournament_id=self.tournament_id,season=self.season,start=self.day,end=self.day,include_incomplete=include_incomplete)
+        from .hud_competition_reports import calendar_scoped_matches
+        rows=calendar_scoped_matches(store,self.tournament_id,self.season,start=self.day,end=self.day,include_incomplete=include_incomplete)
         if self.teams is not None:
             rows=[m for m in rows if m['amber_team_id'] and m['sapphire_team_id']
                   and m['amber_team_id']!=m['sapphire_team_id']
@@ -79,6 +80,10 @@ def parse_report_scope(store,identifier):
     missing=False
     if period_key is not None:
         season=store.stage_scope_name(tid,period_key)
+        if season is None:
+            from .hud_competition_reports import calendar_stages
+            from observer_assist.dsm_overlay_history import stage_scope_key
+            season=next((stage for stage in calendar_stages(store,tid) if stage_scope_key(stage)==period_key),None)
         missing=season is None
     selected=(store.advanced_team_ids(tid,cohort_key) if cohort_key is not None else
               store.qualified_team_ids(tid) if qualified else None)
@@ -252,7 +257,8 @@ def _report_table(store,identifier):
         for match in matches:
             for p in match['players']:
                 if own_player(match,p):groups[p['identity']].append(p)
-        summary_filters=filters if selected is None else {**filters,'team_ids':sorted(selected),'require_assigned':True}
+        precise={'tournament_id':tid,'match_ids':[m['match_id'] for m in matches]}
+        summary_filters=precise if selected is None else {**precise,'team_ids':sorted(selected),'require_assigned':True}
         if scope.players is not None:summary_filters={**summary_filters,'identities':sorted(scope.players)}
         return _table(PLAYER_FIELDS,({**r,**_totals(groups[r['identity']]),'name':groups[r['identity']][-1]['name'],
                                     'kda_x100':r['kda']*100 if r['kda'] is not None else None,

@@ -1359,11 +1359,17 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
 
     def _filter(self, *, start=None, end=None, season=None, account_id=None, hero_id=None,
                 include_incomplete=False, tournament_id=None, team_id=None, opponent_id=None, own_team_only=False,
-                include_hidden=False, match_id=None, team_ids=None, require_assigned=False, identities=None):
+                include_hidden=False, match_id=None, team_ids=None, require_assigned=False, identities=None, match_ids=None):
         clauses, values = [], []
         if match_id is not None:
             clauses.append('m.match_id=?')
             values.append(str(match_id))
+        if match_ids is not None:
+            exact=tuple(dict.fromkeys(str(v) for v in match_ids))
+            if exact:
+                clauses.append('m.match_id IN ('+','.join('?' for _ in exact)+')')
+                values.extend(exact)
+            else:clauses.append('0')
         if not include_hidden:
             clauses.append("NOT EXISTS (SELECT 1 FROM history_local_changes hc WHERE hc.match_id=m.match_id AND hc.action='hidden')")
             clauses.append("NOT EXISTS (SELECT 1 FROM history_cleared_matches hc WHERE hc.match_id=m.match_id)")
