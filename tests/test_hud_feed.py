@@ -124,6 +124,7 @@ def test_http_hud_and_pov_share_game_while_stat_restarts(tmp_path):
                     if kind=='match':
                         parsed.append(data)
                 out = tmp_path/'live.csv'
+                out.unlink(missing_ok=True)
                 args = Namespace(source=lan.url, template=None, archive=tmp_path/'shots.jsonl',
                                  csv=out, sheet=None, hidden_king_side=3, load_saved_kda=db.saved_live_players)
                 stop=Event()
@@ -135,9 +136,13 @@ def test_http_hud_and_pov_share_game_while_stat_restarts(tmp_path):
                 thread=Thread(target=work)
                 thread.start()
                 try:
-                    deadline = monotonic()+8
-                    while monotonic()<deadline and not any(str(f.get('matchId'))==expected_id for f in parsed):
+                    deadline = monotonic()+15
+                    # The live observation and the CSV writer are separate
+                    # threads. Don't stop the collector while its first write
+                    # is still queued, especially on a slow Windows runner.
+                    while monotonic()<deadline and (not out.exists() or not any(str(f.get('matchId'))==expected_id for f in parsed)):
                         stop.wait(.03)
+                    assert out.exists(), (failures,parsed)
                     frame=next(f for f in reversed(parsed) if str(f.get('matchId'))==expected_id)
                     pov=read_pov_snapshot(get_json(panorama_endpoints(lan.url)['pov']), by_position=True)
                     assert pov.match_id==expected_id and len(pov.names)==12
@@ -151,6 +156,7 @@ def test_http_hud_and_pov_share_game_while_stat_restarts(tmp_path):
                             for p in team['players']:
                                 p['name']+=' new'
                         publish(new,next_id,decoder)
+                        deadline=monotonic()+15
                         while monotonic()<deadline and not any(f.get('matchId')==next_id for f in parsed):
                             stop.wait(.03)
                         next_frame=next(f for f in parsed if f.get('matchId')==next_id)

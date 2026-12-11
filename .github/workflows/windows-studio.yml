@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  package:
+  verify:
     runs-on: windows-2025
     timeout-minutes: 80
     steps:
@@ -41,6 +41,24 @@ jobs:
           $scripts = Get-ChildItem tests -Include '*.test.cjs','*.test.mjs' -File -Recurse | ForEach-Object { $_.FullName }
           node --test $scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.0'
+      - name: Install build dependencies
+        run: |
+          python -m pip install .[dev,sheets]
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --prefix observer_assist/source_tv --ignore-scripts --no-audit
       - name: Package Stat Manager only
         run: |
           try { ./.github/windows-studio/build-stat.ps1 }
