@@ -912,8 +912,8 @@ class HudSettingsDialog(QDialog):
             self.preview.setPage(HudPage(preview_url,self.preview))
             self.preview.page().setBackgroundColor(QColor('#141713'))
             self.preview.setUrl(QUrl(preview_url))
-            preview_layout.addWidget(self.preview)
-            preview_layout.addStretch()
+            preview_layout.addWidget(self.preview,1)
+            preview_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
             body.addWidget(preview_panel,3)
         elif fallback.exists():
             preview_panel=QGroupBox('Статический предпросмотр · сервер недоступен')

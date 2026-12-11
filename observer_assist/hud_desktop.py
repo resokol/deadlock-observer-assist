@@ -4,7 +4,7 @@ import json
 import sys
 from time import monotonic
 
-from PySide6.QtCore import QEvent, QObject, QRect, QTimer, Qt, QUrl, QUrlQuery, Signal
+from PySide6.QtCore import QSize, QEvent, QObject, QRect, QTimer, Qt, QUrl, QUrlQuery, Signal
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -70,15 +70,24 @@ class HudPage(QWebEnginePage):
 
 
 class HudMonitor(QWebEngineView):
-    """Fit a full broadcast canvas into the operator window."""
+    """A bounded viewport; the HTML frame performs aspect fitting.
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        size = event.size()
-        target = min(425,max(200, round(size.width() * 9 / 16)))
-        if self.height() != target:
-            self.setFixedHeight(target)
+    Never change widget geometry inside resizeEvent. QtWebEngine can commit
+    the earlier 30px viewport while the enclosing Qt widget grows.
+    """
+    def __init__(self,parent=None):
+        from PySide6.QtWidgets import QSizePolicy
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Preferred)
+        self.setMinimumHeight(220)
+        self.setMaximumHeight(425)
         self.setZoomFactor(1.0)
+
+    def sizeHint(self):
+        return QSize(640,360)
+
+    def minimumSizeHint(self):
+        return QSize(260,220)
 
 
 class TelemetryInspector(QDialog):
