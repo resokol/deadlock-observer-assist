@@ -10,7 +10,7 @@ from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTi
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel, QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QLabel, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import steam
@@ -47,6 +47,30 @@ from .win32 import set_dpi_awareness
 APP_ICON = Path(__file__).with_name('assets') / 'dhm.ico'
 
 
+class HeaderTournamentLabel(QLabel):
+    """A compact, readable tournament name; long names remain in the tooltip."""
+    def __init__(self):
+        super().__init__()
+        self._full=''
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setMinimumWidth(60)
+        self.setMaximumWidth(300)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+
+    def set_full_text(self,text):
+        self._full=text
+        self.setToolTip(text)
+        self._fit_text()
+
+    def _fit_text(self):
+        self.setText(self.fontMetrics().elidedText(self._full,Qt.TextElideMode.ElideRight,
+                                                   max(1,self.contentsRect().width()-2)))
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self._fit_text()
+
+
 class HudManager(QWidget):
     def __init__(self, settings=None, hud_directory=None, *, release=None):
         super().__init__()
@@ -62,7 +86,6 @@ class HudManager(QWidget):
         self._match_backup = None
         self._broadcast_kda = BroadcastKda(self)
         self._desktop_hud = None
-        self._obs_desktop_owned = False
         self._local_minimap = None
         self._studio = None
         self._help_dialog = None
@@ -213,7 +236,6 @@ class HudManager(QWidget):
 
         self.hud_library = HudLibrary(self.hud_packages, self.settings, self._start_overlay_server)
         self.hud_library.desktop_overlay.toggled.connect(self._toggle_desktop_hud)
-        self.hud_library.obs_capture_changed.connect(self._obs_capture_changed)
         self.hud_library.desktop_monitor_changed.connect(self._change_desktop_monitor)
         self.hud_library.studio_requested.connect(self._open_studio)
         self.hud_library.visibility_saved.connect(self._configuration_saved)
@@ -419,6 +441,7 @@ class HudManager(QWidget):
         self._set_language(self.language.language)
 
     def _set_language(self, language):
+        self._refresh_tournament_header()
         if self._telemetry:
             self._telemetry.set_language(language)
         if self._help_dialog is not None:
@@ -454,6 +477,10 @@ class HudManager(QWidget):
         self.header_match_id.setObjectName('headerMatchId')
         self.header_match_id.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         left.addWidget(self.header_match_id)
+        self.header_tournament=HeaderTournamentLabel()
+        self.header_tournament.setObjectName('headerMatchId')
+        self.header_tournament.set_full_text('Турнир: —')
+        left.addWidget(self.header_tournament,1)
         left.addStretch()
         self._header_layout.addLayout(left, 1)
 
@@ -550,14 +577,9 @@ class HudManager(QWidget):
         if json_only:
             with QSignalBlocker(overlay):
                 overlay.setChecked(False)
-            self._obs_desktop_owned=False
             self._close_desktop_hud()
         else:
-            preferred = self.settings.value('desktopHudEnabled', False, type=bool)
-            if not self._obs_desktop_owned:
-                overlay.setChecked(preferred)
-                if self.hud_library._obs_capture is not None:
-                    self._obs_capture_changed(True)
+            overlay.setChecked(self.settings.value('desktopHudEnabled', False, type=bool))
         self._prepare_external_profile()
 
     def _statistics_panel(self):
@@ -723,7 +745,12 @@ class HudManager(QWidget):
         left,right=self.tournaments.history.left,self.tournaments.history.right
         return (data['id'],left,right) if data and left and right and left!=right else None
 
+    def _refresh_tournament_header(self):
+        data=self.tournaments.history.data
+        self.header_tournament.set_full_text(ui_text(self,'Турнир: {name}',name=data['name'] if data else '—'))
+
     def _tournament_changed(self):
+        self._refresh_tournament_header()
         if self._sync_role!='slave':
             pair=self._selected_series_pair()
             if pair is not None:
@@ -982,26 +1009,7 @@ class HudManager(QWidget):
     def _save_minimap_broadcast(self, enabled):
         self.settings.setValue('minimapInBroadcast', enabled)
 
-    def _obs_capture_changed(self, opened):
-        # The renamed Open HUD overlay button must open the actual game HUD
-        # in full mode as well as the fixed-size OBS capture surface. This
-        # temporary ownership must never overwrite the independent checkbox
-        # preference, and JSON-only must retain its stock in-game graphics.
-        overlay = self.hud_library.desktop_overlay
-        if opened:
-            if not self._json_only and not overlay.isChecked():
-                with QSignalBlocker(overlay):
-                    overlay.setChecked(True)
-                self._obs_desktop_owned = self._toggle_desktop_hud(True, remember=False)
-        elif self._obs_desktop_owned:
-            self._obs_desktop_owned = False
-            with QSignalBlocker(overlay):
-                overlay.setChecked(False)
-            self._close_desktop_hud()
-
-    def _toggle_desktop_hud(self, enabled, *, remember=True):
-        if remember:
-            self._obs_desktop_owned = False
+    def _toggle_desktop_hud(self, enabled):
         if enabled and self._json_only:
             with QSignalBlocker(self.hud_library.desktop_overlay):
                 self.hud_library.desktop_overlay.setChecked(False)
@@ -1022,8 +1030,7 @@ class HudManager(QWidget):
                 return False
         elif not enabled:
             self._close_desktop_hud()
-        if remember:
-            self.settings.setValue('desktopHudEnabled', enabled)
+        self.settings.setValue('desktopHudEnabled', enabled)
         return True
 
     def _change_desktop_monitor(self, monitor):

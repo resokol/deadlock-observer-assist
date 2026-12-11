@@ -500,8 +500,8 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
         window.live_stats.copy_pov_json.click()
         pov_url = QApplication.clipboard().text()
         assert pov_url == window.live_stats._export.pov_url
-        keys = parse_qs(urlsplit(pov_url).query).get('token',[])
-        assert len(keys)==1 and keys[0]==settings.value('statsExportToken')
+        assert not urlsplit(pov_url).query
+        assert not settings.contains('statsExportToken')
         checkbox = window.hud_library.desktop_overlay
         assert checkbox.isChecked()
         window.json_mode.click()
@@ -943,7 +943,7 @@ def test_data_workspace_has_only_match_source_and_two_lan_links(app, settings, t
     monkeypatch.setattr('observer_assist.live_stats_panel.lan_interfaces',
                         lambda: [('Test interface', IPv4Interface('127.0.0.1/8'))])
     stat_url = 'http://127.0.0.1:53558/api/v1/stats'
-    pov_url = 'http://127.0.0.1:53558/api/v1/pov/match?token=test'
+    pov_url = 'http://127.0.0.1:53558/api/v1/pov/match'
     settings.setValue('statsExportToken','test')
     export = Mock(url=stat_url, pov_url=pov_url, address='127.0.0.1', port=53558)
     monkeypatch.setattr('observer_assist.live_stats_panel.StatsLanServer', Mock(return_value=export))
@@ -1306,13 +1306,16 @@ def test_manual_sourcetv_statistics_reach_lan_without_fabricating_pov_and_native
     finally:window.close()
 
 
-def test_open_hud_overlay_opens_clickthrough_game_layer_without_changing_preference(app,settings,tmp_path,monkeypatch):
+def test_open_hud_overlay_creates_only_one_independent_window(app,settings,tmp_path,monkeypatch):
     from PySide6.QtCore import QObject, Signal
     layer=Mock()
-    monkeypatch.setattr('observer_assist.hud_manager.DesktopHud',Mock(return_value=layer))
+    factory=Mock(return_value=layer)
+    monkeypatch.setattr('observer_assist.hud_manager.DesktopHud',factory)
+    captures=[]
     class Capture(QObject):
         closed=Signal()
-        def __init__(self,*args,**kwargs):super().__init__()
+        def __init__(self,*args,**kwargs):
+            super().__init__();captures.append(self)
         def show(self):pass
         def close(self):self.closed.emit()
     monkeypatch.setattr('observer_assist.hud_library.ObsCaptureWindow',Capture)
@@ -1322,18 +1325,18 @@ def test_open_hud_overlay_opens_clickthrough_game_layer_without_changing_prefere
         checkbox=window.hud_library.desktop_overlay
         assert not checkbox.isChecked()
         window.hud_library.obs_capture.click()
-        assert checkbox.isChecked() and window._desktop_hud is layer
-        assert not settings.value('desktopHudEnabled',False,type=bool)
-        layer.start.assert_called_once()
-        window.json_mode.click()
+        assert len(captures)==1 and window.hud_library._obs_capture is captures[0]
         assert not checkbox.isChecked() and window._desktop_hud is None
-        window.hud_mode.click()
-        assert checkbox.isChecked() and window._desktop_hud is layer
+        factory.assert_not_called()
+        window.json_mode.click(); window.hud_mode.click()
+        assert window.hud_library._obs_capture is captures[0]
+        assert not checkbox.isChecked() and window._desktop_hud is None
         window.hud_library.obs_capture.click()
-        assert not checkbox.isChecked() and window._desktop_hud is None
+        assert window.hud_library._obs_capture is None
         checkbox.setChecked(True)
         window.hud_library.obs_capture.click()
         window.hud_library.obs_capture.click()
         assert checkbox.isChecked() and window._desktop_hud is layer
+        factory.assert_called_once()
         assert settings.value('desktopHudEnabled',False,type=bool)
     finally:window.close()

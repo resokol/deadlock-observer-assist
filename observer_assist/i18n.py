@@ -2677,6 +2677,15 @@ _DESK_TEXT = {
     'Авторежиссёр, камера и штатные элементы Deadlock':'Auto director, camera and native Deadlock panels',
     'Panorama, SourceTV, локальные JSON-ссылки':'Panorama, SourceTV and LAN JSON links',
     'Монитор, оформление, импорт и видимость':'Monitor, appearance, import and visibility',
+    'На ПК наблюдателя в HUD Manager нажмите «Копировать URL для POV Manager» и вставьте полную ссылку.':
+        'On the observer PC, click Copy POV Manager URL and paste the full address.',
+    'URL без ключа доступен только для локального IPv4.':'A token-free URL requires a local IPv4 address.',
+    'В ссылке пустой ключ доступа.':'The URL contains an empty access key.',
+    'Турнир: {name}':'Tournament: {name}',
+    'Удалить турнир…':'Delete tournament…','Удалить турнир':'Delete tournament',
+    'Турнир удалён':'Tournament deleted','Резервная копия базы: {path}':'Database backup: {path}',
+    'Удалить турнир «{name}»? Его расписание и результаты исчезнут из HUD Manager. Команды и игроки в общем каталоге останутся. Перед удалением будет создана резервная копия базы.':
+        'Delete tournament “{name}”? Its schedule and results will disappear from HUD Manager. Shared teams and players will remain. A database backup will be created first.',
     'Активный турнир: {name}':'Active tournament: {name}',
     'Пары раунда {number}…':'Round {number} pairings…',
     'Раунд {number}':'Round {number}',

@@ -2,6 +2,7 @@
 from base64 import b64decode
 from datetime import datetime
 from pathlib import Path
+from sqlite3 import Error as SqliteError
 
 from PySide6.QtCore import QDateTime, QLocale, Qt, Signal, QSignalBlocker, QSize
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
@@ -463,6 +464,7 @@ class TournamentPage(QWidget):
         buttons=QBoxLayout(QBoxLayout.Direction.LeftToRight);self.action_row=buttons;self.active=muted();buttons.addWidget(self.active,1)
         self.update_rosters=action('Обновить составы из каталога…',self.sync_rosters);buttons.addWidget(self.update_rosters)
         self.edit_button=action('Настройки турнира…',self.edit_tournament);buttons.addWidget(self.edit_button)
+        self.delete_button=action('Удалить турнир…',self.delete_selected);buttons.addWidget(self.delete_button)
         self.activate_button=primary('Сделать активным',self.activate);buttons.addWidget(self.activate_button)
         layout.addLayout(buttons)
         self.tabs=QTabWidget();self.tabs.setObjectName('workspaceTabs')
@@ -514,6 +516,27 @@ class TournamentPage(QWidget):
     def activate(self):
         tid=selected_id(self.view)
         if tid and self.desk.can_edit():self.desk.set_tournament(tid);self.desk.refresh()
+    def delete_selected(self):
+        tid=selected_id(self.view)
+        if not tid or not self.desk.can_edit():return
+        data=self.desk.manager.tournament_store.get(tid)
+        if not data:return
+        question=ui_text(self,'Удалить турнир «{name}»? Его расписание и результаты исчезнут из HUD Manager. Команды и игроки в общем каталоге останутся. Перед удалением будет создана резервная копия базы.',name=data['name'])
+        if QMessageBox.question(self,ui_text(self,'Удалить турнир'),question,
+                                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+        try:
+            backup=self.desk.manager.tournament_store.delete_tournament(tid,confirmed=True)
+        except (ValueError,OSError,SqliteError) as error:
+            QMessageBox.warning(self,ui_text(self,'Удалить турнир'),str(error));return
+        if self.desk.active_tournament()==tid:
+            self.desk.set_tournament('')
+        else:
+            self.desk.manager.tournaments._refresh_local()
+        self.desk.refresh()
+        QMessageBox.information(self,ui_text(self,'Турнир удалён'),
+                                ui_text(self,'Резервная копия базы: {path}',path=str(backup)))
+
     def edit_tournament(self):
         tid=selected_id(self.view)
         if not tid or not self.desk.can_edit():return
@@ -576,6 +599,7 @@ class TournamentPage(QWidget):
         self.activate_button.setEnabled(bool(tid) and self.desk.can_edit())
         self.update_rosters.setEnabled(bool(tid) and self.desk.can_edit())
         self.edit_button.setEnabled(bool(tid) and self.desk.can_edit())
+        self.delete_button.setEnabled(bool(tid) and self.desk.can_edit())
         data=self.desk.manager.tournament_store.get(tid)
         if not data:
             for l in (self.group_layout,self.playoff_layout):l.addWidget(muted('Выберите турнир для просмотра.'));l.addStretch()

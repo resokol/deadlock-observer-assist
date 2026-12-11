@@ -19,7 +19,9 @@ def test_capture_is_a_normal_window_with_stable_title_and_live_active_route(monk
     monkeypatch.setattr(hud_desktop, 'QWebEngineView', Mock(return_value=view))
     monkeypatch.setattr(hud_desktop, 'HudPage', Mock(return_value=page))
     monkeypatch.setattr(hud_desktop, 'QTimer', Mock(return_value=retry))
-    capture = hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557', owner)
+    view.winId.return_value=30
+    api=Mock()
+    capture = hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557', owner, api=api)
     capture.show()
     assert view.setWindowTitle.call_args.args == ('Deadlock HUD — OBS Capture',)
     view.titleChanged.connect.call_args.args[0]('A dynamic imported HUD title')
@@ -35,6 +37,8 @@ def test_capture_is_a_normal_window_with_stable_title_and_live_active_route(monk
     view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     view.setFocusPolicy.assert_called_once_with(Qt.FocusPolicy.NoFocus)
     view.raise_.assert_not_called()
+    from unittest.mock import call
+    assert api.present_capture_window.call_args_list==[call(30),call(30,show=True)]
     assert (flags & Qt.WindowType.WindowType_Mask) == Qt.WindowType.Window
     url = view.setUrl.call_args.args[0]
     assert url.toString() == 'http://127.0.0.1:53557/hud/'
@@ -62,7 +66,9 @@ def test_capture_renderer_recovers_within_same_window(monkeypatch):
     monkeypatch.setattr(hud_desktop, 'QWebEngineView', Mock(return_value=view))
     monkeypatch.setattr(hud_desktop, 'HudPage', Mock(return_value=page))
     monkeypatch.setattr(hud_desktop, 'QTimer', Mock(return_value=retry))
-    capture = hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557', owner)
+    view.winId.return_value=30
+    api=Mock()
+    capture = hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557', owner, api=api)
     capture.show()
     failed = page.renderProcessTerminated.connect.call_args.args[0]
     failed(None, 1)
@@ -155,7 +161,7 @@ def test_capture_auto_preview_switches_to_live_and_does_not_show_demo_on_dropout
     monkeypatch.setattr(hud_desktop, 'QWebEngineView', Mock(return_value=view))
     monkeypatch.setattr(hud_desktop, 'HudPage', Mock(return_value=page))
     monkeypatch.setattr(hud_desktop, 'QTimer', Mock(side_effect=[Mock(),Mock()]))
-    capture = hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557',owner,live_available=live)
+    capture = hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557',owner,live_available=live,api=Mock())
     try:
         assert view.setUrl.call_args.args[0].query() == 'preview=1'
         live.return_value=True

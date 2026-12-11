@@ -84,3 +84,31 @@ def test_numeric_settings_round_trip_through_library_and_qsettings(app, tmp_path
         library.close()
         library.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_element_preview_uses_current_variant_without_extra_minimap(app,tmp_path,monkeypatch):
+    from runpy import run_path
+    from urllib.parse import parse_qs,urlsplit
+    from unittest.mock import Mock
+    from pathlib import Path
+    packages=HudPackages(tmp_path/'huds')
+    archive=tmp_path/'battle-report.zip'
+    run_path(str(Path(__file__).resolve().parents[1]/'hud-presets/pack.py'))['pack']('battle-report',archive)
+    pkg=packages.install(archive)
+    settings=QSettings(str(tmp_path/'settings.ini'),QSettings.Format.IniFormat)
+    server=Mock();server.return_value.url='http://127.0.0.1:53557'
+    library=HudLibrary(packages,settings,server)
+    library._refresh(pkg.id)
+    urls=[]
+    def intercept(package,values,parent,**kwargs):
+        urls.append(kwargs['preview_url'])
+        return Mock(exec=lambda:QDialog.DialogCode.Rejected)
+    monkeypatch.setattr('observer_assist.hud_library.HudSettingsDialog',intercept)
+    try:
+        for variant in ('center-vitals',''):
+            library.variants.setCurrentIndex(library.variants.findData(variant))
+            library._configure()
+            query=parse_qs(urlsplit(urls[-1]).query,keep_blank_values=True)
+            assert query['variant']==[variant]
+            assert ('editorMinimap' in query)==(not variant)
+    finally:library.close()

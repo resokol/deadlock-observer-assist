@@ -82,12 +82,14 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
             winner_metadata=lambda _ident: None)))
         lan = resources.enter_context(closing(StatsLanServer('127.0.0.1/8', 'test', hud.stats, port=0, read_only_local=read_only,
             pov_snapshot=hud.pov_match, all_snapshot=hud.all_stats, final_match_page=hud.final_match_page)))
-        # POV 2.8.17 checks the token before issuing any HTTP request.
-        # DSM 1.0.79/80 instead uses a bare stats URL in read-only mode.
-        assert parse_qs(urlsplit(lan.pov_url).query)=={'token':['test']}
+        # The new POV and installed Stat use bare read-only LAN URLs.
+        # Signed-mode older HUDs still work and reject the wrong key.
+        assert parse_qs(urlsplit(lan.pov_url).query)==({} if read_only else {'token':['test']})
         assert bool(urlsplit(lan.url).query) is not read_only
+        legacy_pov = lan.pov_url + '?token=test' if read_only else lan.pov_url
+        assert isinstance(get_json(legacy_pov),dict)
         with pytest.raises(HTTPError) as rejected:
-            get_json(lan.pov_url.replace('token=test','token=wrong'))
+            get_json(legacy_pov.replace('token=test','token=wrong'))
         assert rejected.value.code==403
         if installed_pov_reader:
             remote = installed_pov_reader(by_position=True)

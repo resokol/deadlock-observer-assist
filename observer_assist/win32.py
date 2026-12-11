@@ -32,6 +32,8 @@ class WindowsApi:
             'UnregisterHotKey':([W.HWND,C.c_int],W.BOOL),
             'SetWindowDisplayAffinity':([W.HWND,W.DWORD],W.BOOL),
             'SetWindowPos':([W.HWND,W.HWND,C.c_int,C.c_int,C.c_int,C.c_int,W.UINT],W.BOOL),
+            'GetWindowLongW':([W.HWND,C.c_int],C.c_long),
+            'SetWindowLongW':([W.HWND,C.c_int,C.c_long],C.c_long),
             'GetWindowDisplayAffinity':([W.HWND,C.POINTER(W.DWORD)],W.BOOL),
             'MonitorFromWindow':([W.HWND,W.DWORD],W.HANDLE),
             'GetMonitorInfoW':([W.HANDLE,C.POINTER(MonitorInfo)],W.BOOL),
@@ -113,6 +115,20 @@ class WindowsApi:
         # HWND_TOPMOST, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW.
         # Do not call SetForegroundWindow or manipulate the game's HWND.
         return bool(self.u.SetWindowPos(hwnd, W.HWND(-1), 0, 0, 0, 0, 0x0053))
+
+    def present_capture_window(self, hwnd, *, show=False):
+        """Keep OBS capture a separate taskbar window without stealing input."""
+        # Qt's NOACTIVATE flag can otherwise suppress the taskbar button.
+        # Retain a normal top-level APPWINDOW, never TOOLWINDOW or TOPMOST.
+        index = -20  # GWL_EXSTYLE
+        current = self.u.GetWindowLongW(hwnd, index)
+        wanted = (current | 0x00040000 | 0x08000000 | 0x00080000 | 0x20) & ~0x80
+        if wanted != current:
+            self.u.SetWindowLongW(hwnd, index, wanted)
+        # SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED.
+        # HWND_TOP (normal z-order) is used only on explicit show.
+        flags = 0x0033 | (0x0040 if show else 0x0004)
+        return bool(self.u.SetWindowPos(hwnd, W.HWND(0), 0, 0, 0, 0, flags))
 
     def exclude_overlay(self,hwnd):
         # Older Windows can turn 0x11 into an opaque capture block. Do not

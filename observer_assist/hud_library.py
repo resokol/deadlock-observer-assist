@@ -26,7 +26,6 @@ class HudLibrary(QGroupBox):
     desktop_monitor_changed = Signal(str)
     visibility_saved = Signal()
     active_changed = Signal(str)
-    obs_capture_changed = Signal(bool)
 
     def __init__(self, packages, settings, start_server):
         super().__init__('Кастомные HUD')
@@ -455,13 +454,11 @@ class HudLibrary(QGroupBox):
         capture.closed.connect(self._obs_capture_closed)
         self.obs_capture.setText(ui_text(self, 'Закрыть HUD оверлей'))
         capture.show()
-        self.obs_capture_changed.emit(True)
         self.show_message(ui_text(self, 'В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.') + (' · Тестовые данные' if self.obs_source.currentData() else ' · Ожидание матча: тестовые данные, затем автоматический переход в эфир.'))
 
     def _obs_capture_closed(self):
         self._obs_capture = None
         self.obs_capture.setText(ui_text(self, 'Открыть HUD оверлей'))
-        self.obs_capture_changed.emit(False)
 
     def close_obs_capture(self):
         if self._obs_capture is not None:
@@ -718,7 +715,14 @@ class HudLibrary(QGroupBox):
         if package is None:
             return
         values = self.packages.settings(package.id)
-        url=self._open_url('/hud/?'+urlencode({'package':package.id,'preview':1,'fit':1,'variant':'','editorMinimap':1}))
+        # Pin precisely the current output variant, including the empty
+        # (full HUD) variant. Don't overlay a synthetic minimap on partial
+        # scoreboard/player/center-vitals sources.
+        variant = self.variants.currentData() or ''
+        query = {'package':package.id,'preview':1,'fit':1,'variant':variant}
+        if not variant or variant == 'default-hud':
+            query['editorMinimap'] = 1
+        url=self._open_url('/hud/?'+urlencode(query))
         form = HudSettingsDialog(package, values, self, preview_url=url,
                                  preview_changed=lambda draft:self.packages.set_preview_settings(package.id,draft),
                                  native_options=self.native_options(package.id),

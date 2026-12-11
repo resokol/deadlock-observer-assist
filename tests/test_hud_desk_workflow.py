@@ -2,7 +2,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
 
 from observer_assist.broadcast_desk import QuickSetup, ParticipantDialog, SwissRoundDialog
@@ -294,3 +294,39 @@ def test_hud_element_sections_are_navigable_and_no_settings_are_lost(manager,tmp
             dialog.section_jump.setCurrentIndex(dialog.section_jump.findData('Нижняя панель'))
             assert dialog.section_jump.currentData()=='Нижняя панель'
         finally:dialog.close()
+
+
+def test_tournament_delete_has_backup_and_preserves_catalog_and_active_header(manager,monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    import sqlite3
+    desk=manager.desk
+    store=manager.tournament_store
+    team=desk.directory.save_team({'name':'Shared team'})
+    player=desk.directory.save_player({'nickname':'Shared player','teamId':team})
+    first=store.create('First Cup');second=store.create('Second Cup')
+    desk.directory.assign(first,[team]);desk.directory.assign(second,[team])
+    desk.set_tournament(first);desk.refresh()
+    assert manager.header_tournament.toolTip()=='Турнир: First Cup'
+    page=desk.tournaments
+    for row in range(page.view.rowCount()):
+        if page.view.item(row,0).data(Qt.ItemDataRole.UserRole)==first:
+            page.view.selectRow(row);break
+    monkeypatch.setattr(QMessageBox,'question',lambda *a: QMessageBox.StandardButton.No)
+    page.delete_selected()
+    assert store.get(first) is not None
+    monkeypatch.setattr(QMessageBox,'question',lambda *a: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox,'information',lambda *a: QMessageBox.StandardButton.Ok)
+    page.delete_selected()
+    assert store.get(first) is None and store.get(second) is not None
+    assert not desk.active_tournament()
+    assert manager.header_tournament.toolTip()=='Турнир: —'
+    snapshot=desk.directory.snapshot()
+    assert any(t['id']==team for t in snapshot['teams'])
+    assert any(p['id']==player for p in snapshot['players'])
+    backups=list(store.recovery_directory.glob('tournament-delete-*.sqlite3'))
+    assert len(backups)==1
+    with sqlite3.connect(backups[0]) as db:
+        assert db.execute('SELECT COUNT(*) FROM tournaments WHERE id=?',(first,)).fetchone()[0]==1
+        assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+    desk.set_tournament(second)
+    assert manager.header_tournament.toolTip()=='Турнир: Second Cup'

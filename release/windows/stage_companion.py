@@ -103,6 +103,11 @@ def stage(product, destination, key, channel, license_key, activation, pov_archi
         patch_file_nicknames(package, replace_once)
         adapt_original_tests(destination / 'tests', replace_once)
         copy2(Path(__file__).with_name('pov_tests') / 'test_pov_file_nicknames.py', destination / 'tests')
+        from release.windows.pov_lan import patch_pov_lan, adapt_pov_lan_tests
+
+        patch_pov_lan(package, replace_once)
+        adapt_pov_lan_tests(destination / 'tests', replace_once)
+        copy2(Path(__file__).with_name('pov_tests') / 'test_pov_lan.py', destination / 'tests')
     else:
         entry = 'stat_manager.stat_manager_ui'
         package.mkdir()

@@ -127,9 +127,12 @@ class ObsCaptureWindow(QObject):
 
     closed = Signal()
 
-    def __init__(self, server_url, owner, *, size=OBS_CAPTURE_SIZES[0], preview=False, live_available=None):
+    def __init__(self, server_url, owner, *, size=OBS_CAPTURE_SIZES[0], preview=False, live_available=None, api=None):
         super().__init__(owner)
         self._closing = False
+        self.api = api
+        if self.api is None and sys.platform == 'win32':
+            self.api = WindowsApi()
         # An independent OBS-selectable surface must never intercept the
         # operator's mouse or take focus from Deadlock. Keep a normal Window
         # (not a Tool or capture-excluded window) and its stable title/HWND.
@@ -187,8 +190,13 @@ class ObsCaptureWindow(QObject):
 
     def show(self):
         if not self._closing:
+            # Obtain the independent taskbar entry before showing the
+            # native window, then present it once without activation.
+            if self.api is not None:
+                self.api.present_capture_window(int(self.view.winId()))
             self.view.show()
-            # Do not raise/activate an OBS companion over the game.
+            if self.api is not None:
+                self.api.present_capture_window(int(self.view.winId()), show=True)
 
     def set_size(self, size):
         if size not in OBS_CAPTURE_SIZES:

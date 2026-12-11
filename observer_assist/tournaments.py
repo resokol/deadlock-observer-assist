@@ -434,6 +434,37 @@ class TournamentStore:
             self._save(data)
             return data['id']
 
+    def delete_tournament(self, tournament_id, *, confirmed=False):
+        """Remove one tournament only after creating a recoverable DB backup."""
+        if confirmed is not True:
+            raise ValueError('Подтвердите изменение базы данных.')
+        with self._lock:
+            self._require(tournament_id)
+            self.recovery_directory.mkdir(parents=True, exist_ok=True)
+            backup = self.recovery_directory / f'tournament-delete-{uuid4().hex}.sqlite3'
+            # A SQLite snapshot also retains the global catalog, registration
+            # links and receipts; unlike result JSON it is not size-limited.
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=self.recovery_directory,
+                                                 prefix='.tournament-delete-', delete=False) as fp:
+                    temporary = Path(fp.name)
+                target = sqlite3.connect(temporary)
+                try:
+                    self._db.backup(target)
+                finally:
+                    target.close()
+                with temporary.open('rb+') as fp:
+                    os.fsync(fp.fileno())
+                os.replace(temporary, backup)
+                temporary = None
+                with self._db:
+                    self._db.execute('DELETE FROM tournaments WHERE id=?', (tournament_id,))
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+            return backup
+
     def list(self):
         with self._lock:
             return [(data['id'], data['name']) for (payload,) in self._db.execute('SELECT payload FROM tournaments ORDER BY rowid')

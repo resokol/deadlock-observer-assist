@@ -644,6 +644,8 @@ def test_open_overlay_renders_selected_variant_before_match_then_automatically_l
             # Actual native HWND, not just Qt's requested flags.
             assert style & 0x20, 'OBS surface must be WS_EX_TRANSPARENT'
             assert style & 0x08000000, 'OBS surface must be WS_EX_NOACTIVATE'
+            assert style & 0x00040000, 'Standalone capture must have its own taskbar entry'
+            assert not style & 0x80, 'Capture must not be a tool window'
         live=deepcopy(sample);live['gameClock']='15:43'
         server.telemetry=live
         wait_for(lambda: js(capture.page, "location.search === ''") and actual_clock()=='15:43')

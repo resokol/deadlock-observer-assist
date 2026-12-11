@@ -229,8 +229,8 @@ class StatsLanServer:
                     return
                 # Stat's bare LAN URL also reads the POV section (atomic or
                 # legacy endpoint), so a missing key remains valid for the
-                # read-only subnet. A copied POV compatibility URL carries
-                # the persisted key; validate it whenever supplied.
+                # read-only subnet. Previously copied signed POV links
+                # remain valid; verify the persisted key when supplied.
                 query = parse_qs(address.query, keep_blank_values=True)
                 signed_pov = read_only_local and path == POV_MATCH_ROUTE and self._token and 'token' in query
                 if signed_pov or not read_only_local and (read is not None or events is not None or profile is not None or manual is not None or path in STATS_PAGES):
@@ -313,9 +313,9 @@ class StatsLanServer:
 
     @property
     def pov_url(self):
-        # Older POV subscribers reject URLs without a token before polling.
-        # Keep Stat's URL token-free and preserve the existing POV link.
-        return self._url(POV_MATCH_ROUTE, **({'token':self._token} if self._token else {}))
+        # Same read-only subnet policy as the Stat URL; signed-mode
+        # servers retain their original token-authenticated links.
+        return self._url(POV_MATCH_ROUTE)
 
     def data_url(self, pointer=None):
         query = {'field': pointer} if pointer is not None else {}
