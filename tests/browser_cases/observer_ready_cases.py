@@ -1,4 +1,5 @@
 """First-frame readiness and the desktop/OBS compositor on real Chromium."""
+import json
 from copy import deepcopy
 from threading import Event
 
@@ -682,15 +683,21 @@ def test_open_overlay_renders_selected_variant_before_match_then_automatically_l
         QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
 
 
-def test_capture_and_manager_views_share_http_connections(hud, monkeypatch):
+def test_capture_and_manager_views_share_http_connections(hud, monkeypatch, tmp_path):
     """Opening the editor with the capture on air cannot exhaust Chromium's sockets."""
     from time import monotonic, sleep
+    from types import SimpleNamespace
 
     from PySide6.QtCore import QCoreApplication, QEvent, QObject
     from PySide6.QtWebEngineWidgets import QWebEngineView
+    from observer_assist.capture import WindowSnapshot
     from observer_assist.hud_desktop import HudPage, ObsCaptureWindow
+    from observer_assist.profile import Rect
 
     desktop, desktop_page, _, server, sample = hud
+    # This fixture has no game installation. Answer the catalog request
+    # successfully so Chromium can settle the window's initial requests.
+    (tmp_path / 'catalog.json').write_text('{}', encoding='utf-8')
     server.publish(deepcopy(sample), match_id='152452425')
     owner = QObject()
     capture = ObsCaptureWindow(server.url, owner, live_available=server.hud_live_available)
@@ -706,18 +713,58 @@ def test_capture_and_manager_views_share_http_connections(hud, monkeypatch):
 
     monkeypatch.setattr(server, 'events', remember_stream)
 
-    def visible(page):
-        return js(page, """(() => {
+    def surface(page):
+        return js(page, """JSON.stringify((() => {
             const frame = document.querySelector('#overlay');
-            const board = frame?.contentDocument?.querySelector('#hud');
-            return Boolean(frame && !frame.hidden && board && !board.hidden);
-        })()""")
+            const child = frame?.contentDocument;
+            return {url: location.href, source: child?.URL, hidden: frame?.hidden,
+                board: child?.querySelector('#hud')?.hidden,
+                clock: child?.querySelector('#clock')?.textContent};
+        })())""")
+
+    def visible_clock(page):
+        state = json.loads(surface(page) or '{}')
+        return state.get('clock') if state.get('hidden') is False and state.get('board') is False else None
+
+    def pump():
+        QCoreApplication.processEvents()
+        sleep(0.01)  # Let the in-process Python HTTP threads serve Qt Chromium.
+
+    def await_clock(page, clock):
+        deadline = monotonic() + 25
+        while monotonic() < deadline:
+            if visible_clock(page) == clock:
+                return
+            pump()
+        pytest.fail(f'Expected visible clock {clock}; {surface(page)}, SSE={streams}, terminated={terminated}')
+
+    def advance_match(seconds):
+        end = monotonic() + seconds
+        tick = monotonic()
+        clock = deepcopy(sample)
+        elapsed = 0
+        while monotonic() < end:
+            if monotonic() >= tick:
+                assert capture.view.isVisible() and visible_clock(capture.page), (surface(capture.page), streams, terminated)
+                elapsed += 1
+                clock['gameClock'] = f'12:{elapsed:02d}'
+                server.publish(deepcopy(clock), match_id='152452425')
+                tick += 1
+            pump()
+        return clock['gameClock']
 
     try:
         capture.show()
-        wait_for(lambda: visible(capture.page))
+        # Exercise the live capture alone first, including its Windows
+        # foreground-game maintenance path, past the reported ~15 seconds.
+        foreground = WindowSnapshot(20, 42, Rect(0, 0, 1280, 720), 96, True, False, 'Deadlock')
+        capture.api = SimpleNamespace(foreground_snapshot=lambda: foreground, overlay_needs_restore=lambda *_: False)
+        await_clock(capture.page, '12:00')
+        clock = advance_match(18)
+        assert visible_clock(capture.page), (surface(capture.page), streams, terminated)
+        await_clock(capture.page, clock)
         desktop.setUrl(QUrl(server.url + '/hud/?desktop=1'))
-        wait_for(lambda: visible(desktop_page))
+        await_clock(desktop_page, clock)
         for route in ('/hud/graphics/', '/hud/?fit=1&graphics=0&poll=1', '/hud/?preview=1&fit=1&editorMinimap=1'):
             view = QWebEngineView()
             page = HudPage(server.url, view, operator_preview=route.startswith('/hud/?'))
@@ -728,24 +775,19 @@ def test_capture_and_manager_views_share_http_connections(hud, monkeypatch):
             view.show()
             view.setUrl(QUrl(server.url + route))
             if route.startswith('/hud/?'):
-                wait_for(lambda: visible(page))
-        # Previously six active SSE streams blocked the metadata poll for all
-        # of these pages. Let more than one failure-and-retry interval pass.
+                await_clock(page, '14:32' if 'preview=1' in route else clock)
+        # Previously six active SSE streams blocked the metadata poll for
+        # these pages. Let more than one failure-and-retry interval pass.
         deadline = monotonic() + 16
         while monotonic() < deadline:
-            # Keep both the Qt event loop and the Python HTTP threads running.
-            QCoreApplication.processEvents()
-            sleep(0.01)
+            pump()
         for page in [capture.page, desktop_page, *(page for _, page in auxiliary[1:])]:
-            assert visible(page), (page.url().toString(), streams, terminated, js(page, """JSON.stringify((() => {
-                const frame = document.querySelector('#overlay');
-                return [frame?.hidden, frame?.src, frame?.contentDocument?.querySelector('#hud')?.hidden];
-            })())"""))
+            assert visible_clock(page), (surface(page), streams, terminated)
         clock = deepcopy(sample)
         clock['gameClock'] = '15:43'
         server.publish(clock, match_id='152452425')
         for page in (capture.page, desktop_page, auxiliary[1][1]):
-            wait_for(lambda: js(page, "document.querySelector('#overlay').contentDocument.querySelector('#clock').textContent === '15:43'"))
+            await_clock(page, '15:43')
     finally:
         capture.close()
         for view, _ in auxiliary:

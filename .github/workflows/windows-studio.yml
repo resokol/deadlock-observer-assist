@@ -42,7 +42,9 @@ jobs:
           # not Qt's synthetic offscreen window IDs.
           $env:QT_QPA_PLATFORM = 'windows'
           $env:QTWEBENGINE_DISABLE_SANDBOX = '1'
-          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant or capture_and_manager_views_share_http_connections"
+          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "capture_and_manager_views_share_http_connections"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:QT_QPA_PLATFORM = 'offscreen'
           python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "renders_readable_structures"
