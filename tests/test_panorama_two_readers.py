@@ -48,7 +48,10 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
     with ExitStack() as resources:
         backup = resources.enter_context(MatchBackup(tmp_path/'hud.db'))
         database = resources.enter_context(closing(HistoryStore(tmp_path/'stat.db')))
-        hud = resources.enter_context(closing(PanoramaTelemetryServer(port=0, match_backup=backup)))
+        hud = resources.enter_context(closing(PanoramaTelemetryServer(port=0, match_backup=backup,
+            # The fixture reuses historical match IDs with synthetic results.
+            # Exercise native terminal updates, not the public metadata API.
+            winner_metadata=lambda _ident: None)))
         lan = resources.enter_context(closing(StatsLanServer('127.0.0.1/8', None if read_only else 'test', hud.stats, port=0, read_only_local=read_only,
             pov_snapshot=hud.pov_match, final_match_page=hud.final_match_page)))
         clients = resources.enter_context(ThreadPoolExecutor(2))

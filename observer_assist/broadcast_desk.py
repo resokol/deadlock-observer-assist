@@ -254,22 +254,36 @@ class CatalogPage(QWidget):
         self.view=table(headers,stretch=1);self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection);self.view.cellDoubleClicked.connect(lambda *_:self.edit())
         self.view.itemSelectionChanged.connect(self._update_selection_actions)
         layout.addWidget(self.view,1)
-        footer=QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        footer=QVBoxLayout();footer.setSpacing(5)
         self.footer=footer
-        self.count=muted();footer.addWidget(self.count,1)
-        self.selection_hint=muted('Ctrl / Shift — выбрать несколько');footer.addWidget(self.selection_hint)
-        actions=QBoxLayout(QBoxLayout.Direction.LeftToRight);self.footer_actions=actions;actions.addStretch()
-        self.archive_button=action('Удалить выбранные',self.archive);actions.addWidget(self.archive_button)
-        self.edit_button=action('Редактировать',self.edit);actions.addWidget(self.edit_button)
-        actions.addWidget(action('Экспорт Excel…',self.export_excel))
-        self.import_button=action('Импорт Excel…',self.import_excel);actions.addWidget(self.import_button)
+        status=QHBoxLayout()
+        self.count=muted();status.addWidget(self.count,1)
+        self.selection_hint=muted('Ctrl / Shift — выбрать несколько');status.addWidget(self.selection_hint)
+        footer.addLayout(status)
+        self.footer_actions=QGridLayout();self.footer_actions.setSpacing(6)
+        self.archive_button=action('Удалить выбранные',self.archive)
+        self.edit_button=action('Редактировать',self.edit)
+        self.export_button=action('Экспорт Excel…',self.export_excel)
+        self.import_button=action('Импорт Excel…',self.import_excel)
         self.add_button=primary('Добавить команду' if kind=='teams' else 'Добавить игрока',self.add)
-        actions.addWidget(self.add_button);footer.addLayout(actions);layout.addLayout(footer)
+        self._action_buttons=(self.archive_button,self.edit_button,self.export_button,self.import_button,self.add_button)
+        self._action_columns=0
+        footer.addLayout(self.footer_actions);layout.addLayout(footer)
+        self.set_workspace_width(440)
         self.refresh()
     def set_workspace_width(self,width):
-        wide=width>=1100
-        self.footer.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
-        self.footer_actions.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+        # Calculate from actual font/style metrics; Windows may use larger
+        # translated labels than Linux. Keep the status separate from actions.
+        minimums=[max(b.sizeHint().width(),b.minimumSizeHint().width()) for b in self._action_buttons]
+        columns=1
+        for candidate in range(len(minimums),1,-1):
+            required=sum(max(minimums[i::candidate]) for i in range(candidate))+6*(candidate-1)
+            if required<=width-70:
+                columns=candidate;break
+        if columns==self._action_columns:return
+        self._action_columns=columns
+        for button in self._action_buttons:self.footer_actions.removeWidget(button)
+        for i,button in enumerate(self._action_buttons):self.footer_actions.addWidget(button,i//columns,i%columns)
 
 
     def refresh(self,*_):
