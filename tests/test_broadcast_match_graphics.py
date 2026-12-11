@@ -406,3 +406,117 @@ def test_selected_graphics_scope_uses_only_real_matching_samples(tmp_path):
         with closing(start_export('127.0.0.1/8','test',lambda:{},port=0,graphics=lambda key:graphics_document(db,key))) as lan:
             with urlopen(lan.profile_url(ident,'json')) as response:assert json.load(response)==data
             with urlopen(lan.profile_url(graphics_id(cup),'json')) as response:assert json.load(response)['tournament_stats']['matches']==2
+
+
+def test_named_exports_keep_independent_sections_filters_and_lan_links(tmp_path, monkeypatch):
+    import json
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
+    import pytest
+    from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QDialog, QLineEdit, QPushButton
+
+    from stat_manager.network_export import start_export
+    from stat_manager.stat_manager_ui import StatManagerWindow
+    from stat_manager.tournament_exports import graphics_document, season_export_id
+
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / 'settings.json'
+    window = StatManagerWindow(path, start_workers=False)
+    try:
+        cup = window.history_store.save_tournament('Cup')
+        for mid, stage in (('12000001', 'Group'), ('12000002', 'Final')):
+            window.history_store.record_match(
+                {'matchId': mid, 'teams': roster(), 'gameClock': '02:00', 'matchEnded': True, 'winningSide': 2},
+                season=stage, tournament_id=cup,
+            )
+        window.refresh_tournaments()
+
+        def configure(title, sections, stage=None, *, cancel=False):
+            def interact(dialog):
+                name = dialog.findChild(QLineEdit, 'datasetName')
+                save = dialog.findChild(QPushButton, 'saveDataset')
+                name.setText(title)
+                tournament = dialog.findChild(QComboBox, 'dataset_tournament')
+                tournament.setCurrentIndex(tournament.findData(cup))
+                if stage:
+                    period = dialog.findChild(QComboBox, 'dataset_period')
+                    period.setCurrentIndex(period.findData(season_export_id(stage)))
+                boxes = [box for box in dialog.findChildren(QCheckBox) if box.objectName().startswith('dataset_section_')]
+                assert len(boxes) == 15
+                assert len({box.parentWidget() for box in boxes}) == 3
+                for box in boxes:
+                    box.setChecked(False)
+                assert not save.isEnabled()
+                for box in boxes:
+                    box.setChecked(box.objectName().removeprefix('dataset_section_') in sections)
+                assert save.isEnabled()
+                return QDialog.DialogCode.Rejected if cancel else QDialog.DialogCode.Accepted
+            monkeypatch.setattr(QDialog, 'exec', interact)
+
+        configure('Эфир', ('matches', 'tournament_stats'), 'Final')
+        next(button for button in window.findChildren(QPushButton) if button.text() == 'Новый набор…').click()
+        first = window.named_dataset_selector.currentData()
+        assert not window.named_dataset_links['api'][1].isEnabled()
+
+        configure('Аналитика', ('popular_heroes',))
+        window.edit_named_dataset()
+        second = window.named_dataset_selector.currentData()
+        assert first != second
+
+        def read(url):
+            with urlopen(url) as response:
+                assert response.headers.get_content_type() == 'application/json'
+                return json.load(response)
+
+        server = start_export(
+            '127.0.0.1/8', 'test', lambda: {}, port=0,
+            graphics=window.selected_graphics_document,
+            datasets=lambda key: window.named_datasets.get(key),
+            dataset_document=lambda scope, sections: graphics_document(window.history_store, scope, sections),
+        )
+        window.receive_lan(server, '')
+        window.named_dataset_selector.setCurrentIndex(window.named_dataset_selector.findData(first))
+        json_url = window.named_dataset_links['json'][0].text()
+        api_url = window.named_dataset_links['api'][0].text()
+        assert '/api/v1/exports/dataset-' in json_url and '/api/v1/datasets/' in api_url
+        document = read(json_url)
+        assert document == read(api_url)
+        assert document['id'] == first and document['name'] == 'Эфир'
+        assert document['tournament_stats']['matches'] == 1
+        assert document['scope']['stage'] == 'Final'
+        assert 'matches' in document and 'popular_heroes' not in document
+        second_document = read(server.dataset_url(second))
+        assert set(second_document) == {'id', 'name', 'tournament', 'tournament_id', 'popular_heroes'}
+        assert 'mvp' in read(server.profile_url(f'graphics-{cup}'))
+        for url in (json_url, api_url):
+            with pytest.raises(HTTPError) as denied:
+                read(url.partition('?')[0])
+            assert denied.value.code == 403
+        with pytest.raises(HTTPError) as missing:
+            read(server.dataset_url('0' * 32))
+        assert missing.value.code == 404
+
+        configure('Финальный эфир', ('winrate_leaders',))
+        window.named_dataset_edit.click()
+        assert window.named_dataset_links['json'][0].text() == json_url
+        assert window.named_dataset_links['api'][0].text() == api_url
+        renamed = read(api_url)
+        assert renamed['id'] == first and renamed['name'] == 'Финальный эфир'
+        assert renamed['scope']['stage'] == 'Final'
+        assert 'winrate_leaders' in renamed and 'matches' not in renamed
+        configure('Отменено', ('records',), cancel=True)
+        window.named_dataset_edit.click()
+        assert read(json_url) == renamed
+        assert read(server.dataset_url(second)) == second_document
+    finally:
+        window.close()
+
+    reopened = StatManagerWindow(path, start_workers=False)
+    try:
+        assert set(reopened.named_datasets) == {first, second}
+        assert reopened.named_datasets[first].name == 'Финальный эфир'
+        assert reopened.named_datasets[first].sections == ('winrate_leaders',)
+        assert reopened.named_datasets[second].sections == ('popular_heroes',)
+    finally:
+        reopened.close()

@@ -4,7 +4,7 @@ import json
 import re
 import sys
 from argparse import Namespace
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, date
 from errno import EADDRINUSE
 from functools import cached_property
@@ -40,6 +40,7 @@ from .export_profiles import DEFAULT_PROFILE, csv_text, profile_rows, render_exp
 from .field_view import FIELD_CAPTIONS, SOURCE_CAPTIONS, field_records, visible_fields
 from .history import HistoryStore
 from .history_capture import HistoryCapture
+from .named_exports import NamedDataset, export_filters, export_period, load_named_datasets
 from .snapshot_archive import DEFAULT_SEGMENT_BYTES, ARCHIVE_INTERVALS
 from .network_export import (
     VMIX_PLAYERS, interface_options, lan_interfaces, selected_interface, snapshot_payload, start_export, verify_export, OverlayHistoryFeed,
@@ -192,6 +193,7 @@ class StatManagerWindow(QWidget):
         self.graphics_choices=self.settings.value('graphics_sections',{},type=dict)
         self.graphics_editing=False
         self.graphics_scope=None
+        self.named_datasets = load_named_datasets(self.settings.value('named_datasets', {}, type=dict))
         self.multi_tables = {}
         self.multi_live_frames = ()
         self.parallel_active = False
@@ -1831,6 +1833,7 @@ class StatManagerWindow(QWidget):
         data_page=QWidget();data_layout=QVBoxLayout(data_page)
         data_layout.setContentsMargins(9,8,9,8);data_layout.setSpacing(6)
         self.export_page_indexes['data']=self.export_tabs.addTab(data_page,self.t('Данные'))
+        data_layout.addWidget(self.build_named_datasets())
         tools_page=QWidget();tools_layout=QVBoxLayout(tools_page)
         self.export_tool_selector=QComboBox(tools_page)
         self.export_tool_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -1913,25 +1916,9 @@ class StatManagerWindow(QWidget):
         self.form_row(form,'Игроки',self.broadcast_player)
         self.broadcast_cohort.currentIndexChanged.connect(self.refresh_broadcast_players)
         self.broadcast_player.currentIndexChanged.connect(self.update_broadcast_links)
-        self.graphics_panel = QWidget()
-        section_layout = QVBoxLayout(self.graphics_panel)
-        section_layout.setContentsMargins(0, 0, 0, 0)
-        section_layout.setSpacing(6)
-        self.graphics_boxes = {}
-        section_groups = (
-            ('Матч', ('live_players', 'last_match', 'mvp')),
-            ('Турнир', ('standings', 'series', 'matches', 'teamresults', 'tournament_stats', 'mega_summary')),
-            ('Игроки, команды и герои', ('players', 'teams', 'heroes', 'popular_heroes', 'winrate_leaders', 'records')),
-        )
-        for title, keys in section_groups:
-            group = self.texts.bind(QGroupBox(), title, 'setTitle')
-            grid = QGridLayout(group)
-            for index, key in enumerate(keys):
-                box = self.texts.bind(QCheckBox(), GRAPHICS_SECTIONS[key])
-                grid.addWidget(box, index // 2, index % 2)
-                self.graphics_boxes[key] = box
-                box.clicked.connect(self.graphics_selection_changed)
-            section_layout.addWidget(group)
+        self.graphics_panel, self.graphics_boxes = self.export_section_checkboxes(self.texts)
+        for box in self.graphics_boxes.values():
+            box.clicked.connect(self.graphics_selection_changed)
         form.addRow(self.graphics_panel)
         self.graphics_panel.hide()
         self.broadcast_form=form
@@ -1982,14 +1969,14 @@ class StatManagerWindow(QWidget):
         self.categories['Выгрузки'].addWidget(self.cloud_button)
         self.feed_preview = QComboBox()
         self.feed_preview.setAccessibleName(self.t('Предпросмотр выгрузки'))
-        data_layout.insertWidget(0, self.feed_preview)
+        data_layout.insertWidget(1, self.feed_preview)
         self.export_scope_label=self.dynamic_label()
         self.export_scope_label.setWordWrap(True)
-        data_layout.insertWidget(1,self.export_scope_label)
+        data_layout.insertWidget(2,self.export_scope_label)
         self.refresh_preview_feeds()
         self.feed_preview.currentIndexChanged.connect(self.update_broadcast_links)
         self.feed_status = self.dynamic_label()
-        data_layout.insertWidget(1, self.feed_status)
+        data_layout.insertWidget(2, self.feed_status)
         self.feed_preview.currentIndexChanged.connect(self.render_feed_status)
         self.render_feed_status()
         output_form.addRow(save_row)
@@ -2245,6 +2232,13 @@ class StatManagerWindow(QWidget):
 
     def refresh_broadcast_scopes(self,*_):
         tid=self.broadcast_tournament.currentData()
+        category = self.broadcast_category.currentData()
+        periods, cohorts = self.broadcast_scope_choices(tid, category=category)
+        options(self.broadcast_season, periods, self.broadcast_season.currentData() or 'season-all')
+        options(self.broadcast_cohort, cohorts, self.broadcast_cohort.currentData() or 'all')
+        self.refresh_broadcast_players()
+
+    def broadcast_scope_choices(self, tid, *, category=None):
         matches=self.history_store.matches(tournament_id=tid) if self.history_store and tid else []
         from .hud_competition_reports import calendar_stages
         stages=list(dict.fromkeys([*(calendar_stages(self.history_store,tid) if self.history_store and tid else []),
@@ -2253,10 +2247,8 @@ class StatManagerWindow(QWidget):
         choices=[('season-all',self.t('Весь турнир'))]+[(season_export_id(s),s or self.t('Без сезона')) for s in stages]
         zone=self.history_store.timezone if self.history_store else None
         days=sorted({datetime.fromtimestamp(m['played_at'],zone).date() for m in matches}|{datetime.now(zone).date()},reverse=True)
-        if self.broadcast_category.currentData()!='stage':
+        if category != 'stage':
             choices += [('day-'+d.isoformat(),d.isoformat()) for d in days]
-        old=self.broadcast_season.currentData()
-        options(self.broadcast_season,choices,old if any(v==old for v,_ in choices) else 'season-all')
         cohorts=[('all',self.t('Все команды'))]
         if self.history_store and tid:
             confirmed=self.history_store.confirmed_stage_cohorts(tid)
@@ -2265,21 +2257,24 @@ class StatManagerWindow(QWidget):
                 cohorts.append(('qualified',self.t('Прошли квалификацию ({count})',count=count)))
             cohorts.extend(('advanced:'+r['season'], self.t('Прошли этап: {stage} ({count})',
                 stage=r['season'] or self.t('Без этапа'),count=len(r['team_ids']))) for r in confirmed)
-            if self.broadcast_category.currentData()!='broadcast':
+            if category != 'broadcast':
                 cohorts.extend((f'team:{team["id"]}',team['name']) for team in self.history_store.tournament_teams(tid))
-        old_cohort=self.broadcast_cohort.currentData()
-        options(self.broadcast_cohort,cohorts,old_cohort if any(v==old_cohort for v,_ in cohorts) else 'all')
-        self.refresh_broadcast_players()
+        return choices, cohorts
 
     def refresh_broadcast_players(self,*_):
+        tid = self.broadcast_tournament.currentData() if self.broadcast_category.currentData() == 'players' else None
+        choices = self.broadcast_player_choices(tid, self.broadcast_season.currentData() or 'season-all',
+                                                self.broadcast_cohort.currentData() or 'all')
+        options(self.broadcast_player, choices, self.broadcast_player.currentData() or 'all')
+        self.update_broadcast_links()
+
+    def broadcast_player_choices(self, tid, period, cohort):
         # Read exact recorded identities and registered Steam accounts only.
         # Never merge different players by their nicknames.
-        tid=self.broadcast_tournament.currentData()
         store=self.history_store
         players={}
-        if tid and store and self.broadcast_category.currentData()=='players':
-            season,day=self._export_scope()
-            cohort=self.broadcast_cohort.currentData() or 'all'
+        if tid and store:
+            season,day=export_period(period)
             teams=store.tournament_teams(tid)
             selected=None
             if cohort.startswith('team:'):
@@ -2299,19 +2294,12 @@ class StatManagerWindow(QWidget):
                     if selected is not None and match['amber_team_id' if p['side']==2 else 'sapphire_team_id'] not in selected:
                         continue
                     players[p['identity']]=f"{p['name']} · {p.get('team_name') or ('Amber' if p['side']==2 else 'Sapphire')}"
-        choices=[('all',self.t('Все игроки'))]+sorted(players.items(),key=lambda row:(row[1].casefold(),row[0]))
-        old=self.broadcast_player.currentData()
-        options(self.broadcast_player,choices,old if any(v==old for v,_ in choices) else 'all')
-        self.update_broadcast_links()
+        return [('all',self.t('Все игроки'))]+sorted(players.items(),key=lambda row:(row[1].casefold(),row[0]))
 
     def _export_selection(self):
-        season,day=self._export_scope()
-        cohort=self.broadcast_cohort.currentData() or 'all'
-        player=self.broadcast_player.currentData() if self.broadcast_category.currentData()=='players' else 'all'
-        return dict(season=season,day=day,qualified=cohort=='qualified',
-                    advanced_stage=cohort[len('advanced:'):] if cohort.startswith('advanced:') else None,
-                    team_ids=(int(cohort.split(':',1)[1]),) if cohort.startswith('team:') else (),
-                    player_ids=(player,) if player and player!='all' else ())
+        player = self.broadcast_player.currentData() if self.broadcast_category.currentData() == 'players' else None
+        return export_filters(self.broadcast_season.currentData() or 'season-all',
+                              self.broadcast_cohort.currentData() or 'all', player or 'all')
 
     def _graphics_identifier(self):
         tid=self.broadcast_tournament.currentData()
@@ -2320,10 +2308,7 @@ class StatManagerWindow(QWidget):
         return graphics_id(tid,section=FIXED_GRAPHICS_MODES.get(self.broadcast_mode.currentData()),**selection)
 
     def _export_scope(self):
-        ident=self.broadcast_season.currentData() or 'season-all'
-        if ident.startswith('day-'):return None,date.fromisoformat(ident[4:])
-        if ident=='season-all':return None,None
-        return ('' if ident=='season-unnamed' else bytes.fromhex(ident[7:]).decode('utf-8')),None
+        return export_period(self.broadcast_season.currentData() or 'season-all')
 
     def render_feed_status(self, *_):
         index = self.feed_preview.currentIndex()
@@ -2395,6 +2380,190 @@ class StatManagerWindow(QWidget):
     def selected_graphics_document(self,identifier):
         return graphics_document(self.history_store,identifier,
                                  self.graphics_choices.get(identifier,DEFAULT_GRAPHICS_SECTIONS),getattr(self,'published',None))
+
+    def export_section_checkboxes(self, texts):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        boxes = {}
+        groups = (
+            ('Матч', ('live_players', 'last_match', 'mvp')),
+            ('Турнир', ('standings', 'series', 'matches', 'teamresults', 'tournament_stats', 'mega_summary')),
+            ('Игроки, команды и герои', ('players', 'teams', 'heroes', 'popular_heroes', 'winrate_leaders', 'records')),
+        )
+        for title, keys in groups:
+            group = texts.bind(QGroupBox(), title, 'setTitle')
+            grid = QGridLayout(group)
+            for index, key in enumerate(keys):
+                box = texts.bind(QCheckBox(), GRAPHICS_SECTIONS[key])
+                grid.addWidget(box, index // 2, index % 2)
+                boxes[key] = box
+            layout.addWidget(group)
+        return panel, boxes
+
+    def build_named_datasets(self):
+        group, form = self.group('Мои наборы данных')
+        row = QHBoxLayout()
+        self.named_dataset_selector = QComboBox()
+        self.named_dataset_selector.setProperty('i18nUserData', True)
+        self.named_dataset_selector.setAccessibleName(self.t('Мои наборы данных'))
+        self.named_dataset_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.named_dataset_selector.setMinimumContentsLength(12)
+        row.addWidget(self.named_dataset_selector, 1)
+        self.named_dataset_edit = self.button('Изменить…', lambda: self.edit_named_dataset(self.named_dataset_selector.currentData()))
+        row.addWidget(self.named_dataset_edit)
+        row.addWidget(self.button('Новый набор…', lambda: self.edit_named_dataset(), primary=True))
+        form.addRow(row)
+        self.named_dataset_links = {}
+        for key, title in (('json', 'JSON URL'), ('api', 'API URL')):
+            row = QHBoxLayout()
+            field = QLineEdit()
+            field.setReadOnly(True)
+            field.setAccessibleName(title)
+            row.addWidget(field, 1)
+            button = self.button('Копировать', lambda _=False, field=field: self.copy(field.text()))
+            row.addWidget(button)
+            form.addRow(title, row)
+            self.named_dataset_links[key] = field, button
+        self.named_dataset_lan = self.button('Включить LAN-доступ', self.toggle_export)
+        form.addRow(self.named_dataset_lan)
+        self.named_dataset_selector.currentIndexChanged.connect(self.update_named_dataset_links)
+        self.refresh_named_dataset_choices()
+        return group
+
+    def refresh_named_dataset_choices(self, selected=None):
+        choices = [(key, dataset.name) for key, dataset in self.named_datasets.items()]
+        options(self.named_dataset_selector, choices or [(None, self.t('Нет сохранённых наборов'))], selected)
+        self.update_named_dataset_links()
+
+    def update_named_dataset_links(self, *_):
+        identifier = self.named_dataset_selector.currentData()
+        urls = {}
+        if identifier and self.export is not None:
+            urls = {'json': self.export.profile_url(f'dataset-{identifier}'),
+                    'api': self.export.dataset_url(identifier)}
+        self.named_dataset_edit.setEnabled(bool(identifier))
+        self.named_dataset_lan.setVisible(bool(identifier) and self.export is None)
+        self.named_dataset_lan.setEnabled(self.lan_job is None)
+        for key, (field, button) in self.named_dataset_links.items():
+            field.setText(urls.get(key, ''))
+            field.setCursorPosition(0)
+            field.setPlaceholderText(self.t('Откройте LAN-доступ для получения URL' if identifier else 'Создайте набор данных'))
+            button.setEnabled(key in urls)
+
+    def edit_named_dataset(self, identifier=None):
+        existing = self.named_datasets.get(identifier)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.t('Изменить набор данных' if existing else 'Новый набор данных'))
+        texts = TextBindings(self.t)
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+        layout.addLayout(form)
+
+        def field_row(title, field):
+            caption = QLabel(self.t(title))
+            caption.setBuddy(field)
+            form.addRow(caption, field)
+
+        name = QLineEdit(existing.name if existing else '')
+        name.setObjectName('datasetName')
+        name.setMaxLength(100)
+        field_row('Название набора', name)
+        tournament, period, cohort, player = (QComboBox() for _ in range(4))
+        for combo, key, title in ((tournament, 'tournament', 'Турнир'), (period, 'period', 'Период / этап'),
+                                  (cohort, 'cohort', 'Команды'), (player, 'player', 'Игроки')):
+            combo.setObjectName('dataset_' + key)
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(16)
+            field_row(title, combo)
+        events = self.history_store.tournaments() if self.history_store else []
+        choices = [(None, self.t('Выберите турнир')), *identity_choices(events)]
+        options(tournament, choices, existing.tournament if existing else self.broadcast_tournament.currentData())
+
+        panel, boxes = self.export_section_checkboxes(texts)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(panel)
+        scroll.setMinimumHeight(230)
+        layout.addWidget(scroll, 1)
+        for key, box in boxes.items():
+            box.setObjectName('dataset_section_' + key)
+            box.setChecked(key in (existing.sections if existing else DEFAULT_GRAPHICS_SECTIONS))
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        save = QPushButton(self.t('Сохранить'))
+        save.clicked.connect(dialog.accept)
+        save.setObjectName('saveDataset')
+        save.setDefault(True)
+        actions.addWidget(save)
+        cancel = QPushButton(self.t('Отмена'))
+        cancel.clicked.connect(dialog.reject)
+        actions.addWidget(cancel)
+        layout.addLayout(actions)
+
+        def validate():
+            save.setEnabled(bool(name.text().strip() and tournament.currentData()
+                                 and any(box.isChecked() for box in boxes.values())))
+
+        def select_filter(combo, choices, selected, keep_missing=False):
+            if keep_missing and selected not in {value for value, _ in choices}:
+                choices = [*choices, (selected, self.t('Сохранённый фильтр') + ' · ' + selected)]
+            options(combo, choices, selected)
+
+        def refresh_players(selected='all', keep_missing=False):
+            choices = self.broadcast_player_choices(tournament.currentData(), period.currentData(), cohort.currentData())
+            select_filter(player, choices, selected, keep_missing)
+
+        def refresh_scope(p='season-all', c='all', u='all', *, keep_missing=False):
+            periods, teams = self.broadcast_scope_choices(tournament.currentData())
+            select_filter(period, periods, p, keep_missing)
+            select_filter(cohort, teams, c, keep_missing)
+            refresh_players(u, keep_missing)
+            validate()
+
+        if existing:
+            refresh_scope(existing.period, existing.cohort, existing.player, keep_missing=True)
+        else:
+            refresh_scope(self.broadcast_season.currentData() or 'season-all',
+                          self.broadcast_cohort.currentData() or 'all',
+                          (self.broadcast_player.currentData() or 'all')
+                          if self.broadcast_category.currentData() == 'players' else 'all')
+        tournament.currentIndexChanged.connect(lambda: refresh_scope())
+        period.currentIndexChanged.connect(lambda: refresh_players(player.currentData() or 'all'))
+        cohort.currentIndexChanged.connect(lambda: refresh_players(player.currentData() or 'all'))
+        name.textChanged.connect(validate)
+        for box in boxes.values():
+            box.toggled.connect(validate)
+        dialog.resize(625, 520)
+        name.setFocus()
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted or not save.isEnabled():
+                return
+            key = identifier if existing else uuid4().hex
+            dataset = NamedDataset(name.text().strip(), tournament.currentData(), period.currentData(),
+                                   cohort.currentData(), player.currentData(),
+                                   tuple(key for key, box in boxes.items() if box.isChecked()))
+            try:
+                _ = dataset.scope
+            except ValueError:
+                self.set_status('Не удалось сохранить набор с выбранными фильтрами.')
+                return
+            datasets = {**self.named_datasets, key: dataset}
+            old = self.settings.value('named_datasets', {})
+            self.settings.setValue('named_datasets', {key: asdict(value) for key, value in datasets.items()})
+            try:
+                self.settings.sync()
+            except OSError:
+                self.settings.setValue('named_datasets', old)
+                self.set_status('Не удалось сохранить настройки.')
+                return
+            self.named_datasets = datasets
+            self.refresh_named_dataset_choices(key)
+            self.set_status('Набор данных сохранён.')
+        finally:
+            dialog.deleteLater()
 
     def choose_export_data(self, *, parent=None):
         dialog = QDialog(parent or self)
@@ -3700,6 +3869,9 @@ class StatManagerWindow(QWidget):
                                       history_profile=lambda key: tournament_table(self.history_store, key),
                                       manual_response=lambda identifier: self.manual_documents.get(identifier),
                                       graphics=self.selected_graphics_document,
+                                      datasets=lambda identifier: self.named_datasets.get(identifier),
+                                      dataset_document=lambda scope, sections: graphics_document(
+                                          self.history_store, scope, sections, self.published),
                                       overlay_history=OverlayHistoryFeed(lambda:self.history_store))
                 verify_export(server, server.broadcast_url(VMIX_PLAYERS))
                 message = ''
@@ -3746,6 +3918,7 @@ class StatManagerWindow(QWidget):
                                             bool(self.settings.value('export_token', '', type=str)))
         self.field_selection_changed()
         self.update_broadcast_links()
+        self.update_named_dataset_links()
         self.manual_panel.refresh_network()
 
     def set_lan_message(self, message):

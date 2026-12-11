@@ -25,6 +25,9 @@ MANUAL_JSON_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 MANUAL_JSON_PATH = re.compile(MANUAL_JSON_ROUTE + rf'/({MANUAL_JSON_ID.pattern})')
 EXPORT_PROFILE_ID = re.compile(r'[A-Za-z0-9_-]+')
 EXPORT_PROFILE_ROUTE = re.compile(EXPORTS_ROUTE + rf'/({EXPORT_PROFILE_ID.pattern})\.(json|csv)')
+DATASETS_ROUTE = '/api/v1/datasets'
+DATASET_ID = re.compile(r'[0-9a-f]{32}')
+DATASET_PATH = re.compile(DATASETS_ROUTE + rf'/({DATASET_ID.pattern})')
 STATS_PORT = 53558
 LAN_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 LAN_HOST_DENIED = 'Use the LAN address copied from the export panel.'
@@ -161,9 +164,9 @@ class StatsLanServer:
                  allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None,
                  analytics_snapshot=None, tournament_snapshot=None, overlay_snapshot=None, manual_response=None,
                  final_match_page=None, intermediate_match_page=None,
-                 allow_routed_lan=False, encoded_all_snapshot=None, read_only_local=False):
+                 allow_routed_lan=False, encoded_all_snapshot=None, read_only_local=False, dataset_api=False):
         interface = IPv4Interface(address)
-        if read_only_local and (allow_routed_lan or profile_response is not None or manual_response is not None):
+        if read_only_local and (allow_routed_lan or profile_response is not None or manual_response is not None or dataset_api):
             raise ValueError('Неподписанный режим допускает только штатное чтение HUD в выбранной локальной подсети.')
         if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or (not token and not read_only_local):
             raise ValueError('Выберите локальный IPv4-адрес.')
@@ -213,6 +216,9 @@ class StatsLanServer:
                     request.send_error(400)
                     return
                 path = address.path
+                dataset = DATASET_PATH.fullmatch(path) if dataset_api else None
+                if dataset:
+                    path = f'{EXPORTS_ROUTE}/dataset-{dataset[1]}.json'
                 if allow_all_trailing_slash and path == ALL_STATS_ROUTE + '/':
                     path = ALL_STATS_ROUTE
                 read = routes.get(path)
@@ -341,6 +347,11 @@ class StatsLanServer:
         if not isinstance(identifier, str) or not MANUAL_JSON_ID.fullmatch(identifier):
             raise ValueError('Недопустимый идентификатор JSON.')
         return self._url(f'{MANUAL_JSON_ROUTE}/{identifier}')
+
+    def dataset_url(self, identifier):
+        if not isinstance(identifier, str) or not DATASET_ID.fullmatch(identifier):
+            raise ValueError('Недопустимый идентификатор набора данных.')
+        return self._url(f'{DATASETS_ROUTE}/{identifier}')
 
     def _url(self, path, **query):
         params={**({} if self._read_only_local else {'token':self._token}),**query}

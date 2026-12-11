@@ -87,7 +87,8 @@ class OverlayHistoryFeed:
 
 
 def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, profiles_snapshot=None,
-                 history_profile=None, manual_response=None, encoded_snapshot=None, overlay_history=None, graphics=None):
+                 history_profile=None, manual_response=None, encoded_snapshot=None, overlay_history=None, graphics=None,
+                 datasets=None, dataset_document=None):
     # Historical report projections are substantially more expensive than live
     # snapshot reads. Share a short cache across multiple graphics clients.
     report_cache=OrderedDict()
@@ -95,17 +96,28 @@ def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, 
 
     def profile_response(identifier, file_format):
         is_graphics=identifier.startswith('graphics-')
+        dataset_id = identifier[len('dataset-'):] if identifier.startswith('dataset-') else None
+        dataset = None
+        if dataset_id is not None:
+            if datasets is None or dataset_document is None or file_format != 'json':
+                return None
+            dataset = datasets(dataset_id)
+            if dataset is None:
+                return None
         if is_graphics and (graphics is None or file_format!='json'):return None
-        if is_graphics or identifier.startswith('report-') and history_profile is not None:
-            key=(identifier,file_format)
+        if dataset is not None or is_graphics or identifier.startswith('report-') and history_profile is not None:
+            key=(identifier,file_format,dataset)
             with report_lock:
                 cached=report_cache.get(key)
                 if cached and monotonic()-cached[0]<3:
                     report_cache.move_to_end(key)
                     return cached[1]
-                if is_graphics:
-                    document=graphics(identifier)
+                if dataset is not None or is_graphics:
+                    document = (dataset_document(dataset.scope, dataset.sections) if dataset is not None
+                                else graphics(identifier))
                     if document is None:return None
+                    if dataset is not None:
+                        document = {'id': dataset_id, 'name': dataset.name, **document}
                     response=(json.dumps(document,ensure_ascii=False).encode('utf-8'),'application/json; charset=utf-8')
                 else:
                     table=history_profile(identifier)
@@ -138,7 +150,8 @@ def start_export(address, token, snapshot, port=PORT, *, players_snapshot=None, 
                           port=port, all_snapshot=snapshot, allow_all_trailing_slash=True,
                           allow_routed_lan=True, encoded_all_snapshot=encoded_snapshot,
                           players_snapshot=players_snapshot, manual_response=manual_response,
-                          profile_response=profile_response if profiles_snapshot or history_profile or overlay_history or graphics else None)
+                          dataset_api=datasets is not None,
+                          profile_response=profile_response if profiles_snapshot or history_profile or overlay_history or graphics or datasets else None)
 
 
 
