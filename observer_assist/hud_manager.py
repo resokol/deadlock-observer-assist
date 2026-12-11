@@ -661,7 +661,7 @@ class HudManager(QWidget):
                                                     tournament_provider=lambda: [self.tournament_store.get(tid) for tid, _ in self.tournament_store.list()])
             self._telemetry.explicit_team_names = self.hud_library.explicit_team_names
             self._telemetry.set_language(self.settings.value('language', 'ru', type=str))
-            self._telemetry.set_native_minimap_colors(self.settings.value('nativeHud/minimapColors', 'native') != 'hud')
+            self._telemetry.set_native_minimap_colors(self.hud_library.native_options()['nativeMinimapColors'] != 'hud')
             self._telemetry.set_player_aliases(self.hud_library.player_aliases)
             self._telemetry.set_player_card_fields(saved_player_card_fields(self.settings))
             self._telemetry.set_tournament_analytics_interval(analytics_interval(self.settings))

@@ -311,6 +311,9 @@ class HudLibrary(QGroupBox):
         self.selector.blockSignals(True)
         self.selector.clear()
         for package in self.packages.all():
+            # Materialize legacy defaults once for every existing HUD, before
+            # edits to an active HUD can change those shared legacy settings.
+            self.save_native_options(package.id,self.native_options(package.id))
             self.selector.addItem(package.name, package.id)
         index = self.selector.findData(active)
         self.selector.setCurrentIndex(max(0, index))

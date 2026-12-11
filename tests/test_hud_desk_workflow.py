@@ -197,3 +197,12 @@ def test_lower_panel_and_native_minimap_settings_independent(manager,tmp_path):
     manager._configuration_saved()
     assert not manager.minimap_background.isChecked()
     assert manager.hud_library.native_options(DEFAULT_ID)['nativeBackground'] is True
+    # Existing unedited HUDs retain the legacy baseline even after the root
+    # minimap controls update the global compatibility setting for this HUD.
+    manager.minimap_background.setChecked(True)
+    manager.minimap_background.setChecked(False)
+    assert manager.settings.value('nativeHud/minimapBackground',True,type=bool) is False
+    manager.hud_library.selector.setCurrentIndex(manager.hud_library.selector.findData(DEFAULT_ID))
+    assert manager.minimap_background.isChecked()
+    manager.hud_library.selector.setCurrentIndex(manager.hud_library.selector.findData(package.id))
+    assert not manager.minimap_background.isChecked()
