@@ -489,3 +489,34 @@ def test_missing_steam_ids_use_explicit_match_only_bindings_to_recover_pending_r
         with pytest.raises(RosterIdentityError):
             db.import_match(tid,later,left=left,right=right)
         assert db.get(tid)==saved
+
+
+def test_broadcast_logo_lifts_dark_mono_while_preserving_colour_and_original(tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    from observer_assist.tournaments import LOGO_PREFIX
+
+    def logo(color):
+        source = Image.new('RGBA', (4, 4))
+        source.putpixel((1, 1), color)
+        source.putpixel((2, 1), (*color[:3], 90))
+        with BytesIO() as data:
+            source.save(data, format='PNG')
+            return LOGO_PREFIX + base64.b64encode(data.getvalue()).decode()
+
+    dark, colour = logo((15, 16, 17, 255)), logo((60, 35, 91, 255))
+    with TournamentStore(tmp_path / 'db.sqlite') as database:
+        tid = database.create('Cup')
+        left = database.add_team(tid, 'Alpha')
+        right = database.add_team(tid, 'Beta')
+        database.set_team_logo(tid, left, dark)
+        database.set_team_logo(tid, right, colour)
+        original = database.get(tid)
+        history = TournamentHistory(original, left, right)
+        broadcast = history.team_logo(2)
+        with Image.open(BytesIO(base64.b64decode(broadcast[len(LOGO_PREFIX):]))) as picture:
+            assert picture.getpixel((1, 1)) == (255, 255, 255, 255)
+            assert picture.getpixel((2, 1)) == (255, 255, 255, 90)
+            assert picture.getpixel((0, 0))[3] == 0
+        assert history.team_logo(3) == colour
+        assert database.get(tid) == original

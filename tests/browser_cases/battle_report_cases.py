@@ -697,7 +697,7 @@ def test_independent_name_scales_and_bounded_team_logos(hud, package_id, variant
     # Inject only the server's trusted logo fields without storing them as user-editable text settings.
     read_settings = packages.settings
     logos = {'leftLogo': logo, 'rightLogo': 'https://example.invalid/logo.png'}
-    monkeypatch.setattr(packages, 'settings', lambda package: {**read_settings(package), **logos})
+    monkeypatch.setattr(packages, 'settings', lambda package, **kwargs: {**read_settings(package, **kwargs), **logos})
     alias = 'Neo'
     server.set_player_aliases({sample['selected']['player']: alias})
     selected = "#player-name"
@@ -846,6 +846,13 @@ def test_player_nickname_size_changes_only_that_player_and_follows_selection(hud
             return values is not None and values[index] < threshold
 
         before = settled_layout_measure(page, script)
+        server.set_nickname_scale_draft((tid, left, a['id'], 70))
+        wait_for(lambda: nickname_below(0, before[0] * .75))
+        live = settled_layout_measure(page, script)
+        assert live[0] == pytest.approx(before[0] * .7, rel=.03)
+        assert live[1] == pytest.approx(before[1], rel=.03)
+        server.set_nickname_scale_draft(None)
+        wait_for(lambda: (raw := js(page, script)) and json.loads(raw)[0] > before[0] * .95)
         db.set_player_nickname_scale(tid, left, a['id'], 60)
         db.set_player_nickname_scale(tid, left, b['id'], 140)
         server.set_tournament_history(TournamentHistory(db.get(tid), left, right))
@@ -992,8 +999,8 @@ def test_segmented_series_and_high_resolution_inner_logos(hud, package_id, varia
     logo = 'data:image/png;base64,' + b64encode(bytes(data)).decode('ascii')
     assert 66000 < len(logo) < 1572886
     read_settings = packages.settings
-    monkeypatch.setattr(packages, 'settings', lambda package: {
-        **read_settings(package), 'leftLogo': logo, 'rightLogo': logo})
+    monkeypatch.setattr(packages, 'settings', lambda package, **kwargs: {
+        **read_settings(package, **kwargs), 'leftLogo': logo, 'rightLogo': logo})
     settings = read_settings(package_id)
     packages.set_settings(package_id, {**settings, 'leftName': 'COLLECTIVE', 'rightName': 'SAPPHIRE'})
     for best_of, left, right in ((1, 0, 0), (3, 1, 0), (5, 2, 1), (9, 4, 3)):
@@ -1291,7 +1298,7 @@ def test_team_logo_scale_preserves_both_team_labels_and_series(hud, package_id, 
     buffer.close()
     logo = 'data:image/png;base64,' + b64encode(bytes(data)).decode('ascii')
     read_settings = packages.settings
-    monkeypatch.setattr(packages, 'settings', lambda package: {**read_settings(package), 'leftLogo': logo, 'rightLogo': logo})
+    monkeypatch.setattr(packages, 'settings', lambda package, **kwargs: {**read_settings(package, **kwargs), 'leftLogo': logo, 'rightLogo': logo})
     settings = read_settings(package_id)
     assert settings['teamLogoScale'] == 100
     settings.update(leftName='COLLECTIVE', rightName='CHALLENGERS', teamNameScale=150, showSeries=True)

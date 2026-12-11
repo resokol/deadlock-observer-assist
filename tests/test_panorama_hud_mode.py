@@ -345,6 +345,24 @@ def test_tournament_nicknames_and_logos_are_display_only_and_follow_team_side(tm
             assert server.tournament_match()['teams'][0]['players'][0]['_accountId'] == 101
             assert server.stats()['teamLogos']['2'] == logo
             assert server.hero_stats()['teams'][0]['players'][0]['displayName'] == 'Broadcast A'
+            package_id = 'deadlock-default'
+            stored = server.packages.settings(package_id)
+            server.packages.set_preview_settings(package_id, {
+                **stored, 'rosterNameScale': 121, 'showRoster': False,
+            })
+            server.set_nickname_scale_draft((tid, right, b, 75))
+            live = server._state(package_id, False)
+            assert live['settings']['rosterNameScale'] == 121
+            assert live['settings']['showRoster'] == stored['showRoster']
+            assert server.packages.settings(package_id) == stored
+            assert live['telemetry']['teams'][0]['players'][0]['nicknameScale'] == 65
+            assert live['telemetry']['selected']['nicknameScale'] == 75
+            assert server._state(package_id, False, live_text=False)['telemetry']['selected']['nicknameScale'] == 135
+            server.set_nickname_scale_draft(None)
+            server.packages.set_preview_settings(package_id)
+            rolled_back = server._state(package_id, False)
+            assert rolled_back['settings']['rosterNameScale'] == stored['rosterNameScale']
+            assert rolled_back['telemetry']['selected']['nicknameScale'] == 135
             store.set_team_logo(tid, left, None)
             store.set_player_nickname(tid, left, a, 'Changed')
             store.set_player_nickname_scale(tid, left, a, 100)

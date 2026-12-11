@@ -53,7 +53,7 @@ def with_display_names(telemetry, aliases):
     return view
 
 
-def with_tournament_display_names(telemetry, aliases, history=None, identity_reference=None):
+def with_tournament_display_names(telemetry, aliases, history=None, identity_reference=None, *, nickname_draft=None):
     """Decorate labels and size overrides without exposing private match identities."""
     view = with_display_names(telemetry, aliases)
     if view is None or history is None:
@@ -77,7 +77,8 @@ def with_tournament_display_names(telemetry, aliases, history=None, identity_ref
             display = history.player_display_name(side, observed) or sheet.get((side,player.get('name')))
             if display:
                 player['displayName'] = display
-            scale = history.player_nickname_scale(side, observed)
+            scale = (history.player_nickname_scale(side, observed, draft=nickname_draft) if nickname_draft
+                     else history.player_nickname_scale(side, observed))
             if scale != 100:
                 player['nicknameScale'] = scale
             else:

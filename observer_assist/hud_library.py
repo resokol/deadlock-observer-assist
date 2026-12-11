@@ -25,6 +25,7 @@ class HudLibrary(QGroupBox):
     studio_requested = Signal(object)
     desktop_monitor_changed = Signal(str)
     visibility_saved = Signal()
+    text_preview_changed = Signal()
     active_changed = Signal(str)
 
     def __init__(self, packages, settings, start_server):
@@ -724,19 +725,22 @@ class HudLibrary(QGroupBox):
         if variant in ('','default-hud','center-vitals'):
             query['editorMinimap'] = 1
         url=self._open_url('/hud/?'+urlencode(query))
-        form = HudSettingsDialog(package, values, self, preview_url=url,
-                                 preview_changed=lambda draft:self.packages.set_preview_settings(package.id,draft),
+        def stage(draft):
+            self.packages.set_preview_settings(package.id, draft)
+            self.text_preview_changed.emit()
+
+        form = HudSettingsDialog(package, values, self, preview_url=url, preview_changed=stage,
                                  native_options=self.native_options(package.id),
                                  nickname_scale_action=self.nickname_scale_action)
         try:
             if form.exec() != QDialog.DialogCode.Accepted:
                 return
             values = form.values()
+            self.packages.set_settings(package.id, values)
         finally:
-            self.packages.set_preview_settings(package.id)
+            stage(None)
         self.settings.setValue(f'customHud/{package.id}/nativeReplacement',True)
         self.save_native_options(package.id,form.native_values())
-        self.packages.set_settings(package.id, values)
         for key, value in values.items():
             self.settings.setValue(f'customHud/{package.id}/{key}', value)
             if key in ('leftName', 'rightName'):

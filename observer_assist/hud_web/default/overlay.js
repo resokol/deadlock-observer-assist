@@ -271,6 +271,9 @@ function nameSpace(name, kind) {
     const font = getComputedStyle(name);
     width -= parseFloat(font.paddingLeft || 0) + parseFloat(font.paddingRight || 0);
     let height = Infinity;
+    if (kind === 'roster' && font.display === 'flex') {
+        height = name.clientHeight - parseFloat(font.paddingTop || 0) - parseFloat(font.paddingBottom || 0);
+    }
     if (kind === 'selected' && fixedPlayerLayout) {
         const header = name.closest('.player-line');
         const subline = header.querySelector('.player-subline');

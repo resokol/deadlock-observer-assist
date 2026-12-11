@@ -159,6 +159,7 @@ class PanoramaTelemetryServer:
         self._hud_telemetry = None
         self.objective_status = {'reason': 'no-source'}
         self._player_aliases = {}
+        self._nickname_scale_draft = None
         self._player_card_fields = tuple(PLAYER_CARD_FIELDS)
         self._hero_source = None
         self._pov_source = None
@@ -445,10 +446,11 @@ class PanoramaTelemetryServer:
             frame = self._hud_telemetry
             return bool(frame and any(team.get('players') for team in frame.get('teams', [])))
 
-    def _graphics_telemetry(self, preview):
+    def _graphics_telemetry(self, preview, *, live_text=False):
         telemetry = (with_display_names(self._preview, self._player_aliases) if preview else
                      with_tournament_display_names(self._hud_telemetry, self._player_aliases,
-                                                   self._tournament_history, self._hero_source))
+                                                   self._tournament_history, self._hero_source,
+                                                   nickname_draft=self._nickname_scale_draft if live_text else None))
         if telemetry is None:
             return None
         if not preview and self._fight_match:
@@ -782,7 +784,7 @@ class PanoramaTelemetryServer:
             active = self.packages.active() if self.packages else None
             return {'telemetry': self._graphics_telemetry(False),
                     'match': self.stats(), 'panel': scope,
-                    **({'hud': self._state(active['id'], False)} if active else {})}
+                    **({'hud': self._state(active['id'], False, live_text=False)} if active else {})}
         raise ValueError('Неизвестный набор данных.')
 
     def overlay_snapshots(self):
@@ -886,16 +888,22 @@ class PanoramaTelemetryServer:
             self._revision += 1
             self._updates.notify_all()
 
-    def _display_settings(self, package_id, preview=False):
-        settings = self.packages.settings(package_id, preview=preview) if self.packages else None
+    def set_nickname_scale_draft(self, draft):
+        with self._updates:
+            self._nickname_scale_draft = draft
+            self._revision += 1
+            self._updates.notify_all()
+
+    def _display_settings(self, package_id, preview=False, *, live_text=False):
+        settings = self.packages.settings(package_id, preview=preview, live_text=live_text) if self.packages else None
         if settings and self.language == 'en' and (package_id in STOCK_PACKAGES or is_battle_report_id(package_id)):
             for key, russian, english in [('leftName', 'Янтарные', 'Amber'), ('rightName', 'Сапфировые', 'Sapphire')]:
                 if settings.get(key) == russian and (package_id, key) not in self.explicit_team_names:
                     settings = {**settings, key: english}
         return settings
 
-    def _state(self, package_id, preview):
-        settings = self._display_settings(package_id, preview)
+    def _state(self, package_id, preview, *, live_text=True):
+        settings = self._display_settings(package_id, preview, live_text=live_text)
         if settings is None:
             return None
         # Only the shipped renderers consume this manager-wide preference;
@@ -912,7 +920,7 @@ class PanoramaTelemetryServer:
                     settings = {**settings, prefix + 'Name': name}
                 settings = {**settings, prefix + 'Logo': self._tournament_history.team_logo(side)}
         state = {
-            'preview': preview, 'telemetry': self._graphics_telemetry(preview),
+            'preview': preview, 'telemetry': self._graphics_telemetry(preview, live_text=live_text),
             'settings': settings, 'opacity': self.packages.opacity, **self._pov_state(),
         }
         package = self.packages.active(package_id)

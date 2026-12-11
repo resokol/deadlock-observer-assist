@@ -1,15 +1,15 @@
 $ErrorActionPreference = 'Stop'
 $root = Get-Location
 $previous = Join-Path $env:RUNNER_TEMP 'released-hud.exe'
-$url = 'https://github.com/resokol/deadlock-hud-manager-releases/releases/download/v0.4.86/Deadlock-HUD-Manager-Setup-0.4.86.exe'
+$url = 'https://github.com/resokol/deadlock-hud-manager-releases/releases/download/v0.4.87/Deadlock-HUD-Manager-Setup-0.4.87.exe'
 Invoke-WebRequest -Uri $url -OutFile $previous
-if ((Get-FileHash $previous).Hash -ne 'c386e2b0ee9876e95c8f5ab07036fb4e92e83dcef39d5493b83990cc2f44e7d0') { throw 'Previous installer checksum mismatch' }
+if ((Get-FileHash $previous).Hash -ne '53dcc98491e311a2ae6b4a7031619c7d173a4feeef22426dc2003d1fef8bbe23') { throw 'Previous installer checksum mismatch' }
 $installDir = Join-Path $env:RUNNER_TEMP 'released-hud'
 $setup = Start-Process -FilePath $previous -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installDir`"" -Wait -PassThru
 if ($setup.ExitCode) { throw "Previous installer exited with $($setup.ExitCode)" }
 $assets = Join-Path $env:RUNNER_TEMP 'studio-assets-current'
 New-Item $assets -ItemType Directory | Out-Null
-Copy-Item "$installDir/Panorama/0.4.86" "$assets/Panorama" -Recurse
+Copy-Item "$installDir/Panorama/0.4.87" "$assets/Panorama" -Recurse
 Copy-Item "$env:LOCALAPPDATA/DeadlockHUDManager/HUDs" "$assets/HUDs" -Recurse
 Copy-Item "$env:LOCALAPPDATA/DeadlockHUDManager/GameIcons" "$assets/GameIcons" -Recurse
 # No native mod or game-asset changes in this release.
@@ -37,7 +37,7 @@ $hud = Get-Content "$PSScriptRoot/dhm-client-config.json" -Raw | ConvertFrom-Jso
 & ./release/windows/build.ps1 -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -Assets $assets -LicensePublicKey $hud.licenseKey -UpdatePublicKey $hud.updateKey -Channel $hud.channel -Activation $hud.activation -WithoutActivation -SetupArchX64 -OutDir $out
 Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r7.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r7.zip"
 $products = @(
-    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.87.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
+    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.88.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
 )
 foreach ($product in $products) {
     $dest = Join-Path $env:RUNNER_TEMP $product.Dir
@@ -47,7 +47,7 @@ foreach ($product in $products) {
     if ($smoke.ExitCode) { throw "$($product.App) startup check failed: $($smoke.ExitCode)" }
     Write-Host "STUDIO_INSTALLED $($product.Setup) $($product.App)"
 }
-$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.87'
+$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.88'
 $variants = @(Get-ChildItem (Join-Path $assets 'Panorama') -Filter '*.vpk')
 foreach ($variant in $variants) {
     $installed = Join-Path $fullPackages $variant.Name

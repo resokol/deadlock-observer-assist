@@ -95,10 +95,10 @@ html[data-hide-items] .player { --inventory-row: 0px; }
 .scoreboard {
     --scoreboard-top: clamp(4px, 1.05vh, 12px);
     top: var(--scoreboard-top);
-    width: 96.041667vw;
+    width: 99vw;
     display: grid;
-    grid-template-columns: minmax(0, 245fr) minmax(0, 477fr) minmax(0, 352fr) minmax(0, 477fr) minmax(0, 245fr);
-    column-gap: .625vw;
+    grid-template-columns: minmax(0, 211fr) minmax(0, 540fr) minmax(0, 338fr) minmax(0, 540fr) minmax(0, 211fr);
+    column-gap: .45vw;
     align-items: start;
 }
 .matchbar, .rosters { display: contents; }
@@ -994,4 +994,25 @@ html[data-critical] #health-fill { background: var(--warning); }
     .player-line { padding-bottom: 3px; }
     .player-portrait { flex-basis: 26px; }
     .field-plates { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+}
+
+
+/* Equal caption rows keep every nickname centered, including reduced
+   one-line aliases next to names that need two lines. */
+#hud:not(.emd-paper) .roster > li {
+    --roster-caption-height: calc(clamp(9px, .86vw, 16px) * max(1, var(--roster-name-scale, 1)) * 2.15 + 3px);
+    grid-template-rows: auto var(--roster-health-height) var(--roster-caption-height)
+        minmax(1.12em, auto) minmax(1.08em, auto);
+}
+#hud:not(.emd-paper) .roster .name,
+#hud:not(.emd-paper) .roster .name.wrap-name {
+    display: flex;
+    align-items: safe center;
+    justify-content: center;
+    width: 100%;
+    height: var(--roster-caption-height);
+    padding: 1px 2px;
+    box-sizing: border-box;
+    text-align: center;
+    line-height: 1.05;
 }

@@ -239,6 +239,7 @@ class HudManager(QWidget):
         self.hud_library.desktop_monitor_changed.connect(self._change_desktop_monitor)
         self.hud_library.studio_requested.connect(self._open_studio)
         self.hud_library.visibility_saved.connect(self._configuration_saved)
+        self.hud_library.text_preview_changed.connect(self._publish_hud_settings)
         if hud_directory is not None:
             database_path = Path(hud_directory).parent / 'tournaments.sqlite3'
         elif settings is not None and settings.format() == QSettings.Format.IniFormat:
@@ -829,14 +830,30 @@ class HudManager(QWidget):
         if not players.count():
             QMessageBox.information(parent or self,'Размер ника игрока','В турнире нет игроков.');return
         scale=QSpinBox();scale.setRange(MIN_NICKNAME_SCALE,MAX_NICKNAME_SCALE);scale.setSuffix(' %')
-        def current():scale.setValue(players.currentData()[2])
-        players.currentIndexChanged.connect(current);current()
+        def show_working_scale(value):
+            if self._telemetry is not None:
+                team, player, saved = players.currentData()
+                draft = (tid, team, player, value) if value != saved else None
+                self._telemetry.set_nickname_scale_draft(draft)
+
+        def current():
+            with QSignalBlocker(scale):
+                scale.setValue(players.currentData()[2])
+            show_working_scale(scale.value())
+
+        scale.valueChanged.connect(show_working_scale)
+        players.currentIndexChanged.connect(current)
+        current()
         form.addRow('Игрок',players);form.addRow('Размер',scale)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dlg.accept);buttons.rejected.connect(dlg.reject);form.addRow(buttons)
-        if dlg.exec()==QDialog.DialogCode.Accepted:
-            team,player,_=players.currentData()
-            self.tournaments._action(lambda:self.tournament_store.set_player_nickname_scale(tid,team,player,scale.value()))
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                team, player, _ = players.currentData()
+                self.tournaments._action(lambda: self.tournament_store.set_player_nickname_scale(tid, team, player, scale.value()))
+        finally:
+            if self._telemetry is not None:
+                self._telemetry.set_nickname_scale_draft(None)
 
     def _minimap_appearance_controls(self):
         group = QGroupBox('Миникарта')
@@ -1125,11 +1142,13 @@ class HudManager(QWidget):
             self.hud_library.save_native_options(ident,{key:control.currentData() if isinstance(control,QComboBox)
                 else control.isChecked() for key,control in self._native_controls().items()})
 
+    def _publish_hud_settings(self):
+        if self._telemetry is not None:
+            self._telemetry.publish_hud_settings()
+
     def _configuration_saved(self):
         self._load_hud_native_controls(self.hud_library.selector.currentData())
-        if self._telemetry is not None:
-            # State streaming polls the resolved configuration on every change.
-            self._telemetry.publish_hud_settings()
+        self._publish_hud_settings()
         self._prepare_external_profile()
 
     def _prepare_external_profile(self):

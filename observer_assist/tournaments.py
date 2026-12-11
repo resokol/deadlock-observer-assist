@@ -6,6 +6,7 @@ from binascii import Error as Base64Error
 from collections import Counter
 import json
 import hashlib
+from io import BytesIO
 import os
 import time
 import tempfile
@@ -108,6 +109,31 @@ def validate_team_logo(value):
             decoder.unconsumed_tail or any(f > 4 for f in pixels[::stride])):
         raise invalid()
     return value
+
+
+def broadcast_team_logo(logo):
+    """Lift dark, nearly monochrome transparent artwork on broadcast backdrops."""
+    if logo is None:
+        return None
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(BytesIO(b64decode(logo[len(LOGO_PREFIX):]))) as source:
+        if source.mode != 'RGBA':
+            return logo
+        rgba = np.asarray(source)
+        alpha = rgba[..., 3]
+        foreground = rgba[alpha >= 64, :3]
+        if not len(foreground) or not np.any(alpha < 64):
+            return logo
+        chroma = np.ptp(foreground, axis=1)
+        if np.any(chroma > 22) or np.quantile(np.max(foreground, axis=1), .95) >= 122:
+            return logo
+        white = Image.new('RGBA', source.size, (255, 255, 255, 255))
+        white.putalpha(source.getchannel('A'))
+        with BytesIO() as output:
+            white.save(output, format='PNG')
+            return validate_team_logo(LOGO_PREFIX + b64encode(output.getvalue()).decode('ascii'))
 
 
 def _name(value):
@@ -1757,7 +1783,7 @@ class TournamentHistory:
         saved = self._logos.get(side)
         if saved is None or saved[0] != logo:
             try:
-                value = validate_team_logo(logo)
+                value = broadcast_team_logo(validate_team_logo(logo))
             except ValueError:
                 value = None
             self._logos[side] = (logo, value)
@@ -1791,11 +1817,15 @@ class TournamentHistory:
         self._sheet_alias_cache[signature]=result
         return result
 
-    def player_nickname_scale(self, side, observed):
+    def player_nickname_scale(self, side, observed, *, draft=None):
         team = self._side_team(side)
         player = _resolve(team['players'], observed) if team and isinstance(observed, dict) else None
+        if player is None:
+            return DEFAULT_NICKNAME_SCALE
+        if draft and draft[:3] == (self.data['id'], team['id'], player['id']):
+            return validate_nickname_scale(draft[3])
         try:
-            return validate_nickname_scale(player.get('nicknameScale', DEFAULT_NICKNAME_SCALE)) if player else DEFAULT_NICKNAME_SCALE
+            return validate_nickname_scale(player.get('nicknameScale', DEFAULT_NICKNAME_SCALE))
         except ValueError:
             return DEFAULT_NICKNAME_SCALE
 

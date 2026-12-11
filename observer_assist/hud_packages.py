@@ -27,6 +27,7 @@ MAX_EXPANDED = 240 * 1024 * 1024
 MAX_ASSET = 48 * 1024 * 1024
 MAX_METADATA = 64 * 1024
 SOURCE_EXTENSIONS = {'.html', '.htm', '.css', '.js', '.mjs'}
+LIVE_TEXT_SCALE_FIELDS = ('rosterNameScale', 'selectedNameScale', 'teamNameScale')
 # Upgrade exact official layouts without overwriting installed archives.
 STOCK_BATTLE_REPORT_173 = {
     'hud.json': '66de2b603f9ad030c7a6f53c21b8e1dc0627714171af66c74672112489ef483b',
@@ -107,6 +108,18 @@ STOCK_EMD_PRIMARY_GOLD047 = {**STOCK_BATTLE_REPORT_GOLD047,
     'hud.json': STOCK_EMD_PRIMARY_10['hud.json'],
     'index.html': '109cd9bbab1b2270852d65142e9a9cbb16be44271793bb0652b83a3154fc24bd',
 }
+# Preserve automatic refresh only for the exact stock files shipped before the wider roster layout.
+STOCK_BATTLE_REPORT_GOLD087 = {
+    'hud.json': '5c9b3953340e7bb2ccc9a449eeccc7d84873e14c8c18c12624d55f4b6240cd2f',
+    'battle-report.js': 'cd93f6534b493025821f311cef6a371ec28daf90bc7fac51688354395125004c',
+    'overlay.css': 'ef5bcbaa4ac6ba391f8d9cb245eb01c54f56be9288f99b113854e2e35103398f',
+    'index.html': '3af5a35e72293e92228c80099fe1b0145029a03610f77f7fad5977e3cd868ed2',
+}
+STOCK_EMD_PRIMARY_GOLD087 = {
+    **STOCK_BATTLE_REPORT_GOLD087,
+    'hud.json': '3e1deb135b511435028333877c45d2be0c7f5d472960c4c7a085444c5fd10140',
+    'index.html': '109cd9bbab1b2270852d65142e9a9cbb16be44271793bb0652b83a3154fc24bd',
+}
 STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'battle-report.js': 'battle-report-stock.js',
                         'overlay.css': 'battle-report-stock.css',
@@ -125,7 +138,8 @@ STOCK_SHARED = {
                      '7dffcd0b7173bbe518ef9ab4b09105dbb0390aad5ae737ca53f90f98195af0e6',
                      '7d5fb4041f1221dfd16541eb4138df11bb16c3d1166bfdab6080c5616e18018c',
                      'f18ae73eaab1452092695f51e0456ad191fc47462c09ed76e0cd3631045811c5',
-                     'adf7c5e3a055be17ebf28b216d8e808e333daee1473ec8de7833be4537242152'), 'overlay.js'),
+                     'adf7c5e3a055be17ebf28b216d8e808e333daee1473ec8de7833be4537242152',
+                     '4b43c70393d567c7eb331c3225cd75988ac73a093da90b395366d1280e026059'), 'overlay.js'),
     'broadcast.css': (('d104041219442c74cd8585ed6e33059881be1e847343a4e1655fac3444693849',
                        '9e145fadef923549b5d68da79e3c97c945799fe48493335708ad67d1f2569885',
                        '58d238603b05386624392d2bafa9bda5fe5fefb3d40d46a73a25dba3c6b038f6',
@@ -204,9 +218,10 @@ def _stock_primary(data, read, files):
             return False
         current_emd = {name: _source_digest(_current_battle_asset(EMD_ID, name)) for name in STOCK_BATTLE_REFRESH}
         return any(all(_source_digest(read(name)) == digest for name, digest in stock.items())
-                   for stock in (current_emd, STOCK_EMD_PRIMARY_10, STOCK_EMD_PRIMARY_GOLD040, STOCK_EMD_PRIMARY_GOLD046, STOCK_EMD_PRIMARY_GOLD047))
+                   for stock in (current_emd, STOCK_EMD_PRIMARY_10, STOCK_EMD_PRIMARY_GOLD040, STOCK_EMD_PRIMARY_GOLD046, STOCK_EMD_PRIMARY_GOLD047,
+                                 STOCK_EMD_PRIMARY_GOLD087))
     current = {name: _source_digest((WEB_ROOT / mirror).read_bytes()) for name, mirror in STOCK_BATTLE_REFRESH.items()}
-    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, STOCK_BATTLE_REPORT_115, STOCK_BATTLE_REPORT_GOLD040, STOCK_BATTLE_REPORT_GOLD046, STOCK_BATTLE_REPORT_GOLD047, current,
+    for stock in (STOCK_BATTLE_REPORT_173, STOCK_BATTLE_REPORT, STOCK_BATTLE_REPORT_19, STOCK_BATTLE_REPORT_110, STOCK_BATTLE_REPORT_111, STOCK_BATTLE_REPORT_112, STOCK_BATTLE_REPORT_113, STOCK_BATTLE_REPORT_114, STOCK_BATTLE_REPORT_115, STOCK_BATTLE_REPORT_GOLD040, STOCK_BATTLE_REPORT_GOLD046, STOCK_BATTLE_REPORT_GOLD047, STOCK_BATTLE_REPORT_GOLD087, current,
                   {**STOCK_BATTLE_REPORT_113, 'battle-report.js': '4bafbc56b2ed9e2a498f22b6aac07ba2fb16e94a89dfdfd3b3c2c40da39dd6af'},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': STOCK_BATTLE_REPORT_110['overlay.css']},
                   {**STOCK_BATTLE_REPORT_19, 'overlay.css': '16f3b3a07f6eba5d373d707ed3f8ce61f5780727e2492fa187e4c601a6ea74e0'}):
@@ -637,19 +652,25 @@ class HudPackages:
             self._settings[package_id] = {field.key: field.normalize(values.get(field.key)) for field in package.fields}
 
     def set_preview_settings(self, package_id, values=None):
-        """Transient dialog draft; never change any on-air state."""
+        """Stage dialog values while keeping the saved configuration intact."""
         with self._lock:
             if values is None:
                 self._preview_settings.pop(package_id,None)
             elif package_id in self._packages:
                 self._preview_settings[package_id] = dict(values)
 
-    def settings(self, package_id, *, preview=False):
+    def settings(self, package_id, *, preview=False, live_text=False):
         with self._lock:
             package = self._packages.get(package_id)
             if package is None:
                 return None
-            saved = self._preview_settings.get(package_id, self._settings.get(package_id, {})) if preview else self._settings.get(package_id, {})
+            saved = self._settings.get(package_id, {})
+            draft = self._preview_settings.get(package_id)
+            if draft is not None:
+                if preview:
+                    saved = draft
+                elif live_text:
+                    saved = {**saved, **{key: draft[key] for key in LIVE_TEXT_SCALE_FIELDS if key in draft}}
             return {field.key: field.normalize(saved.get(field.key)) for field in package.fields}
 
     def asset(self, package_id, name):

@@ -1,4 +1,4 @@
-name: Build and verify Windows Stat Manager
+name: Build and verify Windows HUD Manager
 on:
   push:
     branches: [fix/hud-desk-operator-feedback-20261211]
@@ -25,7 +25,7 @@ jobs:
           npm ci --prefix observer_assist/source_tv --ignore-scripts --no-audit
       - name: Verify the native operator and transport tests
         run: |
-          python -m pytest -q --tb=short --junit-xml=build/studio-junit.xml tests/test_external_panorama.py tests/test_panorama_health.py tests/test_panorama_two_readers.py tests/test_native_match_identity.py tests/test_pov_native_slots.py tests/test_hud_feed.py tests/test_export_profiles.py tests/test_match_final_lifecycle.py tests/test_hud_import.py tests/test_broadcast_match_graphics.py tests/test_stat_manager_qt.py tests/test_stat_database_ui.py tests/test_dsm_operator_pages.py tests/test_hud_competition_reports.py tests/test_tournament_live_sync.py tests/test_json_transport.py tests/test_match_stats.py tests/test_source_tv.py tests/test_stat_history.py tests/test_parallel_stat_manager.py tests/test_stat_tournaments.py tests/test_report_exports.py tests/test_cloud_sync.py tests/test_stat_manager_release.py
+          python -m pytest -q --tb=short --junit-xml=build/studio-junit.xml tests/test_external_panorama.py tests/test_panorama_health.py tests/test_panorama_two_readers.py tests/test_hud_manager.py tests/test_spectator_camera.py tests/test_native_match_identity.py tests/test_pov_native_slots.py tests/test_hud_feed.py tests/test_hud_import.py tests/test_broadcast_match_graphics.py tests/test_stat_manager_qt.py tests/test_stat_database_ui.py tests/test_dsm_operator_pages.py tests/test_broadcast_directory.py tests/test_broadcast_competition.py tests/test_hud_desk_workflow.py tests/test_tournament_rosters.py tests/test_tournaments.py tests/test_hud_competition_reports.py tests/test_hud_language.py tests/test_hud_packages.py tests/test_hud_settings.py tests/test_hud_visual_settings.py tests/test_hud_desktop.py tests/test_panorama_hud_mode.py tests/test_native_hud_config.py tests/test_obs_capture.py tests/test_observer_graphics.py tests/test_tournament_live_sync.py tests/test_json_transport.py tests/test_match_stats.py tests/test_hud_sync_panel.py tests/test_hud_kda.py tests/test_source_tv.py tests/test_stat_history.py tests/test_parallel_stat_manager.py tests/test_stat_tournaments.py tests/test_report_exports.py tests/test_cloud_sync.py tests/test_stat_manager_release.py
           $status = $LASTEXITCODE
           if (Test-Path build/studio-junit.xml) {
             [xml]$results = Get-Content -Raw build/studio-junit.xml
@@ -36,6 +36,23 @@ jobs:
             }
           }
           exit $status
+      - name: Verify actual overlay WebEngine rendering and transition
+        run: |
+          # Native HWND style checks require the Windows platform plugin,
+          # not Qt's synthetic offscreen window IDs.
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QTWEBENGINE_DISABLE_SANDBOX = '1'
+          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "renders_readable_structures"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify live nickname sizing and stock HUD layouts
+        run: |
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QTWEBENGINE_DISABLE_SANDBOX = '1'
+          python -m pytest -q --tb=short tests/browser_cases/battle_report_cases.py -k "adaptive_names or nickname_size or all_roster_names"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify Panorama scripts
         run: |
           $scripts = Get-ChildItem tests -Include '*.test.cjs','*.test.mjs' -File -Recurse | ForEach-Object { $_.FullName }
@@ -59,9 +76,9 @@ jobs:
           python -m pip install .[dev,sheets]
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm ci --prefix observer_assist/source_tv --ignore-scripts --no-audit
-      - name: Package Stat Manager only
+      - name: Package HUD Manager only
         run: |
-          try { ./.github/windows-studio/build-stat.ps1 }
+          try { ./.github/windows-studio/build.ps1 }
           catch {
             $detail = ($_ | Out-String) -replace '[\r\n]+',' '
             Write-Host "::error title=Package::$detail"
@@ -69,7 +86,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-Stat-1.0.82
+          name: Deadlock-HUD-0.4.88
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error
