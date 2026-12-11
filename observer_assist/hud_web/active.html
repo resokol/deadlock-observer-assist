@@ -10,10 +10,12 @@ html, body { margin: 0; background: transparent; overflow: hidden; }
 /* Package scripts need the final viewport while the frame is loading. */
 #terminal-minimap { position: fixed; object-fit: fill; pointer-events: none; z-index: 0; }
 #terminal-minimap[hidden] { display: none; }
+#editor-minimap { position: fixed; object-fit: contain; pointer-events: none; z-index: 2; }
+#editor-minimap[hidden] { display: none; }
 #observer-layer { z-index: 1; pointer-events: none; }
 #overlay[hidden], #observer-layer[hidden] { visibility: hidden; pointer-events: none; }
 </style>
 <script defer src="/hud-active.js"></script>
 </head>
-<body><iframe id="overlay" title="Deadlock HUD" hidden></iframe><img id="terminal-minimap" alt="" aria-hidden="true" hidden><iframe id="observer-layer" title="Observer graphics" hidden></iframe></body>
+<body><iframe id="overlay" title="Deadlock HUD" hidden></iframe><img id="terminal-minimap" alt="" aria-hidden="true" hidden><img id="editor-minimap" alt="Test minimap" hidden><iframe id="observer-layer" title="Observer graphics" hidden></iframe></body>
 </html>

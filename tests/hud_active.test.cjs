@@ -14,6 +14,8 @@ async function viewer(search, initial) {
     let nextPoll;
     let current = createFrame();
     const observer = {id: 'observer-layer', hidden: true};
+    const editorMap = {id:'editor-minimap',hidden:true,style:{},getAttribute(name){return this[name];}};
+    const win={addEventListener(){}};
 
     function createFrame() {
         return {
@@ -33,8 +35,8 @@ async function viewer(search, initial) {
     }
 
     await vm.runInNewContext(script, {
-        AbortSignal, URL, URLSearchParams, location, innerWidth: 640, innerHeight: 360, window:{addEventListener(){}}, Date: {now: () => now},
-        document: {getElementById: id => id === 'observer-layer' ? observer : current, createElement: createFrame},
+        AbortSignal, URL, URLSearchParams, location, innerWidth: 640, innerHeight: 360, window:win, Date: {now: () => now},
+        document: {getElementById: id => id === 'observer-layer' ? observer : id === 'editor-minimap' ? editorMap : current, createElement: createFrame},
         fetch: async url => {
             requests.push(url);
             if (active instanceof Error) throw active;
@@ -42,7 +44,7 @@ async function viewer(search, initial) {
         },
         setTimeout: callback => { nextPoll = callback; },
     });
-    return {requests, observer, get frame() { return current; }, async poll(value, elapsed = 200) { now += elapsed; active = value; await nextPoll(); }};
+    return {requests, observer, editorMap, win, get frame() { return current; }, async poll(value, elapsed = 200) { now += elapsed; active = value; await nextPoll(); }};
 }
 
 test('capture prepares graphics only after the essential HUD document loads', async () => {
@@ -188,4 +190,22 @@ test('operator preview fits the whole fixed 1920 by 1080 canvas', async () => {
     assert.equal(hud.frame.style.width,'1920px');
     assert.equal(hud.frame.style.height,'1080px');
     assert.equal(hud.frame.style.transform,'scale(0.3333333333333333)');
+});
+
+test('editor minimap is isolated to the fitted test preview and responds to draft values', async () => {
+    const data={id:'battle-report',revision:'one',opacity:100};
+    for (const search of ['', '?editorMinimap=1', '?preview=1&fit=1']) {
+        const surface=await viewer(search,data);
+        assert.equal(surface.editorMap.hidden,true);
+        assert.equal(surface.win.dhmSetEditorMinimap,undefined);
+    }
+    const edit=await viewer('?preview=1&fit=1&editorMinimap=1',data);
+    const draft={nativeBackground:true,nativeBackdrop:true,nativeNumbers:'replace',
+        nativeNumbersBroadcast:true,nativeNumbersObserver:false,nativeMinimapColors:'native'};
+    edit.win.dhmSetEditorMinimap(draft);
+    assert.equal(edit.editorMap.hidden,false);
+    assert.equal(edit.editorMap.style.width,'112px');
+    assert.match(edit.editorMap.src,/background=1&contour=1&numbers=replace/);
+    edit.win.dhmSetEditorMinimap({...draft,nativeBackground:false,nativeNumbersBroadcast:false});
+    assert.match(edit.editorMap.src,/background=0&contour=1&numbers=off/);
 });

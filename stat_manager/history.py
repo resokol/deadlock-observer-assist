@@ -619,7 +619,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 return 0
             if not records and not (existing and final):
                 return 0
-            from observer_assist.match_lifecycle import VERIFIED_END, BOUND_END, bound_final, resumes_legacy_final
+            from observer_assist.match_lifecycle import VERIFIED_END, BOUND_END, OFFICIAL_END, bound_final, resumes_legacy_final
             verified = native_end and snapshot.get('finalEvidence')==VERIFIED_END
             bound=native_end and bound_final(snapshot)
             had_bound=bool(self._db.execute('SELECT 1 FROM history_bound_finals WHERE match_id=?',(match_id,)).fetchone())
@@ -775,6 +775,14 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 existing_player=next((r for r in prior if r['identity']==identity),None)
                 if existing_player and all(values[k]==0 for k in kda) and any((existing_player[k] or 0)>0 for k in kda):
                     for k in kda: values[k]=None
+                # Retain an observed positive total on the same identified
+                # match/player when a reloaded native scoreboard reports zero.
+                # Manual/official final edits remain authoritative.
+                prior_objective=existing_player or resolved
+                if (prior_objective is not None and (account or prior_objective in compatible) and
+                        snapshot.get('matchBinding') != OFFICIAL_END and
+                        values['objective_damage'] == 0 and (prior_objective['objective_damage'] or 0) > 0):
+                    values['objective_damage']=prior_objective['objective_damage']
                 if values['healing'] is None:
                     values['healing'] = _numeric(player.get('heroHealing'))
                 if values['souls'] is None:

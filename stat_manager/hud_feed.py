@@ -160,7 +160,8 @@ def player_values(player):
 def merge_player_fields(row, extra, *, same_tick):
     reset = all(row.get(k) == 0 for k in KDA_FIELDS) and any(extra.get(k, 0) > 0 for k in KDA_FIELDS)
     for key in (*KDA_FIELDS, *COMBAT_FIELDS):
-        if key in extra and (row.get(key) is None or reset and key in KDA_FIELDS):
+        if key in extra and (row.get(key) is None or reset and key in KDA_FIELDS or
+                key == 'objectiveDamage' and row.get(key) == 0 and extra[key] > 0):
             row[key] = extra[key]
     if row.get('healing') is not None:
         row['heroHealing'] = row['healing']

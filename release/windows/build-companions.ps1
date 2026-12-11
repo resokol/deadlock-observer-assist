@@ -88,7 +88,7 @@ try {
         } else {
             Copy-Item -LiteralPath $Node -Destination "$runtime\node.exe"
             Copy-Item -LiteralPath $nodeLicense -Destination "$runtime\NODE-LICENSE.txt"
-            Copy-Item -LiteralPath "$sourceTV\reader.mjs", "$sourceTV\match_events.mjs", "$sourceTV\player_upgrades.mjs", "$sourceTV\objectives.mjs" -Destination $runtime
+            Copy-Item -LiteralPath "$sourceTV\reader.mjs", "$sourceTV\match_events.mjs", "$sourceTV\player_upgrades.mjs", "$sourceTV\objectives.mjs", "$sourceTV\relay_retry.mjs" -Destination $runtime
             $modules = Join-Path $runtime 'node_modules'
             New-Item -ItemType Directory -Force -Path $modules | Out-Null
             Get-ChildItem (Join-Path $sourceTV 'node_modules') | Where-Object {$_.Name -ne '.bin'} |

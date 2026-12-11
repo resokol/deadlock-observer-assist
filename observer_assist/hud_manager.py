@@ -54,6 +54,9 @@ class HudManager(QWidget):
         self.observer_panel = None
         self._restore_after_capture = False
         self._health_log = None
+        self._native_stats_active = False
+        self._manual_source_snapshot = None
+        self._closing = False
         self._json_only = False
         self._telemetry = None
         self._match_backup = None
@@ -562,6 +565,7 @@ class HudManager(QWidget):
         source_layout.addWidget(self.panorama_status)
         self.source_tv = SourceTvPanel(self)
         self.source_tv.connection_requested.connect(self.source_tv.setVisible)
+        self.source_tv.telemetry_changed.connect(self._source_tv_updated)
         source_label = QLabel('Трансляция SourceTV')
         source_label.setBuddy(self.source_tv.url)
         source_layout.addWidget(source_label)
@@ -1216,6 +1220,33 @@ class HudManager(QWidget):
             self._restore_after_capture = False
             self.show()
 
+    def _set_observed_match_id(self, match_id):
+        self._observed_match_id=str(match_id) if match_id else None
+        self.copy_match_id.setEnabled(bool(self._observed_match_id))
+        text=ui_text(self,'ID матча {match_id}',match_id=match_id or '—')
+        if self.current_match_id.text()!=text:self.current_match_id.setText(text)
+        if self.header_match_id.text()!=text:self.header_match_id.setText(text)
+
+    def _source_tv_updated(self, snapshot):
+        # Explicit Match ID connection without a native spectator match is
+        # a read-only data source for Stat. Panorama always takes priority;
+        # SourceTV cannot supply camera positions or custom HUD graphics.
+        if self._closing or self._native_stats_active:return
+        if snapshot is None:
+            if self._manual_source_snapshot is not None:
+                self._manual_source_snapshot=None
+                if self._telemetry:self._telemetry.publish(None,hud_value=None,match_id=None,pov_value=None)
+                self._set_observed_match_id(None)
+            return
+        if snapshot is self._manual_source_snapshot:return
+        try:server=self._start_overlay_server()
+        except (OSError,ValueError) as error:
+            self.live_stats._status(f'Сервер HUD недоступен. {error}')
+            return
+        self._manual_source_snapshot=snapshot
+        server.publish(snapshot,hud_value=None,match_id=snapshot['matchId'],pov_value=None,native_value=None)
+        self._set_observed_match_id(snapshot['matchId'])
+
     def _toggle_panorama_health(self, enabled):
         self.settings.setValue('panoramaEnabled', enabled)
         self.panorama_status.setVisible(enabled)
@@ -1223,10 +1254,13 @@ class HudManager(QWidget):
             if hasattr(self,"director"):
                 self.director.enabled.setChecked(False)
             self._broadcast_kda.update(None, None)
+            self._native_stats_active=False
+            self._manual_source_snapshot=None
             if self._telemetry:
                 self._telemetry.objective_status = {'reason': 'no-source'}
                 self._telemetry.set_minimap_state(None)
                 self._telemetry.telemetry = None
+            if hasattr(self,'source_tv'):self._source_tv_updated(self.source_tv.current_snapshot())
         self._start_panorama_log()
 
     def _start_panorama_log(self):
@@ -1258,7 +1292,7 @@ class HudManager(QWidget):
         number_mode = self.minimap_numbers.currentData()
         sample = self._health_log.poll(include_telemetry=enabled, include_minimap=number_mode != 'off' or self.director.enabled.isChecked())
         match_id = self._health_log.match_id
-        telemetry = pov_native = None
+        telemetry = pov_native = manual = None
         if enabled:
             broadcast = self._health_log.broadcast_url
             native = self._health_log.telemetry()
@@ -1267,8 +1301,11 @@ class HudManager(QWidget):
             raw_pov = getattr(self._health_log,'pov_telemetry',lambda:None)()
             if isinstance(raw_pov,dict):
                 pov_native = raw_pov
+            self._native_stats_active=bool(native or pov_native)
+            manual=None if self._native_stats_active else self.source_tv.current_snapshot()
+            if self._native_stats_active:self._manual_source_snapshot=None
             if self._telemetry:
-                self._telemetry.publish_pov(pov_native,match_id)
+                self._telemetry.publish_pov(pov_native,match_id if self._native_stats_active else None)
             telemetry = self._broadcast_kda.update(broadcast or match_id, native)
             if hasattr(self,'director'):
                 # Score from original Panorama rows, not display aliases or
@@ -1292,16 +1329,24 @@ class HudManager(QWidget):
                             self._telemetry.archive_match_final(final)
                 self._telemetry.objective_status = self._broadcast_kda.objective_status
                 self._telemetry.set_minimap_state(self._health_log.minimap_state())
-                self._telemetry.publish(telemetry, broadcast, match_id=match_id,pov_value=pov_native,native_value=native)
+                if manual is None:
+                    self._manual_source_snapshot=None
+                    self._telemetry.publish(telemetry, broadcast, match_id=match_id,pov_value=pov_native,native_value=native)
+            if manual is not None:
+                self._source_tv_updated(manual)
+                match_id=manual['matchId']
+        else:
+            self._native_stats_active=False
+            manual=self.source_tv.current_snapshot()
+            if manual is not None:
+                self._source_tv_updated(manual)
+                match_id=manual['matchId']
         self._refresh_local_minimap()
-        self._observed_match_id=str(match_id) if match_id else None
-        self.copy_match_id.setEnabled(bool(self._observed_match_id))
-        match_text = ui_text(self, 'ID матча {match_id}', match_id=match_id or '—')
-        if self.current_match_id.text() != match_text:
-            self.current_match_id.setText(match_text)
-        if self.header_match_id.text()!=match_text:
-            self.header_match_id.setText(match_text)
+        self._set_observed_match_id(match_id)
         if not enabled:
+            return
+        if manual is not None:
+            self.panorama_status.setText(ui_text(self,'Panorama: нет активного матча. Статистика передаётся из SourceTV.'))
             return
         if sample is None:
             displayed=telemetry or pov_native or {}
@@ -1364,6 +1409,7 @@ class HudManager(QWidget):
         if self._studio and not self._studio.close():
             event.ignore()
             return
+        self._closing=True
         if self._help_dialog is not None:
             self._help_dialog.close()
         self._external_timer.stop()

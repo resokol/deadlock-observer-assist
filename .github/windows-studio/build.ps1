@@ -36,10 +36,13 @@ if ($inno.ExitCode) { throw "Inno Setup installer exited with $($inno.ExitCode)"
 $compiler = Join-Path $compilerRoot 'ISCC.exe'
 $out = Join-Path $root 'build/studio-packages'
 $hud = Get-Content "$PSScriptRoot/dhm-client-config.json" -Raw | ConvertFrom-Json
+$stat = Get-Content "$PSScriptRoot/dsm-client-config.json" -Raw | ConvertFrom-Json
 & ./release/windows/build.ps1 -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -Assets $assets -LicensePublicKey $hud.licenseKey -UpdatePublicKey $hud.updateKey -Channel $hud.channel -Activation $hud.activation -WithoutActivation -SetupArchX64 -OutDir $out
-Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r6.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r6.zip"
+& ./release/windows/build-companions.ps1 -Product dsm -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -LicensePublicKey $stat.licenseKey -StatUpdatePublicKey $stat.updateKey -StatChannel $stat.channel -Activation $stat.activation -WithoutActivation -OutDir $out
+Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r7.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r7.zip"
 $products = @(
-    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.83.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
+    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.84.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' },
+    @{ Setup='Deadlock-Stat-Manager-Setup-1.0.79.exe'; App='DeadlockStatManager.exe'; Dir='check-stat' }
 )
 foreach ($product in $products) {
     $dest = Join-Path $env:RUNNER_TEMP $product.Dir
@@ -49,15 +52,15 @@ foreach ($product in $products) {
     if ($smoke.ExitCode) { throw "$($product.App) startup check failed: $($smoke.ExitCode)" }
     Write-Host "STUDIO_INSTALLED $($product.Setup) $($product.App)"
 }
-$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.83'
+$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.84'
 $variants = @(Get-ChildItem (Join-Path $assets 'Panorama') -Filter '*.vpk')
 foreach ($variant in $variants) {
     $installed = Join-Path $fullPackages $variant.Name
     if ((Get-FileHash $installed).Hash -ne (Get-FileHash $variant.FullName).Hash) { throw "Installed package differs: $($variant.Name)" }
 }
-$installedR6 = Join-Path $env:RUNNER_TEMP 'check-hud/ModManager/HUD-Player-Positions-and-Stats-r6.vpk'
-if ((Get-FileHash $installedR6).Hash -ne '4d197f8922f149baf1d893f5fee98677e58e43f86d4c2f082a67ebf9b2b8aa3f') { throw 'Installed r6 differs from the production mod' }
-Write-Host "STUDIO_VERIFIED $($variants.Count) native HUD packages and standalone Mod Manager r6"
+$installedR7 = Join-Path $env:RUNNER_TEMP 'check-hud/ModManager/HUD-Player-Positions-and-Stats-r7.vpk'
+if ((Get-FileHash $installedR7).Hash -ne 'a2c8a429dbf14123444cfa850b811927250d4398fb74485fead897b3ce4c5556') { throw 'Installed r7 differs from the independently built reference' }
+Write-Host "STUDIO_VERIFIED $($variants.Count) native HUD packages and standalone Mod Manager r7"
 foreach ($asset in (Get-ChildItem $out -File)) {
     $hash = (Get-FileHash $asset.FullName).Hash.ToLowerInvariant()
     Write-Host "STUDIO_SHA256 $($asset.Name) $hash $($asset.Length)"

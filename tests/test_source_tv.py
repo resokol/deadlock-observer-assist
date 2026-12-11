@@ -82,3 +82,34 @@ def test_new_match_id_replaces_existing_stream_after_reader_stops(app, monkeypat
         start.assert_called_once_with('140751191')
     finally:
         panel.close()
+
+
+def test_manual_match_emits_only_exact_fresh_statistics_and_recovers_after_timeout(app, monkeypatch):
+    panel=SourceTvPanel()
+    updates=[]
+    panel.telemetry_changed.connect(updates.append)
+    panel._source=panel._match_id='152367900'
+    record={'type':'snapshot','matchId':'152367900','gameSeconds':946.375,
+            'players':[{'team':2,'name':'Player','heroId':79,'objectiveDamage':1947,'heroHealing':310,'heroDamage':7062}]}
+    try:
+        panel.consume(record)
+        assert updates[-1]['matchId']=='152367900' and updates[-1]['gameClock']=='15:46'
+        assert updates[-1]['teams'][0]['players'][0]['objectiveDamage']==1947
+        assert updates[-1]['teams'][0]['players'][0]['hero']=='Rem'
+        assert updates[-1]['kdaSource']=='sourcetv' and 'nativeMatchLive' not in updates[-1]
+        panel.consume({**record,'matchId':'152367901'}); assert len(updates)==1
+        panel.consume({'type':'error','message':'The operation was aborted due to timeout','retryable':True})
+        assert updates[-1] is None and panel.current_snapshot() is None
+        panel._finished(1,QProcess.ExitStatus.NormalExit)
+        assert panel.retry_timer.isActive() and panel.stop_button.isEnabled()
+        start=Mock()
+        monkeypatch.setattr(panel,'_start',start)
+        panel._retry()
+        start.assert_called_once_with('152367900')
+        panel.consume({**record,'gameSeconds':945});assert panel.current_snapshot() is None
+        panel.consume({**record,'gameSeconds':948})
+        assert panel.current_snapshot()['gameClock']=='15:48'
+        panel.stop()
+        assert not panel.retry_timer.isActive() and panel.current_snapshot() is None
+        panel._retry();start.assert_called_once()
+    finally:panel.stop();panel.close()

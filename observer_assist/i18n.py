@@ -220,6 +220,7 @@ URL по сети	LAN URL
 Отправляет Steam Account ID и ID героев для запроса истории на выбранном герое.	Sends Steam Account IDs and hero IDs to request history for the selected heroes.
 Доступ по локальной сети	Local network access
 Сетевой адрес статистики	Statistics network address
+Panorama: нет активного матча. Статистика передаётся из SourceTV.	Panorama: no active match. Statistics are being published from SourceTV.
 Копировать URL для Stat Manager	Copy Stat Manager URL
 Копировать URL JSON матча	Copy match JSON URL
 Копировать URL JSON героев	Copy heroes JSON URL

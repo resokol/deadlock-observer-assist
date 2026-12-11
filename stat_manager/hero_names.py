@@ -86,3 +86,7 @@ _UNIQUE = {name: next(iter(ids)) for name, ids in _ids.items() if len(ids) == 1}
 
 def panorama_hero_id(name):
     return _UNIQUE.get(_key(name)) if isinstance(name, str) else None
+
+
+def hero_display_name(ident):
+    return next((row[2] for row in _HEROES if row[0]==ident),None)

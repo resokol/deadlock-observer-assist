@@ -27,7 +27,7 @@ from .game_icons import icon_root, refresh
 from .hero_stats import HERO_STATS_ROUTE, PLAYER_CARD_FIELDS, PLAYER_CARD_ROUTE, HeroStatistics, public_telemetry, _match_metadata
 from .match_analytics import player_rates, win_estimate
 from .match_stats import ANALYTICS_ROUTE, ALL_STATS_ROUTE, OVERLAYS_ROUTE, FINAL_MATCHES_ROUTE, INTERMEDIATE_MATCHES_ROUTE, final_match_cursor, STATS_ROUTE, STATS_WEB_FILES, data_query, is_stats_asset, match_stats
-from .minimap_graphics import SpectatorMinimap, minimap_preview
+from .minimap_graphics import SpectatorMinimap, minimap_preview, minimap_editor_preview
 from .observer_fade import DEFAULT_FADE_MS, valid_fade_ms
 from .pov_match_data import POV_MATCH_ROUTE, make_pov_snapshot
 from .tournament_analytics import (tournament_analytics as build_tournament_analytics,
@@ -995,6 +995,19 @@ class PanoramaTelemetryServer:
             return self._json(self.broadcast_stats(BROADCAST_ROUTES[path]))
         if self.packages is None:
             return None
+        if path=='/hud-editor/minimap-preview.png':
+            query=parse_qs(address.query)
+            if query.get('preview')!=['1']:return None
+            background=query.get('background')!=['0']
+            contour=query.get('contour')==['1']
+            numbers=query.get('numbers',['off'])[0]
+            if numbers not in ('off','overlay','replace'):return None
+            colors=None
+            if query.get('colors')==['hud']:
+                pair=tuple(query.get(key,[''])[0] for key in ('left','right'))
+                if not all(re.fullmatch(r'#[0-9a-fA-F]{6}',c) for c in pair):return None
+                colors=pair
+            return minimap_editor_preview(background,contour,numbers,colors),'image/png'
         if path in ('/hud-minimap.png','/hud-minimap-transition'):
             active = self.packages.active() or {}
             settings = self.packages.settings(active.get('id'))

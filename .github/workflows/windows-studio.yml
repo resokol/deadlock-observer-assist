@@ -1,4 +1,4 @@
-name: Build and verify Windows HUD Manager
+name: Build and verify Windows studio managers
 on:
   push:
     branches: [fix/hud-desk-operator-feedback-20261211]
@@ -25,7 +25,7 @@ jobs:
           npm ci --prefix observer_assist/source_tv --ignore-scripts --no-audit
       - name: Verify the native operator and transport tests
         run: |
-          python -m pytest -q --tb=short --junit-xml=build/studio-junit.xml tests/test_external_panorama.py tests/test_panorama_two_readers.py tests/test_hud_manager.py tests/test_spectator_camera.py tests/test_native_match_identity.py tests/test_pov_native_slots.py tests/test_hud_feed.py tests/test_hud_import.py tests/test_broadcast_match_graphics.py tests/test_stat_manager_qt.py tests/test_stat_database_ui.py tests/test_dsm_operator_pages.py tests/test_broadcast_directory.py tests/test_broadcast_competition.py tests/test_hud_desk_workflow.py tests/test_hud_competition_reports.py tests/test_hud_language.py tests/test_hud_packages.py tests/test_hud_settings.py tests/test_panorama_hud_mode.py tests/test_native_hud_config.py tests/test_obs_capture.py tests/test_observer_graphics.py tests/test_tournament_live_sync.py tests/test_json_transport.py tests/test_match_stats.py tests/test_hud_sync_panel.py
+          python -m pytest -q --tb=short --junit-xml=build/studio-junit.xml tests/test_external_panorama.py tests/test_panorama_two_readers.py tests/test_hud_manager.py tests/test_spectator_camera.py tests/test_native_match_identity.py tests/test_pov_native_slots.py tests/test_hud_feed.py tests/test_hud_import.py tests/test_broadcast_match_graphics.py tests/test_stat_manager_qt.py tests/test_stat_database_ui.py tests/test_dsm_operator_pages.py tests/test_broadcast_directory.py tests/test_broadcast_competition.py tests/test_hud_desk_workflow.py tests/test_hud_competition_reports.py tests/test_hud_language.py tests/test_hud_packages.py tests/test_hud_settings.py tests/test_panorama_hud_mode.py tests/test_native_hud_config.py tests/test_obs_capture.py tests/test_observer_graphics.py tests/test_tournament_live_sync.py tests/test_json_transport.py tests/test_match_stats.py tests/test_hud_sync_panel.py tests/test_hud_kda.py tests/test_source_tv.py tests/test_stat_history.py
           $status = $LASTEXITCODE
           if (Test-Path build/studio-junit.xml) {
             [xml]$results = Get-Content -Raw build/studio-junit.xml
@@ -41,7 +41,7 @@ jobs:
           $scripts = Get-ChildItem tests -Include '*.test.cjs','*.test.mjs' -File -Recurse | ForEach-Object { $_.FullName }
           node --test $scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Prepare official release assets and build HUD Manager
+      - name: Prepare official release assets and build both products
         run: |
           try { ./.github/windows-studio/build.ps1 }
           catch {
@@ -51,7 +51,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-HUD-0.4.83
+          name: Deadlock-HUD-0.4.84-Stat-1.0.79
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error

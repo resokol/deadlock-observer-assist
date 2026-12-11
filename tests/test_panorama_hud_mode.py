@@ -457,3 +457,26 @@ def test_gold_sync_wire_to_stat_history_uses_confirmed_tournament_only(tmp_path)
         finally:
             lane.close()
             bridge.close()
+
+def test_editor_minimap_reference_is_preview_only_and_draft_options_change_pixels(tmp_path):
+    from urllib.request import urlopen
+    from urllib.error import HTTPError
+    import cv2
+    import numpy as np
+    from observer_assist.hud_packages import HudPackages
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    from contextlib import closing
+    import pytest
+    with closing(PanoramaTelemetryServer(port=0,packages=HudPackages(tmp_path/'huds'))) as server:
+        route=server.url+'/hud-editor/minimap-preview.png'
+        def read(query):
+            with urlopen(route+'?'+query,timeout=3) as reply:
+                assert reply.headers.get_content_type()=='image/png'
+                return cv2.imdecode(np.frombuffer(reply.read(),np.uint8),cv2.IMREAD_UNCHANGED)
+        full=read('preview=1&background=1&contour=0&numbers=off')
+        contour=read('preview=1&background=1&contour=1&numbers=off')
+        transparent=read('preview=1&background=0&contour=1&numbers=off')
+        numbered=read('preview=1&background=1&contour=1&numbers=replace')
+        assert np.count_nonzero(transparent[:,:,3]) < np.count_nonzero(contour[:,:,3]) < np.count_nonzero(full[:,:,3])
+        assert not np.array_equal(numbered,contour)
+        with pytest.raises(HTTPError):urlopen(route,timeout=3)

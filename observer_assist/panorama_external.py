@@ -61,7 +61,8 @@ def has_staged_data_mod(game):
     for profile in profiles:
         for candidate in profile.glob('*.vpk'):
             try:
-                if candidate.stat().st_size == len(payload) and candidate.read_bytes() == payload:
+                if (candidate.stat().st_size == len(payload) and candidate.read_bytes() == payload
+                        or panorama_mount.legacy_standalone(candidate)):
                     return True
             except FileNotFoundError:
                 continue  # The operator may have just changed or removed this profile.

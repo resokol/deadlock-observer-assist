@@ -10,6 +10,11 @@ from threading import Thread
 
 import observer_assist
 
+if __package__:
+    from .hero_names import hero_display_name
+else:
+    from hero_names import hero_display_name
+
 
 RUNTIME = Path(observer_assist.__file__).with_name('source_tv')
 
@@ -26,6 +31,7 @@ def match_snapshot(match_id, record):
         side = player.get('team')
         if side in teams:
             row = {**player, 'souls': player.get('netWorth'), 'healing': player.get('heroHealing')}
+            if not row.get('hero') and (hero:=hero_display_name(row.get('heroId'))):row['hero']=hero
             teams[side].append(row)
     seconds = record.get('gameSeconds')
     clock = None

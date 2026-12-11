@@ -80,3 +80,15 @@ def test_first_external_launch_recognizes_installed_r6_before_dmm_writes_gameinf
     assert not has_staged_data_mod(tmp_path)
     candidate.write_bytes(shipped.read_bytes())
     assert has_staged_data_mod(tmp_path)
+
+def test_previous_standalone_package_detected_without_changing_mod_profile(tmp_path,monkeypatch):
+    from hashlib import sha256
+    from observer_assist.panorama_external import has_staged_data_mod
+    folder=tmp_path/'addons2'/'profile_default';folder.mkdir(parents=True)
+    shipped=tmp_path/'r7.vpk';build(shipped)
+    monkeypatch.setattr(panorama_mount,'standalone_pack',lambda:shipped)
+    old=b'previous known standalone package'
+    monkeypatch.setattr(panorama_mount,'LEGACY_STANDALONE',{'r6.vpk':(len(old),sha256(old).hexdigest())})
+    candidate=folder/'pak02_dir.vpk';candidate.write_bytes(old)
+    assert has_staged_data_mod(tmp_path) and candidate.read_bytes()==old
+    candidate.write_bytes(b'x'*len(old));assert not has_staged_data_mod(tmp_path)

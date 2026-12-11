@@ -4,6 +4,7 @@ import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, Parser
 import { MatchEvents, SnapshotGate, matchClockSeconds } from './match_events.mjs';
 import { bridgeEffects, ObjectiveCombat, StructureCombat, HeroDamageHits, midBossHealth, patronHealth } from './objectives.mjs';
 import { readLoadout, readOwnedItems } from './player_upgrades.mjs';
+import { transientRelayError, retryableFragment, readFragmentWithRetry } from './relay_retry.mjs';
 
 const emit = record => process.stdout.write(`${JSON.stringify(record)}\n`);
 
@@ -32,12 +33,12 @@ async function resolveBroadcast(input) {
     }
     const response = await fetch(`${api}/${input}/live/url`, { signal: AbortSignal.timeout(9000) });
     if (response.status === 429) {
-        throw new Error('Deadlock API ограничил частоту запросов. Можно вставить готовый URL трансляции.');
+        throw Object.assign(new Error('Deadlock API ограничил частоту запросов. Можно вставить готовый URL трансляции.'), {status:429});
     }
     if (response.status === 404) {
         throw new Error(`Для матча ${input} пока нет трансляции SourceTV.`);
     }
-    if (!response.ok) throw new Error(`Deadlock API: HTTP ${response.status}.`);
+    if (!response.ok) throw Object.assign(new Error(`Deadlock API: HTTP ${response.status}.`), {status:response.status});
     const { broadcast_url: url } = await response.json();
     if (!url) throw new Error(`Deadlock API не вернул адрес трансляции матча ${input}.`);
     return broadcastUrl(url);
@@ -73,7 +74,7 @@ async function waitForSync(base) {
         try {
             return await readSync(base);
         } catch (error) {
-            if (error.status !== 404 || performance.now() - started >= 20000) throw error;
+            if (!retryableFragment(error) || performance.now() - started >= 20000) throw error;
             await sleep(1000);
         }
     }
@@ -110,14 +111,7 @@ async function selectStart(base, relay) {
 }
 
 async function readFragment(base, path) {
-    for (let attempts = 0; ; attempts += 1) {
-        try {
-            return await request(base, path);
-        } catch (error) {
-            if (error.status !== 404 || attempts >= 3) throw error;
-            await sleep(700);
-        }
-    }
+    return readFragmentWithRetry(() => request(base, path), sleep);
 }
 
 function accountId(controller) {
@@ -180,6 +174,8 @@ function gameClock(demo, tick, tickRate) {
 
 async function follow(input, historySeconds) {
     const base = await resolveBroadcast(input);
+    const matchId = /\/([0-9]{1,20})(?:_[0-9]+)?$/.exec(base.pathname)?.[1] ?? 'match';
+    if (/^\d{1,20}$/.test(input) && matchId !== input) throw new Error('SourceTV вернул адрес другого матча.');
     const relay = await waitForSync(base);
     let start = await selectStart(base, relay);
     if (historySeconds > 0 && relay.keyframe_interval > 0) {
@@ -225,11 +221,11 @@ async function follow(input, historySeconds) {
                         }).catch(() => {});
                     }
                 } catch (error) {
-                    if (error.status !== 404 && error.status !== 405) throw error;
-                    if (performance.now() - lastFragmentAt > 20000) {
-                        throw new Error('SourceTV не выдал новых сегментов за 20 секунд.');
+                    if (!retryableFragment(error)) throw error;
+                    if (performance.now() - lastFragmentAt > 30000) {
+                        throw Object.assign(new Error('SourceTV не выдал новых сегментов за 30 секунд.'), {retryable:true});
                     }
-                    await sleep(500);
+                    await sleep(transientRelayError(error) ? 1500 : 500);
                 }
             }
         } catch (error) {
@@ -241,7 +237,6 @@ async function follow(input, historySeconds) {
     const parser = new Parser(ParserConfiguration.DEFAULT, Logger.NOOP);
     const streaks = new Map();
     const peaks = new Map();
-    const matchId = /\/([0-9]{1,20})(?:_[0-9]+)?$/.exec(base.pathname)?.[1] ?? 'match';
     const events = new MatchEvents(matchId);
     const gate = new SnapshotGate();
     const combat = new ObjectiveCombat('CNPC_MidBoss');
@@ -300,6 +295,6 @@ try {
         await follow(process.argv[2], Math.min(90, Number(process.argv[3]) || 0));
     }
 } catch (error) {
-    emit({ type: 'error', message: error.message });
+    emit({ type: 'error', message: error.message, retryable:transientRelayError(error) });
     process.exitCode = 1;
 }

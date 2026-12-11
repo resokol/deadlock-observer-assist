@@ -21,26 +21,39 @@ function doaPlayerVariable(card, token) {
     }
 }
 
-// Valve's top bar puts a localized heading and the measured value in the
-// same class. Only an unambiguous integer on this player's card is a total.
+// Read exact integer totals, including native locale thousands separators.
+// Do not turn abbreviated/ambiguous decimal text into a fabricated total.
+function doaObjectiveInteger(value) {
+    if (typeof value !== 'string') return undefined;
+    const text = value.trim();
+    if (/^\d{1,9}$/.test(text)) return Number(text);
+    if (/^\d{1,3}(?:[,\. \u00a0\u202f]\d{3}){1,2}$/.test(text))
+        return Number(text.replace(/[,\. \u00a0\u202f]/g, ''));
+    return undefined;
+}
+
+// The stock label can be initialized to zero while its binding already
+// contains the measured total. Read both; an unambiguous positive cumulative
+// reading is stronger than a zero placeholder, not a second measurement.
 function doaObjectiveDamage(card) {
     const values = new Set();
     try {
         for (const label of card.FindChildrenWithClassTraverse?.('objDamageLabel') || []) {
             if (!label || label.IsValid?.() === false || label.BHasClass?.('objDamageTitle')) continue;
-            const raw = label.text;
-            if (typeof raw !== 'string') continue;
-            const text = raw.trim().replace(/[\s\u00a0\u202f]/g, '');
-            if (/^\d{1,9}$/.test(text)) values.add(Number(text));
+            const value = doaObjectiveInteger(label.text);
+            if (value !== undefined) values.add(value);
         }
     } catch (_) {
-        // Panorama may delete an optional scoreboard label between the lookup
-        // and the read. The other measurements and camera slots are still valid.
-        return undefined;
+        // A scoreboard label can be destroyed during the read. The bound
+        // variable, when available, is independently readable.
+        values.clear();
     }
-    if (values.size) return values.size === 1 ? [...values][0] : undefined;
-    const native = doaPlayerVariable(card, '{i:objective_damage}');
-    return /^\d{1,9}$/.test(native) ? Number(native) : undefined;
+    const native = doaObjectiveInteger(doaPlayerVariable(card, '{i:objective_damage}'));
+    if (native !== undefined) values.add(native);
+    const positive = [...values].filter(value => value > 0);
+    if (positive.length === 1) return positive[0];
+    if (positive.length > 1) return undefined;
+    return values.has(0) ? 0 : undefined;
 }
 
 function doaPlayerName(card) {

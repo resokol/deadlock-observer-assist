@@ -1,6 +1,7 @@
 """Capture the native minimap and optionally tint verified rails in the broadcast image."""
 
 from functools import lru_cache
+from pathlib import Path
 import re
 from threading import Lock
 from time import monotonic
@@ -157,6 +158,51 @@ def _png(image, colors=None):
 def minimap_preview(colors=None):
     example = cv2.imread(str(REFERENCE))
     return _png(example, colors) if example is not None else None
+
+
+@lru_cache(maxsize=32)
+def minimap_editor_preview(background=True, contour=False, numbers='off', colors=None):
+    """Test-only composition using the existing native minimap reference.
+
+    Terrain can be switched off while retaining representative bright map
+    symbols. Numbered markers are demonstrative, not live player positions.
+    """
+    example=cv2.imread(str(REFERENCE))
+    if example is None:return None
+    pixels=native_minimap(example,colors)
+    height,width=pixels.shape[:2]
+    if not background:
+        hsv=cv2.cvtColor(pixels[:,:,:3],cv2.COLOR_BGR2HSV)
+        symbols=(hsv[:,:,1]>75)&(hsv[:,:,2]>100)
+        pixels[:,:,3]=np.where(symbols,pixels[:,:,3],0).astype(np.uint8)
+    elif contour:
+        # Use the exact installed contour silhouette for the test background.
+        svg=(Path(__file__).with_name('panorama')/'minimap_surface.svg').read_text(encoding='utf-8')
+        path=re.search(r' d="([^"]+)"',svg)
+        if path:
+            points=np.array([(round(int(x)*width/1024),round(int(y)*height/1024))
+                             for x,y in re.findall(r'(\d+),(\d+)',path[1])],dtype=np.int32)
+            mask=np.zeros((height,width),np.uint8)
+            cv2.fillPoly(mask,[points],255,cv2.LINE_AA)
+            pixels[(mask>0)&(pixels[:,:,3]==0),:3]=(19,21,26)
+            pixels[:,:,3]=mask
+    if numbers in ('overlay','replace'):
+        sample_positions=((47,112),(64,145),(88,163),(101,186),(133,167),(165,140),
+                          (53,81),(89,58),(116,63),(145,75),(170,99),(113,107))
+        palette=colors or ('#efad45','#94b8ff')
+        for i,(x,y) in enumerate(sample_positions):
+            x,y=round(x*width/215),round(y*height/230)
+            if numbers=='overlay':x+=7;y+=7
+            color=palette[i//6].lstrip('#')
+            r,g,b=(int(color[n:n+2],16) for n in (0,2,4))
+            radius=8 if numbers=='replace' else 6
+            cv2.circle(pixels,(x,y),radius,(b,g,r,255),-1,cv2.LINE_AA)
+            cv2.circle(pixels,(x,y),radius,(18,20,23,255),1,cv2.LINE_AA)
+            label='1234567890-='[i];scale=.30
+            (tw,th),_=cv2.getTextSize(label,cv2.FONT_HERSHEY_SIMPLEX,scale,1)
+            cv2.putText(pixels,label,(x-tw//2,y+th//2),cv2.FONT_HERSHEY_SIMPLEX,scale,(18,20,23,255),1,cv2.LINE_AA)
+    ok,encoded=cv2.imencode('.png',pixels,[cv2.IMWRITE_PNG_COMPRESSION,3])
+    return encoded.tobytes() if ok else None
 
 
 def _map_edges(image):

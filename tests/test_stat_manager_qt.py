@@ -1547,14 +1547,14 @@ def test_live_table_retains_same_player_combat_totals_on_partial_frame(window):
     mid='151268430'
     player={'name':'Alice','hero':'Haze','accountId':42}
     window.receive('player_slots',(mid,[(2,3,{**player,'heroDamage':5000,'healing':41,'objectiveDamage':300})]))
-    frame={'matchId':mid,'gameClock':'10:00','teams':[{'side':2,'players':[dict(player,heroHealing=0)]}]}
+    frame={'matchId':mid,'gameClock':'10:00','teams':[{'side':2,'players':[dict(player,heroHealing=0,objectiveDamage=0)]}]}
     window.receive('match',frame)
     window.render_live_workspace()
     model=window.live_table.model()
     assert tuple(model.rows[0][6:])==('500','0','300')
     frame['matchId']='151268431'
     window.render_live_workspace()
-    assert tuple(model.rows[0][6:])==('-','0','-')
+    assert tuple(model.rows[0][6:])==('-','0','0')
 
 
 def test_current_match_displays_retained_kda_after_reconnect(window):

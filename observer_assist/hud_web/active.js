@@ -19,6 +19,33 @@ function fitFrame(candidate) {
     });
 }
 if (fit) { fitFrame(frame); window.addEventListener('resize', () => fitFrame(frame)); }
+// The native minimap is not part of a browser HUD. Only the dialog's fitted
+// test surface draws a separate illustrative game-map composition.
+const editorMap = document.getElementById('editor-minimap');
+if (preview && fit && params.get('editorMinimap') === '1' && editorMap?.id === 'editor-minimap') {
+    const position = () => {
+        const scale = Math.min(innerWidth / 1920, innerHeight / 1080);
+        Object.assign(editorMap.style, {
+            left: ((innerWidth - 1920 * scale) / 2 + 1560 * scale) + 'px',
+            top: ((innerHeight - 1080 * scale) / 2 + 710 * scale) + 'px',
+            width: (336 * scale) + 'px', height: (345 * scale) + 'px'
+        });
+    };
+    window.dhmSetEditorMinimap = options => {
+        const query = new URLSearchParams({
+            preview: '1', background: options.nativeBackground ? '1' : '0',
+            contour: options.nativeBackdrop ? '1' : '0',
+            numbers: options.nativeNumbersBroadcast || options.nativeNumbersObserver ? options.nativeNumbers : 'off',
+            colors: options.nativeMinimapColors, left: options.leftColor || '#efad45',
+            right: options.rightColor || '#94b8ff'
+        });
+        const url = '/hud-editor/minimap-preview.png?' + query.toString();
+        if (editorMap.getAttribute('src') !== url) editorMap.src = url;
+        position();
+        editorMap.hidden = false;
+    };
+    window.addEventListener('resize', position);
+}
 // Browser and OBS window capture get the same operator graphic above the
 // active HUD. Desktop has its own prepared native layer; previews stay pure.
 const observer = document.getElementById('observer-layer');

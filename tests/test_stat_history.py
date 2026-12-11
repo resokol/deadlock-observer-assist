@@ -392,3 +392,17 @@ def test_history_capture_coalesces_live_writes_but_flushes_latest_and_final(tmp_
     assert capture.observe('match',final)
     assert db.matches()[0]['winning_side']==2
     db.close()
+
+
+def test_objective_damage_survives_automatic_zero_and_new_match_starts_at_zero(tmp_path):
+    db=store(tmp_path/'objectives.db')
+    player={'accountId':123,'name':'Player','heroId':79,'objectiveDamage':1947}
+    try:
+        db.record_match(frame('152367900',final=False,players=[player]))
+        db.record_match(frame('152367900',final=False,players=[{**player,'objectiveDamage':0}]))
+        db.record_match(frame('152367900',final=True,players=[{**player,'objectiveDamage':0}]))
+        db.record_match(frame('152367901',final=False,players=[{**player,'objectiveDamage':0}]))
+        result={r['match_id']:r for r in db.matches(include_incomplete=True)}
+        assert result['152367900']['players'][0]['objective_damage']==1947
+        assert result['152367901']['players'][0]['objective_damage']==0
+    finally:db.close()

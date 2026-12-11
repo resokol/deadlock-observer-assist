@@ -173,3 +173,15 @@ test('standalone can read bound scoreboard values before labels are constructed'
     assert.deepEqual([p.name,p.cameraSlot,p.kills,p.deaths,p.assists,p.hero,p.souls], ['Reserve',1,3,0,5,'Ivy','2.0k']);
     assert.equal(p.objectiveDamage, undefined);
 });
+
+test('objective total uses a positive native binding when visible label is zero, and reads grouped integers', () => {
+    const helpers = fs.readFileSync(path.join(__dirname, '../observer_assist/panorama/spectator_slots.js'), 'utf8');
+    const read = vm.runInNewContext(helpers+';doaObjectiveDamage', {$:{Localize:(_, card)=>card.bound}});
+    const card = (bound, ...labels) => ({bound,FindChildrenWithClassTraverse:()=>labels.map(text=>({text,BHasClass:()=>false}))});
+    assert.equal(read(card('4,906','0')),4906);
+    assert.equal(read(card('0','2\u202f602')),2602);
+    assert.equal(read(card('0','0')),0);
+    assert.equal(read(card('0','1.2k')),0);
+    assert.equal(read(card('{i:objective_damage}','1.2k')),undefined);
+    assert.equal(read(card('5','4')),undefined);
+});

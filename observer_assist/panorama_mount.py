@@ -16,7 +16,19 @@ from .native_hud_config import normalize_native_hud_options, rewrite_native_hud_
 from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
 
 
-STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r6.vpk'
+STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r7.vpk'
+# Exact public previous package, for existing DMM profiles and abandoned
+# manager-owned mounts even after a clean application installation.
+LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r6.vpk':
+    (22259, '4d197f8922f149baf1d893f5fee98677e58e43f86d4c2f082a67ebf9b2b8aa3f')}
+
+def legacy_standalone(path, name=None):
+    try:
+        size=path.stat().st_size
+        return any((not name or name==ident) and size==length and sha256(path.read_bytes()).hexdigest()==digest
+                   for ident,(length,digest) in LEGACY_STANDALONE.items())
+    except FileNotFoundError:return False
+
 
 
 def standalone_pack():
@@ -173,7 +185,7 @@ def restore(installed, mounted=None):
     if expected_id and expected_id != file_id:
         return
     digest = _digest(installed)
-    if any((not name or path.name == name) and path.is_file() and _digest(path) == digest
+    if legacy_standalone(installed,name) or any((not name or path.name == name) and path.is_file() and _digest(path) == digest
            for path in _known_packs(packs())):
         if installed.is_file() and _file_id(installed) == file_id:
             if installed.parent.name == panorama_search_path.SESSION:
@@ -240,7 +252,7 @@ def _mount_selected(citadel, seed, selected, *, data_only, external=False):
     if not installed.exists():
         _seed(installed, seed)
     installed_digest = _digest(installed)
-    if not any(path.is_file() and _digest(path) == installed_digest
+    if not legacy_standalone(installed) and not any(path.is_file() and _digest(path) == installed_digest
                for path in _known_packs(packs())):
         raise PanoramaConflict(installed)
     _replace(installed, selected)

@@ -563,6 +563,12 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=(
     return {**snapshot, **(combat or {}), 'teams':teams, 'selected':selected}
 
 
+def _objective_placeholder(player, replay, snapshot, source):
+    return (number(player.get('objectiveDamage')) == 0
+            and type(replay.get('objectiveDamage')) is int and replay['objectiveDamage'] > 0
+            and bool(snapshot.get('matchId')) and str(snapshot['matchId']) == str(source.get('matchId')))
+
+
 def _cumulative_backfill(snapshot, history, current):
     """Independently fill missing counters from an identified earlier relay frame.
 
@@ -615,7 +621,8 @@ def _cumulative_backfill(snapshot, history, current):
                 value = replay.get(field)
                 native = number(player.get(field))
                 if type(value) is int and value >= 0 and (native is None or
-                        field in STATS and reset and value > 0):
+                        field in STATS and reset and value > 0 or
+                        field == 'objectiveDamage' and _objective_placeholder(player,replay,snapshot,source)):
                     fields[field] = value
             # A build can change in either direction. A delayed fragment is
             # evidence of earlier totals only, never of the current inventory.
@@ -703,8 +710,11 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             # souls label. Supplement a missing/incomplete label only from the
             # roster- and clock-validated replay sample above.
             for metric in ('heroDamage', 'heroHealing', 'selfHealing', 'objectiveDamage'):
-                if number(player.get(metric)) is not None:
+                if number(player.get(metric)) is not None and not (metric == 'objectiveDamage' and
+                        _objective_placeholder(player,replay,snapshot,source)):
                     profile.pop(metric, None)
+            if 'objectiveDamage' in profile:
+                profile['statisticsSources'] = {**player.get('statisticsSources', {}), 'objectiveDamage':'sourcetv'}
             if number(player.get('souls')) is None and 'netWorth' in profile:
                 profile['souls'] = profile['netWorth']
             if world_fresh and isinstance(replay.get('bridgeBuffs'), list):

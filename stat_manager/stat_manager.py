@@ -424,6 +424,12 @@ class MatchState:
                     if any((number(current.get(key)) or 0) > 0 for key in KDA):
                         for key in KDA:
                             updates.pop(key)
+                # A transient empty scoreboard cannot erase measured cumulative
+                # objective damage in this match. Official final corrections may.
+                if (self.match_id and snapshot.get('matchBinding') != OFFICIAL_END and
+                        number(updates.get('objectiveDamage')) == 0 and
+                        (number(current.get('objectiveDamage')) or 0) > 0):
+                    updates.pop('objectiveDamage', None)
                 peak = [v for v in (current.get('bestKillStreakObserved'), updates.get('bestKillStreakObserved'))
                         if type(v) is int and 0 <= v <= 1000]
                 if peak:
@@ -437,7 +443,8 @@ class MatchState:
                     for slot, saved, current in roster_assignments(slots, roster, supplement=True):
                         reset = all(number(current.get(k)) == 0 for k in KDA)
                         missing = {k: saved[k] for k in (*KDA, *DAMAGE_AND_HEALING, 'souls', 'ownedItemIds')
-                                   if k in saved and (current.get(k) is None or k in KDA and reset)}
+                                   if k in saved and (current.get(k) is None or k in KDA and reset or
+                                       k == 'objectiveDamage' and number(current.get(k)) == 0 and (number(saved[k]) or 0) > 0)}
                         if 'healing' in missing:
                             missing['heroHealing'] = missing['healing']
                         if missing:

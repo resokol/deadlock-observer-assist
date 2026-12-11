@@ -172,3 +172,23 @@ def test_http_hud_and_pov_share_game_while_stat_restarts(tmp_path):
             publish(later,mid,{**decoder,'gameSeconds':800})
             cycle(mid,True,switch=True)
             assert {m['match_id'] for m in db.matches(include_incomplete=True)}=={mid,'151906705'}
+
+
+def test_objective_placeholder_recovers_from_matching_detail_and_does_not_reset():
+    from stat_manager.stat_manager import MatchState
+    native=scoreboard('15:46',950000)
+    detail=scoreboard('15:45',949000,measured=True)
+    for t in native['teams']:
+        for p in t['players']:p['objectiveDamage']=0
+    native['teams'][0]['players'][1]['objectiveDamage']=800
+    mid=native['matchId']
+    combined=HudReader().read('hud',{'matchId':mid,'match':detail,'telemetry':native})
+    assert [p['objectiveDamage'] for p in combined['teams'][0]['players'][:3]]==[0,800,30]
+    state=MatchState();assert state.update(combined)
+    reset=scoreboard('15:47',951000)
+    for t in reset['teams']:
+        for p in t['players']:p['objectiveDamage']=0
+    assert state.update(reset)
+    assert state.players[2][2]['objectiveDamage']==30
+    assert state.update({**reset,'matchId':'151906705','gameClock':'00:03'})
+    assert state.players[2][2]['objectiveDamage']==0

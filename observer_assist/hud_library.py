@@ -713,7 +713,7 @@ class HudLibrary(QGroupBox):
         if package is None:
             return
         values = self.packages.settings(package.id)
-        url=self._open_url('/hud/?'+urlencode({'package':package.id,'preview':1,'fit':1,'variant':''}))
+        url=self._open_url('/hud/?'+urlencode({'package':package.id,'preview':1,'fit':1,'variant':'','editorMinimap':1}))
         form = HudSettingsDialog(package, values, self, preview_url=url,
                                  preview_changed=lambda draft:self.packages.set_preview_settings(package.id,draft),
                                  native_options=self.native_options(package.id))
@@ -914,6 +914,8 @@ class HudSettingsDialog(QDialog):
             self.preview=HudMonitor(preview_panel)
             self.preview.setPage(HudPage(preview_url,self.preview))
             self.preview.page().setBackgroundColor(QColor('#141713'))
+            # The draft is sent only to this editor page after it loads.
+            self.preview.loadFinished.connect(lambda ok: self._update_minimap_preview() if ok else None)
             self.preview.setUrl(QUrl(preview_url))
             preview_layout.addWidget(self.preview,1)
             preview_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -932,7 +934,9 @@ class HudSettingsDialog(QDialog):
         controls.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена')
         controls.accepted.connect(self.accept);controls.rejected.connect(self.reject);layout.addWidget(controls)
         self.package=package
-        self.native_backdrop.toggled.connect(self._change_preview)
+        for control in self.native_editors.values():
+            signal=control.toggled if isinstance(control,QCheckBox) else control.currentIndexChanged
+            signal.connect(self._change_preview)
         self._change_preview()
         self.resize(1160 if preview_url or fallback.exists() else 520, min(760,180+26*len(package.fields)))
 
@@ -944,6 +948,14 @@ class HudSettingsDialog(QDialog):
         if not self.native_backdrop.isChecked():native.append('Рамка миникарты')
         self._native_summary.setText('Штатные элементы при запуске: '+(', '.join(native) or '—'))
         if self._draft:self._draft(values)
+        self._update_minimap_preview()
+
+    def _update_minimap_preview(self):
+        if self.preview is None:return
+        import json
+        values=self.values()
+        options={**self.native_values(),**{k:values[k] for k in ('leftColor','rightColor') if k in values}}
+        self.preview.page().runJavaScript('window.dhmSetEditorMinimap?.('+json.dumps(options)+')')
 
     def _select_color(self, button):
         color = QColorDialog.getColor(QColor(button.text()), self, ui_text(self, 'Цвет HUD'))

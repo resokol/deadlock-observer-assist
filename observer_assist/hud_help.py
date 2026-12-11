@@ -18,7 +18,7 @@ SETUP_INSTRUCTIONS = """
 <code>pak88_dir.vpk</code> с выбранными настройками миникарты. До запуска виден предпросмотр.
 В игре HUD показывает данные открытого матча.</p>
 <h3>Запуск через Deadlock Mod Manager</h3>
-<p>Добавьте <code>HUD-Player-Positions-and-Stats-r6.vpk</code> из папки <code>ModManager</code>
+<p>Добавьте <code>HUD-Player-Positions-and-Stats-r7.vpk</code> из папки <code>ModManager</code>
 установленного HUD Manager в активный профиль модов и включите его. Оставьте одну версию мода данных.
 Если другой мод заменяет те же панели Panorama, поставьте мод данных выше в порядке загрузки.
 В параметрах запуска игры включите <code>-condebug</code>, затем запустите Deadlock из Mod Manager.
@@ -39,7 +39,7 @@ Enable LAN access under Data and copy the individual URLs for POV Manager and St
 A managed launch mounts <code>pak88_dir.vpk</code> with your selected minimap options until the game exits.
 The desktop preview switches to real match data when the game window opens.</p>
 <h3>External launch with Deadlock Mod Manager</h3>
-<p>Import <code>HUD-Player-Positions-and-Stats-r6.vpk</code> from your HUD Manager installation's
+<p>Import <code>HUD-Player-Positions-and-Stats-r7.vpk</code> from your HUD Manager installation's
 <code>ModManager</code> folder, enable it in the active profile and keep one version of the data mod.
 Give it priority over mods replacing the same Panorama layouts. Enable <code>-condebug</code> in
 game launch options before starting Deadlock. HUD Manager reads <code>game/citadel/console.log</code>. Select the HUD Manager mode before starting the game. HUD and JSON prepares the selected native HUD for the active mod profile. Restart the game after changing modes to load the new native resources.</p>

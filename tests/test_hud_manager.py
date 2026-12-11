@@ -1166,7 +1166,7 @@ def test_data_only_launch_uses_telemetry_pack_and_stock_minimap(app, settings, m
     game = tmp_path / 'game' / 'citadel'
     game.mkdir(parents=True)
     (game / 'gameinfo.gi').write_bytes(b'GameInfo { FileSystem { SearchPaths { Game citadel Game core } } }')
-    bundled = tmp_path / 'ModManager' / 'HUD-Player-Positions-and-Stats-r6.vpk'
+    bundled = tmp_path / 'ModManager' / 'HUD-Player-Positions-and-Stats-r7.vpk'
     build(bundled)
     monkeypatch.setattr(panorama_mount, 'standalone_pack', lambda: bundled, raising=False)
     monkeypatch.setattr(steam, 'sys', SimpleNamespace(platform='win32'))
@@ -1228,3 +1228,52 @@ def test_json_mode_suspends_all_local_graphics_and_reuses_preferences(app, setti
         assert window.live_stats.graphics_enabled.isChecked()
     finally:
         window.close()
+
+
+def test_manual_sourcetv_statistics_reach_lan_without_fabricating_pov_and_native_wins(app,settings,tmp_path,monkeypatch):
+    from stat_manager.hud_feed import HudReader
+    from stat_manager.stat_manager import get_json
+    monkeypatch.setattr(HudManager,'_start_panorama_log',lambda *_:None)
+    settings.setValue('showHudMonitor',False)
+    settings.setValue('observerGraphicsEnabled',False)
+    window=HudManager(settings,hud_directory=tmp_path/'HUDs')
+    try:
+        mid='152367900'
+        source=window.source_tv
+        source._source=source._match_id=mid
+        rows=[{'team':side,'name':f'Player {side}-{i}','heroId':79,'objectiveDamage':i*500,
+               'heroDamage':7000+i,'heroHealing':300,'netWorth':9000,'kills':1,'deaths':0,'assists':2}
+               for side in (2,3) for i in range(6)]
+        source.consume({'type':'snapshot','matchId':mid,'gameSeconds':946,'players':rows})
+        server=window._telemetry
+        assert server is not None and server._hud_telemetry is None
+        lan=StatsLanServer('127.0.0.1/8',None,server.stats,read_only_local=True,port=0,
+                          all_snapshot=server.all_stats,pov_snapshot=server.pov_match)
+        try:
+            frame=HudReader().read('match',get_json(lan.url))
+            assert frame['matchId']==mid and frame['gameClock']=='15:46'
+            assert len([p for t in frame['teams'] for p in t['players']])==12
+            assert [p['objectiveDamage'] for p in frame['teams'][0]['players']]==[0,500,1000,1500,2000,2500]
+            assert frame['kdaSource']=='sourcetv' and window._observed_match_id==mid
+            assert get_json(lan.pov_url)['status']!='live'
+            log=Mock(match_id=None,broadcast_url=None)
+            log.poll.return_value=None;log.telemetry.return_value=None;log.pov_telemetry.return_value=None
+            log.minimap_state.return_value=None;log.drain_final_matches.return_value=[]
+            log.minimap_markers.return_value=();log.pov_diagnostic.return_value={}
+            window._health_log=log
+            window._poll_panorama_health()
+            assert server.stats()['matchId']==mid
+            native={'matchId':'152367901','gameClock':'01:30','teams':[{'side':2,'players':[{'name':'Native','objectiveDamage':42}]}],
+                    'nativeMatchLive':True,'matchEnded':False}
+            log.match_id='152367901';log.telemetry.return_value=native
+            window._poll_panorama_health()
+            assert server.stats()['matchId']=='152367901'
+            source.consume({'type':'snapshot','matchId':mid,'gameSeconds':947,'players':rows})
+            assert server.stats()['matchId']=='152367901'
+            log.match_id=None;log.telemetry.return_value=None
+            window._poll_panorama_health()
+            assert server.stats()['matchId']==mid
+            source.stop()
+            assert server.stats()['status']=='waiting'
+        finally:lan.close()
+    finally:window.close()

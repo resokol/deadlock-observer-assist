@@ -628,3 +628,22 @@ def test_one_missing_player_does_not_hide_other_players_builds_or_reset_kda():
     assert 'heroDamage' not in players[-1] and 'ownedItemIds' not in players[-1]
     result = fill_kda(native,[{**relay,'gameSeconds':630}])
     assert 'ownedItemIds' not in result['teams'][0]['players'][1]
+
+
+def test_exact_match_relay_recovers_objective_placeholder_without_overwriting_native_damage():
+    mid='152367900'
+    teams=[{'side':side,'players':[{'name':f'{side}-{i}','heroId':i+1,'kills':1,'deaths':0,
+            'assists':1,'objectiveDamage':0} for i in range(6)]} for side in (2,3)]
+    teams[0]['players'][0]['objectiveDamage']=800
+    native={'matchId':mid,'gameClock':'15:46','teams':teams}
+    rows=[{'team':t['side'],'name':p['name'],'heroId':p['heroId'],'kills':1,'deaths':0,'assists':1,
+           'objectiveDamage':0 if p['name']=='2-2' else 1947} for t in teams for p in t['players']]
+    relay={'matchId':mid,'gameSeconds':945,'players':rows}
+    result=fill_kda(native,[relay]); first=result['teams'][0]['players']
+    assert [p['objectiveDamage'] for p in first[:3]]==[800,1947,0]
+    assert first[1]['statisticsSources']['objectiveDamage']=='sourcetv'
+    partial={**relay,'gameSeconds':930,'players':[rows[1]]}
+    assert fill_kda(native,[partial])['teams'][0]['players'][1]['objectiveDamage']==1947
+    for invalid in ({**relay,'matchId':'152367901'},{**relay,'gameSeconds':947},
+                    {**relay,'players':[{**rows[1],'heroId':99}]}):
+        assert fill_kda(native,[invalid])['teams'][0]['players'][1]['objectiveDamage']==0
