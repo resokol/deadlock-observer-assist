@@ -130,6 +130,8 @@ class ObsCaptureWindow(QObject):
     def __init__(self, server_url, owner, *, size=OBS_CAPTURE_SIZES[0], preview=False, live_available=None, api=None):
         super().__init__(owner)
         self._closing = False
+        self._shown = False
+        self._last_stack_repair = float("-inf")
         self.api = api
         if self.api is None and sys.platform == 'win32':
             self.api = WindowsApi()
@@ -175,15 +177,21 @@ class ObsCaptureWindow(QObject):
     def _refresh_source(self):
         if self._closing:
             return
+        foreground = self.api.foreground_snapshot() if self.api is not None else None
+        game_active = isinstance(foreground, WindowSnapshot) and foreground.title.casefold() == 'deadlock'
         if self._live_available is not None and not self._live_seen:
-            if self._live_available():
-                self._live_seen = True
-            elif self.api is not None:
-                foreground = self.api.foreground_snapshot()
-                # A real game can become active before its first native
-                # packet. Never paint demonstration players over its HUD.
-                if isinstance(foreground, WindowSnapshot) and foreground.title.casefold() == 'deadlock':
-                    self._live_seen = True
+            # A real game can become active before its first native packet.
+            # Never paint demonstration players over its HUD.
+            self._live_seen = bool(self._live_available() or game_active)
+        # A topmost game can promote itself above another topmost window on
+        # focus. Repair only a measured z-order loss, never activate the HUD.
+        if self._shown and game_active and self.view.isVisible() and not self.view.isMinimized():
+            handle = int(self.view.winId())
+            now = monotonic()
+            if (self.api.overlay_needs_restore(handle, foreground.hwnd) and
+                    now - self._last_stack_repair >= 1.0):
+                self.api.reassert_overlay(handle)
+                self._last_stack_repair = now
         # Open the live/waiting route when the native match or game arrives.
         # Once live, a transient disconnect must not put test data on air.
         preview = self._forced_preview or (self._live_available is not None and not self._live_seen)
@@ -202,6 +210,7 @@ class ObsCaptureWindow(QObject):
             if self.api is not None:
                 self.api.present_capture_window(int(self.view.winId()))
             self.view.show()
+            self._shown = True
             if self.api is not None:
                 self.api.present_capture_window(int(self.view.winId()), show=True)
 

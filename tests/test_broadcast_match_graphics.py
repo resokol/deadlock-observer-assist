@@ -330,3 +330,55 @@ def test_hud_owns_series_points_and_stat_uses_the_received_tournament(tmp_path):
         hud.set_series_points(cup, 2, 0)
         apply_hud_import(stat, parse_hud_import(full_export(None, (), (hud.get(cup),))))
         assert stat.tournament_scoring(saved['id']) == (2, 0)
+
+
+def test_selected_graphics_scope_uses_only_real_matching_samples(tmp_path):
+    from stat_manager.tournament_exports import graphics_document,graphics_id,graphics_table
+    from stat_manager.report_exports import report_id,report_table
+    from stat_manager.cloud_sync import supported_dataset
+    with closing(HistoryStore(tmp_path/'scope.db')) as db:
+        cup=db.save_tournament('Cup')
+        a=db.save_team(cup,'Amber',[str(i) for i in range(20,26)])
+        b=db.save_team(cup,'Blue',[str(i) for i in range(30,36)])
+        other=db.save_tournament('Other')
+        first=roster()
+        first[0]['players'][0].update(heroId=91,heroDamage=1200,kills=5)
+        second=roster()
+        second[0]['players'][0].update(heroId=92,heroDamage=9999)
+        for mid,teams,stage,tid in [('12000001',first,'Swiss',cup),('12000002',second,'Final',cup),
+                                    ('12000003',second,'Swiss',other)]:
+            db.record_match({'matchId':mid,'teams':teams,'gameClock':'10:00','matchEnded':True,'winningSide':2},
+                            tournament_id=tid,season=stage)
+        whole=graphics_document(db,graphics_id(cup))
+        assert whole['tournament_stats']['matches']==2
+        assert whole['tournament_stats']['player_samples']==24
+        assert {'popular_heroes','winrate_leaders','mvp','tournament_stats','mega_summary'}<=whole.keys()
+        selected=dict(season='Swiss',team_ids=(a,),player_ids=('account:20',))
+        ident=graphics_id(cup,**selected)
+        assert ident!=graphics_id(cup) and supported_dataset(ident)
+        data=graphics_document(db,ident)
+        assert data['scope']=={'stage':'Swiss','day':None,'team_ids':[a],'player_ids':['account:20']}
+        assert data['tournament_stats']['matches']==data['tournament_stats']['player_samples']==1
+        assert data['tournament_stats']['metrics']['hero_damage']=={'samples':1,'total':1200,'average':1200.0}
+        assert data['popular_heroes'][0]['hero_id']=='91' and data['popular_heroes'][0]['picks']==1
+        assert [p['identity'] for p in data['mega_summary']['players']]==['account:20']
+        assert data['mega_summary']['matches'][0]['match_id']=='12000001'
+        assert data['mvp']['match_id']=='12000001'
+        records=profile_rows(*report_table(db,report_id(cup,'performances',**selected)))
+        assert [(r['identity'],r['match_id'],r['hero_damage']) for r in records]==[('account:20','12000001',1200)]
+        sheet=profile_rows(*graphics_table(data))
+        assert any(r['section']=='tournament_stats.metrics.hero_damage' and r['total']==1200 for r in sheet)
+        one=graphics_document(db,graphics_id(cup,section='tournament_stats',**selected))
+        assert set(one)=={'tournament_id','tournament','scope','tournament_stats'}
+        assert one['tournament_stats']==data['tournament_stats']
+        # A disjoint exact selection doesn't fall back to all data.
+        empty=graphics_document(db,graphics_id(cup,season='Swiss',team_ids=(b,),player_ids=('account:20',)))
+        assert empty['tournament_stats']['matches']==0 and empty['popular_heroes']==[]
+        assert empty['mvp'] is None and empty['mega_summary']['players']==[]
+        # LAN links remain pinned and carry precisely the same JSON.
+        import json
+        from urllib.request import urlopen
+        from stat_manager.network_export import start_export
+        with closing(start_export('127.0.0.1/8','test',lambda:{},port=0,graphics=lambda key:graphics_document(db,key))) as lan:
+            with urlopen(lan.profile_url(ident,'json')) as response:assert json.load(response)==data
+            with urlopen(lan.profile_url(graphics_id(cup),'json')) as response:assert json.load(response)['tournament_stats']['matches']==2

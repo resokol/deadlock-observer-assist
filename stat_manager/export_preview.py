@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 
 from .network_export import OverlayHistoryFeed
-from .tournament_exports import GRAPHICS_SECTIONS, DEFAULT_GRAPHICS_SECTIONS, graphics_document, tournament_table
+from .tournament_exports import GRAPHICS_SECTIONS, DEFAULT_GRAPHICS_SECTIONS, graphics_document, graphics_table, tournament_table
 
 PREVIEW_ROWS = 5
 PREVIEW_LABELS = {
@@ -34,12 +34,15 @@ class ExportPreview:
     history: bool = False
 
 
-def build_export_preview(store, identifier, live_table=None, *, graphics_choices=None, graphics_live=None):
+def build_export_preview(store, identifier, live_table=None, *, graphics_choices=None, graphics_live=None, graphics_tabular=False):
     if not identifier:
         return ExportPreview()
     if identifier.startswith('graphics-'):
         data=graphics_document(store,identifier,(graphics_choices or {}).get(identifier,DEFAULT_GRAPHICS_SECTIONS),graphics_live)
         if data is None:return ExportPreview()
+        if graphics_tabular:
+            headers,records=graphics_table(data)
+            return ExportPreview(tuple(headers),tuple(map(tuple,records[:PREVIEW_ROWS])),len(records))
         rows=[]
         for key,label in GRAPHICS_SECTIONS.items():
             if key in data:

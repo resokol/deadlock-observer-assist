@@ -1237,6 +1237,7 @@ def test_qualified_team_filter_in_standard_csv_export(window,app,monkeypatch,tmp
     assert window.broadcast_save['csv'].isEnabled()
     dest=tmp_path/'qualified.csv'
     monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a,**kw:(str(dest),'CSV (*.csv)'))
+    window.export_destination.setCurrentIndex(window.export_destination.findData('file'))
     window.broadcast_save['csv'].click()
     with dest.open(encoding='utf-8-sig',newline='') as f:
         rows=list(csv.DictReader(f))
@@ -1265,7 +1266,7 @@ def test_export_stage_cohort_independent_of_stats_period(window,app,monkeypatch,
     window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('advanced:Main'))
     window.show();app.processEvents()
     window.open_settings('Выгрузки')
-    assert window.broadcast_cohort.isVisible() and window.broadcast_cohort.count()==3
+    assert window.broadcast_cohort.isVisible() and window.broadcast_cohort.count()==7
     assert window.broadcast_cohort.currentData()=='advanced:Main'
     assert window.broadcast_season.currentData()==season_export_id('Qualification')
     dest=tmp_path/'passed-main.csv'
@@ -1273,6 +1274,7 @@ def test_export_stage_cohort_independent_of_stats_period(window,app,monkeypatch,
         assert len(args[2])<255 and 'Main' in args[2]
         return str(dest),'CSV (*.csv)'
     monkeypatch.setattr(QFileDialog,'getSaveFileName',file_dialog)
+    window.export_destination.setCurrentIndex(window.export_destination.findData('file'))
     window.broadcast_save['csv'].click()
     with dest.open(encoding='utf-8-sig',newline='') as f:
         rows=list(csv.DictReader(f))
@@ -1299,6 +1301,7 @@ def test_team_results_export_is_separate_and_only_advanced_rows(window,app,monke
     window.show();app.processEvents()
     dest=tmp_path/'advanced-team-results.csv'
     monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a,**kw:(str(dest),'CSV (*.csv)'))
+    window.export_destination.setCurrentIndex(window.export_destination.findData('file'))
     window.broadcast_save['csv'].click()
     with dest.open(encoding='utf-8-sig',newline='') as f:
         rows={r['team_name']:r for r in csv.DictReader(f)}
@@ -1324,10 +1327,15 @@ def test_export_categories_and_automatic_real_preview(window,app):
     window.open_export_tool('data')
     window.show()
     app.processEvents()
-    groups={'results':{'team-results','tournament','series','standings'},
-            'analytics':{'players-total','teams-total','heroes','records'},
-            'match':{'match','match-teams','last-result','last-mvp'},'broadcast':{'graphics','hud-live','hud-history','match-live-rates'}}
-    assert window.broadcast_category.count()==4
+    groups={'results':{'tournament','series','standings','heroes','records','popular-heroes','winrate-leaders',
+                      'tournament-mvp','tournament-stats','mega-summary','graphics'},
+            'teams':{'team-results','teams-total','team-matches','team-players','team-heroes','team-records','graphics-team'},
+            'players':{'players-total','player-matches','player-heroes','player-records','graphics-player'},
+            'stage':{'stage-matches','stage-standings','stage-series','stage-team-results','stage-teams','stage-players',
+                     'stage-heroes','stage-records','graphics-stage'},
+            'match':{'match','match-teams','last-result','last-mvp'},
+            'broadcast':{'hud-live','hud-history','match-live-rates'}}
+    assert window.broadcast_category.count()==6
     for category,modes in groups.items():
         window.broadcast_category.setCurrentIndex(window.broadcast_category.findData(category))
         assert {window.broadcast_mode.itemData(i) for i in range(window.broadcast_mode.count())}==modes
@@ -1342,6 +1350,7 @@ def test_export_categories_and_automatic_real_preview(window,app):
     assert len(model.rows)==1 and model.rows[0][0]=='First Blood'
     assert model.export_headers==TEAM_RESULT_FIELDS
     assert window.broadcast_preview_count.text()==window.t('Показано {shown} из {total} строк · {columns} столбцов',shown=1,total=1,columns=len(TEAM_RESULT_FIELDS))
+    window.export_destination.setCurrentIndex(window.export_destination.findData('file'))
     assert window.broadcast_save['csv'].isVisible() and not window.broadcast_save['json'].isVisible()
     for width in (1120,710):
         window.resize(width,760);app.processEvents()
@@ -1585,3 +1594,57 @@ def test_stat_does_not_offer_local_tournament_or_roster_authoring(window):
     record = next(team for team in store.database_records('teams') if team['id'] == club)
     assert record['editable'] is False
     assert store.tournament_teams(legacy)[0]['accounts'] == ['555']
+
+
+def test_reworked_export_uses_one_scope_for_json_sheets_and_local_csv(window,app,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QFileDialog,QDialog
+    from test_alt3_qualification_rates import frame
+    from stat_manager.tournament_exports import season_export_id
+    from stat_manager.cloud_sync import supported_dataset
+    import csv
+    store=window.history_store
+    cup=store.save_tournament('Scoped Cup')
+    a=store.save_team(cup,'Alpha',['1']);store.save_team(cup,'Beta',['2'])
+    store.record_match(frame(101,1,2,600,6030,2,1000),tournament_id=cup,season='Swiss')
+    store.record_match(frame(102,1,2,600,6030,2,9000),tournament_id=cup,season='Final')
+    other=store.save_tournament('Empty Cup')
+    window.refresh_tournaments()
+    window.open_section('exports');window.show();app.processEvents()
+    window.select_broadcast_mode('graphics-player')
+    window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
+    window.broadcast_season.setCurrentIndex(window.broadcast_season.findData(season_export_id('Swiss')))
+    window.broadcast_cohort.setCurrentIndex(window.broadcast_cohort.findData('team:'+str(a)))
+    assert window.broadcast_player.findData('account:2')==-1
+    assert window.broadcast_player.findData('account:1')>=0
+    window.broadcast_player.setCurrentIndex(window.broadcast_player.findData('account:1'))
+    identifier=window.tournament_broadcast_identifier()
+    assert supported_dataset(identifier) and '-players-' in identifier and '-teams-' in identifier
+    assert window.selected_graphics_document(identifier)['tournament_stats']['player_samples']==1
+    window.export_destination.setCurrentIndex(window.export_destination.findData('json'))
+    assert window.export_lan_action.isVisible() and not window.broadcast_save['csv'].isVisible()
+    window.export_destination.setCurrentIndex(window.export_destination.findData('file'))
+    assert window.broadcast_save['csv'].isVisible() and not window.export_cloud_button.isVisible()
+    path=tmp_path/'scope-export.csv'
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a,**kw:(str(path),'CSV (*.csv)'))
+    window.broadcast_save['csv'].click()
+    with path.open(encoding='utf-8-sig',newline='') as file:
+        rows=list(csv.DictReader(file))
+    assert any(r['section']=='tournament_stats' and r['player_samples']=='1' for r in rows)
+    assert not window.broadcast_save['json'].isVisible()
+    window.export_destination.setCurrentIndex(window.export_destination.findData('sheets'))
+    assert window.export_cloud_button.isVisible() and window.export_cloud_button.isEnabled()
+    assert not window.broadcast_save['csv'].isVisible()
+    assert window.tournament_broadcast_identifier()==identifier
+    assert 'Alpha' in window.cloud_dataset_title()
+    seen=[]
+    from stat_manager import qt_cloud_sync
+    class SheetDialog:
+        def __init__(self,*args,**kwargs):seen.append(kwargs['dataset'])
+        def exec(self):return QDialog.DialogCode.Rejected
+        def deleteLater(self):pass
+    monkeypatch.setattr(qt_cloud_sync,'CloudSyncDialog',SheetDialog)
+    window.export_cloud_button.click()
+    assert seen==[identifier]
+    window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(other))
+    assert window.broadcast_player.count()==1 and window.broadcast_player.currentData()=='all'
+    assert window.selected_graphics_document(identifier)['tournament_stats']['player_samples']==1

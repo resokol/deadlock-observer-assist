@@ -1359,7 +1359,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
 
     def _filter(self, *, start=None, end=None, season=None, account_id=None, hero_id=None,
                 include_incomplete=False, tournament_id=None, team_id=None, opponent_id=None, own_team_only=False,
-                include_hidden=False, match_id=None, team_ids=None, require_assigned=False):
+                include_hidden=False, match_id=None, team_ids=None, require_assigned=False, identities=None):
         clauses, values = [], []
         if match_id is not None:
             clauses.append('m.match_id=?')
@@ -1411,6 +1411,13 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
         if season is not None:
             clauses.append('m.season=?')
             values.append(str(season))
+        if identities is not None:
+            exact=tuple(dict.fromkeys(identities))
+            if exact:
+                clauses.append('r.identity IN ('+','.join('?' for _ in exact)+')')
+                values.extend(exact)
+            else:
+                clauses.append('0')
         if account_id is not None:
             clauses.append('p.account_id=?')
             values.append(str(account_id))

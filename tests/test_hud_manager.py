@@ -556,7 +556,7 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
 def test_theme_and_statistics_navigation(app, settings, tmp_path):
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
-        assert [window._sections.button(i).text() for i in window._primary_sections] == ['HUD','Команды','Игроки','Матчи','Турниры','Данные','Графика','Настройки']
+        assert [window._sections.button(i).text() for i in window._primary_sections] == ['HUD','Команды','Игроки','Матчи','Турниры','Данные','Настройки']
         assert window._sections.button(window._settings_section) is window._advanced_button
         assert window._quick_button.text()=='Быстрый старт'
         from observer_assist.observer_graphics import PANELS
@@ -916,7 +916,8 @@ def test_operator_workspace_has_quick_links_and_collapsible_settings(app, settin
         window.hud_library.advanced_toggle.click()
         assert window.hud_library.edit_layout.isVisible()
         assert window.hud_library.import_button.isVisible()
-        window._open_section(window._graphics_section)
+        window._open_section(window._settings_section)
+        assert window.sections.currentWidget().isAncestorOf(window.live_stats.graphics_panel)
         assert not window.live_stats.hotkey_change_buttons[0].isVisible()
         window.live_stats.graphics_advanced_toggle.click()
         assert window.live_stats.hotkey_change_buttons[0].isVisible()

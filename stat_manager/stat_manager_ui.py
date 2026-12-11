@@ -56,7 +56,7 @@ from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEd
 from contextlib import nullcontext
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, normalize_hud_source, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
-from .tournament_exports import DEFAULT_GRAPHICS_SECTIONS, GRAPHICS_SECTIONS, graphics_document, tournament_table, export_id, season_export_id
+from .tournament_exports import DEFAULT_GRAPHICS_SECTIONS, GRAPHICS_SECTIONS, graphics_document, graphics_id, graphics_table, tournament_table, export_id, season_export_id
 from .win_probability import win_probability
 
 
@@ -68,22 +68,47 @@ PAGES = {'analytics': 'Аналитика', 'connection': 'Текущий мат
          'settings': 'Настройки', 'exports': 'Экспорт', 'manual_json': 'Ручной JSON', 'database': 'База данных'}
 DATABASE_TABS = {'records': 'Записи', 'history': 'История', 'import_gold': 'Импорт', 'analytics': 'Аналитика'}
 EXPORT_CATEGORIES = (
-    ('results','Результаты турнира',(
-        ('team-results','Результаты команд · победы и поражения'),
-        ('tournament','Результаты матчей · по Match ID'),
-        ('standings','Турнирная таблица · очки за серии'),('series','Серии и техвины'))),
-    ('analytics','Аналитика турнира',(
-        ('players-total','Игроки · средние и итоги'),
-        ('teams-total','Команды · средние и итоги'),
-        ('heroes','Герои · пики и винрейт'),('records','Рекорды'))),
+    ('results','Турнир',(
+        ('tournament','Результаты матчей · по Match ID'),('standings','Турнирная таблица · очки за серии'),
+        ('series','Серии и техвины'),('heroes','Герои · пики и винрейт'),('records','Рекорды'),
+        ('popular-heroes','Популярные герои'),('winrate-leaders','Лидеры по винрейту'),('tournament-mvp','MVP матча'),
+        ('tournament-stats','Статистика турнира'),('mega-summary','Мегасводка турнира'),
+        ('graphics','Графика турнира · единый JSON'))),
+    ('teams','Команды',(
+        ('team-results','Результаты команд · победы и поражения'),('teams-total','Команды · средние и итоги'),
+        ('team-matches','Матчи команд'),('team-players','Игроки команды · средние и итоги'),
+        ('team-heroes','Герои · пики и винрейт'),('team-records','Рекорды'),
+        ('graphics-team','Статистика команды · единый JSON'))),
+    ('players','Игроки',(
+        ('players-total','Игроки · средние и итоги'),('player-matches','Показатели игроков по матчам'),
+        ('player-heroes','Герои · пики и винрейт'),('player-records','Рекорды'),
+        ('graphics-player','Статистика игрока · единый JSON'))),
+    ('stage','Этап',(
+        ('stage-matches','Результаты матчей · по Match ID'),('stage-standings','Турнирная таблица · очки за серии'),
+        ('stage-series','Серии и техвины'),('stage-team-results','Результаты команд · победы и поражения'),
+        ('stage-teams','Команды · средние и итоги'),('stage-players','Игроки · средние и итоги'),
+        ('stage-heroes','Герои · пики и винрейт'),('stage-records','Рекорды'),
+        ('graphics-stage','Статистика этапа · единый JSON'))),
     ('match','Отдельный матч',(
         ('match','Игроки · финал матча'),('match-teams','Команды · финал матча'),
         ('last-result','Итоги последнего матча'),('last-mvp','MVP последнего матча'))),
     ('broadcast','Для эфира',(
-        ('graphics','Графика турнира · единый JSON'),('hud-live','Live · игроки'),('match-live-rates','Текущие игроки · показатели в минуту'),('hud-history','HUD Alt+2/3/7 · история турнира'))),
+        ('hud-live','Live · игроки'),('match-live-rates','Текущие игроки · показатели в минуту'),
+        ('hud-history','HUD Alt+2/3/7 · история турнира'))),
 )
 EXPORT_CATEGORY_MODES = {key:modes for key,_,modes in EXPORT_CATEGORIES}
 EXPORT_MODE_CATEGORY = {mode:key for key,_,modes in EXPORT_CATEGORIES for mode,_ in modes}
+GRAPHICS_MODES=frozenset(('graphics','graphics-team','graphics-player','graphics-stage'))
+FIXED_GRAPHICS_MODES={'tournament-stats':'tournament_stats','mega-summary':'mega_summary'}
+REPORT_MODE_KINDS={
+    'tournament':'matches','standings':'standings','series':'series','heroes':'heroes','records':'records',
+    'popular-heroes':'popular','winrate-leaders':'winrate','tournament-mvp':'mvp',
+    'team-results':'teamresults','teams-total':'teams','team-matches':'matches','team-players':'players',
+    'team-heroes':'heroes','team-records':'records',
+    'players-total':'players','player-matches':'performances','player-heroes':'heroes','player-records':'records',
+    'stage-matches':'matches','stage-standings':'standings','stage-series':'series','stage-team-results':'teamresults',
+    'stage-teams':'teams','stage-players':'players','stage-heroes':'heroes','stage-records':'records',
+}
 
 FIELD_HEADERS = ('Источник', 'Показатель', 'Значение', 'Путь JSON')
 HERO_HISTORY_HINTS = {
@@ -1775,7 +1800,6 @@ class StatManagerWindow(QWidget):
         heading_row=QHBoxLayout();heading_row.addWidget(heading,1)
         heading_row.addWidget(self.button('Выбрать данные…', self.choose_export_data))
         self.export_cloud_button = self.button('', self.open_cloud_sync)
-        heading_row.addWidget(self.export_cloud_button)
         page.addLayout(heading_row)
         network, network_form = self.group('LAN-выдача')
         network_controls = QHBoxLayout()
@@ -1879,7 +1903,13 @@ class StatManagerWindow(QWidget):
         self.broadcast_cohort.setMinimumContentsLength(12)
         self.broadcast_cohort.setMinimumHeight(27)
         self.form_row(form,'Команды',self.broadcast_cohort)
-        self.broadcast_cohort.currentIndexChanged.connect(self.update_broadcast_links)
+        self.broadcast_player=QComboBox()
+        self.broadcast_player.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.broadcast_player.setMinimumContentsLength(12)
+        self.broadcast_player.setMinimumHeight(27)
+        self.form_row(form,'Игроки',self.broadcast_player)
+        self.broadcast_cohort.currentIndexChanged.connect(self.refresh_broadcast_players)
+        self.broadcast_player.currentIndexChanged.connect(self.update_broadcast_links)
         self.graphics_panel=QWidget()
         grid=QGridLayout(self.graphics_panel)
         grid.setContentsMargins(0,0,0,0)
@@ -1916,6 +1946,15 @@ class StatManagerWindow(QWidget):
         output_form.setContentsMargins(0,0,0,0)
         output_form.setVerticalSpacing(4)
         self.broadcast_output_form=output_form
+        self.export_destination=QComboBox()
+        self.export_destination.setMinimumHeight(28)
+        self.export_destination.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.export_destination.setMinimumContentsLength(20)
+        self.form_row(output_form,'Куда отправить',self.export_destination)
+        self._refresh_export_destinations()
+        self.export_lan_action=self.button('Включить LAN JSON',self.toggle_export)
+        output_form.addRow(self.export_lan_action)
+        output_form.addRow(self.export_cloud_button)
         self.broadcast_links, self.broadcast_copy, self.broadcast_save, self.broadcast_rows = {}, {}, {}, {}
         save_row=QHBoxLayout()
         for file_format in ('csv','json'):
@@ -1931,6 +1970,9 @@ class StatManagerWindow(QWidget):
         self.feed_preview = QComboBox()
         self.feed_preview.setAccessibleName(self.t('Предпросмотр выгрузки'))
         data_layout.insertWidget(0, self.feed_preview)
+        self.export_scope_label=self.dynamic_label()
+        self.export_scope_label.setWordWrap(True)
+        data_layout.insertWidget(1,self.export_scope_label)
         self.refresh_preview_feeds()
         self.feed_preview.currentIndexChanged.connect(self.update_broadcast_links)
         self.feed_status = self.dynamic_label()
@@ -1962,6 +2004,8 @@ class StatManagerWindow(QWidget):
         for combo in (self.broadcast_tournament,self.broadcast_match,self.broadcast_season):
             combo.currentIndexChanged.connect(self.update_broadcast_links)
         self.broadcast_tournament.currentIndexChanged.connect(self.refresh_broadcast_scopes)
+        self.broadcast_season.currentIndexChanged.connect(self.refresh_broadcast_players)
+        self.export_destination.currentIndexChanged.connect(self.export_destination_changed)
         self.update_broadcast_links()
         self.batch_csv_button=self.button('Все финалы отдельными CSV…',self.export_all_final_csvs)
         self.batch_csv_button.hide()
@@ -2080,6 +2124,7 @@ class StatManagerWindow(QWidget):
         self.export_tabs.setTabText(0,self.t('Данные'))
         self.export_tabs.setTabText(self.export_advanced_tab,self.t('Дополнительно'))
         self._refresh_export_tools()
+        self._refresh_export_destinations()
         self.update_cloud_button()
         self.render_status()
         self._update_capture_mode()
@@ -2143,6 +2188,7 @@ class StatManagerWindow(QWidget):
 
     def broadcast_category_changed(self,*_):
         self.refresh_export_modes()
+        self.refresh_broadcast_scopes()
         self.update_broadcast_links()
 
     def broadcast_mode_changed(self,*_):
@@ -2192,7 +2238,8 @@ class StatManagerWindow(QWidget):
         choices=[('season-all',self.t('Весь турнир'))]+[(season_export_id(s),s or self.t('Без сезона')) for s in stages]
         zone=self.history_store.timezone if self.history_store else None
         days=sorted({datetime.fromtimestamp(m['played_at'],zone).date() for m in matches}|{datetime.now(zone).date()},reverse=True)
-        choices += [('day-'+d.isoformat(),d.isoformat()) for d in days]
+        if self.broadcast_category.currentData()!='stage':
+            choices += [('day-'+d.isoformat(),d.isoformat()) for d in days]
         old=self.broadcast_season.currentData()
         options(self.broadcast_season,choices,old if any(v==old for v,_ in choices) else 'season-all')
         cohorts=[('all',self.t('Все команды'))]
@@ -2203,9 +2250,58 @@ class StatManagerWindow(QWidget):
                 cohorts.append(('qualified',self.t('Прошли квалификацию ({count})',count=count)))
             cohorts.extend(('advanced:'+r['season'], self.t('Прошли этап: {stage} ({count})',
                 stage=r['season'] or self.t('Без этапа'),count=len(r['team_ids']))) for r in confirmed)
+            if self.broadcast_category.currentData()!='broadcast':
+                cohorts.extend((f'team:{team["id"]}',team['name']) for team in self.history_store.tournament_teams(tid))
         old_cohort=self.broadcast_cohort.currentData()
         options(self.broadcast_cohort,cohorts,old_cohort if any(v==old_cohort for v,_ in cohorts) else 'all')
+        self.refresh_broadcast_players()
+
+    def refresh_broadcast_players(self,*_):
+        # Read exact recorded identities and registered Steam accounts only.
+        # Never merge different players by their nicknames.
+        tid=self.broadcast_tournament.currentData()
+        store=self.history_store
+        players={}
+        if tid and store and self.broadcast_category.currentData()=='players':
+            season,day=self._export_scope()
+            cohort=self.broadcast_cohort.currentData() or 'all'
+            teams=store.tournament_teams(tid)
+            selected=None
+            if cohort.startswith('team:'):
+                selected={int(cohort.split(':',1)[1])}
+            elif cohort=='qualified':
+                selected=store.qualified_team_ids(tid)
+            elif cohort.startswith('advanced:'):
+                selected=next((set(r['team_ids']) for r in store.confirmed_stage_cohorts(tid)
+                               if r['season']==cohort[len('advanced:'):]),set())
+            names={t['name'] for t in teams if selected is None or t['id'] in selected}
+            for entry in store.sheet_roster_entries(tid):
+                if entry.team in names and entry.account:
+                    players[f'account:{entry.account}']=f'{entry.name} · {entry.team}'
+            for match in store.matches(tournament_id=tid,season=season,start=day,end=day):
+                for p in match['players']:
+                    if selected is not None and match['amber_team_id' if p['side']==2 else 'sapphire_team_id'] not in selected:
+                        continue
+                    players[p['identity']]=f"{p['name']} · {p.get('team_name') or ('Amber' if p['side']==2 else 'Sapphire')}"
+        choices=[('all',self.t('Все игроки'))]+sorted(players.items(),key=lambda row:(row[1].casefold(),row[0]))
+        old=self.broadcast_player.currentData()
+        options(self.broadcast_player,choices,old if any(v==old for v,_ in choices) else 'all')
         self.update_broadcast_links()
+
+    def _export_selection(self):
+        season,day=self._export_scope()
+        cohort=self.broadcast_cohort.currentData() or 'all'
+        player=self.broadcast_player.currentData() if self.broadcast_category.currentData()=='players' else 'all'
+        return dict(season=season,day=day,qualified=cohort=='qualified',
+                    advanced_stage=cohort[len('advanced:'):] if cohort.startswith('advanced:') else None,
+                    team_ids=(int(cohort.split(':',1)[1]),) if cohort.startswith('team:') else (),
+                    player_ids=(player,) if player and player!='all' else ())
+
+    def _graphics_identifier(self):
+        tid=self.broadcast_tournament.currentData()
+        if not tid:return None
+        selection=self._export_selection()
+        return graphics_id(tid,section=FIXED_GRAPHICS_MODES.get(self.broadcast_mode.currentData()),**selection)
 
     def _export_scope(self):
         ident=self.broadcast_season.currentData() or 'season-all'
@@ -2250,19 +2346,17 @@ class StatManagerWindow(QWidget):
             return slot+'-live-players' if slot and slot.startswith('hud-') else 'live-current' if slot=='current' else None
         tid=self.broadcast_tournament.currentData()
         if not tid:return None
-        if mode=='graphics':return f'graphics-{tid}'
-        season,day=self._export_scope()
-        cohort=self.broadcast_cohort.currentData() or 'all'
-        selection={'qualified':cohort=='qualified',
-                   'advanced_stage':cohort[len('advanced:'):] if cohort.startswith('advanced:') else None}
+        if mode in GRAPHICS_MODES or mode in FIXED_GRAPHICS_MODES:return self._graphics_identifier()
+        selection=self._export_selection()
+        season,day=selection['season'],selection['day']
         if mode=='hud-history':
             from observer_assist.dsm_overlay_history import lan_history_id
-            return lan_history_id(tid,season=season,day=day,**selection)
-        kind={'tournament':'matches','standings':'standings','team-results':'teamresults','players-total':'players','teams-total':'teams',
-              'heroes':'heroes','records':'records','series':'series'}.get(mode)
+            # Existing HUD Alt+2/3/7 links support stage and advance cohorts.
+            return lan_history_id(tid,season=season,day=day,qualified=selection['qualified'],advanced_stage=selection['advanced_stage'])
+        kind=REPORT_MODE_KINDS.get(mode)
         if not kind or kind in ('series','teamresults','standings') and day is not None:return None
         from .report_exports import report_id
-        return report_id(tid,kind,season=season,day=day,**selection)
+        return report_id(tid,kind,**selection)
 
     def graphics_selection_changed(self):
         if not self.graphics_editing:
@@ -2300,7 +2394,7 @@ class StatManagerWindow(QWidget):
         self.graphics_editing=True
         try:
             accepted=dialog.exec() == QDialog.DialogCode.Accepted
-            if accepted and self.broadcast_mode.currentData()=='graphics':
+            if accepted and self.broadcast_mode.currentData() in GRAPHICS_MODES:
                 self.save_graphics_selection()
             return accepted
         finally:
@@ -2311,11 +2405,20 @@ class StatManagerWindow(QWidget):
             self.export_selection.show()
             dialog.deleteLater()
 
+    def _refresh_export_destinations(self):
+        current=self.export_destination.currentData() or self.settings.value('export_destination','json')
+        options(self.export_destination,[(key,self.t(label)) for key,label in (
+            ('json','JSON по LAN'),('sheets','Онлайн-таблица (Google Sheets)'),('file','Локальный файл (CSV)'))],current)
+
+    def export_destination_changed(self,*_):
+        self.settings.setValue('export_destination',self.export_destination.currentData())
+        self.update_broadcast_links()
+
     def update_cloud_button(self):
         count=sum(b.enabled for b in self.cloud_bindings)
         self.cloud_button.setText(self.t('Автообновление… ({count})',count=count) if count else self.t('Автообновление…'))
         self.cloud_button.setToolTip(self.t('Автоматически обновлять выбранные наборы в Google Sheets.'))
-        self.export_cloud_button.setText(self.cloud_button.text())
+        self.export_cloud_button.setText(self.t('Настроить онлайн-таблицу… ({count})',count=count) if count else self.t('Настроить онлайн-таблицу…'))
         self.export_cloud_button.setToolTip(self.cloud_button.toolTip())
 
     def cloud_dataset_title(self):
@@ -2329,6 +2432,7 @@ class StatManagerWindow(QWidget):
             parts.append(self.broadcast_tournament.currentText())
         else:
             parts.extend((self.broadcast_tournament.currentText(),self.broadcast_season.currentText(),self.broadcast_cohort.currentText()))
+            if self.broadcast_category.currentData()=='players':parts.append(self.broadcast_player.currentText())
         return ' · '.join(p for p in parts if p)
 
     def open_cloud_sync(self):
@@ -2383,7 +2487,11 @@ class StatManagerWindow(QWidget):
         if hasattr(self,'published'):
             tables['live-current']=self.published.players
             tables['match-live-rates']=self.published.profiles['match-live-rates']
+        choices=dict(self.graphics_choices)
+        live=getattr(self,'published',None)
         def provide(identifier):
+            if identifier.startswith('graphics-'):
+                return graphics_table(graphics_document(store,identifier,choices.get(identifier,DEFAULT_GRAPHICS_SECTIONS),live))
             return tables.get(identifier) if identifier in tables else tournament_table(store,identifier)
         def sync():
             try:result=self.cloud_engine.step(bindings,provide)
@@ -2406,11 +2514,12 @@ class StatManagerWindow(QWidget):
         if self.closing or not hasattr(self,'broadcast_preview_timer') or not self.export_preview_visible():
             return
         identifier=self.tournament_broadcast_identifier()
-        changed=identifier!=self._export_preview_key
+        key=(identifier,self.export_destination.currentData())
+        changed=key!=self._export_preview_key
         if not changed and not force:return
-        self._export_preview_key=identifier
+        self._export_preview_key=key
         if changed:self._export_preview_serial+=1
-        self._export_preview_request=(self._export_preview_serial,identifier)
+        self._export_preview_request=(self._export_preview_serial,identifier,key[1])
         if changed:
             self.broadcast_preview_table.model().replace((),())
             self.broadcast_preview_count.setText(self.t('Загрузка предпросмотра…') if identifier else self.t('Выберите набор данных.'))
@@ -2423,7 +2532,7 @@ class StatManagerWindow(QWidget):
         if self.closing or self.export_preview_job is not None or not self.export_preview_visible():
             return
         if self._export_preview_request is None:return
-        serial,identifier=self._export_preview_request
+        serial,identifier,destination=self._export_preview_request
         self._export_preview_request=None
         self._export_preview_started_at=monotonic()
         store=self.history_store
@@ -2432,7 +2541,7 @@ class StatManagerWindow(QWidget):
         def read_preview():
             from .export_preview import build_export_preview
             try:
-                result=build_export_preview(store,identifier,live_table,graphics_choices=self.graphics_choices,graphics_live=getattr(self,'published',None))
+                result=build_export_preview(store,identifier,live_table,graphics_choices=self.graphics_choices,graphics_live=getattr(self,'published',None),graphics_tabular=destination in ('file','sheets'))
             except Exception as error:
                 self.events.put((None,'export_preview',(serial,None,str(error))))
             else:self.events.put((None,'export_preview',(serial,result,'')))
@@ -2467,10 +2576,9 @@ class StatManagerWindow(QWidget):
         identifier = self.tournament_broadcast_identifier()
         if not identifier:return
         if identifier.startswith('graphics-'):
-            if file_format!='json':return
             data=self.selected_graphics_document(identifier)
             if data is None:return
-            document=json.dumps(data,ensure_ascii=False,indent=2)
+            document=csv_text(*graphics_table(data)) if file_format=='csv' else json.dumps(data,ensure_ascii=False,indent=2)
         elif identifier.startswith('dsm-overlay-'):
             if file_format!='json':return
             body=OverlayHistoryFeed(lambda:self.history_store)(identifier)
@@ -2485,10 +2593,11 @@ class StatManagerWindow(QWidget):
                 return
             document = csv_text(*table) if file_format == 'csv' else json.dumps(profile_rows(*table), ensure_ascii=False, indent=2)
         filename=identifier
-        if (self.broadcast_cohort.currentData() or '').startswith('advanced:') and self.broadcast_mode.currentData() not in ('match','match-teams','hud-live'):
+        if (identifier.startswith(('report-','graphics-')) and
+                (len(identifier)>100 or (self.broadcast_cohort.currentData() or '').startswith(('advanced:','team:'))
+                or self.broadcast_category.currentData()=='players')):
             # Compact, readable Windows-safe filename; LAN scope IDs may be long.
-            filename=' - '.join((self.broadcast_mode.currentText(),self.broadcast_tournament.currentText(),
-                                 self.broadcast_season.currentText(),self.broadcast_cohort.currentText()))
+            filename=self.cloud_dataset_title()
             filename=re.sub(r'[<>:"/\\|?*\x00-\x1f]', '-', filename)[:140].rstrip(' .')
         name, _ = QFileDialog.getSaveFileName(self, self.t('Сохранить '+file_format.upper()+'…'),
                                              filename+'.'+file_format, file_format.upper()+' (*.'+file_format+')')
@@ -2496,13 +2605,15 @@ class StatManagerWindow(QWidget):
 
     def update_broadcast_links(self, *_):
         mode=self.broadcast_mode.currentData()
-        tournament=mode not in ('graphics','match','match-teams','hud-live','last-result','last-mvp','match-live-rates')
-        for combo,visible in ((self.broadcast_tournament,tournament or mode in ('graphics','last-result','last-mvp')),(self.broadcast_match,not tournament and mode not in ('graphics','last-result','last-mvp','match-live-rates')),(self.broadcast_season,tournament)):
+        tournament=mode not in ('match','match-teams','hud-live','last-result','last-mvp','match-live-rates')
+        for combo,visible in ((self.broadcast_tournament,tournament or mode in ('last-result','last-mvp')),
+                              (self.broadcast_match,not tournament and mode not in ('last-result','last-mvp','match-live-rates')),
+                              (self.broadcast_season,tournament)):
             self.broadcast_form.setRowVisible(combo,visible)
         self.broadcast_form.setRowVisible(self.broadcast_cohort,tournament)
-        self.graphics_panel.setVisible(mode=='graphics')
-        tid=self.broadcast_tournament.currentData()
-        scope=f'graphics-{tid}' if mode=='graphics' and tid else None
+        self.broadcast_form.setRowVisible(self.broadcast_player,tournament and self.broadcast_category.currentData()=='players')
+        self.graphics_panel.setVisible(mode in GRAPHICS_MODES)
+        scope=self._graphics_identifier() if mode in GRAPHICS_MODES else None
         self.graphics_panel.setEnabled(bool(scope))
         if self.graphics_scope!=scope:
             self.graphics_scope=scope
@@ -2522,22 +2633,43 @@ class StatManagerWindow(QWidget):
             'records':'Одна строка на вид рекорда: лучший результат и его Match ID.',
             'series':'Подтверждённые серии и технические победы. Выберите турнир или этап, не день.',
             'hud-history':'Специальный формат для HUD Manager Alt+2/3/7. Не для графстанции.'}
-        self.broadcast_description.setText(self.t(description.get(mode,'')))
+        detail=description.get(mode)
+        if mode in GRAPHICS_MODES:detail=description['graphics']
+        if detail is None:
+            detail={'matches':description['tournament'],'teamresults':description['team-results'],
+                    'players':description['players-total'],'teams':description['teams-total'],
+                    'heroes':description['heroes'],'records':description['records'],'series':description['series'],
+                    'standings':'Турнирная таблица выбранного этапа.',
+                    'performances':'Одна строка на выступление выбранного игрока в матче.',
+                    'popular':'Самые популярные герои в выбранном наборе.',
+                    'winrate':'Герои с наибольшим винрейтом в выбранном наборе.',
+                    'mvp':'MVP последнего завершённого матча в выбранном наборе.'}.get(REPORT_MODE_KINDS.get(mode),'')
+        if mode in FIXED_GRAPHICS_MODES:
+            detail='Анализ подтверждённых матчей по выбранным фильтрам; без фильтров — весь турнир.'
+        if self.broadcast_category.currentData()=='stage' and self._export_scope()[0] is None:
+            detail='Этап не выбран: данные за весь турнир.'
+        self.broadcast_description.setText(self.t(detail))
         identifier = self.tournament_broadcast_identifier()
+        destination=self.export_destination.currentData()
+        history_only=bool(identifier and identifier.startswith('dsm-overlay-'))
+        if hasattr(self,'export_scope_label'):
+            self.export_scope_label.setText(self.cloud_dataset_title())
+        self.export_cloud_button.setVisible(destination=='sheets')
+        self.export_cloud_button.setEnabled(bool(identifier and supported_dataset(identifier)))
+        self.export_lan_action.setVisible(destination=='json' and self.export is None)
+        self.export_lan_action.setEnabled(self.lan_job is None)
         for fmt, field in self.broadcast_links.items():
-            enabled=bool(identifier) and not (identifier and identifier.startswith(('dsm-overlay-','graphics-')) and fmt=='csv')
-            if enabled and self.export is not None:
+            enabled=bool(identifier) and not (history_only and fmt=='csv')
+            if enabled and self.export is not None and not (fmt=='csv' and identifier.startswith('graphics-')):
                 if identifier=='live-current':
                     value=self.export.broadcast_url(VMIX_PLAYERS) if fmt=='json' else self.export.profile_url('default','csv')
-                else:value=self.export.profile_url(identifier, fmt)
+                else:value=self.export.profile_url(identifier,fmt)
             else:value=''
-            if field.text() != value:
-                field.setText(value);field.setCursorPosition(0)
+            if field.text()!=value:field.setText(value);field.setCursorPosition(0)
             self.broadcast_copy[fmt].setEnabled(bool(value))
             self.broadcast_save[fmt].setEnabled(enabled)
-            visible=not (identifier and identifier.startswith(('dsm-overlay-','graphics-')) and fmt=='csv')
-            self.broadcast_output_form.setRowVisible(self.broadcast_rows[fmt],fmt=='json' and visible and self.export is not None)
-            self.broadcast_save[fmt].setVisible(fmt=='csv' and visible)
+            self.broadcast_output_form.setRowVisible(self.broadcast_rows[fmt],fmt=='json' and destination=='json' and self.export is not None)
+            self.broadcast_save[fmt].setVisible(fmt=='csv' and destination=='file' and not history_only)
         self.schedule_broadcast_preview()
 
     def copy_tournament_broadcast(self, file_format):

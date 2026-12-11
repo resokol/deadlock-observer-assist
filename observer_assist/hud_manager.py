@@ -360,7 +360,6 @@ class HudManager(QWidget):
         self._matches_section = self._add_section('Матчи', calendar, stretch=True)
         self._tournaments_section = self._add_section('Турниры', self.desk.tournaments, stretch=True)
         self._statistics_section = self._add_section('Данные', data_workspace)
-        self._graphics_section = self._add_section('Графика', self.live_stats.graphics_panel)
         self._sync_section = self._add_section('Синхронизация LAN', self.hud_sync)
         self._observer_section = self._add_section('Наблюдатель', modules)
         settings_page = QWidget()
@@ -389,6 +388,8 @@ class HudManager(QWidget):
             heading=QLabel(label+'\n'+description);heading.setWordWrap(True)
             form.addRow(heading,button)
         settings_layout.addWidget(game)
+        self.live_stats.graphics_panel.setTitle('Горячие клавиши и графика для эфира')
+        settings_layout.addWidget(self.live_stats.graphics_panel)
         # Keep the launch configuration model for per-HUD profile loading,
         # but expose its controls only through the element settings dialog.
         self.minimap_appearance.setParent(self)
@@ -403,7 +404,7 @@ class HudManager(QWidget):
         self._sections.button(self._observer_section).hide()
         self._primary_sections = (self._hud_section, self._teams_section, self._players_section,
                                   self._matches_section, self._tournaments_section, self._statistics_section,
-                                  self._graphics_section, self._settings_section)
+                                  self._settings_section)
         self._quick_button = QPushButton('Быстрый старт')
         self._quick_button.setObjectName('quickAction')
         self._quick_button.clicked.connect(self.desk.open_quick)

@@ -41,7 +41,7 @@ def service_account_email(path):
 
 def supported_dataset(identifier):
     return isinstance(identifier,str) and bool(re.fullmatch(
-        r'(?:report-[A-Za-z0-9_-]+|match-[A-Za-z0-9_-]+|id-[0-9]+-final-(?:players|teams)|'
+        r'(?:graphics-[A-Za-z0-9_-]+|report-[A-Za-z0-9_-]+|match-[A-Za-z0-9_-]+|id-[0-9]+-final-(?:players|teams)|'
         r'hud-[0-9]+-(?:live-players|final-(?:players|teams))|live-current)',identifier))
 
 

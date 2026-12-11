@@ -3,7 +3,7 @@
 import json
 import re
 
-from .history import METRICS
+from .history import METRICS, _account
 from .hero_names import panorama_hero_id
 from .table_layout import global_cell
 
@@ -31,51 +31,145 @@ GRAPHICS_SECTIONS = {
     'live_players':'Текущие игроки', 'records':'Рекорды', 'standings':'Турнирная таблица', 'series':'Серии и техвины',
     'matches':'Матчи турнира', 'teamresults':'Результаты команд', 'players':'Статистика игроков',
     'teams':'Статистика команд', 'heroes':'Статистика героев',
+    'tournament_stats':'Статистика турнира', 'mega_summary':'Мегасводка турнира',
 }
-DEFAULT_GRAPHICS_SECTIONS = ('popular_heroes','winrate_leaders','mvp','last_match')
+DEFAULT_GRAPHICS_SECTIONS = ('popular_heroes','winrate_leaders','mvp','last_match','tournament_stats','mega_summary')
+
+
+def graphics_id(tid, *,section=None, **selection):
+    """A pinned URL for a selected tournament, period, teams and players."""
+    from .report_exports import report_id
+    ident=report_id(tid,'matches',**selection).replace(f'report-{tid}-matches-',f'graphics-{tid}-',1)
+    # Existing unfiltered broadcast URLs and saved checkboxes remain valid.
+    result=f'graphics-{tid}' if ident==f'graphics-{tid}-all' else ident
+    if section is not None:
+        if section not in GRAPHICS_SECTIONS:raise ValueError('Unknown graphics section.')
+        result+='-only-'+section
+    return result
 
 
 def graphics_document(store, identifier, sections=DEFAULT_GRAPHICS_SECTIONS, live=None):
-    """Four on-air graphics based on one tournament and one completed match."""
+    """Calculate on-air graphics from the exact selection encoded in the URL."""
     from .export_profiles import profile_rows
-    from .report_exports import report_id, report_table
-    key = re.fullmatch(r'graphics-([1-9][0-9]{0,17})', identifier)
-    if store is None or not key:
-        return None
-    tid = int(key[1])
+    from .report_exports import parse_report_scope, report_table
+    fixed=re.search(r'-only-([a-z_]+)$',identifier)
+    if fixed:
+        if fixed[1] not in GRAPHICS_SECTIONS:return None
+        sections=(fixed[1],)
+        identifier=identifier[:fixed.start()]
+    key = re.fullmatch(r'graphics-([1-9][0-9]{0,17})(?:-(.+))?', identifier)
+    if store is None or not key:return None
+    tid=int(key[1]); suffix=key[2] or 'all'
+    base=f'report-{tid}-matches-{suffix}'
     with store._lock:
-        tournament = next((t for t in store.tournaments() if t['id'] == tid), None)
-        if tournament is None:
-            return None
-        data={'tournament_id':tid, 'tournament':tournament['name']}
+        parsed=parse_report_scope(store,base)
+        if parsed is None:return None
+        _,scope=parsed
+        tournament=next((t for t in store.tournaments() if t['id']==tid),None)
+        if tournament is None:return None
+        data={'tournament_id':tid,'tournament':tournament['name']}
+        if key[2]:
+            data['scope']={'stage':scope.season,'day':scope.day.isoformat() if scope.day else None,
+                           'team_ids':sorted(scope.teams) if scope.teams is not None else None,
+                           'player_ids':sorted(scope.players) if scope.players is not None else None}
         selected=set(sections)
+        cache={}
+        def table(kind):
+            if kind not in cache:
+                rows=report_table(store,f'report-{tid}-{kind}-{suffix}')
+                cache[kind]=profile_rows(*rows) if rows is not None else []
+            return cache[kind]
+        matches=scope.matches(store)
         if 'live_players' in selected:
             data['live_players']=[]
-            if live and live.match_id and store.matches(match_id=live.match_id,tournament_id=tid,include_incomplete=True):
-                data['live_players']=profile_rows(*(live.graphics_players or live.profiles['match-live-rates']))
-        if selected.intersection(('popular_heroes','winrate_leaders','heroes')):
-            heroes=profile_rows(*report_table(store, report_id(tid,'heroes')))
-            if 'heroes' in selected:
-                data['heroes']=heroes
-            if 'popular_heroes' in selected:
-                data['popular_heroes']=sorted(heroes,key=lambda h:(-h['picks'],str(h['hero_id'])))[:5]
-            if 'winrate_leaders' in selected:
-                rated=(h for h in heroes if h['result_samples'])
-                data['winrate_leaders']=sorted(rated,key=lambda h:(-h['wins']/h['result_samples'],
-                                               -h['result_samples'],str(h['hero_id'])))[:5]
-        if selected.intersection(('last_match','mvp')):
-            match=store.latest_completed_match(tid)
-            def rows(view):
-                return profile_rows(*compact_final_match_table(store,match['match_id'],view,stable=True))
-            if 'last_match' in selected:
-                data['last_match']=({'match_id':match['match_id'],'players':rows('players'),'teams':rows('teams')}
-                                    if match else None)
-            if 'mvp' in selected:
-                data['mvp']=next(iter(rows('mvp')),None) if match else None
-        for key in ('records','standings','series','matches','teamresults','players','teams'):
-            if key in selected:
-                data[key]=profile_rows(*report_table(store,report_id(tid,key)))
+            if live and live.match_id:
+                current=next((m for m in scope.matches(store,include_incomplete=True) if m['match_id']==live.match_id),None)
+                if current:
+                    rows=profile_rows(*(live.graphics_players or live.profiles['match-live-rates']))
+                    if scope.teams is not None or scope.players is not None:
+                        # Only observed identities with a proven side/account. Missing
+                        # accounts must never be matched by a possibly duplicate name.
+                        allowed={(p['side'],str(p['account_id'])) for p in current['players']
+                                 if p.get('account_id') and scope.own_player(current,p)}
+                        rows=[r for r in rows if (r.get('side'),str(r.get('account_id'))) in allowed]
+                    data['live_players']=rows
+        if selected.intersection(('popular_heroes','winrate_leaders','heroes','mega_summary')):
+            heroes=table('heroes')
+            popular=sorted(heroes,key=lambda h:(-h['picks'],str(h['hero_id'])))[:5]
+            rated=(h for h in heroes if h['result_samples'])
+            leaders=sorted(rated,key=lambda h:(-h['wins']/h['result_samples'],-h['result_samples'],str(h['hero_id'])))[:5]
+            if 'heroes' in selected:data['heroes']=heroes
+            if 'popular_heroes' in selected:data['popular_heroes']=popular
+            if 'winrate_leaders' in selected:data['winrate_leaders']=leaders
+        if selected.intersection(('last_match','mvp','mega_summary')):
+            match=(store.latest_completed_match(tid) if not key[2] else
+                   max(matches,key=lambda m:((m['played_at'] or 0)+(m['duration_seconds'] or 0),m['match_id']),default=None))
+            def final_rows(view):
+                value=compact_final_match_table(store,match['match_id'],view,stable=True)
+                return profile_rows(*value) if value else []
+            # MVP is always the actual MVP of the most recent completed match
+            # in the selection, not a player arbitrarily declared MVP by a filter.
+            mvp=next(iter(final_rows('mvp')),None) if match else None
+            last_match=({'match_id':match['match_id'],'players':final_rows('players'),'teams':final_rows('teams')} if match else None)
+            if 'last_match' in selected:data['last_match']=last_match
+            if 'mvp' in selected:data['mvp']=mvp
+        for kind in ('records','standings','series','matches','teamresults','players','teams'):
+            if kind in selected:data[kind]=table(kind)
+        if selected.intersection(('tournament_stats','mega_summary')):
+            samples=[p for m in matches for p in m['players'] if scope.own_player(m,p)]
+            duration=[m['duration_seconds'] for m in matches if m['duration_seconds'] is not None and m['duration_seconds']>0]
+            stats={'matches':len(matches),'confirmed_results':sum(m['winning_side'] in (2,3) for m in matches),
+                   'player_samples':len(samples),'unique_players':len({p['identity'] for p in samples}),
+                   'unique_heroes':len({p['hero_id'] for p in samples if p['hero_id'] is not None}),
+                   'unique_teams':len({m['amber_team_id' if p['side']==2 else 'sapphire_team_id']
+                        for m in matches for p in m['players'] if scope.own_player(m,p)}-{None}),
+                   'duration_samples':len(duration),'total_duration_seconds':sum(duration) if duration else None,
+                   'average_duration_seconds':round(sum(duration)/len(duration),2) if duration else None,
+                   'metrics':{}}
+            for metric in METRICS:
+                measured=[p[metric] for p in samples if p.get(metric) is not None]
+                stats['metrics'][metric]={'samples':len(measured),
+                    'total':sum(measured) if measured and metric!='souls_per_minute' else None,
+                    'average':round(sum(measured)/len(measured),2) if measured else None}
+            if 'tournament_stats' in selected:data['tournament_stats']=stats
+            if 'mega_summary' in selected:
+                players=table('players')
+                def rank(metric):
+                    rows=[p for p in players if type(p.get(metric)) in (int,float)]
+                    return sorted(rows,key=lambda p:(-p[metric],str(p['identity'])))[:12]
+                data['mega_summary']={'statistics':stats,'popular_heroes':popular,'winrate_leaders':leaders,'mvp':mvp,
+                    'last_match':last_match,'players':players,'teams':table('teams'),'heroes':heroes,
+                    'records':table('records'),'matches':table('matches'),'standings':table('standings'),
+                    'series':table('series'),'team_results':table('teamresults'),
+                    'leaders':{metric:rank(metric) for metric in ('win_rate','kda_x100',*(f'avg_{m}' for m in METRICS))}}
         return data
+
+
+
+def graphics_table(document):
+    """Rectangular projection of exactly the selected JSON for CSV and Sheets."""
+    if document is None:return None
+    context={'tournament_id':document['tournament_id'],'tournament':document['tournament']}
+    rows=[]
+    def append(path,ordinal,values):
+        rows.append({**context,'section':path,'record':ordinal,**values})
+    def visit(path,value,parent=None):
+        if isinstance(value,list):
+            for index,row in enumerate(value,1):
+                if isinstance(row,dict):append(path,index,{**(parent or {}),**row})
+                else:append(path,index,{**(parent or {}),'value':row})
+        elif isinstance(value,dict):
+            scalars={k:v for k,v in value.items() if not isinstance(v,(dict,list))}
+            if scalars:append(path,1,{**(parent or {}),**scalars})
+            inherited={**(parent or {})}
+            if 'match_id' in scalars:inherited['match_id']=scalars['match_id']
+            for key,item in value.items():
+                if isinstance(item,(dict,list)):visit(f'{path}.{key}',item,inherited)
+        elif value is not None:append(path,1,{'value':value})
+    for key,value in document.items():
+        if key not in ('tournament','tournament_id'):visit(key,value)
+    headers=tuple(dict.fromkeys(('section','record','tournament_id','tournament',*(k for row in rows for k in row))))
+    return headers,[[global_cell(row.get(key)) for key in headers] for row in rows]
 
 
 def tournament_table(store, identifier):
@@ -407,7 +501,7 @@ def live_rates_table(slots, clock, *, graphics=False):
     columns=('team_name','name','hero','kills','deaths','assists','souls','souls_per_minute',
              'damage_per_minute','healing','objective_damage')
     if graphics:
-        columns += ('hero_id', 'hero_damage', 'build_item_ids')
+        columns += ('hero_id', 'hero_damage', 'build_item_ids', 'side', 'account_id')
     rows=[]
     for side,slot,p in sorted(slots,key=lambda r:(r[0],r[1])):
         rates=player_rates(p,clock)
@@ -419,7 +513,7 @@ def live_rates_table(slots, clock, *, graphics=False):
             if hero_id is None:
                 hero_id = panorama_hero_id(p.get('heroName') or p.get('hero'))
             items = p.get('ownedItemIds', p.get('ownedItems'))
-            values += (hero_id, p.get('heroDamage'), items)
+            values += (hero_id, p.get('heroDamage'), items, side, _account(p))
         rows.append(tuple(global_cell(v) for v in values))
     return columns,tuple(rows)
 

@@ -205,3 +205,28 @@ def test_capture_never_places_demo_players_over_a_focused_game(monkeypatch):
         capture.set_source(True)  # Explicit operator-selected test output remains available.
         assert view.setUrl.call_args.args[0].query()=='preview=1'
     finally:capture.close()
+
+
+def test_capture_repairs_z_order_when_topmost_game_is_activated(monkeypatch):
+    from observer_assist.capture import WindowSnapshot
+    from observer_assist.profile import Rect
+    owner=QObject()
+    view,page,api=Mock(),Mock(),Mock()
+    view.winId.return_value=30
+    view.isVisible.return_value=True
+    view.isMinimized.return_value=False
+    api.foreground_snapshot.return_value=WindowSnapshot(20,42,Rect(0,0,1920,1080),96,True,False,'Deadlock')
+    api.overlay_needs_restore.return_value=False
+    monkeypatch.setattr(hud_desktop,'QWebEngineView',Mock(return_value=view))
+    monkeypatch.setattr(hud_desktop,'HudPage',Mock(return_value=page))
+    monkeypatch.setattr(hud_desktop,'QTimer',Mock(side_effect=[Mock(),Mock()]))
+    capture=hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557',owner,live_available=lambda:True,api=api)
+    try:
+        capture.show()
+        api.overlay_needs_restore.return_value=True
+        capture._refresh_source()
+        api.reassert_overlay.assert_called_once_with(30)
+        view.isMinimized.return_value=True
+        capture._refresh_source()
+        api.reassert_overlay.assert_called_once_with(30)
+    finally:capture.close()

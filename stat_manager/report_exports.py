@@ -1,6 +1,7 @@
 """Purpose-specific tournament tables. Legacy mixed exports remain compatible."""
 from collections import Counter, defaultdict
 from datetime import date,datetime
+from dataclasses import dataclass
 from math import isfinite
 import re
 from observer_assist.dsm_overlay_history import lan_history_id,parse_lan_history_selection
@@ -8,7 +9,8 @@ from .history import METRICS
 from .export_profiles import export_side
 from .table_layout import global_cell
 
-REPORT_KINDS=('matches','teamresults','players','teams','heroes','records','series','standings')
+ARCHIVE_KINDS=('matches','teamresults','players','teams','heroes','records','series','standings')
+REPORT_KINDS=(*ARCHIVE_KINDS,'performances','popular','winrate','mvp')
 TEAM_RESULT_FIELDS=('team_name','stage','played_matches','wins','losses','technical_wins','technical_losses',
                     'series_wins','series_losses','stage_outcome','result_status','team_id')
 MATCH_FIELDS=('match_id','played_at','season','amber_team','sapphire_team','winner_team','winning_side','duration_seconds','first_blood_player','first_blood_side','first_blood_seconds')
@@ -18,12 +20,74 @@ PLAYER_FIELDS=('identity','account_id','name','team_names','matches','wins','res
 TEAM_FIELDS=('team_id','name','matches','wins','losses','result_samples','win_rate',*TOTALS,*AVERAGES)
 HERO_FIELDS=('hero_id','picks','wins','result_samples','win_rate','avg_dps',*AVERAGES)
 RECORD_FIELDS=('metric','value','match_id','identity','name','team_name','hero_id','samples')
+PERFORMANCE_FIELDS=('match_id','season','identity','account_id','name','team_name','hero_id','hero_name','won','kda','dps',*METRICS)
 SERIES_FIELDS=('series_id','title','season','team_a','team_b','best_of','score_a','score_b','status','winner_team','match_ids')
 
 
-def report_id(tid,kind,*,season=None,day=None,qualified=False,advanced_stage=None):
-    if kind not in REPORT_KINDS:raise ValueError('Unknown report.')
-    return lan_history_id(tid,season=season,day=day,qualified=qualified,advanced_stage=advanced_stage).replace(f'dsm-overlay-{tid}-',f'report-{tid}-{kind}-',1)
+def report_id(tid,kind,*,season=None,day=None,qualified=False,advanced_stage=None,team_ids=(),player_ids=()):
+    if kind not in REPORT_KINDS:
+        raise ValueError('Unknown report.')
+    base=lan_history_id(tid,season=season,day=day,qualified=qualified,advanced_stage=advanced_stage).replace(f'dsm-overlay-{tid}-',f'report-{tid}-{kind}-',1)
+    teams=sorted(set(team_ids)); players=sorted(set(player_ids))
+    if len(teams)>128 or any(type(t) is not int or not 0<t<10**18 for t in teams):
+        raise ValueError('Invalid team selection.')
+    if len(players)>128 or any(not isinstance(p,str) or not 0<len(p.encode('utf-8'))<=128 for p in players):
+        raise ValueError('Invalid player selection.')
+    if teams:base+='-teams-'+'_'.join(map(str,teams))
+    if players:base+='-players-'+'_'.join(p.encode('utf-8').hex() for p in players)
+    return base
+
+
+@dataclass(frozen=True)
+class ReportScope:
+    tournament_id:int
+    season:str|None
+    day:date|None
+    teams:frozenset|None
+    players:frozenset|None
+    missing:bool=False
+
+    def own_player(self,match,player):
+        return ((self.teams is None or match['amber_team_id' if player['side']==2 else 'sapphire_team_id'] in self.teams)
+                and (self.players is None or player['identity'] in self.players))
+
+    def matches(self,store,*,include_incomplete=False):
+        if self.missing:return []
+        rows=store.matches(tournament_id=self.tournament_id,season=self.season,start=self.day,end=self.day,include_incomplete=include_incomplete)
+        if self.teams is not None:
+            rows=[m for m in rows if m['amber_team_id'] and m['sapphire_team_id']
+                  and m['amber_team_id']!=m['sapphire_team_id']
+                  and (include_incomplete or m['winning_side'] in (2,3))
+                  and self.teams.intersection((m['amber_team_id'],m['sapphire_team_id']))]
+        if self.players is not None:
+            rows=[m for m in rows if any(self.own_player(m,p) for p in m['players'])]
+        return rows
+
+
+def parse_report_scope(store,identifier):
+    # The old report and cohort URL schemas remain valid verbatim.
+    m=re.fullmatch(r'report-([1-9][0-9]{0,17})-([a-z]+)-(.+?)(?:-teams-([0-9]+(?:_[0-9]+)*))?(?:-players-([0-9a-f]+(?:_[0-9a-f]+)*))?',identifier)
+    if not m or m[2] not in REPORT_KINDS:return None
+    try:
+        tid,season,day,qualified,cohort_key,period_key=parse_lan_history_selection(f'dsm-overlay-{m[1]}-{m[3]}')
+        teams=frozenset(int(v) for v in m[4].split('_')) if m[4] else None
+        players=frozenset(bytes.fromhex(v).decode('utf-8') for v in m[5].split('_')) if m[5] else None
+        if teams is not None and (len(teams)>128 or any(not 0<t<10**18 for t in teams)):return None
+        if players is not None and (len(players)>128 or any(not 0<len(p.encode('utf-8'))<=128 for p in players)):return None
+    except (ValueError,UnicodeError):return None
+    if not any(t['id']==tid for t in store.tournaments()):return None
+    missing=False
+    if period_key is not None:
+        season=store.stage_scope_name(tid,period_key)
+        missing=season is None
+    selected=(store.advanced_team_ids(tid,cohort_key) if cohort_key is not None else
+              store.qualified_team_ids(tid) if qualified else None)
+    if teams is not None:
+        known={t['id'] for t in store.tournament_teams(tid)}
+        if not teams<=known:return None
+        selected=teams if selected is None else teams.intersection(selected)
+    if missing:selected=set()
+    return m[2],ReportScope(tid,season,day,frozenset(selected) if selected is not None else None,players,missing)
 
 
 def _rounded(value):
@@ -99,25 +163,20 @@ def _team_results(store,tid,season,selected):
 
 
 def _report_table(store,identifier):
-    m=re.fullmatch(r'report-([1-9][0-9]{0,17})-([a-z]+)-(.+)',identifier)
-    if not m or m[2] not in REPORT_KINDS:return None
-    try:tid,season,day,qualified,cohort_key,period_key=parse_lan_history_selection(f'dsm-overlay-{m[1]}-{m[3]}')
-    except (ValueError,UnicodeError):return None
-    if not any(t['id']==tid for t in store.tournaments()):return None
-    period_missing=False
-    if period_key is not None:
-        season=store.stage_scope_name(tid,period_key)
-        period_missing=season is None
-    selected=(store.advanced_team_ids(tid,cohort_key) if cohort_key is not None else
-              store.qualified_team_ids(tid) if qualified else None)
-    if period_missing:selected=set()
+    parsed=parse_report_scope(store,identifier)
+    if parsed is None:return None
+    kind,scope=parsed
+    tid,season,day,selected=scope.tournament_id,scope.season,scope.day,scope.teams
+    period_missing=scope.missing
     filters={'tournament_id':tid,'season':season,'start':day,'end':day}
-    kind=m[2]
     def in_scope(series):
         return not period_missing and (season is None or series['season']==season) and (selected is None or
                 bool(selected.intersection((series['team_a_id'],series['team_b_id']))))
-    def own_player(match,player):
-        return selected is None or match['amber_team_id' if player['side']==2 else 'sapphire_team_id'] in selected
+    own_player=scope.own_player
+    # A technical series is a team result, not evidence of a player's presence.
+    if scope.players is not None and kind in ('standings','teamresults','series'):
+        return {'standings':('rank','team_name','series_played','wins','losses','points'),
+                'teamresults':TEAM_RESULT_FIELDS,'series':SERIES_FIELDS}[kind],[]
     if kind in ('standings','teamresults','series') and day is None and not period_missing:
         from .hud_competition_reports import calendar_report
         planned=calendar_report(store,tid,season,selected)
@@ -151,13 +210,11 @@ def _report_table(store,identifier):
               'team_b':names.get(r['team_b_id']),'winner_team':names.get(r['winner_team_id']),
               'match_ids':' / '.join(r['match_ids'])} for r in store.tournament_series(tid)
               if in_scope(r)))
-    matches=store.matches(**filters)
-    if selected is not None:
-        # Match reports retain real opponents, player metrics only selected
-        # teams' sides. Exclude unconfirmed assignments just as HUD history does.
-        matches=[m for m in matches if m['amber_team_id'] and m['sapphire_team_id']
-                 and m['amber_team_id']!=m['sapphire_team_id'] and m['winning_side'] in (2,3)
-                 and selected.intersection((m['amber_team_id'],m['sapphire_team_id']))]
+    matches=scope.matches(store)
+    if kind=='mvp':
+        from .tournament_exports import compact_final_match_table, final_columns
+        match=max(matches,key=lambda m:((m['played_at'] or 0)+(m['duration_seconds'] or 0),m['match_id']),default=None)
+        return compact_final_match_table(store,match['match_id'],'mvp',stable=True) if match else (final_columns('mvp'),[])
     if kind=='matches':
         return _table(MATCH_FIELDS,({**m,'winning_side':export_side(m['winning_side']),
                                      'played_at':datetime.fromtimestamp(m['played_at'],store.timezone).isoformat(timespec='seconds')} for m in matches))
@@ -186,20 +243,22 @@ def _report_table(store,identifier):
             for p in match['players']:
                 if own_player(match,p):groups[p['identity']].append(p)
         summary_filters=filters if selected is None else {**filters,'team_ids':sorted(selected),'require_assigned':True}
+        if scope.players is not None:summary_filters={**summary_filters,'identities':sorted(scope.players)}
         return _table(PLAYER_FIELDS,({**r,**_totals(groups[r['identity']]),'name':groups[r['identity']][-1]['name'],
                                     'kda_x100':r['kda']*100 if r['kda'] is not None else None,
-                                    'team_names':' / '.join(r['team_names'])} for r in store.summary(**summary_filters)))
+                                    'team_names':' / '.join(r['team_names'])} for r in store.summary(**summary_filters) if r['identity'] in groups))
     performances=[]
     for match in matches:
         for p in match['players']:
             if not own_player(match,p):continue
-            row={**p,'match_id':match['match_id'],
+            row={**p,'match_id':match['match_id'],'season':match['season'],
                  'won':int(p['side']==match['winning_side']) if match['winning_side'] in (2,3) else None}
             duration=match.get('duration_seconds')
             row['dps']=p['hero_damage']/duration if p.get('hero_damage') is not None and duration and duration>0 else None
             if all(p.get(k) is not None for k in ('kills','deaths','assists')):
                 row['kda']=(p['kills']+p['assists'])/max(1,p['deaths'])
             performances.append(row)
+    if kind=='performances':return _table(PERFORMANCE_FIELDS,performances)
     if kind=='records':
         records=[]
         for metric in (*METRICS,'dps','kda'):
@@ -225,6 +284,9 @@ def _report_table(store,identifier):
             observed=[p[metric] for p in rows if p.get(metric) is not None]
             r['avg_'+metric]=sum(observed)/len(observed) if observed else None
         records.append(r)
+    if kind=='popular':records=sorted(records,key=lambda h:(-h['picks'],str(h['hero_id'])))[:5]
+    elif kind=='winrate':records=sorted((h for h in records if h['result_samples']),
+        key=lambda h:(-h['wins']/h['result_samples'],-h['result_samples'],str(h['hero_id'])))[:5]
     return _table(HERO_FIELDS,records)
 
 
@@ -248,7 +310,7 @@ def _encode_day_archive(store,tid,day):
     for m in matches:
         for p in m['players']:
             performances.append({'match_id':m['match_id'],**{k:_rounded(p.get(k)) for k in ('identity','account_id','name','hero_id',*METRICS)},'side':export_side(p['side'])})
-    tables={kind:profile_rows(*report_table(store,report_id(tid,kind,day=day))) for kind in REPORT_KINDS if kind not in ('series','teamresults','standings')}
+    tables={kind:profile_rows(*report_table(store,report_id(tid,kind,day=day))) for kind in ARCHIVE_KINDS if kind not in ('series','teamresults','standings')}
     return json.dumps({'schema':'deadlock-day-archive','version':2,'tournament':event['name'],'day':day.isoformat(),
                        'receivedMatchCount':len(match_ids),'includedMatchCount':len(match_ids)-len(unmatched),
                        'unassignedMatches':unmatched,'matchPlayers':performances,**tables},ensure_ascii=False,allow_nan=False,
