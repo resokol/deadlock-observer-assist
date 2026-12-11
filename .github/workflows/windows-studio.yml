@@ -1,7 +1,7 @@
 name: Build and verify Windows HUD Manager
 on:
   push:
-    branches: [fix/hud-alt-tab-20261211]
+    branches: [fix/emd-paper-thumbnail-20261211]
 permissions:
   contents: read
 jobs:
@@ -86,7 +86,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-HUD-0.4.89
+          name: Deadlock-HUD-0.4.90
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error

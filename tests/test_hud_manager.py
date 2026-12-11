@@ -3,6 +3,8 @@ import os
 import time
 from functools import partial
 from ipaddress import IPv4Interface
+from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.request import urlopen
@@ -10,7 +12,7 @@ from urllib.request import urlopen
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pytest
-from PySide6.QtCore import QRect, QSettings
+from PySide6.QtCore import QRect, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -423,6 +425,22 @@ def test_custom_hud_can_be_imported_and_stays_selected_after_reopening(app, sett
         assert reopened.hud_packages.active()['id'] == 'my-deadlock-hud'
     finally:
         reopened.close()
+
+
+def test_imported_emd_paper_hud_has_a_library_thumbnail(app, settings, tmp_path):
+    settings.setValue('showHudMonitor', False)
+    window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
+    try:
+        builder = Path(__file__).resolve().parents[1] / 'hud-presets' / 'emd-paper' / 'build.py'
+        archive = tmp_path / 'emd-paper.zip'
+        run_path(str(builder))['build'](archive)
+        assert window.hud_library.install_package(archive)
+        card = window.hud_library.cards.currentItem()
+        assert card.data(Qt.ItemDataRole.UserRole) == 'battle-report-stock-8701'
+        assert not card.icon().pixmap(218, 124).isNull()
+        assert window.hud_packages.active()['id'] == 'battle-report-stock-8701'
+    finally:
+        window.close()
 
 
 def test_hud_opacity_is_shared_and_persists(app, settings, tmp_path):
