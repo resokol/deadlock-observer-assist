@@ -832,6 +832,7 @@ class HudManager(QWidget):
         return index
 
     def _arrange_workspace(self, width):
+        self.hud_library.set_workspace_width(width)
         wide = width >= 900
         self._header_layout.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1090
                                          else QBoxLayout.Direction.TopToBottom)

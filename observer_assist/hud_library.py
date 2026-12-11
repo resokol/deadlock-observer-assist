@@ -58,7 +58,8 @@ class HudLibrary(QGroupBox):
         studio.addWidget(aliases)
         studio.addStretch()
         advanced_layout.addLayout(studio)
-        picker = QHBoxLayout()
+        picker = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.picker_row=picker
         label = QLabel('&Активный HUD')
         self.selector = QComboBox()
         self.selector.setProperty('i18nUserData', True)
@@ -129,13 +130,15 @@ class HudLibrary(QGroupBox):
         for route, (shortcut, title) in PANELS.items():
             self.broadcast_route.addItem(f'{shortcut} / {title}', route)
         self.copy_obs.setObjectName('primary')
-        output_link=QHBoxLayout()
+        output_link=QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.output_link=output_link
         output_link.addWidget(self.broadcast_route,1)
         output_link.addWidget(self.copy_obs)
         output_controls.addLayout(output_link)
         advanced_layout.addWidget(self.remove)
 
-        variant_row = QHBoxLayout()
+        variant_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.variant_row=variant_row
         self.variant_text = QLabel('Вариант')
         self.variants = QComboBox()
         self.variants.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -164,7 +167,8 @@ class HudLibrary(QGroupBox):
         self.obs_capture = QPushButton('Открыть окно захвата OBS')
         self.obs_capture.setToolTip('В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.')
         self.obs_capture.clicked.connect(self._toggle_obs_capture)
-        capture_row = QHBoxLayout()
+        capture_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.capture_row=capture_row
         size_label = QLabel('Размер захвата')
         self.obs_size = QComboBox()
         self.obs_size.setAccessibleName('Размер захвата')
@@ -183,7 +187,8 @@ class HudLibrary(QGroupBox):
         self.desktop_overlay = QCheckBox('Оверлей на рабочем столе')
         self.desktop_overlay.setToolTip('Показывает активный HUD поверх игры и на рабочем столе.')
 
-        monitor_row = QHBoxLayout()
+        monitor_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.desktop_monitor_row=monitor_row
         monitor_row.addWidget(self.desktop_overlay)
         monitor_label = QLabel('&Экран оверлея')
         self.desktop_monitor = QComboBox()
@@ -594,11 +599,20 @@ class HudLibrary(QGroupBox):
         self._arrange_monitor()
         self._resize_cards()
 
+    def set_workspace_width(self, width):
+        # The scroll area's content can be wider than its viewport because of
+        # button text. Use the outer window width to break that feedback loop.
+        self._workspace_width=width
+        self._arrange_monitor()
+
     def _arrange_monitor(self):
         if hasattr(self, 'monitor_actions'):
-            wide = self.width() >= 700 and self.monitor is not None
+            narrow=getattr(self,'_workspace_width',self.width())<900
+            wide = not narrow and self.width() >= 700 and self.monitor is not None
             self.monitor_row.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
-            self.monitor_actions.setDirection(QBoxLayout.Direction.TopToBottom if wide else QBoxLayout.Direction.LeftToRight)
+            self.monitor_actions.setDirection(QBoxLayout.Direction.TopToBottom if wide or narrow else QBoxLayout.Direction.LeftToRight)
+            for row in (self.picker_row,self.output_link,self.variant_row,self.capture_row,self.desktop_monitor_row):
+                row.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
 
     def showEvent(self, event):
         super().showEvent(event)

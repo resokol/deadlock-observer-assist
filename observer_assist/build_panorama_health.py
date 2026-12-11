@@ -143,7 +143,7 @@ def _layout_resource(resource, xml):
 
 def compose_sampler(minimap_only, numbers):
     directory = Path(__file__).parent / 'panorama'
-    script = b'\n'.join((directory / name).read_bytes() for name in (
+    script = b'\n'.join((directory / name).read_bytes().replace(b'\r\n',b'\n') for name in (
         'spectator_slots.js', 'pov_roster.js', 'native_hud_elements.js', 'native_objectives.js', 'health_sampler.js',
     ))
     default_mode = b'const wantsMinimapOnly = false;'
@@ -152,7 +152,7 @@ def compose_sampler(minimap_only, numbers):
     if minimap_only:
         script = script.replace(default_mode, b'const wantsMinimapOnly = true;')
     if numbers != 'off':
-        module = (directory / 'minimap_numbers.js').read_bytes()
+        module = (directory / 'minimap_numbers.js').read_bytes().replace(b'\r\n',b'\n')
         default_numbers = b"const mode = 'off';"
         if module.count(default_numbers) != 1:
             raise ValueError('Не найдено место для режима номеров на миникарте.')
