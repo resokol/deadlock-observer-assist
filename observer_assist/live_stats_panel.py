@@ -10,7 +10,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
@@ -113,6 +113,8 @@ class LiveStatsPanel(QGroupBox):
         self.graphics_buttons = {}
         self.preview_buttons = {}
         self.hotkey_change_buttons=[]
+        self.hotkey_rows=[]
+        self.responsive_rows=[]
         for path, (shortcut, title) in PANELS.items():
             button = QPushButton(f'{title} · {shortcut}')
             button.clicked.connect(lambda _checked=False, route=path: self.graphics.handle(route))
@@ -121,7 +123,8 @@ class LiveStatsPanel(QGroupBox):
         advanced=QWidget()
         advanced_layout=QVBoxLayout(advanced)
         advanced_layout.setContentsMargins(0,0,0,0)
-        mode_row = QHBoxLayout()
+        mode_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.responsive_rows.append(mode_row)
         mode_row.addWidget(QLabel('Режим мегасводки'))
         self.analytics_mode = QComboBox()
         self.analytics_mode.addItem('Единая сводка', 'summary')
@@ -130,7 +133,8 @@ class LiveStatsPanel(QGroupBox):
         self.analytics_mode.currentIndexChanged.connect(self._save_analytics_mode)
         mode_row.addWidget(self.analytics_mode, 1)
         advanced_layout.addLayout(mode_row)
-        interval_row = QHBoxLayout()
+        interval_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.responsive_rows.append(interval_row)
         interval_row.addWidget(QLabel('Секунд на слайд'))
         self.analytics_seconds = QSpinBox()
         self.analytics_seconds.setAccessibleName('Секунд на слайд')
@@ -156,7 +160,8 @@ class LiveStatsPanel(QGroupBox):
         self.fade_enabled = QCheckBox('Плавное появление и скрытие')
         self.fade_enabled.setChecked(settings.value('observerFadeEnabled', True, type=bool))
         advanced_layout.addWidget(self.fade_enabled)
-        fade_row = QHBoxLayout()
+        fade_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.responsive_rows.append(fade_row)
         fade_row.addWidget(QLabel('Длительность анимации, мс'))
         self.fade_ms = QSpinBox()
         self.fade_ms.setAccessibleName('Длительность анимации, мс')
@@ -228,9 +233,12 @@ class LiveStatsPanel(QGroupBox):
         self.hero_history.setToolTip('Показывает статистику игроков из матчей выбранного турнира.')
         self.hero_history.toggled.connect(self._configure_history)
 
-        access = QHBoxLayout()
+        access = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.responsive_rows.append(access)
         self.share = QCheckBox('Доступ по локальной сети')
         self.network = QComboBox()
+        self.network.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.network.setMinimumContentsLength(12)
         self.network.setProperty("i18nUserData", True)
         self.network.setAccessibleName('Сетевой адрес статистики')
         for name, address in lan_interfaces():
@@ -253,7 +261,8 @@ class LiveStatsPanel(QGroupBox):
         self.stats_token.setText(settings.value('statsExportToken', '', type=str))
         key_caption.setBuddy(self.stats_token)
         key_layout.addWidget(self.stats_token)
-        key_row = QHBoxLayout()
+        key_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.responsive_rows.append(key_row)
         self.stats_token_copy = QPushButton('Копировать')
         self.stats_token_copy.clicked.connect(self._copy_stats_token)
         key_row.addWidget(self.stats_token_copy)
@@ -265,7 +274,8 @@ class LiveStatsPanel(QGroupBox):
         key_layout.addLayout(key_row)
         self._refresh_stats_token()
 
-        json_links = QHBoxLayout()
+        json_links = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.responsive_rows.append(json_links)
         self.copy_json = QPushButton('Копировать URL JSON матча')
         self.copy_json.clicked.connect(lambda: self._copy_json())
         self.copy_hero_json = QPushButton('Копировать URL JSON героев')
@@ -356,8 +366,15 @@ class LiveStatsPanel(QGroupBox):
         except (OSError, ValueError) as error:
             self._status(f'Графика недоступна. {error}')
 
+    def set_workspace_width(self,width,graphics_width=None):
+        direction=QBoxLayout.Direction.LeftToRight if width>=850 else QBoxLayout.Direction.TopToBottom
+        for row in self.responsive_rows:row.setDirection(direction)
+        direction=QBoxLayout.Direction.LeftToRight if (graphics_width or width)>=850 else QBoxLayout.Direction.TopToBottom
+        for row in self.hotkey_rows:row.setDirection(direction)
+
     def _add_hotkey_row(self, layout, button, action, title):
-        row = QHBoxLayout()
+        row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.hotkey_rows.append(row)
         row.addWidget(button, 1)
         change = QToolButton()
         change.setText('Изм.')

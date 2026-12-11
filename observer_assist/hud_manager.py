@@ -762,7 +762,8 @@ class HudManager(QWidget):
         self.minimap_background.toggled.connect(
             lambda visible: self.settings.setValue('nativeHud/minimapBackground', visible))
         layout.addRow(self.minimap_background)
-        self.custom_minimap_backdrop = QCheckBox('Заменять штатную рамку миникарты контурным фоном')
+        self.custom_minimap_backdrop = QCheckBox('Контурная рамка миникарты')
+        self.custom_minimap_backdrop.setToolTip('Заменять штатную рамку миникарты контурным фоном')
         self.custom_minimap_backdrop.setChecked(self.settings.value('nativeHud/customMinimapBackdrop', False, type=bool))
         self.custom_minimap_backdrop.toggled.connect(
             lambda enabled: self.settings.setValue('nativeHud/customMinimapBackdrop', enabled))
@@ -834,6 +835,12 @@ class HudManager(QWidget):
     def _arrange_workspace(self, width):
         self.hud_library.set_workspace_width(width)
         wide = width >= 900
+        content_width=width-(235 if wide else 40)
+        if hasattr(self,'desk'):
+            for page in (self.desk.teams,self.desk.players,self.desk.matches,self.desk.tournaments):
+                page.set_workspace_width(content_width)
+        if hasattr(self,'live_stats'):self.live_stats.set_workspace_width(content_width if width<1300 else (content_width*3)//5,content_width)
+
         self._header_layout.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1090
                                          else QBoxLayout.Direction.TopToBottom)
         self._workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide

@@ -84,6 +84,7 @@ HUD и JSON	HUD and JSON
 Показывать локальные метки наблюдателю	Show local markers to the observer
 Показывать метки в трансляции	Show markers in the broadcast
 Показывать фон миникарты	Show minimap background
+Контурная рамка миникарты	Contour minimap frame
 Заменять штатную рамку миникарты контурным фоном	Replace the stock minimap frame with the contour background
 Применяется при следующем запуске Deadlock через менеджер.	Applies the next time Deadlock is launched through the manager.
 Миникарта	Minimap
@@ -2611,7 +2612,7 @@ _DESK_TEXT = {
     'Поиск по нику, имени, команде или Steam ID':'Search nickname, name, team or Steam ID',
     'Поиск турнира':'Search tournaments','Краткое название':'Short name','Страна':'Country','Страна (ISO)':'Country (ISO)',
     'Фото':'Photo','Никнейм':'Nickname','Имя и фамилия':'Full name','Фамилия':'Last name',
-    'Роль':'Role','Тренер':'Coach','Без команды':'No team','Загрузить изображение…':'Upload image…',
+    'Роль':'Role','Тренер':'Coach','Запасной':'Reserve','Менеджер':'Manager','Статический предпросмотр · сервер недоступен':'Static preview · server unavailable','Ожидает участников':'Awaiting teams','Ожидает пар':'Awaiting pairings','Без команды':'No team','Загрузить изображение…':'Upload image…',
     'Убрать изображение':'Remove image','Экспорт Excel…':'Export Excel…','Импорт Excel…':'Import Excel…',
     'Экспорт Excel':'Export Excel','Импорт Excel':'Import Excel','Скачать шаблон':'Download template',
     'Выбрать файл…':'Choose file…','Импортировать':'Import','Импорт турнира Excel…':'Import tournament Excel…',

@@ -249,7 +249,7 @@ class CatalogPage(QWidget):
         footer=QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self.footer=footer
         self.count=muted();footer.addWidget(self.count,1)
-        actions=QHBoxLayout();actions.addStretch()
+        actions=QBoxLayout(QBoxLayout.Direction.LeftToRight);self.footer_actions=actions;actions.addStretch()
         self.archive_button=action('В архив',self.archive);actions.addWidget(self.archive_button)
         self.edit_button=action('Редактировать',self.edit);actions.addWidget(self.edit_button)
         actions.addWidget(action('Экспорт Excel…',self.export_excel))
@@ -257,10 +257,11 @@ class CatalogPage(QWidget):
         self.add_button=primary('Добавить команду' if kind=='teams' else 'Добавить игрока',self.add)
         actions.addWidget(self.add_button);footer.addLayout(actions);layout.addLayout(footer)
         self.refresh()
-    def resizeEvent(self,event):
-        super().resizeEvent(event)
-        self.footer.setDirection(QBoxLayout.Direction.LeftToRight if event.size().width()>=850
-                                 else QBoxLayout.Direction.TopToBottom)
+    def set_workspace_width(self,width):
+        wide=width>=1100
+        self.footer.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+        self.footer_actions.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+
 
     def refresh(self,*_):
         data=self.desk.directory.snapshot()
@@ -414,7 +415,7 @@ class TournamentPage(QWidget):
     def __init__(self,desk):
         super().__init__();self.desk=desk
         layout=QVBoxLayout(self);layout.setContentsMargins(0,0,0,0);layout.setSpacing(12)
-        top=QHBoxLayout()
+        top=QBoxLayout(QBoxLayout.Direction.LeftToRight);self.top_row=top
         self.search=QLineEdit(placeholderText='Поиск турнира');self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh);top.addWidget(self.search,1)
         self.import_setup=action('Импорт турнира Excel…',self.import_tournament)
@@ -424,7 +425,7 @@ class TournamentPage(QWidget):
         self.view.itemSelectionChanged.connect(self.details)
         self.view.cellDoubleClicked.connect(lambda *_:self.activate())
         layout.addWidget(self.view)
-        buttons=QHBoxLayout();self.active=muted();buttons.addWidget(self.active,1)
+        buttons=QBoxLayout(QBoxLayout.Direction.LeftToRight);self.action_row=buttons;self.active=muted();buttons.addWidget(self.active,1)
         self.update_rosters=action('Обновить составы из каталога…',self.sync_rosters);buttons.addWidget(self.update_rosters)
         self.edit_button=action('Настройки турнира…',self.edit_tournament);buttons.addWidget(self.edit_button)
         self.activate_button=primary('Сделать активным',self.activate);buttons.addWidget(self.activate_button)
@@ -435,6 +436,11 @@ class TournamentPage(QWidget):
         self.tabs.addTab(self.group_tab,'Группы');self.tabs.addTab(self.playoff_tab,'Плей-офф')
         layout.addWidget(self.tabs,1)
         self.refresh()
+    def set_workspace_width(self,width):
+        self._workspace_width=width
+        direction=QBoxLayout.Direction.LeftToRight if width>=1100 else QBoxLayout.Direction.TopToBottom
+        self.top_row.setDirection(direction);self.action_row.setDirection(direction)
+        if getattr(self,'swiss_row',None) is not None:self.swiss_row.setDirection(direction)
     def refresh(self,*_):
         rows=[];query=self.search.text().strip().casefold()
         for tid,name in self.desk.manager.tournament_store.list():
@@ -527,6 +533,7 @@ class TournamentPage(QWidget):
                 child=item.layout();TournamentPage.clear(child);child.deleteLater()
     def details(self,*_):
         self.clear(self.group_layout);self.clear(self.playoff_layout)
+        self.swiss_row=None
         tid=selected_id(self.view)
         self.activate_button.setEnabled(bool(tid) and self.desk.can_edit())
         self.update_rosters.setEnabled(bool(tid) and self.desk.can_edit())
@@ -574,7 +581,7 @@ class TournamentPage(QWidget):
     def swiss_details(self,data,tid):
         plan=data['competition'];config=plan['swiss']
         rows=swiss_standings(data);names={r['teamId']:r['name'] for r in rows}
-        bar=QHBoxLayout()
+        bar=QBoxLayout(QBoxLayout.Direction.LeftToRight if getattr(self,'_workspace_width',1200)>=1100 else QBoxLayout.Direction.TopToBottom);self.swiss_row=bar
         bar.addWidget(muted(f"{config['qualifyWins']} побед для выхода · {config['eliminateLosses']} поражений для вылета · {len(rows)} команд"),1)
         rounds=[s for s in resolve_series(data) if s.get('swissRound')]
         latest=max((s['swissRound'] for s in rounds),default=0)
@@ -738,18 +745,21 @@ class CalendarPage(QWidget):
     def __init__(self,desk):
         super().__init__();self.desk=desk
         layout=QVBoxLayout(self);layout.setContentsMargins(0,0,0,0);layout.setSpacing(12)
-        filters=QHBoxLayout();self.tournament=QComboBox();self.tournament.currentIndexChanged.connect(self.refresh);filters.addWidget(self.tournament,1)
+        filters=QBoxLayout(QBoxLayout.Direction.LeftToRight);self.filter_row=filters;self.tournament=QComboBox();self.tournament.currentIndexChanged.connect(self.refresh);filters.addWidget(self.tournament,1)
         self.status=QComboBox()
         for name,key in [('Все серии','all'),('Текущие','live'),('Будущие','future'),('Завершённые','finished')]:self.status.addItem(name,key)
         self.status.currentIndexChanged.connect(self.refresh);filters.addWidget(self.status)
         self.add=primary('Создать серию',self.add_series);filters.addWidget(self.add);layout.addLayout(filters)
         self.view=table(['Серия / этап','Матч','Счёт','Формат','Дата и время','Статус'],minimum=320,stretch=1)
         self.view.cellDoubleClicked.connect(lambda *_:self.edit());layout.addWidget(self.view,1)
-        bar=QHBoxLayout();self.info=muted();bar.addWidget(self.info,1)
+        bar=QBoxLayout(QBoxLayout.Direction.LeftToRight);self.action_row=bar;self.info=muted();bar.addWidget(self.info,1)
         self.remove_button=action('Удалить серию',self.remove);bar.addWidget(self.remove_button)
         self.edit_button=action('Редактировать',self.edit);bar.addWidget(self.edit_button)
         self.activate_button=primary('Подготовить эфир',self.activate);bar.addWidget(self.activate_button);layout.addLayout(bar)
         self.refresh()
+    def set_workspace_width(self,width):
+        direction=QBoxLayout.Direction.LeftToRight if width>=850 else QBoxLayout.Direction.TopToBottom
+        self.filter_row.setDirection(direction);self.action_row.setDirection(direction)
     def refresh(self,*_):
         tid=self.tournament.currentData() if hasattr(self,'view') else None
         select_rows(self.tournament,self.desk.manager.tournament_store.list(),tid or self.desk.active_tournament(),'Нет турнира')
