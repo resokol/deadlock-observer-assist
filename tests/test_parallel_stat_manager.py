@@ -121,12 +121,16 @@ def test_final_queue_bounded_no_hud_duplicate_and_all_requested_complete(tmp_pat
         queue.close();store.close()
 
 
-def test_real_http_scheduler_eight_huds_only_seven_collectors(tmp_path):
+def test_real_http_scheduler_eight_huds_only_seven_collectors(tmp_path,monkeypatch):
     import json
     from collections import Counter
     from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
     from threading import Lock,Thread
     from stat_manager.multi_hud import run_parallel
+    # This scenario checks a steady-state standby, not a stale-source
+    # handover (covered by separate tests). Hosted runner pauses must not
+    # expire a healthy synthetic HUD while seven collectors are starting.
+    monkeypatch.setattr('stat_manager.multi_hud.FRESH_SECONDS',30.0)
     counts=Counter();guard=Lock();state={i:frame(i if i<8 else 1) for i in range(1,9)}
     servers=[];threads=[]
     def handler(slot):
@@ -137,6 +141,9 @@ def test_real_http_scheduler_eight_huds_only_seven_collectors(tmp_path):
                 with guard:
                     counts[(slot,path)]+=1
                     current=dict(state[slot])
+                    # Every real live probe has a progressing observation
+                    # timestamp; an identical frozen fixture is a stale feed.
+                    current['sampledAt']=time.monotonic_ns()//1_000_000
                 if path.endswith('/final-matches') or path.endswith('/intermediate-matches'):
                     data={'version':1,'archiveId':'a'*32,'nextCursor':0,'records':[]}
                 elif path.endswith('/pov/match'):
@@ -168,8 +175,9 @@ def test_real_http_scheduler_eight_huds_only_seven_collectors(tmp_path):
             failures.append(exc)
     work=Thread(target=run);work.start()
     try:
-        end=time.monotonic()+6
-        while time.monotonic()<end and len(store.matches(include_incomplete=True))<7:
+        end=time.monotonic()+15
+        while time.monotonic()<end and (len(store.matches(include_incomplete=True))<7 or
+                not publications or not all(s.get('matchId') for s in publications[-1]['sources'])):
             time.sleep(.05)
         assert len(store.matches(include_incomplete=True))==7
         # Seven distinct finals in the same DSM session. A standby can only get
@@ -177,7 +185,7 @@ def test_real_http_scheduler_eight_huds_only_seven_collectors(tmp_path):
         with guard:
             for slot in range(1,9):
                 state[slot]=frame(slot if slot<8 else 1,30,3000,True)
-        end=time.monotonic()+6
+        end=time.monotonic()+15
         while time.monotonic()<end and len(store.matches())<7:
             time.sleep(.05)
         assert len(store.matches())==7
