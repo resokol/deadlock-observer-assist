@@ -663,7 +663,7 @@ class StatManagerWindow(QWidget):
         if not frame.get('teams'):
             from .hud_feed import bundle_frame
             cached = bundle_frame(self.snapshots.get('hud'))
-            if cached and cached.get('matchId') == frame.get('matchId'):
+            if cached and cached.get('matchId') == str(frame.get('matchId') or self.match_id):
                 frame = cached
         clock = str(frame.get('gameClock') or '').split(':')
         seconds = int(clock[0])*60+int(clock[1]) if len(clock)==2 and all(x.isdecimal() for x in clock) else 0

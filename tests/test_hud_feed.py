@@ -161,6 +161,9 @@ def test_http_hud_and_pov_share_game_while_stat_restarts(tmp_path):
                         while monotonic()<deadline and not any(f.get('matchId')==next_id for f in parsed):
                             stop.wait(.03)
                         assert parsed[-1]['matchId']==next_id and parsed[-1]['teams']==[]
+                        assert get_json(panorama_endpoints(lan.url)['match'])['matchId'] is None
+                        stop.wait(2.3)  # let the identity-less short route be polled again
+                        assert parsed[-1]['matchId']==next_id and parsed[-1]['teams']==[]
                         assert next_id not in {m['match_id'] for m in db.matches(include_incomplete=True)}
                         new=scoreboard('00:01',645000,mid=next_id)
                         for team in new['teams']:

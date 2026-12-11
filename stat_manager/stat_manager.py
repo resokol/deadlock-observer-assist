@@ -872,11 +872,17 @@ def run(args, *, stop=None, observe=None):
         nonlocal match_problem, last_match_change, stale_reported
         if not isinstance(frame, dict):
             return False
+        previous_match = snapshots.get('match')
         if hud_reader and state.match_id and not frame.get('matchId'):
-            return False
+            if any(t.get('players') for t in frame['teams']):
+                return False
+            if (previous_match and previous_match.get('matchId') == state.match_id and
+                    previous_match.get('status') == 'waiting' and not previous_match['teams']):
+                # The short endpoint has no identity until a roster appears.
+                # It cannot erase a boundary already confirmed by /stats/all.
+                return False
         if not state.update(frame):
             return False
-        previous_match = snapshots.get('match')
         snapshot = state.snapshot(frame, previous_match) if hud_reader else frame
         if state.final and state.older_same_match(frame):
             snapshot = state.snapshot({**(previous_match or {}), **frame}, previous_match)
