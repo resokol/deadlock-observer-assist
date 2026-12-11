@@ -167,11 +167,11 @@ class Source:
     retired:dict=field(default_factory=dict)
     reader:HudReader=field(default_factory=HudReader)
 
-    def observe(self, frame, now):
+    def observe(self, frame, now, *, pending=False):
         self.probed=True
         self.online=isinstance(frame,dict)
-        mid=valid_frame(frame,self.mid)
-        if mid is None:
+        mid=frame_id(frame) if pending else valid_frame(frame,self.mid)
+        if mid is None or pending and (mid == self.mid or mid in self.retired):
             return False
         if mid in self.retired:
             old=self.retired[mid]
@@ -231,6 +231,8 @@ class MultiState:
 
     def observe(self, slot, value, now, kind='match'):
         source=self.sources[slot]
+        previous_atomic = source.reader.atomic
+        pending = False
         if isinstance(value, dict):
             frame = source.reader.read(kind, value)
             if frame is None:
@@ -239,11 +241,14 @@ class MultiState:
                 source.probed = source.online = True
                 return
             value = frame
-        if source.observe(value,now):
+            pending = kind == 'hud' and frame.get('status') == 'waiting' and not frame['teams']
+        if source.observe(value,now,pending=pending):
             if self.slot_ids.get(slot)!=source.mid:
                 self.slot_ids[slot]=source.mid
                 self.store.observe_broadcast_source(slot,source.mid)
                 self.changed=True
+        elif kind == 'hud':
+            source.reader.atomic = previous_atomic
         # Role changes are rendered at the bounded heartbeat below.
 
     def source_context(self, source):
@@ -260,7 +265,7 @@ class MultiState:
                 match=Match(HistoryCapture(self.store,season=self.season,tournament_provider=self.tournament_provider,
                                            minimum_interval=2,track_broadcast=False))
                 self.matches[mid]=match
-            live=[s for s in sources if s.online and now-s.fresh<=FRESH_SECONDS and s.frame is not None]
+            live=[s for s in sources if s.online and now-s.fresh<=FRESH_SECONDS and valid_frame(s.frame,s.mid)]
             owner=next((s for s in live if s.number==match.owner),None)
             if owner is None:
                 # On handover demand non-regressing game time and matching identities.
@@ -340,9 +345,20 @@ class MultiState:
         return [r for r in records if self.archive_owner.setdefault(r['snapshot']['matchId'],slot)==slot]
 
     def auxiliary(self,slot,mid,kind,value,now=None):
-        match=self.matches.get(mid)
-        if not match or match.owner!=slot or self.sources[slot].mid!=mid or not isinstance(value,dict):
+        source = self.sources[slot]
+        if source.mid!=mid or not self.primary(slot) or not isinstance(value,dict):
             return
+        if kind=='hud':
+            # The request was scheduled while this slot belonged to mid. The
+            # full document can already prove a new match on the same HUD.
+            observed_at = source.fresh if now is None else now
+            self.observe(slot, value, observed_at, 'hud')
+            self.reconcile(observed_at)
+            mid = source.mid
+            if (not self.primary(slot) or frame_id(value) != mid or
+                    frame_id(source.reader.atomic) != mid):
+                return
+        match=self.matches[mid]
         if kind=='pov':
             if str(value.get('panorama_match_id') or '')!=mid:
                 return
@@ -359,13 +375,6 @@ class MultiState:
             if 'match' in match.snapshots:
                 match.snapshots['match'] = match.capture.state.snapshot(match.snapshots['match'])
         elif kind=='hud':
-            if frame_id(value) != mid:
-                return
-            observed_at = self.sources[slot].fresh if now is None else now
-            self.observe(slot, value, observed_at, 'hud')
-            self.reconcile(observed_at)
-            if not self.primary(slot) or frame_id(self.sources[slot].reader.atomic) != mid:
-                return
             match.snapshots['hud']=value
             for key,target in (('heroes','heroes'),('fightRecap','recap'),('telemetry','panorama')):
                 data=value.get(key)
@@ -386,7 +395,8 @@ class MultiState:
             match=self.matches.get(source.mid)
             lead=match.owner if match else None
             fresh=source.online and now-source.fresh<=FRESH_SECONDS
-            state='waiting' if not source.mid else 'offline' if not fresh else 'primary' if lead==slot else 'standby'
+            state=('offline' if source.mid and not fresh else 'waiting'
+                   if not valid_frame(source.frame, source.mid) else 'primary' if lead==slot else 'standby')
             conflict=bool(match and match.raw and source.frame and lead!=slot and fresh and mismatch(match.raw,source.frame))
             rows.append({'slot':slot,'matchId':source.mid,'role':state,'primary':lead,
                          'clock':(source.frame or {}).get('gameClock'),'conflict':conflict,
@@ -412,7 +422,9 @@ class MultiState:
             if not active and not state.final:
                 snapshots['prediction']=win_probability(None)
             mvp=state.mvp()
-            result={'snapshots':snapshots,'slots':state.player_slots(),'match_id':state.match_id,
+            if state.match_id is None and (selected := self.sources.get(self.selected)) is not None and selected.frame:
+                snapshots['match'] = selected.frame
+            result={'snapshots':snapshots,'slots':state.player_slots(),'match_id':self.selected_mid,
                     'mvp':('MVP матча' if state.final and state.winner else 'MVP (предварительно)',mvp[1]['name'] if mvp else ''),
                     'active':active}
         else:
@@ -440,14 +452,15 @@ def run_parallel(args,store,stop,observe,*,selection,tournament_provider,season,
                   kwargs={'interval':1.2 if args.sheet else 0},daemon=True) if write else None
     if writer: writer.start()
     last_table=None
-    def probe(slot, previous_mid):
+    def probe(slot, previous_mid, awaiting):
         try:
             short = fetch(urls[slot]['match'])
         except (OSError, ValueError):
             short = None
-        if previous_mid is None and not valid_frame(short):
-            # Some installations can identify the game only in the enclosing
-            # HUD document. A valid standby still needs just the short route.
+        if not valid_frame(short,previous_mid) or awaiting and frame_id(short) != previous_mid:
+            # When the short route cannot identify the current game, recover
+            # its identity from the full envelope even after a match switch.
+            # A healthy standby still needs only the short route.
             try:
                 full = fetch(urls[slot]['hud'])
             except (OSError, ValueError):
@@ -510,7 +523,8 @@ def run_parallel(args,store,stop,observe,*,selection,tournament_provider,season,
                 final_queue.step(now, blocked={mid for mid,m in state.matches.items() if m.owner is not None and state.sources[m.owner].mid==mid and state.sources[m.owner].online and now-state.sources[m.owner].fresh<=FRESH_SECONDS})
             for slot,source in state.sources.items():
                 active=state.primary(slot)
-                schedule(('match',slot,None),probe_pool,lambda n=slot,mid=source.mid:probe(n,mid),
+                awaiting = bool(source.mid and not valid_frame(source.frame, source.mid))
+                schedule(('match',slot,None),probe_pool,lambda n=slot,mid=source.mid,w=awaiting:probe(n,mid,w),
                          OWNER_INTERVAL if active else STANDBY_INTERVAL,now)
                 # Unknown/idle endpoints may contain finals missed while disconnected.
                 if active or source.mid is None and source.probed and source.online:

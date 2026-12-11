@@ -1,6 +1,8 @@
 from contextlib import closing
 from copy import deepcopy
 
+import pytest
+
 from stat_manager.history import HistoryStore
 from stat_manager.hud_feed import HudReader
 from stat_manager.multi_hud import MultiState
@@ -151,15 +153,24 @@ def test_http_hud_and_pov_share_game_while_stat_restarts(tmp_path):
                     assert totals==([710+i for side in (2,3) for i in range(6)] if measured else [None]*12)
                     if switch:
                         next_id='151906705'
+                        bridge.publish(None, match_id=next_id)
+                        pending_pov = get_json(panorama_endpoints(lan.url)['pov'])
+                        assert pending_pov['panorama_match_id'] == next_id
+                        assert pending_pov['status'] != 'live'
+                        deadline=monotonic()+7
+                        while monotonic()<deadline and not any(f.get('matchId')==next_id for f in parsed):
+                            stop.wait(.03)
+                        assert parsed[-1]['matchId']==next_id and parsed[-1]['teams']==[]
+                        assert next_id not in {m['match_id'] for m in db.matches(include_incomplete=True)}
                         new=scoreboard('00:01',645000,mid=next_id)
                         for team in new['teams']:
                             for p in team['players']:
                                 p['name']+=' new'
                         publish(new,next_id,decoder)
                         deadline=monotonic()+15
-                        while monotonic()<deadline and not any(f.get('matchId')==next_id for f in parsed):
+                        while monotonic()<deadline and not any(f.get('matchId')==next_id and f.get('teams') for f in parsed):
                             stop.wait(.03)
-                        next_frame=next(f for f in parsed if f.get('matchId')==next_id)
+                        next_frame=next(f for f in parsed if f.get('matchId')==next_id and f.get('teams'))
                         next_pov=read_pov_snapshot(get_json(panorama_endpoints(lan.url)['pov']),by_position=True)
                         assert next_pov.match_id==next_id and all(n.endswith(' new') for n in next_pov.names)
                         assert all('heroDamage' not in p for t in next_frame['teams'] for p in t['players'])
@@ -198,3 +209,68 @@ def test_objective_placeholder_recovers_from_matching_detail_and_does_not_reset(
     assert state.players[2][2]['objectiveDamage']==30
     assert state.update({**reset,'matchId':'151906705','gameClock':'00:03'})
     assert state.players[2][2]['objectiveDamage']==0
+
+
+@pytest.mark.parametrize('short_holds_old', [False, True])
+def test_parallel_scheduler_recovers_new_match_from_atomic_route(tmp_path, short_holds_old):
+    from argparse import Namespace
+    from threading import Event, Thread
+    from time import monotonic
+    from urllib.parse import urlsplit
+    from stat_manager.export_profiles import DEFAULT_PROFILE
+    from stat_manager.multi_hud import run_parallel
+
+    old = scoreboard('08:00', 480000)
+    new = scoreboard('04:55', 775000, mid='152452425', measured=True)
+    for team in new['teams']:
+        for player in team['players']:
+            player['name'] += ' new'
+    stop, switch, roster_ready = Event(), Event(), Event()
+    publications, errors = [], []
+    waiting = dict(status='waiting', matchId=None, teams=[])
+    args = Namespace(hud_sources=('http://127.0.0.1:53558',), template=None,
+                     hidden_king_side=3, sheet=None, csv=None, archive=tmp_path/'snapshots.jsonl',
+                     archive_interval=5, archive_limit=1024*1024, archive_compress=False,
+                     tournament_sync=False, profile_provider=lambda:DEFAULT_PROFILE)
+    def fetch(url):
+        route = urlsplit(url).path
+        if route == '/api/v1/stats/all':
+            return ({'matchId':new['matchId'], 'match':waiting, 'telemetry':new if roster_ready.is_set() else None}
+                    if switch.is_set() else {'matchId':old['matchId'], 'match':old})
+        if route == '/api/v1/stats':
+            return waiting if switch.is_set() and not short_holds_old else old
+        return {}
+
+    with closing(HistoryStore(tmp_path/'parallel.db')) as db:
+        def collect():
+            try:
+                run_parallel(args, db, stop, lambda k,v:publications.append(v) if k=='multi_state' else None,
+                             selection=lambda:1, tournament_provider=lambda:0, season='', fetch=fetch)
+            except Exception as exc:
+                errors.append(exc)
+        def wait_for(mid, players=12):
+            deadline = monotonic()+8
+            while monotonic()<deadline and not errors:
+                if publications and publications[-1]['match_id']==mid and len(publications[-1]['slots'])==players:
+                    return publications[-1]
+                stop.wait(.025)
+            assert False, (mid, [(p['match_id'],len(p['slots'])) for p in publications], errors)
+        thread = Thread(target=collect)
+        thread.start()
+        try:
+            assert len(wait_for(old['matchId'])['slots'])==12
+            switch.set()
+            pending = wait_for(new['matchId'], 0)
+            assert pending['snapshots']['match']['status']=='waiting' and not pending['active']
+            assert new['matchId'] not in {m['match_id'] for m in db.matches(include_incomplete=True)}
+            roster_ready.set()
+            result = wait_for(new['matchId'])
+            assert result['snapshots']['match']['gameClock']=='04:55'
+            assert len(result['slots'])==12
+            assert all(p['name'].endswith(' new') for _,_,p in result['slots'])
+            assert [(p['heroDamage'], p['healing'], p['objectiveDamage'])
+                    for _,_,p in result['slots']] == [(310*i,9*i,15*i) for i in range(12)]
+        finally:
+            stop.set()
+            thread.join(10)
+        assert not thread.is_alive() and not errors

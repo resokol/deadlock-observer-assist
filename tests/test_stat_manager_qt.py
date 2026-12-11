@@ -1669,3 +1669,24 @@ def test_reworked_export_uses_one_scope_for_json_sheets_and_local_csv(window,app
         QTest.qWait(25)
     assert writes and writes[0][0]==identifier, (window.cloud_statuses,window.cloud_job,window.cloud_engine.status)
     assert any(r['section']=='tournament_stats' and r['player_samples']==1 for r in writes[0][1])
+
+
+def test_live_table_clears_previous_hud_cache_when_new_id_arrives(window):
+    old = {'matchId':'152452424', 'status':'live', 'gameClock':'30:00',
+           'teams':[{'side':2,'players':[{'name':'Same player','heroDamage':30000,'heroHealing':300,'objectiveDamage':400}]}]}
+    feed(window, 'match', old)
+    feed(window, 'hud', {'matchId':old['matchId'], 'match':old})
+    model = window.live_table.model()
+    assert model.rowCount() == 1
+    mid = '152452425'
+    feed(window, 'match', {'matchId':mid, 'status':'waiting', 'teams':[]})
+    assert model.rowCount() == 0
+    assert 'hud' not in window.snapshots
+    # Even a late cached auxiliary document cannot render the previous roster.
+    feed(window, 'hud', {'matchId':old['matchId'], 'match':old})
+    assert model.rowCount() == 0
+    feed(window, 'match', {'matchId':mid, 'status':'live', 'gameClock':'04:55',
+                           'teams':[{'side':2,'players':[{'name':'Same player','heroDamage':2950,
+                                                          'heroHealing':0,'objectiveDamage':80}]}]})
+    assert model.rowCount() == 1
+    assert model.rows[0][6:] == ('600','0','80')

@@ -398,6 +398,7 @@ class MatchState:
             self.legacy_reopened = False
             self.match_id = None
             self.clock = None
+            self.sampled_at = None
         if not supplement:
             if match_id:
                 if self.load_saved_kda and self.match_id != match_id:
@@ -871,7 +872,7 @@ def run(args, *, stop=None, observe=None):
         nonlocal match_problem, last_match_change, stale_reported
         if not isinstance(frame, dict):
             return False
-        if hud_reader and state.match_id and not frame.get('matchId') and any(t.get('players') for t in frame['teams']):
+        if hud_reader and state.match_id and not frame.get('matchId'):
             return False
         if not state.update(frame):
             return False
@@ -936,7 +937,16 @@ def run(args, *, stop=None, observe=None):
                 if frame is None and (snapshot.get('matchId') or snapshot.get('preview')):
                     return
                 if frame is not None:
+                    if frame.get('status') == 'waiting' and not frame['teams'] and frame['matchId'] == state.match_id:
+                        # Keep a confirmed game through a momentary loss of its
+                        # roster, but don't postpone the stale-signal warning.
+                        hud_reader.atomic = previous_atomic
+                        return
                     if not present_match(frame):
+                        hud_reader.atomic = previous_atomic
+                        return
+                    if frame.get('status') == 'waiting' and not frame['teams']:
+                        atomic_sections = set()
                         return
                     if frame != previous_atomic:
                         last_atomic = monotonic()

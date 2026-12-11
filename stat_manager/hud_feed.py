@@ -215,6 +215,11 @@ def bundle_frame(bundle):
     heroes = member('heroes')
     candidates = [f for f in (match, native) if f is not None and (has_roster(f) or ended(f))]
     if not candidates:
+        # HUD can know the exact identity before Panorama publishes its roster.
+        # This is a match boundary, not a result or a source of player data.
+        if (match is not None and match.get('status') == 'waiting' and
+                not match.get('teams') and (bundle.get('telemetry') is None or native is not None)):
+            return {'matchId':mid, 'status':'waiting', 'teams':[]}
         return None
     # The hero graphic contains projections and historical statistics. It may
     # fill measured fields but it cannot advance the match clock or lifecycle.

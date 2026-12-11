@@ -661,8 +661,10 @@ class StatManagerWindow(QWidget):
             return
         frame = self.snapshots.get('match') or {}
         if not frame.get('teams'):
-            hud = self.snapshots.get('hud') or {}
-            frame = hud.get('match') or hud.get('telemetry') or frame
+            from .hud_feed import bundle_frame
+            cached = bundle_frame(self.snapshots.get('hud'))
+            if cached and cached.get('matchId') == frame.get('matchId'):
+                frame = cached
         clock = str(frame.get('gameClock') or '').split(':')
         seconds = int(clock[0])*60+int(clock[1]) if len(clock)==2 and all(x.isdecimal() for x in clock) else 0
         def value(v):
@@ -3211,6 +3213,10 @@ class StatManagerWindow(QWidget):
                 self._history_urgent |= value == 'final'
         elif kind != 'player_data':
             if kind == 'match' and isinstance(value, dict):
+                previous = self.snapshots.get('match') or {}
+                if value.get('matchId') and str(value['matchId']) != str(previous.get('matchId')):
+                    for key in ('hud', 'heroes', 'recap', 'overlays', 'panorama', 'pov'):
+                        self.snapshots.pop(key, None)
                 self.source_indicator.setText(self.source_kind.currentText() + ' · ' + self.t('Подключено'))
                 self._native_match_received=monotonic()
                 if value.get('matchId'):

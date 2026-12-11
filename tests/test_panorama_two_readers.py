@@ -102,6 +102,13 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
         subprocess.run([node, fixture, tmp_path, entry, session, identity], check=True)
         for step in ('live', 'end', 'winner', 'next'):
             mid = '150779938' if step == 'next' else '150779937'
+            if step == 'next':
+                hud.publish(None, match_id=mid)
+                pending = stat.read('hud', get_json(panorama_endpoints(lan.url)['hud']))
+                assert pending == {'matchId':mid, 'status':'waiting', 'teams':[]}
+                assert state.update(pending) and not state.player_slots()
+                positions = get_json(lan.pov_url)
+                assert positions['panorama_match_id']==mid and positions['status']!='live'
             with log.open('a', encoding='utf-8') as console:
                 if step in ('live', 'next'):
                     print('[DOA-MATCH-ID]', mid, file=console)
