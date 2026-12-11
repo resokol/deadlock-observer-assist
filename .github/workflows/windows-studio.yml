@@ -1,4 +1,4 @@
-name: Build and verify Windows studio managers
+name: Build and verify Windows HUD Manager
 on:
   push:
     branches: [fix/hud-desk-operator-feedback-20261211]
@@ -41,7 +41,7 @@ jobs:
           $scripts = Get-ChildItem tests -Include '*.test.cjs','*.test.mjs' -File -Recurse | ForEach-Object { $_.FullName }
           node --test $scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Prepare official release assets and build both products
+      - name: Prepare official release assets and build HUD Manager
         run: |
           try { ./.github/windows-studio/build.ps1 }
           catch {
@@ -51,7 +51,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-HUD-0.4.81-Stat-1.0.78
+          name: Deadlock-HUD-0.4.82
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error

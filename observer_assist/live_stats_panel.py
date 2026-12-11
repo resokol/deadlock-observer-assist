@@ -1,18 +1,15 @@
 """Controls for the independent OBS table and the LAN statistics feed."""
 
 from ipaddress import IPv4Interface
-from pathlib import Path
-from urllib.parse import urlencode
 import sys
 
 from PySide6.QtCore import Qt, QTimer, QUrl, QSignalBlocker
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .broadcast_tables import BROADCAST_ROUTES, CHARACTERWORKS_QUERY
 from .match_stats import StatsLanServer, is_lan_address
 from .observer_graphics import ObserverGraphics, PANELS, canonical_hotkey, ANALYTICS_ROUTE, analytics_mode, analytics_interval, analytics_url
 from .observer_fade import MAX_FADE_MS, observer_fade_ms, saved_fade_duration
@@ -228,7 +225,10 @@ class LiveStatsPanel(QGroupBox):
 
         layout = data_layout
         layout.addWidget(self.graphics_panel)
-        self.hero_history = QCheckBox('Статистика текущего турнира')
+        # Keep the existing saved tournament-statistics preference and server
+        # initialization, but no longer expose the legacy operator toggle.
+        self.hero_history = QCheckBox('Статистика текущего турнира', self)
+        self.hero_history.hide()
         self.hero_history.setToolTip('Показывает статистику игроков из матчей выбранного турнира.')
         self.hero_history.toggled.connect(self._configure_history)
 
@@ -249,38 +249,14 @@ class LiveStatsPanel(QGroupBox):
         layout.addLayout(access)
         json_links = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.responsive_rows.append(json_links)
-        self.copy_json = QPushButton('Копировать URL JSON матча')
-        self.copy_json.clicked.connect(lambda: self._copy_json())
-        self.copy_hero_json = QPushButton('Копировать URL JSON героев')
-        self.copy_hero_json.clicked.connect(lambda: self._copy_json(heroes=True))
+        self.copy_json = QPushButton('Копировать URL для Stat Manager')
+        self.copy_json.clicked.connect(self._copy_json)
         self.copy_pov_json = QPushButton('Копировать URL для POV Manager')
         self.copy_pov_json.clicked.connect(self._copy_pov)
-        json_links.addWidget(self.copy_json)
-        json_links.addWidget(self.copy_hero_json)
+        json_links.addWidget(self.copy_json, 1)
+        json_links.addWidget(self.copy_pov_json, 1)
         layout.addLayout(json_links)
-        layout.addWidget(self.copy_pov_json)
 
-        self.broadcast_links = QPushButton('JSON для vMix / CharacterWorks')
-        menu = QMenu(self.broadcast_links)
-        labels = {'match': 'Матч', 'players': 'Игроки', 'lanes': 'Линии', 'loadout': 'Способности и предметы'}
-        for path, table in BROADCAST_ROUTES.items():
-            action = menu.addAction(labels[table])
-            action.triggered.connect(lambda _checked=False, route=path: self._copy_broadcast(route))
-        menu.addSeparator()
-        menu.addAction('Копировать XQuery для CharacterWorks', self._copy_characterworks_query)
-        self.broadcast_links.setMenu(menu)
-        layout.addWidget(self.broadcast_links)
-        layout.addWidget(self.hero_history)
-
-        export_button = QPushButton('Экспорт JSON / CSV')
-        export_menu = QMenu(export_button)
-        for scope, label in [('all', 'Все данные'), ('tournament', 'Выбранный турнир'), ('match', 'Текущий матч'), *[(path.strip('/'), title) for path, (_, title) in PANELS.items()]]:
-            category = export_menu.addMenu(label)
-            for fmt in ('json', 'csv'):
-                category.addAction('Сохранить ' + fmt.upper(), lambda _checked=False, s=scope, f=fmt: self._save_gold_export(s, f))
-                category.addAction('Копировать URL ' + fmt.upper(), lambda _checked=False, s=scope, f=fmt: self._copy_gold_export(s, f))
-        export_button.setMenu(export_menu)
-        layout.addWidget(export_button)
         self.message = QLabel()
         self.message.setObjectName('subtle')
         self.message.setWordWrap(True)
@@ -301,23 +277,6 @@ class LiveStatsPanel(QGroupBox):
             self.hero_history.blockSignals(True)
             self.hero_history.setChecked(True)
             self.hero_history.blockSignals(False)
-
-    def _copy_gold_export(self, scope, fmt):
-        url = self._table_url('/api/v1/export?' + urlencode({'scope': scope, 'format': fmt}))
-        if url:
-            QApplication.clipboard().setText(url)
-            self._status('URL экспорта скопирован.')
-
-    def _save_gold_export(self, scope, fmt):
-        path, _ = QFileDialog.getSaveFileName(self, 'Сохранить экспорт', f'hud-{scope}.{fmt}', fmt.upper() + f' (*.{fmt})')
-        if not path:
-            return
-        try:
-            body, _kind = self.start_server().export_data(scope, fmt)
-            Path(path).write_bytes(body)
-            self._status('Экспорт сохранён.')
-        except (OSError, RuntimeError, ValueError) as error:
-            self._status(f'Не удалось сохранить экспорт: {error}')
 
     def _status(self, value):
         self.message.setText(value)
@@ -473,7 +432,7 @@ class LiveStatsPanel(QGroupBox):
             self._status(f'Горячие клавиши недоступны. {error}')
 
     def _enable_network_links(self, enabled):
-        for button in (self.copy_json, self.copy_hero_json, self.copy_pov_json):
+        for button in (self.copy_json, self.copy_pov_json):
             button.setEnabled(enabled)
 
     def _configure_history(self, enabled):
@@ -537,33 +496,15 @@ class LiveStatsPanel(QGroupBox):
         self._enable_network_links(True)
         self._status(f'На втором ПК откройте скопированный URL · {self._export.address}:{self._export.port}')
 
-    def _copy_json(self, *, heroes=False):
+    def _copy_json(self):
         if self._export is not None:
-            QApplication.clipboard().setText(self._export.hero_url if heroes else self._export.url)
-            self._status('URL JSON скопирован.')
+            QApplication.clipboard().setText(self._export.url)
+            self._status('URL для Stat Manager скопирован.')
 
     def _copy_pov(self):
         if self._export is not None:
             QApplication.clipboard().setText(self._export.pov_url)
             self._status('URL для POV Manager скопирован.')
-
-    def _copy_broadcast(self, path):
-        if self._export is not None:
-            url = self._export.broadcast_url(path)
-            message = 'Сетевой URL для vMix и CharacterWorks скопирован.'
-        elif self.share.isChecked():
-            self._status('Сетевой доступ недоступен. Проверьте выбранный интерфейс.')
-            return
-        else:
-            url = self._table_url(path)
-            message = 'Локальный URL для vMix и CharacterWorks скопирован.'
-        if url:
-            QApplication.clipboard().setText(url)
-            self._status(message)
-
-    def _copy_characterworks_query(self):
-        QApplication.clipboard().setText(CHARACTERWORKS_QUERY)
-        self._status('XQuery скопирован. Вставьте его в источник XML/JSON в CharacterWorks.')
 
     def stop(self):
         if hasattr(self,'_lan_retry'):self._lan_retry.stop()

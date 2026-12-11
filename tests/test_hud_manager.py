@@ -919,6 +919,46 @@ def test_operator_workspace_has_quick_links_and_collapsible_settings(app, settin
         window.close()
 
 
+def test_data_workspace_has_only_match_source_and_two_lan_links(app, settings, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QCheckBox, QComboBox, QGroupBox, QLineEdit, QPushButton, QToolButton
+    settings.setValue('showHudMonitor', False)
+    monkeypatch.setattr('observer_assist.live_stats_panel.lan_interfaces',
+                        lambda: [('Test interface', IPv4Interface('127.0.0.1/8'))])
+    stat_url = 'http://127.0.0.1:53558/api/v1/stats'
+    pov_url = 'http://127.0.0.1:53558/api/v1/pov/match'
+    export = Mock(url=stat_url, pov_url=pov_url, address='127.0.0.1', port=53558)
+    monkeypatch.setattr('observer_assist.live_stats_panel.StatsLanServer', Mock(return_value=export))
+    window = HudManager(settings, hud_directory=tmp_path/'HUDs')
+    try:
+        window.show()
+        window._open_section(window._statistics_section)
+        panel = window.live_stats
+        panel.start_automatic_lan()
+        expected = {window.copy_match_id, window.panorama_enabled, window.source_tv.url,
+                    window.source_tv.connect_button, window.source_tv.stop_button,
+                    panel.share, panel.network, panel.copy_json, panel.copy_pov_json}
+        for size in ((710, 590), (1440, 900), (2048, 1080)):
+            window.resize(*size)
+            app.processEvents()
+            page = window.sections.currentWidget()
+            visible = {widget for typ in (QCheckBox, QComboBox, QLineEdit, QPushButton, QToolButton)
+                       for widget in page.findChildren(typ) if widget.isVisibleTo(page)}
+            assert visible == expected, [(type(w).__name__, w.objectName(), w.text() if hasattr(w,'text') else '') for w in visible.symmetric_difference(expected)]
+            assert {g.title() for g in page.findChildren(QGroupBox) if g.isVisibleTo(page)} == {'Данные матча', 'Статистика матча'}
+            assert not window._legacy_match_panel.isVisible()
+            assert not panel.hero_history.isVisible()
+        assert panel.copy_json.text() == 'Копировать URL для Stat Manager'
+        panel.copy_json.click()
+        assert QApplication.clipboard().text() == stat_url
+        panel.copy_pov_json.click()
+        assert QApplication.clipboard().text() == pov_url
+        panel.share.setChecked(False)
+        assert not panel.copy_json.isEnabled() and not panel.copy_pov_json.isEnabled()
+        export.close.assert_called_once()
+    finally:
+        window.close()
+
+
 def test_series_follows_team_ids_when_sides_swap(app, settings, tmp_path):
     window=HudManager(settings,hud_directory=tmp_path/'HUDs')
     try:

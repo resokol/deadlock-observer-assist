@@ -220,6 +220,7 @@ URL по сети	LAN URL
 Отправляет Steam Account ID и ID героев для запроса истории на выбранном герое.	Sends Steam Account IDs and hero IDs to request history for the selected heroes.
 Доступ по локальной сети	Local network access
 Сетевой адрес статистики	Statistics network address
+Копировать URL для Stat Manager	Copy Stat Manager URL
 Копировать URL JSON матча	Copy match JSON URL
 Копировать URL JSON героев	Copy heroes JSON URL
 Копировать URL для POV Manager	Copy POV Manager URL
@@ -232,6 +233,7 @@ JSON для vMix / CharacterWorks	JSON for vMix / CharacterWorks
 URL таблицы скопирован. Добавьте его в OBS как источник «Браузер».	Table URL copied. Add it to OBS as a Browser source.
 Сетевой URL скопирован. На втором ПК добавьте его в OBS как источник «Браузер».	LAN URL copied. Add it to OBS on the other PC as a Browser source.
 URL JSON скопирован. В нём уже есть ключ доступа.	JSON URL copied. It already includes the access key.
+URL для Stat Manager скопирован.	Stat Manager URL copied.
 URL для POV Manager скопирован.	POV Manager URL copied.
 Сетевой URL для vMix и CharacterWorks скопирован.	LAN URL for vMix and CharacterWorks copied.
 Локальный URL для vMix и CharacterWorks скопирован.	Local URL for vMix and CharacterWorks copied.

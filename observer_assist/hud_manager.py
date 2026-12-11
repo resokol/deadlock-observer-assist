@@ -114,7 +114,11 @@ class HudManager(QWidget):
         hint.setWordWrap(True)
         launch_layout.addWidget(hint)
 
-        match_group = QGroupBox('Текущий матч')
+        # Retain the internal backup and legacy series state without a second
+        # set of operator controls. The match ID is moved to Данные матча.
+        match_group = QGroupBox('Текущий матч', self)
+        self._legacy_match_panel = match_group
+        match_group.hide()
         match_layout = QVBoxLayout(match_group)
         self.current_match_id = QLabel('ID матча —')
         self.current_match_id.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -151,7 +155,7 @@ class HudManager(QWidget):
         self.match_backup_status.hide()
         match_layout.addWidget(self.match_backup_status)
 
-        series = QGroupBox('Серия матчей')
+        series = QGroupBox('Серия матчей', match_group)
         series_layout = QVBoxLayout(series)
         controls = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.series_controls=controls
@@ -250,7 +254,6 @@ class HudManager(QWidget):
         data_layout = QVBoxLayout(data_workspace)
         data_layout.setContentsMargins(0, 0, 0, 0)
         data_layout.addWidget(statistics)
-        data_layout.addWidget(match_group)
         self.tournaments.dsm_panel.hide()
 
         modules = QGroupBox('Модули')
