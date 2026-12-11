@@ -69,6 +69,19 @@ class HudPage(QWebEnginePage):
                 (self.origin.scheme(), self.origin.host(), self.origin.port()))
 
 
+def _restore_web_surface(view, page, *, repaint=False):
+    # WebEngine can change visibility after Qt has already restored the HWND.
+    # Bring back the existing page and its live connection without navigating.
+    inactive = page.lifecycleState() != QWebEnginePage.LifecycleState.Active
+    hidden = not page.isVisible()
+    if inactive:
+        page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
+    if hidden:
+        page.setVisible(True)
+    if repaint or inactive or hidden:
+        view.update()
+
+
 class HudMonitor(QWebEngineView):
     """A bounded viewport; the HTML frame performs aspect fitting.
 
@@ -185,13 +198,17 @@ class ObsCaptureWindow(QObject):
             self._live_seen = bool(self._live_available() or game_active)
         # A topmost game can promote itself above another topmost window on
         # focus. Repair only a measured z-order loss, never activate the HUD.
-        if self._shown and game_active and self.view.isVisible() and not self.view.isMinimized():
+        if self._shown and game_active and not self.view.isMinimized():
+            show = not self.view.isVisible()
+            if show:
+                self.view.show()
             handle = int(self.view.winId())
             now = monotonic()
             if (self.api.overlay_needs_restore(handle, foreground.hwnd) and
                     now - self._last_stack_repair >= 1.0):
                 self.api.reassert_overlay(handle)
                 self._last_stack_repair = now
+            _restore_web_surface(self.view, self.page, repaint=show)
         # Open the live/waiting route when the native match or game arrives.
         # Once live, a transient disconnect must not put test data on air.
         preview = self._forced_preview or (self._live_available is not None and not self._live_seen)
@@ -340,13 +357,7 @@ class DesktopHud(QObject):
             self._next_reassert_retry = monotonic() + 1.5
             if self.exclude_capture and (changed_handle or not self.api.overlay_is_excluded(hwnd)):
                 self.api.exclude_overlay(hwnd)
-        if reactivate or changed_handle:
-            # A hidden page may have been frozen/discarded by WebEngine.
-            if self.page.lifecycleState() != QWebEnginePage.LifecycleState.Active:
-                self.page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
-            if not self.page.isVisible():
-                self.page.setVisible(True)
-            self.view.update()
+        _restore_web_surface(self.view, self.page, repaint=reactivate or changed_handle)
         if self._reload_pending and monotonic() >= self._retry_at:
             # Retry only after show (not continuously while minimized); a
             # failing load schedules its next bounded retry via loadFinished.

@@ -226,6 +226,15 @@ def test_capture_repairs_z_order_when_topmost_game_is_activated(monkeypatch):
         api.overlay_needs_restore.return_value=True
         capture._refresh_source()
         api.reassert_overlay.assert_called_once_with(30)
+        # A later visibility change can hide the paint surface while the
+        # native capture window still has the expected z-order.
+        api.overlay_needs_restore.return_value = False
+        page.isVisible.return_value = False
+        view.setUrl.reset_mock()
+        capture._refresh_source()
+        page.setVisible.assert_called_once_with(True)
+        view.setUrl.assert_not_called()
+        view.activateWindow.assert_not_called()
         view.isMinimized.return_value=True
         capture._refresh_source()
         api.reassert_overlay.assert_called_once_with(30)

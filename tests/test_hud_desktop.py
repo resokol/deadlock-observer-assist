@@ -233,6 +233,35 @@ def test_lost_native_visibility_and_renderer_termination_recover_without_restart
         overlay.close()
 
 
+def test_alt_tab_recovers_page_hidden_after_window_reactivation(monkeypatch):
+    owner, view, page, api, game = overlay_fixture(monkeypatch)
+    page.lifecycleState.return_value = hud_desktop.QWebEnginePage.LifecycleState.Active
+    page.isVisible.return_value = True
+    overlay = hud_desktop.DesktopHud('http://127.0.0.1:53557', owner, api=api)
+    try:
+        overlay.start()
+        api.foreground_snapshot.return_value = None
+        overlay.refresh()
+        api.foreground_snapshot.return_value = game
+        overlay.refresh()
+
+        # A late WebEngine visibility change can leave the HWND on top with
+        # no painted content, after the focus transition has been handled.
+        page.lifecycleState.return_value = hud_desktop.QWebEnginePage.LifecycleState.Frozen
+        page.isVisible.return_value = False
+        view.update.reset_mock()
+        view.setUrl.reset_mock()
+        overlay.refresh()
+        page.setLifecycleState.assert_called_once_with(hud_desktop.QWebEnginePage.LifecycleState.Active)
+        page.setVisible.assert_called_once_with(True)
+        view.update.assert_called_once()
+        view.setUrl.assert_not_called()
+        view.reload.assert_not_called()
+        view.activateWindow.assert_not_called()
+    finally:
+        overlay.close()
+
+
 def test_render_failure_retry_waits_while_minimized_and_restores_new_handle(monkeypatch):
     from dataclasses import replace
 

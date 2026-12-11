@@ -615,8 +615,11 @@ def test_terminal_minimap_snapshot_is_shared_by_desktop_and_actual_obs_only_unti
 
 @pytest.mark.parametrize('package_id,variant', [('deadlock-default',''),('battle-report','center-vitals')])
 def test_open_overlay_renders_selected_variant_before_match_then_automatically_live(hud,package_id,variant):
+    from types import SimpleNamespace
     from PySide6.QtCore import QObject, QCoreApplication, QEvent, Qt
+    from observer_assist.capture import WindowSnapshot
     from observer_assist.hud_desktop import ObsCaptureWindow
+    from observer_assist.profile import Rect
     _,_,packages,server,sample=hud
     packages.activate(package_id)
     packages.set_variant(package_id,variant)
@@ -655,6 +658,22 @@ def test_open_overlay_renders_selected_variant_before_match_then_automatically_l
         assert capture.view.windowTitle()=='Deadlock HUD — OBS Capture'
         if variant:
             assert js(capture.page, "document.querySelector('#overlay').src.includes('variant=center-vitals')")
+        # With the game back in front, a late WebEngine visibility change
+        # must recover on the next poll and retain the same live document.
+        original_api = capture.api
+        foreground = WindowSnapshot(20, 42, Rect(0, 0, 1280, 720), 96, True, False, 'Deadlock')
+        capture.api = SimpleNamespace(foreground_snapshot=lambda: foreground, overlay_needs_restore=lambda *_: False)
+        try:
+            page_id = js(capture.page, 'performance.timeOrigin')
+            capture.page.setVisible(False)
+            assert not capture.page.isVisible()
+            capture._refresh_source()
+            assert capture.page.isVisible()
+            assert js(capture.page, 'performance.timeOrigin') == page_id
+            assert actual_clock() == '15:43'
+            assert int(capture.view.winId()) == handle
+        finally:
+            capture.api = original_api
         server.telemetry=None
         QTest.qWait(500)
         assert js(capture.page, "location.search === ''"), 'Loss of live signal must not display demo on air'
