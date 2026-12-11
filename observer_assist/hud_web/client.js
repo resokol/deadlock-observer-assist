@@ -101,7 +101,12 @@ window.DeadlockHUD = Object.freeze({
         const id = packageId ?? location.pathname.split('/')[3];
         const themed = themedHud.has(id);
         if (themed) playerStateStyle();
-        const preview = new URLSearchParams(location.search).get('preview') === '1';
+        const parameters = new URLSearchParams(location.search);
+        const preview = parameters.get('preview') === '1';
+        // Test surfaces and the in-app monitor share Chromium's HTTP/1.1
+        // connection pool with the live capture. Leave long-lived streams
+        // to the on-air HUD and graphics so metadata can still be fetched.
+        const pollOnly = preview || parameters.get('poll') === '1';
         const endpoint = '/api/v1/huds/' + encodeURIComponent(id);
         const query = preview ? '?preview=1' : '';
         let stopped = false;
@@ -161,6 +166,7 @@ window.DeadlockHUD = Object.freeze({
 
         function deliver(state) {
             if (stopped) return;
+            if (!state.telemetry) delete document.documentElement.dataset.hudFrameAt;
             // The outer page handles opacity for embedded overlays. Standalone links from
             // earlier versions still need it when opened directly in OBS.
             if (window === window.top && Number.isFinite(state.opacity)) {
@@ -178,6 +184,7 @@ window.DeadlockHUD = Object.freeze({
                 observeNames();
                 decoratePlayers();
             }
+            if (state.telemetry) document.documentElement.dataset.hudFrameAt = String(Date.now());
         }
 
         const failureGraceMs = 4000;
@@ -228,7 +235,7 @@ window.DeadlockHUD = Object.freeze({
             if (stopped || !polling || generation !== pollingGeneration) return;
             // Schedule first, so a rendering callback's exception does not
             // stop data collection or masquerade as a transport failure.
-            timer = setTimeout(() => update(generation), state ? 200 : 500);
+            timer = setTimeout(() => update(generation), state ? (preview ? 350 : 200) : 500);
             if (state) accept(state);
             else unavailable();
         }
@@ -237,6 +244,11 @@ window.DeadlockHUD = Object.freeze({
             if (stopped || stream) return;
             const connection = new EventSource(endpoint + '/events' + query);
             stream = connection;
+            connection.addEventListener?.('heartbeat', () => {
+                if (!stopped && stream === connection && document.documentElement.dataset.hudFrameAt) {
+                    document.documentElement.dataset.hudFrameAt = String(Date.now());
+                }
+            });
             connection.onmessage = ({ data }) => {
                 if (stopped || stream !== connection) return;
                 let state;
@@ -266,7 +278,7 @@ window.DeadlockHUD = Object.freeze({
             retryTimer = setTimeout(connectStream, 5000);
         }
 
-        if (typeof EventSource === 'function') {
+        if (!pollOnly && typeof EventSource === 'function') {
             connectStream();
         } else {
             startPolling();
@@ -276,6 +288,7 @@ window.DeadlockHUD = Object.freeze({
             stopPolling();
             clearTimeout(retryTimer);
             stream?.close();
+            delete document.documentElement.dataset.hudFrameAt;
             riftNotice?.remove();
             midBossNotice?.remove();
             nameObserver.disconnect();

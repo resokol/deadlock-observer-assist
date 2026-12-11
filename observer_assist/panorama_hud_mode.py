@@ -220,7 +220,7 @@ class PanoramaTelemetryServer:
                     if path.path.startswith('/api/v1/huds/') and path.path.endswith('/events'):
                         package_id = path.path.removeprefix('/api/v1/huds/').removesuffix('/events')
                         preview = parse_qs(path.query).get('preview') == ['1']
-                        self.events(request, lambda: self._state(package_id, preview))
+                        self.events(request, lambda: self._state(package_id, preview), named_heartbeat=True)
                         return
                     result = self._route(path)
                 except (OSError, ValueError, SqliteError):
@@ -933,7 +933,7 @@ class PanoramaTelemetryServer:
             return self._route(urlsplit(path))
         return None
 
-    def events(self, request, state, *, stopped=lambda: False, minimum_interval=0):
+    def events(self, request, state, *, stopped=lambda: False, minimum_interval=0, named_heartbeat=False):
         if state() is None:
             request.send_error(404)
             return
@@ -958,7 +958,7 @@ class PanoramaTelemetryServer:
                     request.wfile.write(b'data: ' + payload + b'\n\n')
                     previous, heartbeat = payload, now
                 elif now - heartbeat >= 5:
-                    request.wfile.write(b': heartbeat\n\n')
+                    request.wfile.write(b'event: heartbeat\ndata: {}\n\n' if named_heartbeat else b': heartbeat\n\n')
                     heartbeat = now
                 request.wfile.flush()
             except OSError:

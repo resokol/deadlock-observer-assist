@@ -7,6 +7,7 @@ const packageId = params.get('package');
 const variant = params.get('variant');
 const desktop = params.get('desktop') === '1';
 const fit = params.get('fit') === '1';
+const poll = params.get('poll') === '1';
 function fitFrame(candidate) {
     if (!fit || !candidate) return;
     const scale = Math.min(innerWidth / 1920, innerHeight / 1080);
@@ -66,6 +67,12 @@ const endpoint = '/api/v1/huds/active' + (packageId ? '?package=' + encodeURICom
 let activeUrl;
 let failedSince = null;
 const failureGraceMs = 4000;
+const hudFrameLifetimeMs = 8000;
+
+function frameReceivingData(candidate, now = Date.now()) {
+    const stamp = Number(candidate.contentDocument?.documentElement?.dataset?.hudFrameAt);
+    return Number.isFinite(stamp) && stamp > 0 && now - stamp >= 0 && now - stamp < hudFrameLifetimeMs;
+}
 
 const terminalMap = document.getElementById('terminal-minimap');
 let mapLoading = false, nextMapPoll = 0, mapDeadline = 0;
@@ -116,7 +123,7 @@ async function updateTerminalMap(eligible) {
 
 function showFrame(candidate) {
     if (candidate !== frame || !activeUrl ||
-            (failedSince !== null && Date.now() - failedSince >= failureGraceMs)) return;
+            (failedSince !== null && Date.now() - failedSince >= failureGraceMs && !frameReceivingData(candidate))) return;
     const child = candidate.contentDocument;
     if (!child?.documentElement || child.readyState !== 'complete' ||
             child.URL !== new URL(activeUrl, location.href).href) return;
@@ -143,6 +150,7 @@ async function update() {
         const opacity = Number.isFinite(active.opacity) ? active.opacity / 100 : 1;
         const query = new URLSearchParams(active.studio ? { package: active.id } : { v: active.revision });
         if (preview) query.set('preview', '1');
+        if (poll) query.set('poll', '1');
         let selectedVariant = variant ?? active.variant;
         // The game overlay stays click-through. The telemetry inspector is a
         // separate interactive window, never a screen-covering game overlay.
@@ -181,8 +189,12 @@ async function update() {
         // destroy the working frame, its EventSource or its rendered content.
         if (failedSince === null) failedSince = Date.now();
         if (Date.now() - failedSince >= failureGraceMs) {
-            frame.hidden = true;
-            hideTerminalMap();
+            if (frameReceivingData(frame)) {
+                if (frame.hidden) showFrame(frame);
+            } else {
+                frame.hidden = true;
+                hideTerminalMap();
+            }
         } else if (mapDeadline && Date.now() >= mapDeadline) hideTerminalMap();
     } finally {
         setTimeout(update, failedSince === null ? 300 : 500);

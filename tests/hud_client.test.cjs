@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const script = fs.readFileSync(path.join(__dirname, '../observer_assist/hud_web/client.js'), 'utf8');
 const state = value => ({preview: false, telemetry: {players: value}, settings: {leftColor: '#f00'}, opacity: 85});
 
-function client() {
+function client(search = '') {
     let now = 100, serial = 0, response = null;
     const timers = new Map(), delivered = [], streams = [];
     const window = {};
@@ -24,7 +24,7 @@ function client() {
     };
     vm.runInNewContext(script, {
         window, document, EventSource, URLSearchParams, AbortSignal,
-        location: new URL('http://localhost:53557/hud/packages/battle-report/'),
+        location: new URL('http://localhost:53557/hud/packages/battle-report/' + search),
         MutationObserver: class {observe() {} disconnect() {}},
         Date: {now: () => now},
         setTimeout: (fn, delay) => { timers.set(++serial, {fn, at: now + delay}); return serial; },
@@ -76,6 +76,21 @@ test('retains last valid telemetry on isolated SSE and fallback failures, reconn
     assert.equal(hud.delivered.at(-1).telemetry.players, 3);
     hud.stop();
     assert.equal(hud.timers.size, 0);
+});
+
+test('editor and monitor poll without taking a long-lived broadcast connection', async () => {
+    for (const search of ['?preview=1', '?poll=1']) {
+        const hud = client(search);
+        hud.response = state(1);
+        await hud.flush();
+        await hud.tick(500);
+        assert.equal(hud.streams.length, 0);
+        assert.equal(hud.delivered.at(-1).telemetry.players, 1);
+        hud.response = state(2);
+        await hud.tick(750);
+        assert.equal(hud.delivered.at(-1).telemetry.players, 2);
+        hud.stop();
+    }
 });
 
 test('sustained disconnect clears unavailable telemetry once but retains settings, then restores', async () => {

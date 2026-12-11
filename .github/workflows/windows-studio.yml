@@ -1,7 +1,7 @@
 name: Build and verify Windows HUD Manager
 on:
   push:
-    branches: [fix/emd-paper-thumbnail-20261211]
+    branches: [fix/hud-capture-availability-20261211]
 permissions:
   contents: read
 jobs:
@@ -42,7 +42,7 @@ jobs:
           # not Qt's synthetic offscreen window IDs.
           $env:QT_QPA_PLATFORM = 'windows'
           $env:QTWEBENGINE_DISABLE_SANDBOX = '1'
-          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant"
+          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant or capture_and_manager_views_share_http_connections"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:QT_QPA_PLATFORM = 'offscreen'
           python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "renders_readable_structures"
@@ -86,7 +86,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-HUD-0.4.90
+          name: Deadlock-HUD-0.4.91
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error

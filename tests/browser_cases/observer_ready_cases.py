@@ -680,3 +680,75 @@ def test_open_overlay_renders_selected_variant_before_match_then_automatically_l
     finally:
         capture.close()
         QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+
+
+def test_capture_and_manager_views_share_http_connections(hud, monkeypatch):
+    """Opening the editor with the capture on air cannot exhaust Chromium's sockets."""
+    from time import monotonic, sleep
+
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+    from observer_assist.hud_desktop import HudPage, ObsCaptureWindow
+
+    desktop, desktop_page, _, server, sample = hud
+    server.publish(deepcopy(sample), match_id='152452425')
+    owner = QObject()
+    capture = ObsCaptureWindow(server.url, owner, live_available=server.hud_live_available)
+    auxiliary = []
+    streams = []
+    terminated = []
+    capture.page.renderProcessTerminated.connect(lambda status, code: terminated.append(('capture', str(status), code)))
+    events = server.events
+
+    def remember_stream(request, *args, **kwargs):
+        streams.append(request.path)
+        return events(request, *args, **kwargs)
+
+    monkeypatch.setattr(server, 'events', remember_stream)
+
+    def visible(page):
+        return js(page, """(() => {
+            const frame = document.querySelector('#overlay');
+            const board = frame?.contentDocument?.querySelector('#hud');
+            return Boolean(frame && !frame.hidden && board && !board.hidden);
+        })()""")
+
+    try:
+        capture.show()
+        wait_for(lambda: visible(capture.page))
+        desktop.setUrl(QUrl(server.url + '/hud/?desktop=1'))
+        wait_for(lambda: visible(desktop_page))
+        for route in ('/hud/graphics/', '/hud/?fit=1&graphics=0&poll=1', '/hud/?preview=1&fit=1&editorMinimap=1'):
+            view = QWebEngineView()
+            page = HudPage(server.url, view, operator_preview=route.startswith('/hud/?'))
+            page.renderProcessTerminated.connect(lambda status, code, name=route: terminated.append((name, str(status), code)))
+            view.setPage(page)
+            auxiliary.append((view, page))
+            view.resize(640, 360)
+            view.show()
+            view.setUrl(QUrl(server.url + route))
+            if route.startswith('/hud/?'):
+                wait_for(lambda: visible(page))
+        # Previously six active SSE streams blocked the metadata poll for all
+        # of these pages. Let more than one failure-and-retry interval pass.
+        deadline = monotonic() + 16
+        while monotonic() < deadline:
+            # Keep both the Qt event loop and the Python HTTP threads running.
+            QCoreApplication.processEvents()
+            sleep(0.01)
+        for page in [capture.page, desktop_page, *(page for _, page in auxiliary[1:])]:
+            assert visible(page), (page.url().toString(), streams, terminated, js(page, """JSON.stringify((() => {
+                const frame = document.querySelector('#overlay');
+                return [frame?.hidden, frame?.src, frame?.contentDocument?.querySelector('#hud')?.hidden];
+            })())"""))
+        clock = deepcopy(sample)
+        clock['gameClock'] = '15:43'
+        server.publish(clock, match_id='152452425')
+        for page in (capture.page, desktop_page, auxiliary[1][1]):
+            wait_for(lambda: js(page, "document.querySelector('#overlay').contentDocument.querySelector('#clock').textContent === '15:43'"))
+    finally:
+        capture.close()
+        for view, _ in auxiliary:
+            view.close()
+            view.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

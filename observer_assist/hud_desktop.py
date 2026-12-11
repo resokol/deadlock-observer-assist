@@ -6,7 +6,7 @@ from time import monotonic
 
 from PySide6.QtCore import QSize, QEvent, QObject, QRect, QTimer, Qt, QUrl, QUrlQuery, Signal
 from PySide6.QtGui import QColor, QGuiApplication
-from PySide6.QtWebEngineCore import QWebEnginePage
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout
 
@@ -53,8 +53,18 @@ def screen_for_monitor(screens, monitor, device_name):
 
 
 class HudPage(QWebEnginePage):
-    def __init__(self, origin, parent, *, pov_navigation=None):
-        super().__init__(parent)
+    def __init__(self, origin, parent, *, pov_navigation=None, operator_preview=False):
+        if operator_preview:
+            app = QGuiApplication.instance()
+            profile = getattr(app, '_hud_preview_profile', None)
+            if profile is None:
+                # The editor and monitor have their own connection pool.
+                # Keep the off-the-record profile alive beyond their pages.
+                profile = QWebEngineProfile(app)
+                app._hud_preview_profile = profile
+            super().__init__(profile, parent)
+        else:
+            super().__init__(parent)
         self.origin = QUrl(origin)
         self.pov_navigation = pov_navigation
         self.setBackgroundColor(QColor(Qt.GlobalColor.transparent))

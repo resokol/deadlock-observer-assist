@@ -657,7 +657,7 @@ class HudLibrary(QGroupBox):
                 self.monitor = None
             self._arrange_monitor()
             return
-        url = self._open_url(self._package_route(preview=self.monitor_source.currentData())+'&fit=1&graphics=0')
+        url = self._open_url(self._package_route(preview=self.monitor_source.currentData())+'&fit=1&graphics=0&poll=1')
         if not url:
             self.monitor_button.setChecked(False)
             return
@@ -666,7 +666,7 @@ class HudLibrary(QGroupBox):
         self.monitor = HudMonitor(self)
         self.monitor.setAccessibleName(ui_text(self, 'Монитор HUD'))
         self.monitor.setMinimumHeight(245)
-        self.monitor.setPage(HudPage(url, self.monitor))
+        self.monitor.setPage(HudPage(url, self.monitor, operator_preview=True))
         self.monitor_layout.addWidget(self.monitor)
         self.monitor_layout.addWidget(self.monitor_hint)
         self.monitor_hint.setVisible(not self.monitor_source.currentData())
@@ -676,7 +676,7 @@ class HudLibrary(QGroupBox):
     def _refresh_monitor(self):
         if self.monitor is not None:
             self.monitor_hint.setVisible(not self.monitor_source.currentData())
-            url = self._open_url(self._package_route(preview=self.monitor_source.currentData())+'&fit=1&graphics=0')
+            url = self._open_url(self._package_route(preview=self.monitor_source.currentData())+'&fit=1&graphics=0&poll=1')
             if url:
                 self.monitor.setUrl(QUrl(url))
 
@@ -1032,7 +1032,7 @@ class HudSettingsDialog(QDialog):
             preview_panel=QGroupBox('Предпросмотр · тестовые данные')
             preview_layout=QVBoxLayout(preview_panel)
             self.preview=HudMonitor(preview_panel)
-            self.preview.setPage(HudPage(preview_url,self.preview))
+            self.preview.setPage(HudPage(preview_url,self.preview,operator_preview=True))
             self.preview.page().setBackgroundColor(QColor('#141713'))
             # The draft is sent only to this editor page after it loads.
             self.preview.loadFinished.connect(lambda ok: self._update_minimap_preview() if ok else None)

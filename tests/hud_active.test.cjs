@@ -44,7 +44,9 @@ async function viewer(search, initial) {
         },
         setTimeout: callback => { nextPoll = callback; },
     });
-    return {requests, observer, editorMap, win, get frame() { return current; }, async poll(value, elapsed = 200) { now += elapsed; active = value; await nextPoll(); }};
+    return {requests, observer, editorMap, win, get frame() { return current; },
+        get now() { return now; },
+        async poll(value, elapsed = 200) { now += elapsed; active = value; await nextPoll(); }};
 }
 
 test('capture prepares graphics only after the essential HUD document loads', async () => {
@@ -137,6 +139,21 @@ test('transient metadata failures never unload or hide a working HUD', async () 
     assert.equal(hud.frame, frame);
     assert.equal(frame.hidden, false);
     assert.equal(frame.src, src);
+});
+
+test('metadata failures leave a frame with recent match data visible', async () => {
+    const hud = await viewer('', {id: 'battle-report', revision: 'one', opacity: 100});
+    const frame = hud.frame;
+    frame.finishLoad('dark');
+    frame.contentDocument.documentElement.dataset = {hudFrameAt: String(hud.now)};
+    await hud.poll(null);
+    await hud.poll(null, 4500);
+    assert.equal(frame.hidden, false);
+    frame.contentDocument.documentElement.dataset.hudFrameAt = String(hud.now);
+    await hud.poll(null, 7500);
+    assert.equal(frame.hidden, false);
+    await hud.poll(null, 600);
+    assert.equal(frame.hidden, true);
 });
 
 test('sustained outage hides once and recovery reuses the same frame without reload', async () => {
