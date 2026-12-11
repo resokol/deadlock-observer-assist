@@ -134,6 +134,28 @@ def test_checkboxes_save_only_selected_sections_at_same_url(tmp_path,monkeypatch
         window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(cup))
         key=window.tournament_broadcast_identifier()
         def choose(dialog):
+            from PySide6.QtCore import Qt
+            from PySide6.QtWidgets import QTreeWidget
+
+            tree = dialog.findChild(QTreeWidget, 'exportDatasetTree')
+            assert tree and tree.topLevelItemCount() == 6
+            assert tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 'graphics'
+            assert len({box.parentWidget() for box in window.graphics_boxes.values()}) == 3
+
+            def dataset(mode):
+                for index in range(tree.topLevelItemCount()):
+                    category = tree.topLevelItem(index)
+                    for item_index in range(category.childCount()):
+                        item = category.child(item_index)
+                        if item.data(0, Qt.ItemDataRole.UserRole) == mode:
+                            return item
+                raise AssertionError(mode)
+
+            tree.setCurrentItem(dataset('players-total'))
+            assert window.broadcast_mode.currentData() == 'players-total'
+            assert window.broadcast_tournament.currentData() == cup
+            tree.setCurrentItem(dataset('graphics'))
+            assert window.tournament_broadcast_identifier() == key
             for section,box in window.graphics_boxes.items():
                 box.setChecked(section in ('records','standings','live_players'))
             return QDialog.DialogCode.Accepted

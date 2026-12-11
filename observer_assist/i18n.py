@@ -2221,6 +2221,8 @@ CATALOG.update({
     'Выше ↑': 'Move up ↑',
     'Готово': 'Done',
     'Выбрать данные…': 'Choose data…',
+    'Наборы данных': 'Datasets',
+    'Игроки, команды и герои': 'Players, teams and heroes',
     'Данные': 'Data',
     'Ниже ↓': 'Move down ↓',
     'Порядок блоков (сверху вниз)': 'Block order (top to bottom)',

@@ -166,15 +166,15 @@
 .emd-paper .right.economy, .emd-paper .match-kills > .right { color: var(--right); }
 .emd-paper #paper-economy-lead {
     position: absolute;
-    left: 74px;
-    bottom: 1px;
+    left: 85px;
+    bottom: -1px;
     color: var(--left);
     font: 800 11px/1 var(--face);
     padding: 1px 4px;
     border: 1px solid #77684b;
 }
-.emd-paper #paper-economy-lead[data-side="3"] { left: auto; right: 74px; color: var(--right); }
-.emd-paper .hud-live-extras { position: absolute; inset: 58px 8px auto; height: 36px; margin: 0; display: block; }
+.emd-paper #paper-economy-lead[data-side="3"] { left: auto; right: 85px; color: var(--right); }
+.emd-paper .hud-live-extras { position: absolute; inset: 58px 8px auto; width: auto; height: 36px; margin: 0; display: block; }
 .emd-paper .hud-outlook {
     display: block;
     background: transparent;
@@ -462,9 +462,22 @@
 .emd-paper .vitals-dock #health-bar { position: relative; inset: auto; width: 480px; height: 110px; overflow: visible; background: none; border: 0; box-shadow: none; }
 .emd-paper #health-bar::before, .emd-paper #health-bar::after, .emd-paper #health-fill { display: none; }
 .emd-paper .paper-arc { position: absolute; inset: 0; width: 480px; height: 110px; }
-.emd-paper .health-line { position: absolute; inset: 24px 0 auto; display: flex; justify-content: center; padding: 0; background: none; }
-.emd-paper #health-value { color: #f2f1e8; font: 850 23px/1 var(--face); }
-.emd-paper #regen { position: absolute; right: 21px; top: 39px; color: #a7c7bd; transform: rotate(21deg); font: 700 17px/1 var(--face); }
+#hud.emd-paper .vitals-dock .health-bar .health-line {
+    inset: 21px 0 auto;
+    height: 23px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+}
+#hud.emd-paper .health-bar #health-value { color: #f2f1e8; font: 850 23px/1 var(--face); }
+#hud.emd-paper .vitals-dock .health-bar #regen {
+    right: 11px;
+    top: 55px;
+    color: #a7c7bd;
+    transform: rotate(29deg);
+    font: 700 16px/1 var(--face);
+}
 .emd-paper .vitals-dock #health-effects { position: absolute; inset: auto 0 100%; background: none; }
 .emd-paper .paper-tournament {
     position: absolute;
@@ -552,13 +565,17 @@
 
 #hud.emd-paper [data-team-plates] .team-logo {
     position: absolute;
-    inset: 20px 10px auto auto;
-    max-width: 20%;
+    inset: 43% 10px auto auto;
+    max-width: 23%;
     width: calc(31px * var(--team-logo-scale, 1));
-    max-height: 34px;
+    transform: translateY(-50%);
     box-sizing: border-box;
     padding: 2px;
     border: 1px solid #857252;
     background: #273432;
 }
 #hud.emd-paper [data-team-plates] .team.right .team-logo { inset-inline: 10px auto; }
+
+#hud.emd-paper [data-team-plates] .team:has(.team-logo:not([hidden])) > b {
+    max-width: calc(100% - min(25%, calc(31px * var(--team-logo-scale, 1) + 10px)));
+}

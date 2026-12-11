@@ -22,7 +22,7 @@ $compiler = Join-Path $compilerRoot 'ISCC.exe'
 $out = Join-Path $root 'build/studio-packages'
 $stat = Get-Content "$PSScriptRoot/dsm-client-config.json" -Raw | ConvertFrom-Json
 & ./release/windows/build-companions.ps1 -Product dsm -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -LicensePublicKey $stat.licenseKey -StatUpdatePublicKey $stat.updateKey -StatChannel $stat.channel -Activation $stat.activation -WithoutActivation -OutDir $out
-$setupName = 'Deadlock-Stat-Manager-Setup-1.0.82.exe'
+$setupName = 'Deadlock-Stat-Manager-Setup-1.0.83.exe'
 $dest = Join-Path $env:RUNNER_TEMP 'check-stat'
 $setup = Start-Process (Join-Path $out $setupName) -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dest`"" -Wait -PassThru
 if ($setup.ExitCode) { throw "$setupName installation failed: $($setup.ExitCode)" }

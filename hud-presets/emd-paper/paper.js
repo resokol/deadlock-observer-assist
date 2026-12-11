@@ -229,20 +229,27 @@ async function paintTitle(state) {
     }
 }
 
-function labelAbilities() {
+function labelAbilities(selected) {
     get('ability-slots').querySelectorAll('li').forEach((slot, index) => {
-        if (slot.querySelector('.paper-key')) return;
-        const key = document.createElement('span');
-        key.className = 'paper-key';
-        key.textContent = String(index + 1);
-        key.setAttribute('aria-hidden', 'true');
-        slot.prepend(key);
+        const binding = selected?.abilitySlots?.[index]?.key?.trim();
+        let label = slot.querySelector('.paper-key');
+        if (!binding) {
+            label?.remove();
+            return;
+        }
+        if (!label) {
+            label = document.createElement('span');
+            label.className = 'paper-key';
+            label.setAttribute('aria-hidden', 'true');
+            slot.prepend(label);
+        }
+        if (label.textContent !== binding) label.textContent = binding;
     });
 }
 
 export function paintPaperTheme(state) {
     if (!state.telemetry) return;
-    if (playerVisible) labelAbilities();
+    if (playerVisible) labelAbilities(state.telemetry.selected);
     showEconomyLead(state.telemetry, state.settings ?? {});
     if (!fullLayout) return;
     drawHealth(state.telemetry.selected);

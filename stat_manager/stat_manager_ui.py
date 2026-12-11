@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QPlainTextEdit, QSpinBox,
     QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
+    QTreeWidget, QTreeWidgetItem,
 )
 
 from observer_assist.activation_ui import ActivationAccess
@@ -1912,15 +1913,25 @@ class StatManagerWindow(QWidget):
         self.form_row(form,'Игроки',self.broadcast_player)
         self.broadcast_cohort.currentIndexChanged.connect(self.refresh_broadcast_players)
         self.broadcast_player.currentIndexChanged.connect(self.update_broadcast_links)
-        self.graphics_panel=QWidget()
-        grid=QGridLayout(self.graphics_panel)
-        grid.setContentsMargins(0,0,0,0)
-        self.graphics_boxes={}
-        for i,(key,caption) in enumerate(GRAPHICS_SECTIONS.items()):
-            box=self.texts.bind(QCheckBox(),caption)
-            grid.addWidget(box,i//2,i%2)
-            self.graphics_boxes[key]=box
-            box.clicked.connect(self.graphics_selection_changed)
+        self.graphics_panel = QWidget()
+        section_layout = QVBoxLayout(self.graphics_panel)
+        section_layout.setContentsMargins(0, 0, 0, 0)
+        section_layout.setSpacing(6)
+        self.graphics_boxes = {}
+        section_groups = (
+            ('Матч', ('live_players', 'last_match', 'mvp')),
+            ('Турнир', ('standings', 'series', 'matches', 'teamresults', 'tournament_stats', 'mega_summary')),
+            ('Игроки, команды и герои', ('players', 'teams', 'heroes', 'popular_heroes', 'winrate_leaders', 'records')),
+        )
+        for title, keys in section_groups:
+            group = self.texts.bind(QGroupBox(), title, 'setTitle')
+            grid = QGridLayout(group)
+            for index, key in enumerate(keys):
+                box = self.texts.bind(QCheckBox(), GRAPHICS_SECTIONS[key])
+                grid.addWidget(box, index // 2, index % 2)
+                self.graphics_boxes[key] = box
+                box.clicked.connect(self.graphics_selection_changed)
+            section_layout.addWidget(group)
         form.addRow(self.graphics_panel)
         self.graphics_panel.hide()
         self.broadcast_form=form
@@ -2391,7 +2402,54 @@ class StatManagerWindow(QWidget):
         layout = QVBoxLayout(dialog)
         settings = self.categories['Выгрузки']
         index = settings.indexOf(self.export_selection)
-        layout.addWidget(self.export_selection)
+        panels = QHBoxLayout()
+        panels.setSpacing(14)
+        layout.addLayout(panels, 1)
+
+        tree = QTreeWidget(dialog)
+        tree.setObjectName('exportDatasetTree')
+        tree.setAccessibleName(self.t('Наборы данных'))
+        tree.setHeaderHidden(True)
+        tree.setUniformRowHeights(True)
+        tree.setIndentation(17)
+        tree.setStyleSheet('QTreeWidget#exportDatasetTree::item { min-height: 22px; }')
+        tree.setMinimumWidth(255)
+        current_mode = self.broadcast_mode.currentData()
+        for _, name, modes in EXPORT_CATEGORIES:
+            group = QTreeWidgetItem(tree, [self.t(name)])
+            group.setFlags(group.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+            for mode, caption in modes:
+                item = QTreeWidgetItem(group, [self.t(caption)])
+                item.setToolTip(0, self.t(caption))
+                item.setData(0, Qt.ItemDataRole.UserRole, mode)
+                if mode == current_mode:
+                    group.setExpanded(True)
+                    tree.setCurrentItem(item)
+
+        def choose(item, _previous):
+            mode = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+            if mode and mode != self.broadcast_mode.currentData():
+                self.select_broadcast_mode(mode)
+
+        def toggle_group(item, _column):
+            if item.childCount():
+                item.setExpanded(not item.isExpanded())
+
+        tree.currentItemChanged.connect(choose)
+        tree.itemClicked.connect(toggle_group)
+        panels.addWidget(tree, 2)
+
+        filters = QScrollArea(dialog)
+        filters.setWidgetResizable(True)
+        filters.setFrameShape(QFrame.Shape.NoFrame)
+        self.broadcast_form.setRowVisible(self.broadcast_category, False)
+        self.broadcast_form.setRowVisible(self.broadcast_mode, False)
+        filters.setWidget(self.export_selection)
+        filters.viewport().setAutoFillBackground(False)
+        self.export_selection.setAutoFillBackground(False)
+        panels.addWidget(filters, 3)
+        dialog.setMinimumWidth(740)
+        dialog.resize(780, 520)
         done = QPushButton(self.t('Готово'))
         done.clicked.connect(dialog.accept)
         layout.addWidget(done)
@@ -2406,6 +2464,9 @@ class StatManagerWindow(QWidget):
             self.graphics_editing=False
             self.graphics_scope=None
             self.update_broadcast_links()
+            filters.takeWidget()
+            self.broadcast_form.setRowVisible(self.broadcast_category, True)
+            self.broadcast_form.setRowVisible(self.broadcast_mode, True)
             settings.insertWidget(index, self.export_selection)
             self.export_selection.show()
             dialog.deleteLater()
