@@ -110,7 +110,26 @@ def graphics_document(store, identifier, sections=DEFAULT_GRAPHICS_SECTIONS, liv
             # MVP is always the actual MVP of the most recent completed match
             # in the selection, not a player arbitrarily declared MVP by a filter.
             mvp=next(iter(final_rows('mvp')),None) if match else None
-            last_match=({'match_id':match['match_id'],'players':final_rows('players'),'teams':final_rows('teams')} if match else None)
+            last_match = None
+            if match and selected.intersection(('last_match', 'mega_summary')):
+                teams = final_rows('teams')
+                # Only a complete side with known kills can supply a final score.
+                kills = {row['side']: row['kills'] for row in teams
+                         if row['players'] == 6 and type(row['kills']) is int}
+                duration = match['duration_seconds']
+                clock = None
+                if duration is not None:
+                    minutes, seconds = divmod(int(duration), 60)
+                    clock = f'{minutes:02d}:{seconds:02d}'
+                last_match = {
+                    'match_id': match['match_id'],
+                    'amber_kills': kills.get(2),
+                    'sapphire_kills': kills.get(3),
+                    'duration_seconds': duration,
+                    'duration_clock': clock,
+                    'players': final_rows('players'),
+                    'teams': teams,
+                }
             if 'last_match' in selected:data['last_match']=last_match
             if 'mvp' in selected:data['mvp']=mvp
         for kind in ('records','standings','series','matches','teamresults','players','teams'):

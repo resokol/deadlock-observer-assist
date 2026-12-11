@@ -99,21 +99,38 @@ def test_combined_tournament_graphics_over_lan(tmp_path):
     import json
     from urllib.request import urlopen
     from stat_manager.network_export import start_export
-    from stat_manager.tournament_exports import graphics_document
+    from stat_manager.tournament_exports import graphics_document, graphics_table
 
     with closing(HistoryStore(tmp_path/'history.db')) as db:
         cup=db.save_tournament('Cup')
         other=db.save_tournament('Other')
-        match={'matchId':'12000001','teams':roster(),'gameClock':'10:00','matchEnded':True,'winningSide':2}
+        teams = roster()
+        for player in teams[0]['players']:
+            player['kills'] = 7
+        teams[1]['players'][0]['kills'] = 0
+        for player in teams[1]['players'][1:]:
+            player['kills'] = 7
+        match={'matchId':'12000001','teams':teams,'gameClock':'43:16','matchEnded':True,'winningSide':2}
         db.record_match(match,tournament_id=cup)
         assert graphics_document(db,f'graphics-{other}')['last_match'] is None
-        db.record_match({**match,'matchId':'12000002'},tournament_id=other)
+        partial = roster()
+        partial[1]['players'][0].pop('kills')
+        db.record_match({**match, 'matchId':'12000002', 'gameClock':None, 'teams':partial}, tournament_id=other)
+        old_final = graphics_document(db, f'graphics-{other}')['last_match']
+        assert old_final['amber_kills'] == 0 and old_final['sapphire_kills'] is None
+        assert old_final['duration_seconds'] is None and old_final['duration_clock'] is None
         with closing(start_export('127.0.0.1/8','test',lambda:{},port=0,
                                   graphics=lambda key:graphics_document(db,key))) as lan:
             with urlopen(lan.profile_url(f'graphics-{cup}','json')) as response:
                 data=json.load(response)
             assert data['last_match']['match_id']==data['mvp']['match_id']=='12000001'
             assert len(data['last_match']['players'])==12 and len(data['last_match']['teams'])==2
+            assert (data['last_match']['amber_kills'], data['last_match']['sapphire_kills']) == (42, 35)
+            assert data['last_match']['duration_seconds'] == 2596
+            assert data['last_match']['duration_clock'] == '43:16'
+            headers, rows = graphics_table(data)
+            summary = next(row for row in profile_rows(headers, rows) if row['section'] == 'last_match')
+            assert (summary['amber_kills'], summary['sapphire_kills'], summary['duration_clock']) == (42, 35, '43:16')
             assert len(data['popular_heroes'])==len(data['winrate_leaders'])==5
             assert all(h['picks']==2 and h['win_rate']==50 for h in data['popular_heroes'])
 
@@ -454,7 +471,7 @@ def test_named_exports_keep_independent_sections_filters_and_lan_links(tmp_path,
                 return QDialog.DialogCode.Rejected if cancel else QDialog.DialogCode.Accepted
             monkeypatch.setattr(QDialog, 'exec', interact)
 
-        configure('Эфир', ('matches', 'tournament_stats'), 'Final')
+        configure('Эфир', ('matches', 'tournament_stats', 'last_match'), 'Final')
         next(button for button in window.findChildren(QPushButton) if button.text() == 'Новый набор…').click()
         first = window.named_dataset_selector.currentData()
         assert not window.named_dataset_links['api'][1].isEnabled()
@@ -484,6 +501,10 @@ def test_named_exports_keep_independent_sections_filters_and_lan_links(tmp_path,
         assert document == read(api_url)
         assert document['id'] == first and document['name'] == 'Эфир'
         assert document['tournament_stats']['matches'] == 1
+        assert document['last_match']['match_id'] == '12000002'
+        assert (document['last_match']['amber_kills'], document['last_match']['sapphire_kills']) == (0, 0)
+        assert document['last_match']['duration_seconds'] == 120
+        assert document['last_match']['duration_clock'] == '02:00'
         assert document['scope']['stage'] == 'Final'
         assert 'matches' in document and 'popular_heroes' not in document
         second_document = read(server.dataset_url(second))
