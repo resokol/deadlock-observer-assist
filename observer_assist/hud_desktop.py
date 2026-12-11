@@ -138,7 +138,7 @@ class ObsCaptureWindow(QObject):
         # (not a Tool or capture-excluded window) and its stable title/HWND.
         self.view = QWebEngineView()
         self.view.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint |
-                                 Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus)
+                                 Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.view.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -175,10 +175,17 @@ class ObsCaptureWindow(QObject):
     def _refresh_source(self):
         if self._closing:
             return
-        if self._live_available is not None and self._live_available():
-            self._live_seen = True
-        # Show a clearly labelled test HUD while waiting for the first native
-        # match. Once live, a transient disconnect must not put test data on air.
+        if self._live_available is not None and not self._live_seen:
+            if self._live_available():
+                self._live_seen = True
+            elif self.api is not None:
+                foreground = self.api.foreground_snapshot()
+                # A real game can become active before its first native
+                # packet. Never paint demonstration players over its HUD.
+                if isinstance(foreground, WindowSnapshot) and foreground.title.casefold() == 'deadlock':
+                    self._live_seen = True
+        # Open the live/waiting route when the native match or game arrives.
+        # Once live, a transient disconnect must not put test data on air.
         preview = self._forced_preview or (self._live_available is not None and not self._live_seen)
         if preview != self._preview:
             self._preview = preview

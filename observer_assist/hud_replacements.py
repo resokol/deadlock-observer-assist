@@ -24,10 +24,10 @@ def native_replacements(package,values,variant=None):
     result={}
     for _,custom,native in groups:
         visible=all(values.get(k) is not False for k in custom)
-        if any(k in custom for k in ('showMatchBar','showRoster')) and variant in ('player','minimap','telemetry','center-vitals'):
+        if any(k in custom for k in ('showMatchBar','showRoster')) and variant in ('player','minimap','telemetry'):
             visible=False
         if 'showObjectiveHealth' in custom:
-            visible=visible and values.get('showObjectives') is not False and variant not in ('player','minimap','telemetry','center-vitals')
+            visible=visible and values.get('showObjectives') is not False and variant not in ('player','minimap','telemetry')
         # An explicit hidden parent or a disabled child must restore its
         # corresponding stock panel; a later shown child cannot undo that.
         for element in native:result[element]=result.get(element,False) or not visible

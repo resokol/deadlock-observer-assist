@@ -32,7 +32,7 @@ def test_capture_is_a_normal_window_with_stable_title_and_live_active_route(monk
     view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_TranslucentBackground)
     assert flags & Qt.WindowType.WindowTransparentForInput
     assert flags & Qt.WindowType.WindowDoesNotAcceptFocus
-    assert not flags & Qt.WindowType.WindowStaysOnTopHint
+    assert flags & Qt.WindowType.WindowStaysOnTopHint
     view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     view.setFocusPolicy.assert_called_once_with(Qt.FocusPolicy.NoFocus)
@@ -175,4 +175,33 @@ def test_capture_auto_preview_switches_to_live_and_does_not_show_demo_on_dropout
         assert view.setUrl.call_args.args[0].query()=='preview=1'
         capture.set_source(False)
         assert view.setUrl.call_args.args[0].query()==''
+    finally:capture.close()
+
+
+def test_capture_never_places_demo_players_over_a_focused_game(monkeypatch):
+    from observer_assist.capture import WindowSnapshot
+    from observer_assist.profile import Rect
+    owner=QObject()
+    view,page,api=Mock(),Mock(),Mock()
+    live=Mock(return_value=False)
+    api.foreground_snapshot.return_value=None
+    monkeypatch.setattr(hud_desktop,'QWebEngineView',Mock(return_value=view))
+    monkeypatch.setattr(hud_desktop,'HudPage',Mock(return_value=page))
+    monkeypatch.setattr(hud_desktop,'QTimer',Mock(side_effect=[Mock(),Mock()]))
+    capture=hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557',owner,live_available=live,api=api)
+    try:
+        assert view.setUrl.call_args.args[0].query()=='preview=1'
+        # The first native frame may be delayed. When the game comes to the
+        # foreground, switch to the transparent live/waiting route anyway.
+        api.foreground_snapshot.return_value=WindowSnapshot(20,42,Rect(0,0,1920,1080),96,True,False,'Deadlock')
+        capture._refresh_source()
+        assert view.setUrl.call_args.args[0].query()==''
+        live.return_value=True
+        capture._refresh_source()
+        live.return_value=False
+        api.foreground_snapshot.return_value=None
+        capture._refresh_source()
+        assert view.setUrl.call_args.args[0].query()==''
+        capture.set_source(True)  # Explicit operator-selected test output remains available.
+        assert view.setUrl.call_args.args[0].query()=='preview=1'
     finally:capture.close()

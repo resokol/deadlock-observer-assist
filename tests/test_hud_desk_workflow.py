@@ -330,3 +330,27 @@ def test_tournament_delete_has_backup_and_preserves_catalog_and_active_header(ma
         assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
     desk.set_tournament(second)
     assert manager.header_tournament.toolTip()=='Турнир: Second Cup'
+
+
+@pytest.mark.parametrize('package_id', ['battle-report','battle-report-emd'])
+def test_center_vitals_keeps_full_hud_replacements(manager, package_id, tmp_path):
+    # Center-vitals is the *full* HUD with relocated health, not an isolated
+    # health source. The stock top bar and objective HP must not overlap it.
+    from runpy import run_path
+    pack=run_path(str(Path(__file__).resolve().parents[1]/"hud-presets"/"pack.py"))["pack"]
+    path=tmp_path/f"{package_id}.zip"
+    pack(package_id,path)
+    package=manager.hud_packages.install(path)
+    assert package.stock_center_vitals
+    manager.hud_packages.activate(package_id)
+    manager.hud_packages.set_variant(package_id, 'center-vitals')
+    manager.settings.setValue(f'customHud/{package_id}/nativeReplacement',True)
+    values=manager.hud_packages.settings(package_id)
+    manager.hud_packages.set_settings(package_id,{**values,'showMatchBar':True,'showRoster':True,'showObjectives':True,'showObjectiveHealth':True})
+    _,options=manager._full_launch_options()
+    assert options['native_hud']['elements']['topBar'] is False
+    assert options['native_hud']['elements']['objectiveHealth'] is False
+    # A genuinely isolated player source still leaves the stock top bar.
+    manager.hud_packages.set_variant(package_id,'player')
+    _,options=manager._full_launch_options()
+    assert options['native_hud']['elements']['topBar'] is True
