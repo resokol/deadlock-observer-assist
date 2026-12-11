@@ -86,9 +86,11 @@ def test_library_uses_one_capture_window_persists_settings_and_keeps_active_hud(
 
     class Capture(QObject):
         closed = Signal()
-        def __init__(self, url, owner, *, size):
+        def __init__(self, url, owner, *, size, preview=False):
             super().__init__(owner)
             self.url, self.size = url, size
+            self.initial_preview=preview
+            self.set_source=Mock()
             self.show = Mock()
             self.set_size = Mock()
             captures.append(self)
@@ -105,7 +107,11 @@ def test_library_uses_one_capture_window_persists_settings_and_keeps_active_hud(
         library.obs_capture.click()
         assert len(captures) == 1
         active = captures[-1]
-        assert active.size == (1920, 1080)
+        assert active.size == (1920, 1080) and active.initial_preview is False
+        library.obs_source.setCurrentIndex(1)
+        active.set_source.assert_called_with(True)
+        library.obs_source.setCurrentIndex(0)
+        active.set_source.assert_called_with(False)
         assert library.obs_capture.text() == 'Закрыть окно захвата OBS'
         # The window follows shared server metadata; changing the package/variant
         # must not recreate the capture window or change the stable title/URL.

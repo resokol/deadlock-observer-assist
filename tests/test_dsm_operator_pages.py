@@ -223,8 +223,7 @@ def test_latest_result_tracks_finals_across_restart(tmp_path):
         assert list(rows)[0][headers.index('match_id')] == '71'
         window.stop()
         window.restore_connection()
-        assert calls == ['panorama']
-        assert window.sections.currentIndex() == window.page_indexes['settings']
+        assert calls == ['panorama','panorama']
     finally:
         window.close()
 

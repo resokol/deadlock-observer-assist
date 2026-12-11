@@ -40,7 +40,23 @@ PANORAMA_ROUTES = {'match': '/api/v1/stats', 'heroes': '/api/v1/hero-stats', 're
                    'pov': '/api/v1/pov/match', 'hud': '/api/v1/stats/all', 'overlays': '/api/v1/overlays'}
 
 
+def normalize_hud_source(url):
+    url=str(url or '').strip()
+    if '://' in url:return url
+    try:
+        raw=urlsplit('//'+url)
+        if raw.username is not None or raw.password is not None or raw.path or raw.query or raw.fragment:raise ValueError()
+        host=raw.hostname
+        address=IPv4Address(host)
+        if not (address.is_loopback or any(address in network for network in _SYNC_NETWORKS)):raise ValueError()
+        port=raw.port or (53557 if address.is_loopback else 53558)
+        return f'http://{address}:{port}/api/v1/stats'
+    except (ValueError,TypeError):
+        raise ValueError('Укажите локальный IPv4 HUD Manager или действующий URL JSON.') from None
+
+
 def panorama_endpoints(url):
+    url=normalize_hud_source(url)
     source = urlsplit(url)
     if source.scheme not in ('http', 'https') or not source.hostname:
         raise ValueError('Вставьте URL JSON из HUD Manager.')
@@ -65,7 +81,7 @@ _SYNC_NETWORKS = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168
 def tournament_sync_endpoint(url):
     """Construct one companion endpoint from the operator-selected HUD source only."""
     try:
-        source = urlsplit(url)
+        source = urlsplit(normalize_hud_source(url))
         if source.scheme not in ('http', 'https') or not source.hostname or source.username is not None or source.password is not None:
             return None
         # The HUD shares direct loopback/private IPv4 URLs; no DNS resolution or
@@ -78,7 +94,7 @@ def tournament_sync_endpoint(url):
         if source.port is None:
             return None
         keys = parse_qs(source.query, keep_blank_values=True).get('token', [])
-        if len(keys) > 1 or keys and (not keys[0] or not keys[0].isascii()) or not local and not keys:
+        if len(keys) > 1 or keys and (not keys[0] or not keys[0].isascii()):
             return None
         query = urlencode({'token': keys[0]}) if keys else ''
         return urlunsplit(source._replace(path=TOURNAMENT_SYNC_ROUTE, query=query, fragment=''))

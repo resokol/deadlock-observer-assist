@@ -53,7 +53,8 @@ def test_tournament_lan_opt_in_auth_no_stream_or_write(tmp_path):
 @pytest.mark.parametrize('source,expected', [
     ('http://127.0.0.1:53557/api/v1/stats', 'http://127.0.0.1:53557/api/v1/tournament-sync'),
     ('http://192.168.1.3:53558/api/v1/stats/all?token=a%2Bb&field=x', 'http://192.168.1.3:53558/api/v1/tournament-sync?token=a%2Bb'),
-    ('http://192.168.1.3:53558/api/v1/stats', None),
+    ('http://192.168.1.3:53558/api/v1/stats', 'http://192.168.1.3:53558/api/v1/tournament-sync'),
+    ('192.168.1.3','http://192.168.1.3:53558/api/v1/tournament-sync'),
     ('https://example.com/api/v1/stats?token=secret', None),
     ('http://foo:bar@127.0.0.1:53557/api/v1/stats', None),
     ('http://192.168.1.3:53558/api/v1/stats?token=a&token=b', None),
@@ -326,3 +327,24 @@ def test_automatic_hud_final_reaches_stat_database_and_analytics(tmp_path):
             if thread.ident:thread.join(8)
             panel.stop();panel.close();lane.close();bridge.close();backup.close();dsm.close()
         assert not thread.is_alive()
+
+
+def test_read_only_hud_feed_works_by_ip_without_token(tmp_path):
+    data=document(tmp_path)
+    export=StatsLanServer('127.0.0.1/8',None,lambda:{'matchId':'12'},port=0,
+                         tournament_snapshot=lambda:data,read_only_local=True)
+    try:
+        assert '?' not in export.url
+        assert worker.normalize_hud_source('192.168.1.3')=='http://192.168.1.3:53558/api/v1/stats'
+        assert worker.get_tournament_sync(worker.tournament_sync_endpoint(export.url))==data
+        assert json.load(urlopen(export.url,timeout=2))['matchId']=='12'
+        # Old copied URLs survive the rollout.
+        assert json.load(urlopen(export.url+'?token=old',timeout=2))['matchId']=='12'
+        with pytest.raises(HTTPError) as err:
+            urlopen(Request(export.url,headers={'Host':'other.invalid'}),timeout=2)
+        assert err.value.code==403
+        with pytest.raises(HTTPError):
+            urlopen(Request(export.url,data=b'{}'),timeout=2)
+    finally:export.close()
+    with pytest.raises(ValueError):
+        StatsLanServer('127.0.0.1/8',None,lambda:{},port=0,read_only_local=True,allow_routed_lan=True)

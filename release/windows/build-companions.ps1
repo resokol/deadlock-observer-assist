@@ -75,7 +75,7 @@ try {
             $version = & $Python -c "from observer_assist._companion_release import RELEASE; print(RELEASE['version'])"
             if ($LASTEXITCODE -ne 0) { throw "Could not read $($target.Binary) version" }
             & $Python -m PyInstaller --clean --noconfirm --onedir --windowed --noupx --name $target.Binary `
-                --icon $icon --collect-data $packaged --paths $stage `
+                --icon $icon --collect-data $packaged --collect-data observer_assist --paths $stage `
                 --distpath $dist --workpath (Join-Path $work 'cache') --specpath (Join-Path $work 'spec') launcher.py
             if ($LASTEXITCODE -ne 0) { throw "Windows build failed for $($target.Binary)" }
         } finally { Pop-Location }

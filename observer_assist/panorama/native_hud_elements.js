@@ -10,6 +10,8 @@ function doaNativeHudPanels(hud, minimap, options) {
         health: ['health_and_abilities_container'],
         abilities: ['hud_signature'],
         items: ['hud_passive_items', 'ActiveAbilitiesMenu', 'ModsContainer'],
+        passiveItems: ['hud_passive_items', 'ModsContainer'],
+        activeItems: ['ActiveAbilitiesMenu'],
         stats: ['hudPlayerStats', 'hudActivePlayerStats', 'gold_and_ap_container', 'APContainer'],
         killFeed: ['DataFeed'],
         spectatorControls: ['spectate_bar'],
@@ -22,6 +24,8 @@ function doaNativeHudPanels(hud, minimap, options) {
         if (typeof enabled !== 'boolean') continue;
         const targets = enabled ? show : hide;
         for (const id of ids) {
+            if (key === 'items' && ((id === 'ActiveAbilitiesMenu' && typeof options.elements?.activeItems === 'boolean') ||
+                (id !== 'ActiveAbilitiesMenu' && typeof options.elements?.passiveItems === 'boolean'))) continue;
             const panel = key === 'minimap' ? minimap : hud.FindChildTraverse(id);
             if (panel?.IsValid()) targets.push(panel);
         }

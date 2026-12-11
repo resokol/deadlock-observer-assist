@@ -332,11 +332,9 @@ class HistoryPanel(QWidget):
         actions.addWidget(self.result_button)
         self.export_menu = self._menu_button(actions, 'Экспорт')
         self._menu_action(self.export_menu, 'Сохранить CSV…', lambda: self.choose_export('csv'))
-        self._menu_action(self.export_menu, 'Сохранить JSON…', lambda: self.choose_export('json'))
         self.export_menu.addSeparator()
         self.tournament_buttons = [
             self._menu_action(self.export_menu, 'URL турнира · JSON', lambda: self.copy_tournament('json')),
-            self._menu_action(self.export_menu, 'URL турнира · CSV', lambda: self.copy_tournament('csv')),
         ]
         self.tournament_menu = self._menu_button(actions, 'Турниры')
         self._menu_action(self.tournament_menu, 'Турнир для матчей…', self.edit_tournament).setEnabled(self.store is not None)
@@ -727,7 +725,6 @@ class HistoryPanel(QWidget):
         layout.addWidget(notice)
         buttons = QDialogButtonBox()
         csv_button = buttons.addButton(self.t('Сохранить CSV…'), QDialogButtonBox.ButtonRole.ActionRole)
-        json_button = buttons.addButton(self.t('Сохранить JSON…'), QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(self.t('Закрыть'), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -768,7 +765,6 @@ class HistoryPanel(QWidget):
         def render():
             replace_rows(view, tuple(map(self.t, captions)), table_rows())
             csv_button.setEnabled(bool(selected()))
-            json_button.setEnabled(bool(selected()))
 
         def reload():
             try:
@@ -797,7 +793,6 @@ class HistoryPanel(QWidget):
         chooser.currentIndexChanged.connect(render)
         refresh.clicked.connect(reload)
         csv_button.clicked.connect(lambda: export('csv'))
-        json_button.clicked.connect(lambda: export('json'))
         reload()
         dialog.exec()
         dialog.deleteLater()

@@ -1185,7 +1185,7 @@ def test_batch_export_button_uses_local_history_and_folder(window, app, monkeypa
     window.open_export_tool('data')
     window.show()
     app.processEvents()
-    assert window.batch_csv_button.isVisible()
+    assert not window.batch_csv_button.isVisible()
     dialogs = []
     monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: str(output))
     monkeypatch.setattr(QMessageBox, 'information', lambda *a: dialogs.append(a))
@@ -1342,7 +1342,7 @@ def test_export_categories_and_automatic_real_preview(window,app):
     assert len(model.rows)==1 and model.rows[0][0]=='First Blood'
     assert model.export_headers==TEAM_RESULT_FIELDS
     assert window.broadcast_preview_count.text()==window.t('Показано {shown} из {total} строк · {columns} столбцов',shown=1,total=1,columns=len(TEAM_RESULT_FIELDS))
-    assert window.broadcast_save['csv'].isVisible() and window.broadcast_save['json'].isVisible()
+    assert window.broadcast_save['csv'].isVisible() and not window.broadcast_save['json'].isVisible()
     for width in (1120,710):
         window.resize(width,760);app.processEvents()
         assert window.width()==width
@@ -1357,7 +1357,7 @@ def test_export_categories_and_automatic_real_preview(window,app):
         if model.rows and model.export_headers[0]=='match_id':break
         QTest.qWait(30)
     assert model.rows[0][0]=='101'
-    assert window.broadcast_save['json'].isVisible()
+    assert not window.broadcast_save['json'].isVisible()
     assert 'HUD' in window.broadcast_preview_count.text()
 
 

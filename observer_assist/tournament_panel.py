@@ -323,7 +323,7 @@ class TournamentPanel(QWidget):
         self._tournament_form.setRowVisible(self.win_points,False)
         self._tournament_form.setRowVisible(self.loss_points,False)
         for row in (self._legacy_team_row,self.player_name,self.player_account,self.add_player,
-                    self.rename_team,self._legacy_logo_row,self.edit_nickname):
+                    self.rename_team,self._legacy_logo_row,self.edit_nickname,self.edit_nickname_scale):
             self._roster_form.setRowVisible(row,False)
 
     @staticmethod

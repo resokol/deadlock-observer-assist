@@ -198,7 +198,8 @@ class HudManager(QWidget):
                 control.setValue(self.settings.value(key, 0, type=int))
                 control.valueChanged.connect(self._change_series)
         series_layout.addLayout(controls)
-        match_layout.addWidget(series)
+        series.hide()
+        self.legacy_series_controls=series
         self.series_best_of.currentIndexChanged.connect(self._change_series)
         self._change_series()
 
@@ -219,7 +220,8 @@ class HudManager(QWidget):
             folders=(database_path.with_suffix('.recovery').name,'history-backups'))
         self.database_directory = self.database_storage.prepare()
         database_path = self.database_directory / database_path.name
-        match_layout.addWidget(database_directory_controls(self,self.database_storage,lambda value:ui_text(self,value)))
+        self.database_directory_panel=database_directory_controls(self,self.database_storage,lambda value:ui_text(self,value))
+        self.database_directory_panel.hide()
         self._match_backup_path = database_path.with_name('history.sqlite3')
         self._backup_timer = QTimer(self, interval=1000)
         self._backup_timer.timeout.connect(self._refresh_backup_status)
@@ -249,7 +251,7 @@ class HudManager(QWidget):
         data_layout.setContentsMargins(0, 0, 0, 0)
         data_layout.addWidget(statistics)
         data_layout.addWidget(match_group)
-        data_layout.addWidget(self.tournaments.dsm_panel)
+        self.tournaments.dsm_panel.hide()
 
         modules = QGroupBox('Модули')
         modules_layout = QVBoxLayout(modules)
@@ -357,8 +359,12 @@ class HudManager(QWidget):
             heading=QLabel(label+'\n'+description);heading.setWordWrap(True)
             form.addRow(heading,button)
         settings_layout.addWidget(game)
-        settings_layout.addWidget(self.minimap_appearance)
-        settings_layout.addWidget(launch_group)
+        hud_layout.addWidget(self.minimap_appearance)
+        hud_layout.addWidget(launch_group)
+        # Per-player nickname scaling belongs to the graphic workspace.
+        self.hud_library.nickname_scale_button=QPushButton('Размер ника игрока…')
+        self.hud_library.nickname_scale_button.clicked.connect(self._edit_hud_nickname_scale)
+        hud_layout.addWidget(self.hud_library.nickname_scale_button)
         self._settings_section = self._add_section('Настройки', settings_page)
         self._advanced_button = self._sections.button(self._settings_section)
         self._sections.button(self._sync_section).hide()
@@ -390,6 +396,12 @@ class HudManager(QWidget):
         self._external_timer.timeout.connect(self._prepare_external_profile)
         if self._external_profile:
             self._external_timer.start()
+        self.hud_library.active_changed.connect(self._load_hud_native_controls)
+        for widget in (self.minimap_background,self.custom_minimap_backdrop,self.minimap_numbers,
+                       self.minimap_colors,self.minimap_in_broadcast,self.minimap_for_observer,self.selective_hud):
+            signal=widget.currentIndexChanged if isinstance(widget,QComboBox) else widget.toggled
+            signal.connect(self._save_hud_native_controls)
+        self._load_hud_native_controls(self.hud_library.selector.currentData())
         self._set_work_mode(self.settings.value('hudWorkMode') == 'json')
         self.language = LanguageController(self, self.settings)
         self._header_actions.insertWidget(1, self.language.selector)
@@ -755,6 +767,33 @@ class HudManager(QWidget):
         self.tournaments.apply_shared(state)
         self._show_synced_series(series)
 
+    def _edit_hud_nickname_scale(self):
+        from PySide6.QtWidgets import QDialog,QDialogButtonBox
+        from .tournaments import DEFAULT_NICKNAME_SCALE, MIN_NICKNAME_SCALE, MAX_NICKNAME_SCALE
+        if self.tournaments._slave:return
+        tid=self.tournaments.tournament.currentData()
+        tournament=self.tournament_store.get(tid)
+        if not tournament:
+            QMessageBox.information(self,'Размер ника игрока','Сначала выберите активный турнир.');return
+        dlg=QDialog(self);dlg.setWindowTitle('Размер ника игрока');form=QFormLayout(dlg)
+        players=QComboBox()
+        for team in tournament['teams']:
+            if team.get('archived'):continue
+            for player in team['players']:
+                if not player.get('archived'):
+                    players.addItem(f"{team['name']} · {player.get('displayName') or player['name']}",(team['id'],player['id'],player.get('nicknameScale',DEFAULT_NICKNAME_SCALE)))
+        if not players.count():
+            QMessageBox.information(self,'Размер ника игрока','В турнире нет игроков.');return
+        scale=QSpinBox();scale.setRange(MIN_NICKNAME_SCALE,MAX_NICKNAME_SCALE);scale.setSuffix(' %')
+        def current():scale.setValue(players.currentData()[2])
+        players.currentIndexChanged.connect(current);current()
+        form.addRow('Игрок',players);form.addRow('Размер',scale)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept);buttons.rejected.connect(dlg.reject);form.addRow(buttons)
+        if dlg.exec()==QDialog.DialogCode.Accepted:
+            team,player,_=players.currentData()
+            self.tournaments._action(lambda:self.tournament_store.set_player_nickname_scale(tid,team,player,scale.value()))
+
     def _minimap_appearance_controls(self):
         group = QGroupBox('Миникарта')
         layout = QFormLayout(group)
@@ -793,7 +832,7 @@ class HudManager(QWidget):
         self.native_hud_elements = {}
         captions = (
             'Миникарта', 'Верхняя панель', 'Здоровье', 'Способности', 'Предметы', 'Статистика',
-            'Лента событий', 'Управление наблюдателя', 'Объявления', 'Чат', 'Здоровье объектов',
+            'Лента событий', 'Управление наблюдателя', 'Объявления', 'Чат', 'Здоровье объектов', 'Инвентарь', 'Активные предметы',
         )
         for element, title in zip(NATIVE_HUD_ELEMENTS, captions):
             control = QComboBox()
@@ -1010,7 +1049,35 @@ class HudManager(QWidget):
             options['native_hud'] = {**(native_options or {}), 'customMinimapBackdrop': contour}
         return selective, options
 
+    def _native_controls(self):
+        return {
+            'nativeBackground':self.minimap_background,'nativeBackdrop':self.custom_minimap_backdrop,
+            'nativeNumbers':self.minimap_numbers,'nativeMinimapColors':self.minimap_colors,
+            'nativeNumbersBroadcast':self.minimap_in_broadcast,'nativeNumbersObserver':self.minimap_for_observer,
+            'nativeSelective':self.selective_hud,
+        }
+
+    def _load_hud_native_controls(self,ident):
+        values=self.hud_library.native_options(ident)
+        for key,control in self._native_controls().items():
+            with QSignalBlocker(control):
+                if isinstance(control,QComboBox):control.setCurrentIndex(max(0,control.findData(values[key])))
+                else:control.setChecked(values[key])
+        self.custom_minimap_backdrop.setEnabled(self.minimap_background.isChecked())
+        mode=self.minimap_numbers.currentData()
+        self.minimap_for_observer.setEnabled(mode!='off');self.minimap_in_broadcast.setEnabled(mode!='off')
+        self.minimap_numbers_hint.setVisible(mode!='off')
+        if self._telemetry:self._telemetry.set_native_minimap_colors(self.minimap_colors.currentData()=='native')
+        self._refresh_local_minimap()
+
+    def _save_hud_native_controls(self,*_):
+        ident=self.hud_library.selector.currentData()
+        if ident:
+            self.hud_library.save_native_options(ident,{key:control.currentData() if isinstance(control,QComboBox)
+                else control.isChecked() for key,control in self._native_controls().items()})
+
     def _configuration_saved(self):
+        self._load_hud_native_controls(self.hud_library.selector.currentData())
         if self._telemetry is not None:
             # State streaming polls the resolved configuration on every change.
             self._telemetry.publish_hud_settings()
@@ -1373,6 +1440,7 @@ def main():
     except (OSError, ValueError) as exc:
         window.hud_library.show_message(f'Сервер HUD недоступен. {exc}')
     window.show()
+    window.live_stats.start_automatic_lan()
     return app.exec()
 
 

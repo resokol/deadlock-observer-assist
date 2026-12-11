@@ -6,6 +6,19 @@ const preview = params.get('preview') === '1';
 const packageId = params.get('package');
 const variant = params.get('variant');
 const desktop = params.get('desktop') === '1';
+const fit = params.get('fit') === '1';
+function fitFrame(candidate) {
+    if (!fit || !candidate) return;
+    const scale = Math.min(innerWidth / 1920, innerHeight / 1080);
+    if (!(scale > 0)) return;
+    Object.assign(candidate.style, {
+        width: '1920px', height: '1080px', inset: 'auto',
+        left: ((innerWidth - 1920 * scale) / 2) + 'px',
+        top: ((innerHeight - 1080 * scale) / 2) + 'px',
+        transformOrigin: 'top left', transform: 'scale(' + scale + ')'
+    });
+}
+if (fit) { fitFrame(frame); window.addEventListener('resize', () => fitFrame(frame)); }
 // Browser and OBS window capture get the same operator graphic above the
 // active HUD. Desktop has its own prepared native layer; previews stay pure.
 const observer = document.getElementById('observer-layer');
@@ -124,6 +137,7 @@ async function update() {
             frame = next;
             activeUrl = url;
             previous.replaceWith(next);
+            fitFrame(next);
         } else {
             frame.style.opacity = opacity;
             showFrame(frame);

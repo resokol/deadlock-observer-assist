@@ -386,51 +386,23 @@ def test_fade_duration_persists_and_updates_live_graphics(tmp_path):
         second.close()
 
 
-def test_saved_hud_stats_feed_key_visible_and_stable_until_update(tmp_path, monkeypatch):
+def test_hud_stats_lan_starts_automatically_without_operator_token(tmp_path, monkeypatch):
     from PySide6.QtCore import QSettings
     from ipaddress import IPv4Interface
     from observer_assist.live_stats_panel import LiveStatsPanel
-
     app = QApplication.instance() or QApplication([])
-    path = str(tmp_path / 'settings.ini')
-    settings = QSettings(path, QSettings.Format.IniFormat)
-    settings.setValue('statsExportToken', 'persist-stats-test')
-    settings.setValue('observerGraphicsEnabled', False)
-    monkeypatch.setattr('observer_assist.live_stats_panel.lan_interfaces',
-                        lambda: [('Loopback', IPv4Interface('127.0.0.1/8'))])
-    export = Mock()
-    factory = Mock(return_value=export)
-    monkeypatch.setattr('observer_assist.live_stats_panel.StatsLanServer', factory)
-    panel = LiveStatsPanel(settings, Mock())
+    settings=QSettings(str(tmp_path/'settings.ini'),QSettings.Format.IniFormat)
+    settings.setValue('statsExportToken','legacy-private-key')
+    settings.setValue('observerGraphicsEnabled',False)
+    monkeypatch.setattr('observer_assist.live_stats_panel.lan_interfaces',lambda:[('Loopback',IPv4Interface('127.0.0.1/8'))])
+    export=Mock()
+    factory=Mock(return_value=export)
+    monkeypatch.setattr('observer_assist.live_stats_panel.StatsLanServer',factory)
+    panel=LiveStatsPanel(settings,Mock())
     try:
-        assert panel.stats_token.text() == 'persist-stats-test'
-        panel.show()
-        panel.stats_key_controls.hide()
-        app.processEvents()
-        pre_key_minimum = panel.minimumSizeHint().width()
-        panel.stats_key_controls.show()
-        panel.resize(600, 800)
-        app.processEvents()
-        # Native font/DPI may already require a wider panel for the existing
-        # hotkey and JSON buttons. The new key controls must not widen it.
-        assert panel.width() <= max(600, pre_key_minimum)
-        assert panel.stats_token.width() >= 120
-        assert panel.stats_token_copy.isVisible() and panel.stats_token_update.isVisible()
-        panel.stats_token_copy.click()
-        assert app.clipboard().text() == panel.stats_token.text()
-        assert panel.stats_token.text() not in panel.message.text()
-        panel.share.setChecked(True)
-        assert factory.call_args.args[1] == 'persist-stats-test'
-        assert not panel.stats_token_update.isEnabled()
-        panel.share.setChecked(False)
-        assert panel.stats_token.text() == 'persist-stats-test'
-        panel.stats_token_update.click()
-        code = panel.stats_token.text()
-        assert code != 'persist-stats-test'
-        panel.share.setChecked(True)
-        assert factory.call_args.args[1] == code
-        panel.share.setChecked(False)
-    finally:
-        panel.stop()
-        panel.close()
-    assert QSettings(path, QSettings.Format.IniFormat).value('statsExportToken') == code
+        panel.start_automatic_lan()
+        assert panel.share.isChecked() and factory.call_args.args[1] is None
+        assert factory.call_args.kwargs['read_only_local'] is True
+        assert not hasattr(panel,'stats_token')
+        assert settings.value('statsExportToken')=='legacy-private-key'
+    finally:panel.stop();panel.close()

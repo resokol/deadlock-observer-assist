@@ -12,7 +12,7 @@ import gzip
 from io import BytesIO
 from urllib.request import Request, build_opener, ProxyHandler
 
-from .stat_manager import (MatchState, panorama_endpoints, tournament_sync_endpoint, final_matches_endpoint,
+from .stat_manager import (MatchState, panorama_endpoints, tournament_sync_endpoint, normalize_hud_source, final_matches_endpoint,
     intermediate_matches_endpoint, get_final_matches_page, get_tournament_sync, _NoRedirect,
     BroadcastTemplate, ExportTable, export_updates, write_csv, sheets_writer)
 from .hud_feed import HudReader
@@ -36,6 +36,7 @@ def hud_urls(primary, additional):
         url = url.strip()
         if not url:
             continue
+        url=normalize_hud_source(url)
         if tournament_sync_endpoint(url) is None:
             raise ValueError('Для нескольких HUD вставьте локальные URL JSON целиком, по одному на строку.')
         address = urlsplit(url)
@@ -51,7 +52,7 @@ def source_key(url):
     # Same endpoint identity as hud_urls. Token rotation must not redirect
     # tournament assignments or duplicate credential material in settings.
     try:
-        address=urlsplit(url.strip())
+        address=urlsplit(normalize_hud_source(url))
         identity=(address.scheme,address.hostname,address.port)
     except ValueError:
         identity=('',None,None)

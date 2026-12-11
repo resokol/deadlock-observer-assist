@@ -33,7 +33,7 @@ async function viewer(search, initial) {
     }
 
     await vm.runInNewContext(script, {
-        AbortSignal, URL, URLSearchParams, location, Date: {now: () => now},
+        AbortSignal, URL, URLSearchParams, location, innerWidth: 640, innerHeight: 360, window:{addEventListener(){}}, Date: {now: () => now},
         document: {getElementById: id => id === 'observer-layer' ? observer : current, createElement: createFrame},
         fetch: async url => {
             requests.push(url);
@@ -179,4 +179,13 @@ test('observer renderer revision reloads only the graphic compositor, never on o
     assert.equal(hud.frame, base);
     assert.equal(hud.observer.src, '/hud/graphics/?v=renderer-b');
     assert.equal(hud.observer.hidden, false);
+});
+
+
+test('operator preview fits the whole fixed 1920 by 1080 canvas', async () => {
+    const hud=await viewer('?preview=1&fit=1&variant=',{id:'battle-report',revision:'one',opacity:100,variant:'scoreboard'});
+    assert.equal(hud.frame.src,'/hud/packages/battle-report/?v=one&preview=1');
+    assert.equal(hud.frame.style.width,'1920px');
+    assert.equal(hud.frame.style.height,'1080px');
+    assert.equal(hud.frame.style.transform,'scale(0.3333333333333333)');
 });

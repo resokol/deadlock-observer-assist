@@ -21,7 +21,8 @@ from tools.build_standalone_stats_mod import LAYOUTS, build
 
 @pytest.mark.parametrize('mode', ['managed-full', 'standalone-data', 'external-full'])
 @pytest.mark.parametrize('identity', ['explicit', 'hud-only'])
-def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity):
+@pytest.mark.parametrize('read_only',[False,True])
+def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,read_only):
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js is required to run the native Panorama scripts')
@@ -48,7 +49,7 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity)
         backup = resources.enter_context(MatchBackup(tmp_path/'hud.db'))
         database = resources.enter_context(closing(HistoryStore(tmp_path/'stat.db')))
         hud = resources.enter_context(closing(PanoramaTelemetryServer(port=0, match_backup=backup)))
-        lan = resources.enter_context(closing(StatsLanServer('127.0.0.1/8', 'test', hud.stats, port=0,
+        lan = resources.enter_context(closing(StatsLanServer('127.0.0.1/8', None if read_only else 'test', hud.stats, port=0, read_only_local=read_only,
             pov_snapshot=hud.pov_match, final_match_page=hud.final_match_page)))
         clients = resources.enter_context(ThreadPoolExecutor(2))
         stat, state = HudReader(), MatchState()

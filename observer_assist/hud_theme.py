@@ -1,6 +1,7 @@
 """Light and dark styles for the HUD Manager workspace."""
 
 from math import cos, sin, tau
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
@@ -22,8 +23,26 @@ COLORS = {
 }
 
 
+def control_arrows(theme):
+    root=Path(__file__).with_name('assets').as_posix()
+    down=f'{root}/control-down-{theme}.svg'
+    up=f'{root}/control-up-{theme}.svg'
+    return f'''
+QComboBox {{ padding-right: 28px; min-height: 20px; }}
+QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: top right; width: 25px; border-left: 1px solid {COLORS[theme]['line']}; }}
+QComboBox::down-arrow {{ image: url("{down}"); width: 16px; height: 16px; }}
+QSpinBox, QDoubleSpinBox {{ padding-right: 25px; }}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-origin: border; subcontrol-position: top right; width: 24px; border: none; }}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-origin: border; subcontrol-position: bottom right; width: 24px; border: none; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{up}"); width: 14px; height: 14px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{down}"); width: 14px; height: 14px; }}
+QHeaderView::up-arrow {{ image: url("{up}"); width: 14px; height: 14px; }}
+QHeaderView::down-arrow {{ image: url("{down}"); width: 14px; height: 14px; }}
+'''
+
+
 def hud_stylesheet(theme):
-    return _STYLE % COLORS[theme]
+    return (_STYLE % COLORS[theme]) + control_arrows(theme)
 
 
 def hud_palette(theme, base):

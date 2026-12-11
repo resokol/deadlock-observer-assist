@@ -161,12 +161,15 @@ class StatsLanServer:
                  allow_all_trailing_slash=False, players_snapshot=None, player_card_snapshot=None, profile_response=None,
                  analytics_snapshot=None, tournament_snapshot=None, overlay_snapshot=None, manual_response=None,
                  final_match_page=None, intermediate_match_page=None,
-                 allow_routed_lan=False, encoded_all_snapshot=None):
+                 allow_routed_lan=False, encoded_all_snapshot=None, read_only_local=False):
         interface = IPv4Interface(address)
-        if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or not token:
+        if read_only_local and (allow_routed_lan or profile_response is not None or manual_response is not None):
+            raise ValueError('Неподписанный режим допускает только штатное чтение HUD в выбранной локальной подсети.')
+        if not (is_lan_address(interface.ip) or interface.ip.is_loopback) or (not token and not read_only_local):
             raise ValueError('Выберите локальный IPv4-адрес.')
         self.address = str(interface.ip)
         self._token = token
+        self._read_only_local=read_only_local
         self._closing = Event()
         routes = {STATS_ROUTE: snapshot}
         if hero_snapshot is not None:
@@ -224,7 +227,7 @@ class StatsLanServer:
                 if read is None and events is None and profile is None and manual is None and not asset:
                     request.send_error(404)
                     return
-                if read is not None or events is not None or profile is not None or manual is not None or path in STATS_PAGES:
+                if not read_only_local and (read is not None or events is not None or profile is not None or manual is not None or path in STATS_PAGES):
                     keys = parse_qs(address.query).get('token', [])
                     if len(keys) != 1 or not keys[0].isascii() or not compare_digest(keys[0], self._token):
                         request.send_error(403, LAN_TOKEN_DENIED)
@@ -332,7 +335,8 @@ class StatsLanServer:
         return self._url(f'{MANUAL_JSON_ROUTE}/{identifier}')
 
     def _url(self, path, **query):
-        return f'http://{self.address}:{self.port}{path}?' + urlencode({'token': self._token, **query})
+        params={**({} if self._read_only_local else {'token':self._token}),**query}
+        return f'http://{self.address}:{self.port}{path}' + ('?'+urlencode(params) if params else '')
 
     def close(self):
         self._closing.set()

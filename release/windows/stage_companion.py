@@ -114,6 +114,9 @@ def stage(product, destination, key, channel, license_key, activation, pov_archi
                      'hud_sync.py', 'tournament_result_sync.py', 'tournaments.py', 'broadcast_competition.py',
                      'hud_export.py', 'tournament_analytics.py', 'tournament_live_context.py', 'dsm_overlay_history.py', 'roster_sheet.py', 'roster_import_qt.py', 'database_directory.py'):
             copy2(ROOT / 'observer_assist' / name, package)
+    (package / 'assets').mkdir(exist_ok=True)
+    for icon in (ROOT / 'observer_assist/assets').glob('control-*.svg'):
+        copy2(icon, package / 'assets')
     for name in SHARED:
         copy2(ROOT / 'observer_assist' / name, package)
     release = {'product': product, 'version': DEVELOPMENT_VERSIONS[product], 'channel': channel,

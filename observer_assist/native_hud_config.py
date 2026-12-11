@@ -10,7 +10,7 @@ from .panorama_outline import OUTLINE_RESOURCE
 
 NATIVE_HUD_ELEMENTS = (
     'minimap', 'topBar', 'health', 'abilities', 'items', 'stats', 'killFeed',
-    'spectatorControls', 'announcements', 'chat', 'objectiveHealth',
+    'spectatorControls', 'announcements', 'chat', 'objectiveHealth', 'passiveItems', 'activeItems',
 )
 NATIVE_HUD_MARKER = b'const nativeHudOptions = null;'
 

@@ -1,12 +1,11 @@
 """Controls for the independent OBS table and the LAN statistics feed."""
 
 from ipaddress import IPv4Interface
-from secrets import token_urlsafe
 from pathlib import Path
 from urllib.parse import urlencode
 import sys
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, QSignalBlocker
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
@@ -248,32 +247,6 @@ class LiveStatsPanel(QGroupBox):
         access.addWidget(self.share)
         access.addWidget(self.network, 1)
         layout.addLayout(access)
-        self.stats_key_controls = QWidget()
-        key_layout = QVBoxLayout(self.stats_key_controls)
-        key_layout.setContentsMargins(0, 0, 0, 0)
-        key_caption = QLabel('Ключ статистики HUD → DSM (чтение JSON)')
-        key_caption.setWordWrap(True)
-        key_layout.addWidget(key_caption)
-        self.stats_token = QLineEdit(readOnly=True)
-        self.stats_token.setMinimumWidth(120)
-        self.stats_token.setAccessibleName('Ключ статистики HUD → DSM (чтение JSON)')
-        self.stats_token.setPlaceholderText('Ключ создаётся при первом открытии доступа.')
-        self.stats_token.setText(settings.value('statsExportToken', '', type=str))
-        key_caption.setBuddy(self.stats_token)
-        key_layout.addWidget(self.stats_token)
-        key_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.responsive_rows.append(key_row)
-        self.stats_token_copy = QPushButton('Копировать')
-        self.stats_token_copy.clicked.connect(self._copy_stats_token)
-        key_row.addWidget(self.stats_token_copy)
-        self.stats_token_update = QPushButton('Обновить код')
-        self.stats_token_update.clicked.connect(self._rotate_stats_token)
-        self.stats_token_update.setToolTip('Перед обновлением отключите соответствующий доступ.')
-        key_row.addWidget(self.stats_token_update)
-        key_row.addStretch(1)
-        key_layout.addLayout(key_row)
-        self._refresh_stats_token()
-
         json_links = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.responsive_rows.append(json_links)
         self.copy_json = QPushButton('Копировать URL JSON матча')
@@ -286,7 +259,6 @@ class LiveStatsPanel(QGroupBox):
         json_links.addWidget(self.copy_hero_json)
         layout.addLayout(json_links)
         layout.addWidget(self.copy_pov_json)
-        layout.addWidget(self.stats_key_controls)
 
         self.broadcast_links = QPushButton('JSON для vMix / CharacterWorks')
         menu = QMenu(self.broadcast_links)
@@ -515,34 +487,29 @@ class LiveStatsPanel(QGroupBox):
             enabled = False
         self.settings.setValue('heroHistoryEnabled', enabled)
 
-    def _refresh_stats_token(self):
-        self.stats_token.setText(self.settings.value('statsExportToken', '', type=str))
-        self.stats_token_copy.setEnabled(bool(self.stats_token.text()))
-        self.stats_token_update.setEnabled(self._export is None)
+    def start_automatic_lan(self):
+        # Production entry point enables HUD data in both modes. Keep the
+        # existing interface selector for studios with several network cards.
+        if self._export is None:
+            if self.share.isChecked():self._configure_export()
+            else:self.share.setChecked(True)
+        if not hasattr(self,'_lan_retry'):
+            self._lan_retry=QTimer(self,interval=4000)
+            self._lan_retry.timeout.connect(self._retry_automatic_lan)
+            self._lan_retry.start()
 
-    def _copy_stats_token(self):
-        if self.stats_token.text():
-            QApplication.clipboard().setText(self.stats_token.text())
-            self._status('Скопировано.')
-
-    def _save_stats_token(self, token):
-        previous = self.settings.value('statsExportToken', '', type=str)
-        self.settings.setValue('statsExportToken', token)
-        self.settings.sync()
-        if self.settings.status() != QSettings.Status.NoError:
-            self.settings.setValue('statsExportToken', previous)
-            self._status('Не удалось сохранить код подключения.')
-            return False
-        self._refresh_stats_token()
-        return True
-
-    def _rotate_stats_token(self):
-        if self._export is None and self._save_stats_token(token_urlsafe(24)):
-            self._status('Код обновлён. Старый код больше не действует.')
+    def _retry_automatic_lan(self):
+        if not self.share.isChecked() or self._export is not None:return
+        previous=self.network.currentData()
+        choices=lan_interfaces()
+        with QSignalBlocker(self.network):
+            self.network.clear()
+            for name,address in choices:self.network.addItem(f'{name} · {address.ip}',str(address))
+            self.network.setCurrentIndex(max(0,self.network.findData(previous)))
+        if self.network.currentData():self._configure_export()
 
     def _configure_export(self):
         self._stop_export()
-        self._refresh_stats_token()
         enabled = self.share.isChecked()
         self.network.setVisible(enabled)
         self._enable_network_links(False)
@@ -554,14 +521,9 @@ class LiveStatsPanel(QGroupBox):
         if not address:
             self._status('Локальный IPv4-адрес не найден.')
             return
-        token = self.settings.value('statsExportToken', '', type=str)
-        if not token:
-            token = token_urlsafe(24)
-            if not self._save_stats_token(token):
-                return
         try:
             bridge = self.start_server()
-            self._export = StatsLanServer(address, token, bridge.stats, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
+            self._export = StatsLanServer(address, None, bridge.stats, read_only_local=True, hero_snapshot=bridge.hero_stats, fight_snapshot=bridge.fight_recap,
                                           assets=bridge.stats_asset, stream=bridge.events, broadcast=bridge.broadcast_stats,
                                           all_snapshot=bridge.all_stats, pov_snapshot=bridge.pov_match,
                                           player_card_snapshot=bridge.player_card, analytics_snapshot=bridge.tournament_analytics,
@@ -572,14 +534,13 @@ class LiveStatsPanel(QGroupBox):
             self._status(f'Сетевой доступ недоступен. {exc}')
             return
         self.settings.setValue('statsExportAddress', address)
-        self._refresh_stats_token()
         self._enable_network_links(True)
         self._status(f'На втором ПК откройте скопированный URL · {self._export.address}:{self._export.port}')
 
     def _copy_json(self, *, heroes=False):
         if self._export is not None:
             QApplication.clipboard().setText(self._export.hero_url if heroes else self._export.url)
-            self._status('URL JSON скопирован. В нём уже есть ключ доступа.')
+            self._status('URL JSON скопирован.')
 
     def _copy_pov(self):
         if self._export is not None:
@@ -605,6 +566,7 @@ class LiveStatsPanel(QGroupBox):
         self._status('XQuery скопирован. Вставьте его в источник XML/JSON в CharacterWorks.')
 
     def stop(self):
+        if hasattr(self,'_lan_retry'):self._lan_retry.stop()
         self._graphics_timer.stop()
         self.graphics.stop()
         self._stop_export()

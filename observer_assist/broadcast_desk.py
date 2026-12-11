@@ -96,13 +96,19 @@ def table(headers, *, minimum=350, stretch=1, sortable=True):
     return view
 
 
+def selected_ids(view):
+    return [view.item(i.row(),0).data(Qt.ItemDataRole.UserRole)
+            for i in view.selectionModel().selectedRows() if view.item(i.row(),0) is not None]
+
 def fill_table(view, rows):
-    """Each row identifies its domain object independent of its visual order."""
-    selected=view.currentItem()
-    selected_id=selected.data(Qt.ItemDataRole.UserRole) if selected else None
+    """Keep rows and multi-selection stable; skip rebuilding unchanged catalogs."""
+    if getattr(view,'_desk_rows',None)==rows:return
+    view._desk_rows=rows
+    selections=set(selected_ids(view))
     view.setSortingEnabled(False)
     view.setUpdatesEnabled(False)
     try:
+        view.clearSelection()
         view.setRowCount(len(rows))
         for i,(ident,values,picture) in enumerate(rows):
             for j,value in enumerate(values):
@@ -111,10 +117,11 @@ def fill_table(view, rows):
                 item.setData(USER_TEXT_ROLE,True)
                 if j==0 and picture:item.setIcon(QIcon(logo_image(picture)))
                 view.setItem(i,j,item)
-        if selected_id is not None:
+        if selections:
+            from PySide6.QtCore import QItemSelectionModel
             for i in range(view.rowCount()):
-                if view.item(i,0).data(Qt.ItemDataRole.UserRole)==selected_id:
-                    view.selectRow(i);break
+                if view.item(i,0).data(Qt.ItemDataRole.UserRole) in selections:
+                    view.selectionModel().select(view.model().index(i,0),QItemSelectionModel.SelectionFlag.Select|QItemSelectionModel.SelectionFlag.Rows)
     finally:
         view.setSortingEnabled(bool(view.property('sortable')))
         view.setUpdatesEnabled(True)
@@ -244,13 +251,15 @@ class CatalogPage(QWidget):
         self.archive_filter=QCheckBox('Архивные');self.archive_filter.toggled.connect(self.refresh);top.addWidget(self.archive_filter)
         layout.addLayout(top)
         headers=['Логотип','Название команды','Краткое название','Страна','Игроки'] if kind=='teams' else ['Фото','Никнейм','Имя и фамилия','Команда','Страна','SteamID64','Роль']
-        self.view=table(headers,stretch=1);self.view.cellDoubleClicked.connect(lambda *_:self.edit())
+        self.view=table(headers,stretch=1);self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection);self.view.cellDoubleClicked.connect(lambda *_:self.edit())
+        self.view.itemSelectionChanged.connect(self._update_selection_actions)
         layout.addWidget(self.view,1)
         footer=QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self.footer=footer
         self.count=muted();footer.addWidget(self.count,1)
+        self.selection_hint=muted('Ctrl / Shift — выбрать несколько');footer.addWidget(self.selection_hint)
         actions=QBoxLayout(QBoxLayout.Direction.LeftToRight);self.footer_actions=actions;actions.addStretch()
-        self.archive_button=action('В архив',self.archive);actions.addWidget(self.archive_button)
+        self.archive_button=action('Удалить выбранные',self.archive);actions.addWidget(self.archive_button)
         self.edit_button=action('Редактировать',self.edit);actions.addWidget(self.edit_button)
         actions.addWidget(action('Экспорт Excel…',self.export_excel))
         self.import_button=action('Импорт Excel…',self.import_excel);actions.addWidget(self.import_button)
@@ -266,12 +275,14 @@ class CatalogPage(QWidget):
     def refresh(self,*_):
         data=self.desk.directory.snapshot()
         names={r['id']:r['name'] for r in data['teams']}
+        from collections import Counter
+        counts=Counter(p['teamId'] for p in data['players'] if not p.get('archived') and not p['coach'])
         query=self.search.text().casefold().strip()
         rows=[]
         for r in data[self.kind]:
             if bool(r.get('archived')) != self.archive_filter.isChecked():continue
             if self.kind=='teams':
-                values=['—' if not r.get('logo') else '',r['name'],r['shortName'],r['country'],sum(p['teamId']==r['id'] and not p.get('archived') and not p['coach'] for p in data['players'])]
+                values=['—' if not r.get('logo') else '',r['name'],r['shortName'],r['country'],counts[r['id']]]
                 picture=r.get('logo')
             else:
                 values=['—' if not r.get('photo') else '',r['nickname'],' '.join(filter(None,[r['firstName'],r['lastName']])),names.get(r['teamId'],'—'),r['country'],
@@ -283,6 +294,13 @@ class CatalogPage(QWidget):
         enabled=self.desk.can_edit()
         for button in (self.add_button,self.edit_button,self.import_button,self.archive_button):button.setEnabled(enabled)
         self.archive_button.setVisible(not self.archive_filter.isChecked())
+        self._update_selection_actions()
+    def _update_selection_actions(self):
+        if not hasattr(self,'archive_button'):return
+        n=len(selected_ids(self.view));editable=self.desk.can_edit()
+        self.edit_button.setEnabled(editable and n==1)
+        self.archive_button.setEnabled(editable and n>0 and not self.archive_filter.isChecked())
+        self.selection_hint.setText(f'Выбрано: {n}' if n else 'Ctrl / Shift — выбрать несколько')
     def add(self):
         self._dialog(None)
     def edit(self):
@@ -295,9 +313,12 @@ class CatalogPage(QWidget):
         dialog=ParticipantDialog(self.kind,self.desk.directory,row,self)
         if dialog.exec()==QDialog.DialogCode.Accepted:self.changed.emit()
     def archive(self):
-        ident=selected_id(self.view)
-        if ident and self.desk.can_edit() and QMessageBox.question(self,'Архивировать','Убрать выбранную запись из активного каталога? История матчей сохранится.')==QMessageBox.StandardButton.Yes:
-            message(self,lambda:self.desk.directory.archive(self.kind,ident),self.changed.emit)
+        ids=selected_ids(self.view)
+        if ids and self.desk.can_edit():
+            hint=f'Удалить из активного каталога выбранные записи ({len(ids)})? История матчей и архив сохранятся.'
+            if self.kind=='teams':hint+=' Игроки останутся в каталоге без этой команды.'
+            if QMessageBox.question(self,'Удалить выбранные',hint)==QMessageBox.StandardButton.Yes:
+                message(self,lambda:self.desk.directory.archive_many(self.kind,ids),self.changed.emit)
     def export_excel(self,template=False):
         path,_=QFileDialog.getSaveFileName(self,'Экспорт Excel',self.kind+'.xlsx','Excel (*.xlsx)')
         if path:message(self,lambda:save_excel(path,self.kind,None if template else self.desk.directory))

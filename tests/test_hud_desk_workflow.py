@@ -153,3 +153,47 @@ def test_full_tournament_workbook_imports_logos_roles_and_schedule(manager,tmp_p
     assert [s['date'] for s in round2]==['2026-12-15T14:00','2026-12-15T15:00']
     path=tmp_path/'logos.xlsx';save_excel(path,'teams',d)
     assert all(t.get('logo') for t in load_excel(path,'teams'))
+
+
+def test_catalog_multi_archive_preserves_historical_tournament(manager):
+    directory=manager.desk.directory
+    a,b=[directory.save_team({'name':name}) for name in ('Team A','Team B')]
+    ids=[directory.save_player({'nickname':f'P{i}','teamId':a,'accountId':i+100}) for i in range(4)]
+    tid=directory.create_tournament('Cup',[a,b],lambda data,local:None)
+    initial=manager.tournament_store.get(tid)
+    page=manager.desk.players
+    page.refresh()
+    from PySide6.QtCore import QItemSelectionModel
+    from observer_assist.broadcast_desk import selected_ids
+    for row in (1,2):
+        page.view.selectionModel().select(page.view.model().index(row,0),QItemSelectionModel.SelectionFlag.Select|QItemSelectionModel.SelectionFlag.Rows)
+    chosen=selected_ids(page.view)
+    assert len(chosen)==2
+    with patch('observer_assist.broadcast_desk.QMessageBox.question',return_value=__import__('PySide6.QtWidgets',fromlist=['QMessageBox']).QMessageBox.StandardButton.Yes):
+        page.archive()
+    assert len(directory.players())==2
+    assert manager.tournament_store.get(tid)==initial
+    directory.archive_many('teams',[a,b])
+    assert directory.teams()==[]
+    assert all(p['teamId'] is None for p in directory.players())
+    assert manager.tournament_store.get(tid)==initial
+
+
+def test_lower_panel_and_native_minimap_settings_independent(manager,tmp_path):
+    path=Path(__file__).parent/'fixtures'/'battle-report-emd-1.0-gold040-sources.zip'
+    package=manager.hud_packages.install(path)
+    manager.hud_library._refresh(package.id)
+    dialog=HudSettingsDialog(package,manager.hud_packages.settings(package.id),manager,
+                             native_options=manager.hud_library.native_options(package.id))
+    assert dialog._editors['showPlayerCard'] is not dialog._editors['showPlayer']
+    assert dialog._editors['showAbilities'] is not dialog._editors['showHealth']
+    dialog._editors['showAbilities'].setChecked(False)
+    assert dialog.values()['showHealth'] and dialog.values()['showPlayerCard']
+    assert native_replacements(package,dialog.values())['abilities'] is True
+    dialog._editors['showStructures'].setChecked(False)
+    assert native_replacements(package,dialog.values())['objectiveHealth'] is False
+    dialog.native_editors['nativeBackground'].setChecked(False)
+    manager.hud_library.save_native_options(package.id,dialog.native_values())
+    manager._configuration_saved()
+    assert not manager.minimap_background.isChecked()
+    assert manager.hud_library.native_options(DEFAULT_ID)['nativeBackground'] is True

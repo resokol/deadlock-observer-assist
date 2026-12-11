@@ -41,8 +41,8 @@ $stat = Get-Content "$PSScriptRoot/dsm-client-config.json" -Raw | ConvertFrom-Js
 & ./release/windows/build-companions.ps1 -Product dsm -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -LicensePublicKey $stat.licenseKey -StatUpdatePublicKey $stat.updateKey -StatChannel $stat.channel -Activation $stat.activation -WithoutActivation -OutDir $out
 Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r6.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r6.zip"
 $products = @(
-    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.80.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' },
-    @{ Setup='Deadlock-Stat-Manager-Setup-1.0.77.exe'; App='DeadlockStatManager.exe'; Dir='check-stat' }
+    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.81.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' },
+    @{ Setup='Deadlock-Stat-Manager-Setup-1.0.78.exe'; App='DeadlockStatManager.exe'; Dir='check-stat' }
 )
 foreach ($product in $products) {
     $dest = Join-Path $env:RUNNER_TEMP $product.Dir
@@ -52,7 +52,7 @@ foreach ($product in $products) {
     if ($smoke.ExitCode) { throw "$($product.App) startup check failed: $($smoke.ExitCode)" }
     Write-Host "STUDIO_INSTALLED $($product.Setup) $($product.App)"
 }
-$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.80'
+$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.81'
 $variants = @(Get-ChildItem (Join-Path $assets 'Panorama') -Filter '*.vpk')
 foreach ($variant in $variants) {
     $installed = Join-Path $fullPackages $variant.Name

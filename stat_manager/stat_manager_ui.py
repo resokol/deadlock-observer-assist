@@ -54,7 +54,7 @@ from .multi_hud import hud_urls, run_parallel, source_key
 from .portable_backup import create_backup, restore_backup, schedule_restore, apply_restore, PENDING_RESTORE
 from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEdit, QueueRefresh
 from contextlib import nullcontext
-from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, run
+from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, normalize_hud_source, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
 from .tournament_exports import DEFAULT_GRAPHICS_SECTIONS, GRAPHICS_SECTIONS, graphics_document, tournament_table, export_id, season_export_id
 from .win_probability import win_probability
@@ -337,7 +337,7 @@ class StatManagerWindow(QWidget):
             self.cloud_timer.start()
 
     def restore_connection(self):
-        if self.settings.value('resume_collection', False, type=bool):
+        if self.source_kind.currentData()=='panorama' or self.settings.value('resume_collection', False, type=bool):
             self.start()
         else:
             self.open_settings('Подключение')
@@ -709,7 +709,8 @@ class StatManagerWindow(QWidget):
         group, form = self.group('Синхронизация турнира')
         self.sync_group = group
         self.sync_enabled = self.texts.bind(QCheckBox(), 'Автоматически получать турнир из HUD Manager')
-        self.sync_enabled.setChecked(self.settings.value('tournament_sync', True, type=bool))
+        self.sync_enabled.setChecked(True)
+        self.settings.setValue('tournament_sync',True)
         self.sync_enabled.toggled.connect(self.sync_preference_changed)
         form.addRow(self.sync_enabled)
         self.gold_sync_message = 'Ожидание подключения к HUD Manager.'
@@ -728,6 +729,7 @@ class StatManagerWindow(QWidget):
             'Код DSM берётся в HUD Manager → Синхронизация наблюдателей по LAN. '
             'Это код записи результатов, не ключ выдачи JSON.'))
         layout.addWidget(group)
+        group.hide()
 
     def build_database(self, history_error):
         layout = self.add_page('database', scrolling=True)
@@ -1024,24 +1026,24 @@ class StatManagerWindow(QWidget):
         self.source_stack.setSizePolicy(self.source_stack.sizePolicy().horizontalPolicy(),
                                         self.source_kind.sizePolicy().verticalPolicy())
         for source, caption, key, hint in (
-                ('panorama', 'URL JSON из HUD Manager', 'source',
-                 'На ПК наблюдателя включите LAN-доступ в HUD Manager и скопируйте URL JSON матча.'),
+                ('panorama', 'IP HUD Manager', 'source',
+                 'Укажите IP компьютера с HUD Manager. Сбор и синхронизация запускаются автоматически.'),
                 ('source_tv', 'Match ID', 'match_id',
                  'Подключение напрямую к трансляции SourceTV. Задержка зависит от ретрансляции.')):
             panel = QWidget()
             form = QFormLayout(panel)
             form.setContentsMargins(0, 0, 0, 0)
             self.edit_row(form, caption, key,
-                          default='http://127.0.0.1:53557/api/v1/stats' if source == 'panorama' else '')
+                          default='127.0.0.1' if source == 'panorama' else '')
             form.addRow(self.texts.bind(label('', subtle=True), hint))
             if source=='panorama':
                 self.panorama_form = form
                 self.lan_url_caption = form.labelForField(self.inputs['source'])
-                self.inputs['source'].setPlaceholderText('http://.../api/v1/stats?token=...')
+                self.inputs['source'].setPlaceholderText('192.168.1.10')
                 self.additional_sources=QPlainTextEdit(self.settings.value('additional_huds','',type=str))
                 self.additional_sources.setObjectName('additionalHuds')
                 self.additional_sources.setMaximumHeight(100)
-                self.texts.bind(self.additional_sources,'По одному LAN URL на строку','setPlaceholderText')
+                self.texts.bind(self.additional_sources,'По одному IP или LAN URL на строку','setPlaceholderText')
                 self.form_row(form,'Дополнительные HUD Manager',self.additional_sources)
                 self.source_context_button = self.button('Турниры источников…',self.configure_source_contexts)
                 form.addRow(self.source_context_button)
@@ -1683,7 +1685,7 @@ class StatManagerWindow(QWidget):
         self.batch_form.setRowVisible(self.decoder_hint,advanced)
         self.panorama_form.setRowVisible(self.additional_sources, advanced or bool(self.additional_sources.toPlainText().strip()))
         self.panorama_form.setRowVisible(self.source_context_button, advanced)
-        self.sync_group.setVisible(advanced)
+        self.sync_group.hide()
         self.queue_group.setVisible(source!='source_tv')
         self.append_ids_button.setVisible(source!='source_tv')
         self.render_final_queue()
@@ -1754,7 +1756,6 @@ class StatManagerWindow(QWidget):
         tools.addWidget(self.field_count, 1)
         self.field_link = self.button('Копировать URL показателя', self.copy_field)
         tools.addWidget(self.field_link)
-        tools.addWidget(self.button('Сохранить диагностический JSON…', self.choose_json))
         layout.addLayout(tools)
         self.hero_history_hint = self.dynamic_label()
         layout.addWidget(self.hero_history_hint)
@@ -1921,7 +1922,8 @@ class StatManagerWindow(QWidget):
                              lambda _=False,fmt=file_format:self.save_tournament_broadcast(fmt),
                              primary=file_format=='csv')
             self.broadcast_save[file_format]=save
-            save_row.addWidget(save,1)
+            if file_format=='csv':save_row.addWidget(save,1)
+            else:save.hide()
         self.cloud_button=self.button('',self.open_cloud_sync)
         self.update_cloud_button()
         self.categories['Выгрузки'].addWidget(self.cloud_button)
@@ -1960,12 +1962,8 @@ class StatManagerWindow(QWidget):
             combo.currentIndexChanged.connect(self.update_broadcast_links)
         self.broadcast_tournament.currentIndexChanged.connect(self.refresh_broadcast_scopes)
         self.update_broadcast_links()
-        archive_row=QHBoxLayout()
-        archive_row.addWidget(self.texts.bind(label('',subtle=True),'Архив турнира'))
-        archive_row.addWidget(self.button('Архив дня JSON…',self.export_daily_summary),1)
         self.batch_csv_button=self.button('Все финалы отдельными CSV…',self.export_all_final_csvs)
-        archive_row.addWidget(self.batch_csv_button,1)
-        data_layout.addLayout(archive_row)
+        self.batch_csv_button.hide()
         self.overlay_tables = OverlayTablesPanel(self._current_export_payload, self.t, self)
         self.export_page_indexes['overlays']=self.export_tools.addWidget(self.overlay_tables)
         profile_page = QWidget()
@@ -2537,8 +2535,8 @@ class StatManagerWindow(QWidget):
             self.broadcast_copy[fmt].setEnabled(bool(value))
             self.broadcast_save[fmt].setEnabled(enabled)
             visible=not (identifier and identifier.startswith(('dsm-overlay-','graphics-')) and fmt=='csv')
-            self.broadcast_output_form.setRowVisible(self.broadcast_rows[fmt],visible and self.export is not None)
-            self.broadcast_save[fmt].setVisible(visible)
+            self.broadcast_output_form.setRowVisible(self.broadcast_rows[fmt],fmt=='json' and visible and self.export is not None)
+            self.broadcast_save[fmt].setVisible(fmt=='csv' and visible)
         self.schedule_broadcast_preview()
 
     def copy_tournament_broadcast(self, file_format):
@@ -2633,6 +2631,7 @@ class StatManagerWindow(QWidget):
             if source_kind=='source_tv':
                 match_id=validate_match_id(inputs['match_id'])
             else:
+                if source_kind=='panorama':inputs['source']=normalize_hud_source(inputs['source'])
                 ids=match_ids(self.final_ids_edit.toPlainText())
                 if source_kind=='final_ids':
                     if not ids:
@@ -2678,7 +2677,7 @@ class StatManagerWindow(QWidget):
                          sheet=inputs['sheet'] if mode == 'sheets' else None,
                          tab=inputs['tab'], credentials=inputs['credentials'],
                          profile_provider=lambda: self._active_profile,
-                         tournament_sync=self.sync_enabled.isChecked() and not source_contexts,
+                         tournament_sync=source_kind=='panorama',
                          source_contexts=source_contexts,hud_sources=sources,final_ids=ids,parallel=parallel,decoder_limit=self.decoder_limit.value(),
                          season=inputs['season'],season_provider=lambda:self.stage_context)
         self.parallel_active=parallel

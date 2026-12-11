@@ -75,10 +75,10 @@ class HudMonitor(QWebEngineView):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         size = event.size()
-        target = max(200, round(size.width() * 9 / 16))
+        target = min(425,max(200, round(size.width() * 9 / 16)))
         if self.height() != target:
             self.setFixedHeight(target)
-        self.setZoomFactor(max(.25, min(size.width() / 1920, 1.5)))
+        self.setZoomFactor(1.0)
 
 
 class TelemetryInspector(QDialog):
@@ -118,7 +118,7 @@ class ObsCaptureWindow(QObject):
 
     closed = Signal()
 
-    def __init__(self, server_url, owner, *, size=OBS_CAPTURE_SIZES[0]):
+    def __init__(self, server_url, owner, *, size=OBS_CAPTURE_SIZES[0], preview=False):
         super().__init__(owner)
         self._closing = False
         # No parent widget, Tool/exclusion/always-on-top flags, or click-through.
@@ -141,7 +141,13 @@ class ObsCaptureWindow(QObject):
         self.view.loadFinished.connect(self._load_finished)
         # No desktop=1 (which substitutes telemetry) or preview=1 (demo data).
         # The existing active route follows live package/variant changes itself.
-        self.view.setUrl(QUrl(server_url.rstrip('/') + '/hud/'))
+        self.server_url=server_url.rstrip('/')
+        self.set_source(preview)
+
+    def set_source(self,preview=False):
+        # Keep live mode as the explicit default. Test graphics are never
+        # silently substituted into a running production capture.
+        self.view.setUrl(QUrl(self.server_url + '/hud/' + ('?preview=1' if preview else '')))
 
     def _keep_title(self, *_):
         if not self._closing:

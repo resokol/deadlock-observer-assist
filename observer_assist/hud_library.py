@@ -25,6 +25,7 @@ class HudLibrary(QGroupBox):
     studio_requested = Signal(object)
     desktop_monitor_changed = Signal(str)
     visibility_saved = Signal()
+    active_changed = Signal(str)
 
     def __init__(self, packages, settings, start_server):
         super().__init__('Кастомные HUD')
@@ -99,13 +100,18 @@ class HudLibrary(QGroupBox):
         self.monitor_button = QPushButton('Монитор HUD')
         self.monitor_button.setCheckable(True)
         self.monitor_button.toggled.connect(self._toggle_monitor)
-        self.monitor_layout = QVBoxLayout()
+        self.monitor_layout = QVBoxLayout();self.monitor_layout.setContentsMargins(0,0,0,0)
         self.monitor_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.monitor_row.addLayout(self.monitor_layout, 3)
+        self.monitor_host=QWidget();self.monitor_host.setLayout(self.monitor_layout)
+        self.monitor_hint=QLabel('Эфирный режим: до начала матча окно прозрачное. Для проверки выберите тестовые данные.')
+        self.monitor_hint.setObjectName('subtle');self.monitor_hint.setWordWrap(True)
+        self.monitor_host.hide()
+        self.monitor_row.addWidget(self.monitor_host, 3)
         output_controls = QVBoxLayout()
         output_controls.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.monitor_row.addLayout(output_controls, 1)
         layout.addLayout(self.monitor_row)
+        self.monitor_source.setCurrentIndex(1)
 
         actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self.monitor_actions = actions
@@ -167,6 +173,9 @@ class HudLibrary(QGroupBox):
         self.obs_capture = QPushButton('Открыть окно захвата OBS')
         self.obs_capture.setToolTip('В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.')
         self.obs_capture.clicked.connect(self._toggle_obs_capture)
+        self.obs_source=QComboBox()
+        self.obs_source.addItem('OBS: эфир',False);self.obs_source.addItem('OBS: тестовые данные',True)
+        self.obs_source.currentIndexChanged.connect(self._change_obs_source)
         capture_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.capture_row=capture_row
         size_label = QLabel('Размер захвата')
@@ -180,6 +189,7 @@ class HudLibrary(QGroupBox):
         self.obs_size.currentIndexChanged.connect(self._change_obs_size)
         for widget in (size_label, self.obs_size):
             capture_row.addWidget(widget)
+        capture_row.addWidget(self.obs_source)
         capture_row.addStretch()
         capture_row.addWidget(self.obs_capture)
         layout.addLayout(capture_row)
@@ -368,6 +378,7 @@ class HudLibrary(QGroupBox):
         self.package_identity.setText(f'{package.name} · {package.version}')
         self._refresh_monitor()
         self.show_message('')
+        self.active_changed.emit(package.id)
 
 
     def _change_variant(self):
@@ -420,6 +431,10 @@ class HudLibrary(QGroupBox):
         if self._obs_capture is not None:
             self._obs_capture.set_size(self._obs_size_value())
 
+    def _change_obs_source(self,*_):
+        if self._obs_capture is not None:
+            self._obs_capture.set_source(bool(self.obs_source.currentData()))
+
     def _toggle_obs_capture(self):
         if self._obs_capture is not None:
             self.close_obs_capture()
@@ -429,12 +444,12 @@ class HudLibrary(QGroupBox):
         except (OSError, ValueError) as exc:
             self.show_message(f'Сервер HUD недоступен. {exc}')
             return
-        capture = ObsCaptureWindow(server.url, self, size=self._obs_size_value())
+        capture = ObsCaptureWindow(server.url, self, size=self._obs_size_value(),preview=bool(self.obs_source.currentData()))
         self._obs_capture = capture
         capture.closed.connect(self._obs_capture_closed)
         self.obs_capture.setText(ui_text(self, 'Закрыть окно захвата OBS'))
         capture.show()
-        self.show_message(ui_text(self, 'В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.'))
+        self.show_message(ui_text(self, 'В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.') + (' · Тестовые данные' if self.obs_source.currentData() else ' · Эфир: без активного матча окно прозрачное. Для проверки выберите OBS: тестовые данные.'))
 
     def _obs_capture_closed(self):
         self._obs_capture = None
@@ -609,6 +624,7 @@ class HudLibrary(QGroupBox):
         if hasattr(self, 'monitor_actions'):
             narrow=getattr(self,'_workspace_width',self.width())<900
             wide = not narrow and self.width() >= 700 and self.monitor is not None
+            self.monitor_host.setVisible(self.monitor is not None)
             self.monitor_row.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
             self.monitor_actions.setDirection(QBoxLayout.Direction.TopToBottom if wide or narrow else QBoxLayout.Direction.LeftToRight)
             for row in (self.picker_row,self.output_link,self.variant_row,self.capture_row,self.desktop_monitor_row):
@@ -635,7 +651,7 @@ class HudLibrary(QGroupBox):
                 self.monitor = None
             self._arrange_monitor()
             return
-        url = self._open_url(self._package_route(preview=self.monitor_source.currentData()))
+        url = self._open_url(self._package_route(preview=self.monitor_source.currentData())+'&fit=1&graphics=0')
         if not url:
             self.monitor_button.setChecked(False)
             return
@@ -646,12 +662,15 @@ class HudLibrary(QGroupBox):
         self.monitor.setMinimumHeight(245)
         self.monitor.setPage(HudPage(url, self.monitor))
         self.monitor_layout.addWidget(self.monitor)
+        self.monitor_layout.addWidget(self.monitor_hint)
+        self.monitor_hint.setVisible(not self.monitor_source.currentData())
         self._arrange_monitor()
         self.monitor.setUrl(QUrl(url))
 
     def _refresh_monitor(self):
         if self.monitor is not None:
-            url = self._open_url(self._package_route(preview=self.monitor_source.currentData()))
+            self.monitor_hint.setVisible(not self.monitor_source.currentData())
+            url = self._open_url(self._package_route(preview=self.monitor_source.currentData())+'&fit=1&graphics=0')
             if url:
                 self.monitor.setUrl(QUrl(url))
 
@@ -667,16 +686,34 @@ class HudLibrary(QGroupBox):
         if url and not QDesktopServices.openUrl(QUrl(url)):
             self.show_message(f'Откройте предпросмотр в браузере · {url}')
 
+    NATIVE_SETTINGS={
+        'nativeBackground':('nativeHud/minimapBackground',True),
+        'nativeBackdrop':('nativeHud/customMinimapBackdrop',False),
+        'nativeNumbers':('minimapNumbers','off'),
+        'nativeNumbersBroadcast':('minimapInBroadcast',True),
+        'nativeNumbersObserver':('minimapForObserver',True),
+        'nativeMinimapColors':('nativeHud/minimapColors','native'),
+        'nativeSelective':('selectiveHud',False),
+    }
+
+    def native_options(self,package_id=None):
+        package_id=package_id or self.selector.currentData()
+        return {key:self.settings.value(f'customHud/{package_id}/{key}',self.settings.value(fallback,default,type=type(default)),type=type(default))
+                for key,(fallback,default) in self.NATIVE_SETTINGS.items()}
+
+    def save_native_options(self,package_id,values):
+        for key,val in values.items():
+            if key in self.NATIVE_SETTINGS:self.settings.setValue(f'customHud/{package_id}/{key}',val)
+
     def _configure(self):
         package = self.packages.get(self.selector.currentData())
         if package is None:
             return
         values = self.packages.settings(package.id)
-        url=self._open_url(self._package_route(preview=True,package_id=package.id))
+        url=self._open_url('/hud/?'+urlencode({'package':package.id,'preview':1,'fit':1,'variant':''}))
         form = HudSettingsDialog(package, values, self, preview_url=url,
                                  preview_changed=lambda draft:self.packages.set_preview_settings(package.id,draft),
-                                 native_backdrop=self.settings.value(f'customHud/{package.id}/nativeBackdrop',
-                                     self.settings.value('nativeHud/customMinimapBackdrop',False,type=bool),type=bool))
+                                 native_options=self.native_options(package.id))
         try:
             if form.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -684,7 +721,7 @@ class HudLibrary(QGroupBox):
         finally:
             self.packages.set_preview_settings(package.id)
         self.settings.setValue(f'customHud/{package.id}/nativeReplacement',True)
-        self.settings.setValue(f'customHud/{package.id}/nativeBackdrop',form.native_backdrop.isChecked())
+        self.save_native_options(package.id,form.native_values())
         self.packages.set_settings(package.id, values)
         for key, value in values.items():
             self.settings.setValue(f'customHud/{package.id}/{key}', value)
@@ -760,7 +797,7 @@ class PlayerAliasesDialog(QDialog):
 
 
 class HudSettingsDialog(QDialog):
-    def __init__(self, package, values, parent, *, preview_url=None, preview_changed=None, native_backdrop=False):
+    def __init__(self, package, values, parent, *, preview_url=None, preview_changed=None, native_backdrop=False, native_options=None):
         super().__init__(parent)
         from .hud_replacements import replacement_groups
         self.setWindowTitle(f'Настройки · {package.name}')
@@ -774,14 +811,18 @@ class HudSettingsDialog(QDialog):
         hint.setObjectName('subtle');hint.setWordWrap(True);layout.addWidget(hint)
         body=QHBoxLayout()
         tabs=QTabWidget();tabs.setObjectName('workspaceTabs')
-        elements, appearance=QWidget(), QWidget()
-        elements.setObjectName('scrollContent');appearance.setObjectName('scrollContent')
-        element_layout, appearance_layout=QVBoxLayout(elements), QVBoxLayout(appearance)
+        elements, appearance, lower=QWidget(), QWidget(), QWidget()
+        for page in (elements,appearance,lower):page.setObjectName('scrollContent')
+        element_layout, appearance_layout,lower_layout=QVBoxLayout(elements), QVBoxLayout(appearance),QVBoxLayout(lower)
         element_layout.setContentsMargins(4,4,4,4)
         appearance_layout.setContentsMargins(4,4,4,4)
         groups={}
-        native_group=QGroupBox('Кастомные элементы / штатная замена')
+        native_options=dict(native_options or {'nativeBackdrop':native_backdrop})
+        native_group=QGroupBox('Элементы с возвратом штатного HUD')
         native_layout=QVBoxLayout(native_group)
+        lower_group=QGroupBox('Нижняя панель / штатная замена')
+        lower_native=QVBoxLayout(lower_group)
+        lower_keys={'showPlayer','showPlayerCard','showHealth','showAbilities','showItems','showActiveItems','showPlayerSouls','showPlayerLevel'}
         mapped={}
         fields={field.key:field for field in package.fields}
         for label,keys,_ in replacement_groups(package):
@@ -791,21 +832,26 @@ class HudSettingsDialog(QDialog):
             for key in keys:
                 self._values[key]=editor.isChecked;self._editors[key]=editor;mapped[key]=label
             editor.toggled.connect(self._change_preview)
-            native_layout.addWidget(editor)
+            (lower_native if lower_keys.intersection(keys) else native_layout).addWidget(editor)
         if mapped:element_layout.addWidget(native_group)
+        if lower_native.count():lower_layout.addWidget(lower_group)
         for field in package.fields:
             if field.key in mapped:continue
             toggle=field.kind=='toggle'
-            host=element_layout if toggle else appearance_layout
+            host=(lower_layout if field.group in ('Выбранный игрок','Здоровье и объекты') and field.key not in ('objectiveGradient','objectiveSegments','showObjectiveHealth') else element_layout) if toggle else appearance_layout
             group_name=field.group or ('Элементы HUD' if toggle else 'Оформление')
+            if field.key=='showStructures':group_name='Индикатор башен'
+            if group_name=='Выбранный игрок':group_name='Нижняя панель · карточка и способности'
             form=groups.get((toggle,group_name))
             if form is None:
                 group=QGroupBox(group_name)
-                form=QVBoxLayout(group);host.addWidget(group)
+                form=QVBoxLayout(group)
+                if field.key=='showStructures':host.insertWidget(1,group)
+                else:host.addWidget(group)
                 groups[(toggle,group_name)]=form
             value=field.normalize(values.get(field.key))
             if toggle:
-                editor=QCheckBox(field.label)
+                editor=QCheckBox('Круговой индикатор башен' if field.key=='showStructures' else field.label)
                 editor.setChecked(value)
                 self._values[field.key]=editor.isChecked
                 self._editors[field.key]=editor
@@ -826,14 +872,32 @@ class HudSettingsDialog(QDialog):
             editor.setAccessibleName(field.label)
             label=QLabel(field.label);label.setWordWrap(True);label.setBuddy(editor)
             form.addWidget(label);form.addWidget(editor)
-        self.native_backdrop=QCheckBox('Контурный фон миникарты')
-        self.native_backdrop.setChecked(native_backdrop)
-        self.native_backdrop.setToolTip('Если отключено, остаётся штатная рамка Deadlock.')
-        native_layout.addWidget(self.native_backdrop)
-        if not mapped:element_layout.insertWidget(0,native_group)
+        self.native_editors={}
+        minimap=QWidget();minimap.setObjectName('scrollContent')
+        minimap_layout=QVBoxLayout(minimap)
+        map_group=QGroupBox('Штатная миникарта Deadlock')
+        map_form=QFormLayout(map_group)
+        for key,label,default in [('nativeBackground','Фон миникарты',True),
+                                  ('nativeBackdrop','Контурная рамка миникарты',False),
+                                  ('nativeNumbersBroadcast','Метки клавиш в трансляции',True),
+                                  ('nativeNumbersObserver','Метки клавиш наблюдателю',True),
+                                  ('nativeSelective','Оставлять только миникарту при запуске',False)]:
+            box=QCheckBox(label);box.setChecked(native_options.get(key,default));self.native_editors[key]=box
+            map_form.addRow(box)
+        self.native_backdrop=self.native_editors['nativeBackdrop']
+        for key,label,choices,default in [('nativeNumbers','Клавиши игроков',[('Выкл.','off'),('Поверх портретов','overlay'),('Вместо портретов','replace')],'off'),
+                                          ('nativeMinimapColors','Цвета миникарты',[('Штатные цвета игры','native'),('Цвета HUD','hud')],'native')]:
+            combo=QComboBox()
+            for caption,item in choices:combo.addItem(caption,item)
+            combo.setCurrentIndex(max(0,combo.findData(native_options.get(key,default))))
+            self.native_editors[key]=combo;map_form.addRow(label,combo)
+        minimap_layout.addWidget(map_group)
+        note=QLabel('Настройки сохраняются для этого HUD и применяются при следующем запуске игры. Режим «Только JSON» сохраняет штатную графику.')
+        note.setWordWrap(True);minimap_layout.addWidget(note)
         self._native_summary=QLabel();self._native_summary.setObjectName('subtle');self._native_summary.setWordWrap(True)
         native_layout.addWidget(self._native_summary)
-        for title,content,host in [('Элементы',elements,element_layout),('Оформление',appearance,appearance_layout)]:
+        if not mapped:element_layout.insertWidget(0,native_group)
+        for title,content,host in [('Элементы',elements,element_layout),('Нижняя панель',lower,lower_layout),('Миникарта',minimap,minimap_layout),('Оформление',appearance,appearance_layout)]:
             host.addStretch()
             scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(content)
             tabs.addTab(scroll,title)
@@ -883,6 +947,9 @@ class HudSettingsDialog(QDialog):
         if color.isValid():
             button.setText(color.name())
             self._change_preview()
+
+    def native_values(self):
+        return {key:control.isChecked() if isinstance(control,QCheckBox) else control.currentData() for key,control in self.native_editors.items()}
 
     def values(self):
         return {key: read() for key, read in self._values.items()}

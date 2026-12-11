@@ -114,3 +114,11 @@ test('objective health replacement restores only the corresponding native bars',
     assert.deepEqual(new Set(native(hud, null, {elements: {objectiveHealth: false}}).hide), new Set([friendly, enemy]));
     assert.equal(native(hud, null, {}).hide.length, 0);
 });
+
+test('passive and active item replacements are independently selected', () => {
+    const items=panel('hud_passive_items'), mods=panel('ModsContainer'), active=panel('ActiveAbilitiesMenu');
+    const hud=panel('Hud',[items,mods,active]);
+    const result=resolve()(hud,null,{elements:{items:false,passiveItems:true,activeItems:false}});
+    assert.deepEqual(new Set(result.show),new Set([items,mods]));
+    assert.deepEqual(new Set(result.hide),new Set([active]));
+});

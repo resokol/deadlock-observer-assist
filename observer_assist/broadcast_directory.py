@@ -37,6 +37,8 @@ class BroadcastDirectory:
 
     def __init__(self, store):
         self.store = store
+        self._snapshot_cache=None
+        self._snapshot_revision=None
         with store._lock, store._db:
             store._db.execute('CREATE TABLE IF NOT EXISTS broadcast_directory (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)')
             self._merge_existing(self._read())
@@ -46,6 +48,7 @@ class BroadcastDirectory:
         return json.loads(row[0]) if row else {'teams': [], 'players': [], 'teamLinks': {}, 'playerLinks': {}}
 
     def _write(self, data):
+        self._snapshot_cache=None
         self.store._db.execute('INSERT INTO broadcast_directory VALUES (1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',
                                (json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':')),))
 
@@ -98,7 +101,11 @@ class BroadcastDirectory:
 
     def snapshot(self):
         with self.store._lock, self.store._db:
-            return deepcopy(self._merge_existing(self._read()))
+            revision=self.store._db.total_changes
+            if self._snapshot_cache is None or self._snapshot_revision!=revision:
+                self._snapshot_cache=self._merge_existing(self._read())
+                self._snapshot_revision=self.store._db.total_changes
+            return deepcopy(self._snapshot_cache)
 
     def teams(self):
         return [v for v in self.snapshot()['teams'] if not v.get('archived')]
@@ -186,15 +193,23 @@ class BroadcastDirectory:
             self._write(data)
             return result
 
-    def archive(self, kind, ident):
-        with self.store._lock, self.store._db:
-            data = self._read()
-            row = _find(data[kind], ident)
-            if row is None:
-                raise ValueError('Запись не найдена.')
-            if kind == 'teams' and any(p['teamId'] == ident and not p.get('archived') for p in data['players']):
-                raise ValueError('Сначала переведите игроков в другую команду или снимите назначение.')
-            row['archived'] = True
+    def archive(self,kind,ident):
+        self.archive_many(kind,[ident])
+
+    def archive_many(self,kind,identifiers):
+        if kind not in ('teams','players'):raise ValueError('Неизвестный каталог.')
+        ids=set(identifiers)
+        if not ids:return
+        with self.store._lock,self.store._db:
+            data=self._merge_existing(self._read())
+            chosen=[r for r in data[kind] if r['id'] in ids]
+            if len(chosen)!=len(ids):raise ValueError('Запись не найдена.')
+            if kind=='teams':
+                # Archive catalog teams without destroying player profiles or
+                # frozen tournament registrations.
+                for player in data['players']:
+                    if player['teamId'] in ids:player['teamId']=None
+            for row in chosen:row['archived']=True
             self._write(data)
 
     def catalog_team(self, tournament_id, registration_id, data=None):

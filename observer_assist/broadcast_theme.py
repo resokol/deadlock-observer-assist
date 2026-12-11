@@ -20,7 +20,8 @@ COLORS = {
 
 
 def desk_stylesheet(theme):
-    return _STYLE % COLORS[theme]
+    from .hud_theme import control_arrows
+    return (_STYLE % COLORS[theme]) + control_arrows(theme)
 
 
 def desk_palette(theme, base):
