@@ -105,10 +105,10 @@ def test_element_preview_uses_current_variant_without_extra_minimap(app,tmp_path
         return Mock(exec=lambda:QDialog.DialogCode.Rejected)
     monkeypatch.setattr('observer_assist.hud_library.HudSettingsDialog',intercept)
     try:
-        for variant in ('center-vitals',''):
+        for variant in ('center-vitals','scoreboard',''):
             library.variants.setCurrentIndex(library.variants.findData(variant))
             library._configure()
             query=parse_qs(urlsplit(urls[-1]).query,keep_blank_values=True)
             assert query['variant']==[variant]
-            assert ('editorMinimap' in query)==(not variant)
+            assert ('editorMinimap' in query)==(variant in ('','center-vitals'))
     finally:library.close()

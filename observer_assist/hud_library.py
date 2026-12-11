@@ -716,11 +716,12 @@ class HudLibrary(QGroupBox):
             return
         values = self.packages.settings(package.id)
         # Pin precisely the current output variant, including the empty
-        # (full HUD) variant. Don't overlay a synthetic minimap on partial
-        # scoreboard/player/center-vitals sources.
+        # (full HUD) variant. Center-vitals is a full-screen layout with
+        # moved health bars; keep its illustrative native minimap. Don't add
+        # a synthetic map to isolated scoreboard/player/telemetry outputs.
         variant = self.variants.currentData() or ''
         query = {'package':package.id,'preview':1,'fit':1,'variant':variant}
-        if not variant or variant == 'default-hud':
+        if variant in ('','default-hud','center-vitals'):
             query['editorMinimap'] = 1
         url=self._open_url('/hud/?'+urlencode(query))
         form = HudSettingsDialog(package, values, self, preview_url=url,
