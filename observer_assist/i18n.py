@@ -211,8 +211,8 @@ SourceTV отключён.	SourceTV disconnected.
 Копировать URL героев	Copy heroes URL
 Копировать URL Fight Recap	Copy Fight Recap URL
 Копировать URL OBS	Copy OBS URL
-Открыть окно захвата OBS	Open OBS capture window
-Закрыть окно захвата OBS	Close OBS capture window
+Открыть HUD оверлей	Open HUD overlay
+Закрыть HUD оверлей	Close HUD overlay
 Размер захвата	Capture size
 В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.	In OBS, add Window Capture → Deadlock HUD — OBS Capture. Select the modern Windows capture method (WGC). Transparency is built in; no filters needed. Keep the window open.
 URL по сети	LAN URL

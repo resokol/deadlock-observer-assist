@@ -170,7 +170,7 @@ class HudLibrary(QGroupBox):
         self.stock_battle.clicked.connect(self._install_standard_battle_report)
         advanced_layout.addWidget(self.stock_battle)
 
-        self.obs_capture = QPushButton('Открыть окно захвата OBS')
+        self.obs_capture = QPushButton('Открыть HUD оверлей')
         self.obs_capture.setToolTip('В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.')
         self.obs_capture.clicked.connect(self._toggle_obs_capture)
         self.obs_source=QComboBox()
@@ -447,13 +447,13 @@ class HudLibrary(QGroupBox):
         capture = ObsCaptureWindow(server.url, self, size=self._obs_size_value(),preview=bool(self.obs_source.currentData()))
         self._obs_capture = capture
         capture.closed.connect(self._obs_capture_closed)
-        self.obs_capture.setText(ui_text(self, 'Закрыть окно захвата OBS'))
+        self.obs_capture.setText(ui_text(self, 'Закрыть HUD оверлей'))
         capture.show()
         self.show_message(ui_text(self, 'В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.') + (' · Тестовые данные' if self.obs_source.currentData() else ' · Эфир: без активного матча окно прозрачное. Для проверки выберите OBS: тестовые данные.'))
 
     def _obs_capture_closed(self):
         self._obs_capture = None
-        self.obs_capture.setText(ui_text(self, 'Открыть окно захвата OBS'))
+        self.obs_capture.setText(ui_text(self, 'Открыть HUD оверлей'))
 
     def close_obs_capture(self):
         if self._obs_capture is not None:

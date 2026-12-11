@@ -100,7 +100,7 @@ def test_library_uses_one_capture_window_persists_settings_and_keeps_active_hud(
     monkeypatch.setattr(hud_library, 'ObsCaptureWindow', Capture)
     library = hud_library.HudLibrary(packages, settings, server)
     try:
-        assert library.obs_capture.text() == 'Открыть окно захвата OBS'
+        assert library.obs_capture.text() == 'Открыть HUD оверлей'
         assert not hasattr(library, 'obs_background')
         assert 'WGC' in library.obs_capture.toolTip()
         library.obs_size.setCurrentIndex(library.obs_size.findData('1920x1080'))
@@ -112,7 +112,7 @@ def test_library_uses_one_capture_window_persists_settings_and_keeps_active_hud(
         active.set_source.assert_called_with(True)
         library.obs_source.setCurrentIndex(0)
         active.set_source.assert_called_with(False)
-        assert library.obs_capture.text() == 'Закрыть окно захвата OBS'
+        assert library.obs_capture.text() == 'Закрыть HUD оверлей'
         # The window follows shared server metadata; changing the package/variant
         # must not recreate the capture window or change the stable title/URL.
         library.selector.setCurrentIndex(library.selector.findData('capture-fixture'))
@@ -129,7 +129,7 @@ def test_library_uses_one_capture_window_persists_settings_and_keeps_active_hud(
         assert library._obs_capture is active
         active.closed.emit()  # Alt+F4 / native close
         assert library._obs_capture is None
-        assert library.obs_capture.text() == 'Открыть окно захвата OBS'
+        assert library.obs_capture.text() == 'Открыть HUD оверлей'
         library.obs_capture.click()
         assert len(captures) == 2
         library.obs_capture.click()
