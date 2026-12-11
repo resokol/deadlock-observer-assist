@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal, QSize
-from PySide6.QtGui import QColor, QDesktopServices, QIcon
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
@@ -553,7 +553,8 @@ class HudLibrary(QGroupBox):
 
     def _open_url(self, path):
         try:
-            return self.start_server().url + path
+            server=self.start_server()
+            return server.url + path if server is not None else None
         except (OSError, ValueError) as exc:
             self.show_message(f'Сервер HUD недоступен. {exc}')
             return None
@@ -824,15 +825,24 @@ class HudSettingsDialog(QDialog):
             tabs.addTab(scroll,title)
         body.addWidget(tabs,2)
         self.preview=None
+        fallback=Path(__file__).with_name('assets')/('hud-preview-'+package.id+'.png')
         if preview_url:
             from .hud_desktop import HudMonitor, HudPage
             preview_panel=QGroupBox('Предпросмотр · тестовые данные')
             preview_layout=QVBoxLayout(preview_panel)
             self.preview=HudMonitor(preview_panel)
             self.preview.setPage(HudPage(preview_url,self.preview))
+            self.preview.page().setBackgroundColor(QColor('#141713'))
             self.preview.setUrl(QUrl(preview_url))
             preview_layout.addWidget(self.preview)
             preview_layout.addStretch()
+            body.addWidget(preview_panel,3)
+        elif fallback.exists():
+            preview_panel=QGroupBox('Статический предпросмотр · сервер недоступен')
+            preview_layout=QVBoxLayout(preview_panel)
+            picture=QLabel();picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            picture.setPixmap(QPixmap(str(fallback)).scaled(480,270,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+            preview_layout.addWidget(picture);preview_layout.addStretch()
             body.addWidget(preview_panel,3)
         layout.addLayout(body,1)
         controls=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
@@ -843,7 +853,7 @@ class HudSettingsDialog(QDialog):
         self.package=package
         self.native_backdrop.toggled.connect(self._change_preview)
         self._change_preview()
-        self.resize(1160 if preview_url else 520, min(760,180+26*len(package.fields)))
+        self.resize(1160 if preview_url or fallback.exists() else 520, min(760,180+26*len(package.fields)))
 
     def _change_preview(self,*_):
         if not hasattr(self,'package'):return

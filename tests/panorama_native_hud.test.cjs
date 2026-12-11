@@ -103,3 +103,14 @@ test('only the stock Rift opening toast is hidden, following game localization',
     rift.GetChild(0).text = 'Different game message';
     assert(!plan(hud, null, {suppressRiftAnnouncement: true}).hide.includes(rift));
 });
+
+test('objective health replacement restores only the corresponding native bars', () => {
+    const friendly = panel('objectives_health_friendly');
+    const enemy = panel('objectives_health_enemy');
+    const unrelated = panel('hud_signature');
+    const hud = panel('Hud', [friendly, enemy, unrelated]);
+    const native = resolve();
+    assert.deepEqual(new Set(native(hud, null, {elements: {objectiveHealth: true}}).show), new Set([friendly, enemy]));
+    assert.deepEqual(new Set(native(hud, null, {elements: {objectiveHealth: false}}).hide), new Set([friendly, enemy]));
+    assert.equal(native(hud, null, {}).hide.length, 0);
+});

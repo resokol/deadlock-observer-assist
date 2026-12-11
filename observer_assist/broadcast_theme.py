@@ -70,6 +70,7 @@ QPushButton#quickAction { color: %(ink)s; background: %(primary)s; border: 1px s
 QPushButton#quickAction:hover { border-color: %(text)s; }
 QPushButton#quickAction:disabled { color: %(quiet)s; background: %(field)s; border-color: %(line)s; }
 QPushButton#seriesCard { padding: 12px; min-height: 48px; text-align: left; }
+QPushButton#swissCard { padding: 4px 7px; min-height: 36px; text-align: left; }
 QLabel#quickStep { background: %(panel)s; border: 1px solid %(line)s; border-radius: 4px; padding: 9px 12px; color: %(muted)s; }
 QLabel#quickStep[current="true"] { color: %(accent)s; border-color: %(accent)s; background: %(active)s; }
 QPushButton#section, QPushButton#modeChoice, QPushButton#themeChoice {

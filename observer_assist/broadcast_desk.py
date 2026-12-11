@@ -406,7 +406,7 @@ class TournamentPage(QWidget):
         self.import_setup=action('Импорт турнира Excel…',self.import_tournament)
         top.addWidget(self.import_setup)
         self.create=primary('Создать турнир',self.create_tournament);top.addWidget(self.create);layout.addLayout(top)
-        self.view=table(['Логотип','Турнир','Команды','Матчи','Формат'],minimum=160,stretch=1)
+        self.view=table(['Логотип','Турнир','Команды','Матчи','Формат'],minimum=90,stretch=1)
         self.view.itemSelectionChanged.connect(self.details)
         self.view.cellDoubleClicked.connect(lambda *_:self.activate())
         layout.addWidget(self.view)
@@ -429,6 +429,7 @@ class TournamentPage(QWidget):
             fmt=('Swiss · ' if p.get('swiss') else 'Группы · ' if p.get('groups') else '')+('Double Elimination' if p.get('format')=='double' else 'Single Elimination') if p.get('series') or p.get('swiss') else 'Свободный'
             rows.append((tid,['',name,sum(not t.get('archived') for t in d['teams']),len(d['matches']),fmt],d.get('logo')))
         with QSignalBlocker(self.view):fill_table(self.view,rows)
+        self.view.setFixedHeight(min(190,max(100,44+52*len(rows))))
         if not selected_id(self.view):
             for i in range(self.view.rowCount()):
                 if self.view.item(i,0).data(Qt.ItemDataRole.UserRole)==self.desk.active_tournament():
@@ -575,30 +576,30 @@ class TournamentPage(QWidget):
         scroll=QScrollArea();scroll.setWidgetResizable(True)
         frame=QWidget();frame.setObjectName('scrollContent');flow=QHBoxLayout(frame);flow.setAlignment(Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignTop)
         for number in range(1,max(latest, config['qualifyWins']+config['eliminateLosses']-1)+1):
-            column=QWidget();column.setMinimumWidth(204);content=QVBoxLayout(column)
+            column=QWidget();column.setMinimumWidth(172);content=QVBoxLayout(column);content.setContentsMargins(3,3,3,3);content.setSpacing(5)
             title=QLabel('Раунд '+str(number));title.setObjectName('subheading');content.addWidget(title)
             grouped={}
             for match in rounds:
                 if match['swissRound']!=number:continue
                 key=match['label'].rsplit(' · ',1)[-1]
                 if key not in grouped:
-                    group=QGroupBox(key);inside=QVBoxLayout(group);content.addWidget(group);grouped[key]=inside
+                    group=QGroupBox(key);inside=QVBoxLayout(group);inside.setContentsMargins(6,6,6,6);inside.setSpacing(4);content.addWidget(group);grouped[key]=inside
                 a,b=match['teams']
-                card=QPushButton(f"S{match.get('swissMatchNo','')}  ·  {match['date'][:10] or '—'}\n{names.get(a,'BYE')}  {match['total'][0]}\n{names.get(b,'BYE')}  {match['total'][1]}")
-                card.setObjectName('seriesCard');card.clicked.connect(lambda _,ident=match['id']:self.desk.series_dialog(tid,ident))
+                card=QPushButton(f"S{match.get('swissMatchNo','')}  ·  {match['date'][11:16] or match['date'][:10] or '—'}\n{names.get(a,'BYE')}  {match['total'][0]}\n{names.get(b,'BYE')}  {match['total'][1]}")
+                card.setObjectName('swissCard');card.clicked.connect(lambda _,ident=match['id']:self.desk.series_dialog(tid,ident))
                 grouped[key].addWidget(card)
             if number>latest:
                 for wins in range(config['qualifyWins']-1,-1,-1):
                     losses=number-1-wins
                     if 0<=losses<config['eliminateLosses']:
                         placeholder=QGroupBox(f'{wins}–{losses}')
-                        inside=QVBoxLayout(placeholder)
+                        inside=QVBoxLayout(placeholder);inside.setContentsMargins(6,6,6,6);inside.setSpacing(3)
                         slots=[slot for slot in plan.get('swissSlots',[]) if slot['round']==number and slot['wins']==wins and slot['losses']==losses]
                         for slot in slots:inside.addWidget(muted(f"S{slot['number']} · {slot['date'].replace('T',' ')[:16]}"))
                         if not slots:inside.addWidget(muted('Ожидает пар' if number==latest+1 else 'Ожидает результатов'))
                         content.addWidget(placeholder)
             content.addStretch();flow.addWidget(column)
-        results=QWidget();results.setMinimumWidth(215);result_layout=QVBoxLayout(results)
+        results=QWidget();results.setMinimumWidth(170);result_layout=QVBoxLayout(results);result_layout.setContentsMargins(3,3,3,3)
         for status,title in [('qualified','Прошли'),('playing','Продолжают'),('eliminated','Выбыли')]:
             participants=[r for r in rows if r['status']==status]
             group=QGroupBox(f'{title} · {len(participants)}');inside=QVBoxLayout(group)
