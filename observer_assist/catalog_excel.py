@@ -184,3 +184,86 @@ def load_swiss_setup(path):
     players=load_excel(path,'players',sheet_name='Players',allow_empty=True) if players_present else []
     pairs,dates=load_round_pairs(path,[{'name':name,'teamId':name} for name in names])
     return setup,teams,pairs,dates,players
+
+
+def load_tournament_setup(path):
+    """Dispatch the prepared, explicit tournament workbook without changing Swiss imports."""
+    path=Path(path)
+    if path.stat().st_size>20*1024*1024:raise ValueError('Размер Excel превышает 20 МБ.')
+    book=load_workbook(path,read_only=True,data_only=False)
+    try:
+        if 'Tournament' not in book.sheetnames:raise ValueError('Нет листа Tournament.')
+        values={str(r[0]).strip():r[1] for r in book['Tournament'].iter_rows(min_row=2,values_only=True)
+                if len(r)>1 and r[0] is not None}
+    finally:book.close()
+    if values.get('Structure')=='Swiss':return 'Swiss',load_swiss_setup(path)
+    if values.get('Structure')=='Groups':return 'Groups',load_group_setup(path,values)
+    raise ValueError('Поддерживаются заготовки Swiss и Groups.')
+
+
+def load_group_setup(path,values):
+    """Read a round-robin tournament, exact schedule, results and playoff dates."""
+    from datetime import datetime
+    teams=load_excel(path,'teams',sheet_name='Teams')
+    names={str(t['name']).strip().casefold():str(t['name']).strip() for t in teams}
+    if len(names)<2 or len(names)!=len(teams):raise ValueError('В листе Teams нужны уникальные названия команд.')
+    def integer(value,default=None):
+        if value is None or value=='':
+            if default is not None:return default
+            raise ValueError('Не заполнено числовое поле турнира.')
+        if type(value) is int:return value
+        if isinstance(value,str) and value.strip().lstrip('-').isdigit():return int(value)
+        raise ValueError('Числовые поля должны быть целыми.')
+    def date_text(value):
+        if value is None or value=='':return ''
+        result=value.isoformat(timespec='minutes') if isinstance(value,datetime) else str(value).strip().replace(' ','T')
+        if len(result)>32:raise ValueError('Некорректная дата серии.')
+        datetime.fromisoformat(result)
+        return result
+    setup={'name':str(values.get('Name','')).strip(),
+           'group_best_of':integer(values.get('Group BO'),2),'advancing':integer(values.get('Advancing'),4),
+           'playoff_format':str(values.get('Playoff format','single')),'playoff_best_of':integer(values.get('Playoff BO'),3),
+           'draw_points':integer(values.get('Draw points'),1),
+           'points':{'win':integer(values.get('Win points'),3),'loss':integer(values.get('Loss points'),0)}}
+    book=load_workbook(path,read_only=True,data_only=False)
+    try:
+        def rows(sheet,headers):
+            if sheet not in book.sheetnames:raise ValueError('Нет листа '+sheet+'.')
+            data=book[sheet].iter_rows()
+            header=next(data,())
+            indexes={str(c.value or '').strip().casefold():i for i,c in enumerate(header)}
+            if not set(headers)<=set(indexes):raise ValueError('Не хватает столбцов в листе '+sheet+'.')
+            for row in data:
+                if not any(c.value is not None for c in row):continue
+                if any(c.data_type=='f' for c in row):raise ValueError('Формулы в расписании не поддерживаются.')
+                yield [row[indexes[h]].value if indexes[h]<len(row) else None for h in headers]
+        series=[]
+        for label,group,a,b,date,left,right in rows('Group Schedule',('series','group','team a','team b','date','score a','score b')):
+            a,b=names.get(str(a or '').strip().casefold()),names.get(str(b or '').strip().casefold())
+            label=str(label or '').strip();group=str(group or '').strip()
+            if not a or not b or a==b or not label or not group:raise ValueError('Некорректная пара группового этапа.')
+            if (left is None)!=(right is None):raise ValueError('Укажите оба значения счёта.')
+            series.append({'label':label,'group':group,'teams':[a,b],'date':date_text(date),
+                           'score':[integer(left,0),integer(right,0)]})
+        if not series or len(series)>4096:raise ValueError('Некорректное число групповых серий.')
+        slots=[];formats=[]
+        if 'Playoff Schedule' in book.sheetnames:
+            for label,date,best in rows('Playoff Schedule',('series','date','bo')):
+                slots.append({'label':str(label or '').strip(),'date':date_text(date)})
+                formats.append(integer(best,setup['playoff_best_of']))
+        setup['playoff_slots']=slots
+        setup['playoff_formats']=formats
+        players_present='Players' in book.sheetnames
+    finally:book.close()
+    image_book=load_workbook(path,read_only=False,data_only=False)
+    try:
+        images=image_book['Tournament']._images
+        if images:
+            if len(images)!=1:raise ValueError('В листе Tournament должен быть один логотип турнира.')
+            from .tournament_panel import read_team_logo
+            with TemporaryDirectory() as temp:
+                source=Path(temp)/'logo.png';source.write_bytes(images[0]._data())
+                setup['logo']=read_team_logo(source)
+    finally:image_book.close()
+    players=load_excel(path,'players',sheet_name='Players',allow_empty=True) if players_present else []
+    return setup,teams,series,players

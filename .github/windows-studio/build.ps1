@@ -39,7 +39,7 @@ $hud = Get-Content "$PSScriptRoot/dhm-client-config.json" -Raw | ConvertFrom-Jso
 & ./release/windows/build.ps1 -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -Assets $assets -LicensePublicKey $hud.licenseKey -UpdatePublicKey $hud.updateKey -Channel $hud.channel -Activation $hud.activation -WithoutActivation -SetupArchX64 -OutDir $out
 Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r6.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r6.zip"
 $products = @(
-    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.82.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
+    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.83.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
 )
 foreach ($product in $products) {
     $dest = Join-Path $env:RUNNER_TEMP $product.Dir
@@ -49,7 +49,7 @@ foreach ($product in $products) {
     if ($smoke.ExitCode) { throw "$($product.App) startup check failed: $($smoke.ExitCode)" }
     Write-Host "STUDIO_INSTALLED $($product.Setup) $($product.App)"
 }
-$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.82'
+$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.83'
 $variants = @(Get-ChildItem (Join-Path $assets 'Panorama') -Filter '*.vpk')
 foreach ($variant in $variants) {
     $installed = Join-Path $fullPackages $variant.Name

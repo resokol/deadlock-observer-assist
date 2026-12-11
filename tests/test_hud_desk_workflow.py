@@ -206,3 +206,60 @@ def test_lower_panel_and_native_minimap_settings_independent(manager,tmp_path):
     assert manager.minimap_background.isChecked()
     manager.hud_library.selector.setCurrentIndex(manager.hud_library.selector.findData(package.id))
     assert not manager.minimap_background.isChecked()
+
+def test_group_workbook_import_keeps_existing_catalog_and_tournament_rosters(manager,tmp_path):
+    from observer_assist.catalog_excel import load_tournament_setup
+    from observer_assist.broadcast_competition import standings
+    from copy import deepcopy
+    directory=manager.desk.directory
+    # This participant appears in an earlier tournament on another team.
+    current=directory.save_team({'name':'Current team'})
+    pid=directory.save_player({'nickname':'Current Nick','accountId':123,'teamId':current})
+    old=directory.create_tournament('Current Cup',[current],lambda data,local:None)
+    before=manager.tournament_store.get(old)
+    source=tmp_path/'groups.xlsx'
+    book=Workbook();cfg=book.active;cfg.title='Tournament'
+    cfg.append(['Setting','Value'])
+    for row in [('Name','Earlier Cup'),('Structure','Groups'),('Group BO',2),('Advancing',4),('Win points',2),('Draw points',1),('Loss points',0),('Playoff format','single'),('Playoff BO',3)]:cfg.append(row)
+    ts=book.create_sheet('Teams');ts.append(['Team name','Short name','Country Code','Logo'])
+    for name in 'ABCD':ts.append([name,name,'RU',''])
+    ps=book.create_sheet('Players');ps.append(['Username','SteamID64','Team Name','Role'])
+    ps.append(['Earlier Nick','76561197960265851','A','player'])
+    ps.append(['Reserve','76561197960265852','A','reserve'])
+    ps.append(['Coach','76561197960265853','A','coach'])
+    gs=book.create_sheet('Group Schedule');gs.append(['Series','Group','Team A','Team B','Date','Score A','Score B'])
+    for row in [('M1','A','A','B','2026-12-08T14:00',2,0),('M2','A','C','D','2026-12-08T15:45',1,1),
+                ('M3','A','A','C','2026-12-09T14:00',None,None),('M4','A','B','D','2026-12-09T15:45',None,None),
+                ('M5','A','A','D','2026-12-10T14:00',None,None),('M6','A','B','C','2026-12-10T15:45',None,None)]:gs.append(row)
+    place=book.create_sheet('Playoff Schedule');place.append(['Series','Date','BO'])
+    for i,bo in enumerate((3,3,5),1):place.append([f'P{i}',f'2026-12-13T{12+i*2}:00',bo])
+    book.save(source)
+    structure,args=load_tournament_setup(source)
+    assert structure=='Groups'
+    tid=directory.import_group_setup(*args)
+    data=manager.tournament_store.get(tid)
+    old_profile=next(p for p in directory.players() if p['id']==pid)
+    assert old_profile['teamId']==current and old_profile['nickname']=='Current Nick'
+    assert manager.tournament_store.get(old)==before
+    assert [p['displayName'] for p in data['teams'][0]['players']]==['Earlier Nick','Reserve']
+    assert len([p for p in directory.players() if p.get('accountId')==123])==1
+    assert len(resolve_series(data))==6 and sum(r['status']=='finished' for r in resolve_series(data))==2
+    assert standings(data,data['competition']['groups'][0])[0]['points']==2
+    assert data['competition']['playoffSlotFormats']==[3,3,5]
+    manager.desk.set_tournament(tid);manager.desk.refresh()
+    assert manager.desk.matches.view.rowCount()>=9
+    # A repeated import or a duplicate round-robin pair must not overwrite data.
+    original=deepcopy(directory.snapshot())
+    with pytest.raises(ValueError,match='уже существует'):directory.import_group_setup(*args)
+    bad=deepcopy(list(args));bad[0]['name']='Broken';bad[2][-1]=bad[2][0]
+    with pytest.raises(ValueError):directory.import_group_setup(*bad)
+    assert directory.snapshot()==original and len(manager.tournament_store.list())==2
+    assert manager.tournament_store.get(tid)==data
+    cal=manager.desk.calendar
+    for row in resolve_series(data):
+        if not row['done']:cal.edit_series(tid,row['id'],best_of=2,date=row['date'],score=[2,0],label=row['label'])
+    cal.start_playoff(tid)
+    bracket=[r for r in resolve_series(manager.tournament_store.get(tid)) if r['bracket']]
+    assert [r['bestOf'] for r in bracket]==[3,3,5]
+    assert [r['date'] for r in bracket]==[r['date'] for r in data['competition']['playoffSlots']]
+    assert manager.tournament_store.get(old)==before

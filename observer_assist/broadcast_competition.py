@@ -298,9 +298,11 @@ class CompetitionCalendar:
             bracket=elimination_bracket(teams,p['playoffBestOf'],p['format']=='double')
             slots=p.get('playoffSlots',[])
             if len(slots)==len(bracket)-int(p['format']=='double'):
-                for series,slot in zip(bracket,slots):
+                formats=p.get('playoffSlotFormats',[])
+                for i,(series,slot) in enumerate(zip(bracket,slots)):
                     series['date']=slot['date']
                     series['label']=slot['label']+' · '+series['label']
+                    if len(formats)==len(slots):series['bestOf']=formats[i]
             p['series'].extend(bracket)
             self.store._write(data)
 
@@ -453,6 +455,9 @@ def validate_competition(tournament):
         if slot['date']:
             try:datetime.fromisoformat(slot['date'])
             except ValueError:require(False)
+    formats=plan.get('playoffSlotFormats')
+    if formats is not None:
+        require(isinstance(formats,list) and len(formats)==len(slots) and all(type(n) is int and n in (1,3,5,7,9) for n in formats))
     group_ids=set();group_teams=set()
     for group in groups:
         require(isinstance(group,dict) and isinstance(group.get('id'),str) and group['id'] not in group_ids)

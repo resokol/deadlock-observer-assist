@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from .broadcast_competition import (CompetitionCalendar, resolve_series, standings, configure_plan, configure_swiss,
                                     swiss_standings, swiss_candidates, new_series, direct, _plan)
 from .broadcast_directory import BroadcastDirectory
-from .catalog_excel import HEADERS, load_excel, save_excel, load_round_pairs, load_swiss_setup
+from .catalog_excel import HEADERS, load_excel, save_excel, load_round_pairs, load_tournament_setup
 from .tournament_panel import read_team_logo
 from .tournaments import LOGO_PREFIX, validate_team_logo, _account
 from .i18n_qt import ui_text, USER_TEXT_ROLE
@@ -495,10 +495,13 @@ class TournamentPage(QWidget):
         if not self.desk.can_edit():return
         filename,_=QFileDialog.getOpenFileName(self,'Импорт турнира','','Excel (*.xlsx)')
         if not filename:return
-        try:setup,teams,pairs,dates,players=load_swiss_setup(filename)
+        try:structure,args=load_tournament_setup(filename)
         except Exception as error:QMessageBox.warning(self,'Импорт турнира',str(error));return
-        if QMessageBox.question(self,'Импорт турнира',f"{setup['name']} · Swiss\n{len(teams)} команд, {len(players)} участников, {len(pairs)} пар первого раунда. Импортировать?")!=QMessageBox.StandardButton.Yes:return
-        try:tid=self.desk.directory.import_swiss_setup(setup,teams,pairs,dates,players)
+        setup,teams=args[:2]
+        summary=f"{setup['name']} · {structure}\n{len(teams)} команд, {len(args[-1])} участников, {len(args[2])} серий. Импортировать?"
+        if QMessageBox.question(self,'Импорт турнира',summary)!=QMessageBox.StandardButton.Yes:return
+        importer=self.desk.directory.import_swiss_setup if structure=='Swiss' else self.desk.directory.import_group_setup
+        try:tid=importer(*args)
         except (ValueError,OSError) as error:QMessageBox.warning(self,'Импорт турнира',str(error));return
         self.desk.set_tournament(tid);self.desk.refresh()
 
@@ -815,8 +818,10 @@ class CalendarPage(QWidget):
                 if slot['number'] not in used:
                     rows.append((None,[f"S{slot['number']} · Раунд {slot['round']} · {slot['wins']}–{slot['losses']}",'Ожидает пар','—','BO'+str(plan['swiss']['bestOf']),slot['date'].replace('T',' ')[:16],'Ожидание'],None))
             if not any(s['bracket'] for s in series):
-                for slot in sorted(plan.get('playoffSlots',[]),key=lambda slot:slot['date']):
-                    rows.append((None,[slot['label'],'Ожидает участников','—','BO'+str(plan['playoffBestOf']),slot['date'].replace('T',' ')[:16],'Ожидание'],None))
+                slots=plan.get('playoffSlots',[])
+                formats=plan.get('playoffSlotFormats',[plan.get('playoffBestOf',3)]*len(slots))
+                for slot,best in sorted(zip(slots,formats),key=lambda item:item[0]['date']):
+                    rows.append((None,[slot['label'],'Ожидает участников','—','BO'+str(best),slot['date'].replace('T',' ')[:16],'Ожидание'],None))
         fill_table(self.view,rows)
         self.info.setText(f'{len(rows)} · '+ui_text(self,'Выберите серию для подключения' if rows else 'Создайте серию или турнир'))
         enabled=bool(tid) and self.desk.can_edit()

@@ -366,6 +366,79 @@ class BroadcastDirectory:
             self.store._write(tournament);self._write(catalog)
             return tournament['id']
 
+    def import_group_setup(self,setup,teams,series,players=None):
+        """Create a new group tournament snapshot, without changing older registrations.
+
+        Shared account identities are reused, but the imported roster describes
+        this event, not necessarily the player's present-day catalog team.
+        """
+        from .broadcast_competition import configure_plan, direct
+        with self.store._lock,self.store._db:
+            catalog=self._merge_existing(self._read())
+            name=_name(setup['name'])
+            if any(title.casefold()==name.casefold() for _,title in self.store.list()):
+                raise ValueError('Турнир с таким названием уже существует. Импорт не изменил его.')
+            previous=deepcopy(catalog)
+            ids={}
+            for values in teams:
+                key=_name(values['name'])
+                existing=next((t for t in catalog['teams'] if t['name'].casefold()==key.casefold()),None)
+                if key in ids:raise ValueError('Команда повторяется.')
+                ids[key]=self._save_team(catalog,{**(existing or {}),**{k:v for k,v in values.items() if v}},existing['id'] if existing else None)
+            lineups={ident:[] for ident in ids.values()} if players else None
+            if players:
+                accounts=[_account(p.get('accountId')) for p in players]
+                present=[a for a in accounts if a]
+                if len(set(present))!=len(present):raise ValueError('Один Steam ID повторяется в составе турнира.')
+                self._import_rows_locked(catalog,'players',players)
+                for values,account in zip(players,accounts):
+                    team=next((ident for title,ident in ids.items() if title.casefold()==str(values.get('teamName','')).strip().casefold()),None)
+                    if team is None:raise ValueError('Игрок не относится к команде этого турнира.')
+                    prof=next((p for p in catalog['players'] if p['accountId']==account),None) if account else next(
+                        (p for p in catalog['players'] if not p['accountId'] and p['teamId']==team and p['nickname'].casefold()==_name(values['nickname']).casefold()),None)
+                    if prof is None or prof['teamId']!=team:raise ValueError('Не удалось сопоставить состав турнира.')
+                    if not prof['coach']:lineups[team].append(prof['id'])
+            tournament={'id':uuid4().hex,'name':name,'teams':[],'matches':[],'seriesPoints':setup['points']}
+            local=self._assign_locked(catalog,tournament,list(ids.values()),lineups)
+            if setup.get('logo'):tournament['logo']=validate_team_logo(setup['logo'])
+            groups={}
+            for row in series:
+                for team in row['teams']:
+                    if team not in ids:raise ValueError('Команда из расписания отсутствует в каталоге турнира.')
+                    members=groups.setdefault(row['group'],[])
+                    ident=local[ids[team]]
+                    if ident not in members:members.append(ident)
+            config={k:setup[k] for k in ('group_best_of','advancing','playoff_format','playoff_best_of','draw_points')}
+            configure_plan(tournament,list(groups.items()),**config)
+            plan=tournament['competition']
+            by_pair={frozenset(slot['team'] for slot in s['slots']):s for s in plan['series']}
+            used=set();ordered=[]
+            for row in series:
+                a,b=(local[ids[t]] for t in row['teams'])
+                key=frozenset((a,b))
+                if key in used or key not in by_pair:raise ValueError('Пара повторяется или не принадлежит группе.')
+                used.add(key)
+                s=by_pair[key]
+                s.update(slots=[direct(a),direct(b)],label=row['label'],date=row['date'],score=list(row['score']))
+                ordered.append(s)
+            if used!=set(by_pair):raise ValueError('Расписание должно содержать все пары кругового этапа.')
+            plan['series']=ordered
+            if setup.get('playoff_slots'):
+                plan['playoffSlots']=setup['playoff_slots']
+                plan['playoffSlotFormats']=setup['playoff_formats']
+            # Do not move a previously registered player to an older event's
+            # team, rename them, or overwrite the shared catalog's saved logos.
+            # The new tournament's own registration already contains its roster.
+            for kind,fields in (('teams',('shortName','country','logo')),('players',('accountId','firstName','lastName','country','photo'))):
+                prior={r['id']:r for r in previous[kind]}
+                for i,row in enumerate(catalog[kind]):
+                    if row['id'] in prior:
+                        base=prior[row['id']]
+                        catalog[kind][i]={**base,**{k:row[k] for k in fields if not base.get(k) and row.get(k)}}
+            validate_tournament(tournament)
+            self.store._write(tournament);self._write(catalog)
+            return tournament['id']
+
     def import_rows(self, kind, rows):
         """Validate a full Excel import before committing any row."""
         with self.store._lock, self.store._db:
