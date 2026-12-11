@@ -333,11 +333,13 @@ class BroadcastDirectory:
                 tournament=self.store.get(existing)
                 if players:self._assign_locked(catalog,tournament,list(ids.values()),None)
                 else:self._propagate_metadata(catalog);tournament=self.store.get(existing)
+                if setup.get('logo'):tournament['logo']=validate_team_logo(setup['logo'])
                 self.store._write(tournament);self._write(catalog)
                 return existing
             tournament={'id':uuid4().hex,'name':name,'teams':[],'matches':[],'seriesPoints':{'win':3,'loss':0}}
             local=self._assign_locked(catalog,tournament,list(ids.values()),None)
-            config={k:v for k,v in setup.items() if k not in ('name','swiss_slots','playoff_slots')}
+            if setup.get('logo'):tournament['logo']=validate_team_logo(setup['logo'])
+            config={k:v for k,v in setup.items() if k not in ('name','swiss_slots','playoff_slots','logo')}
             configure_swiss(tournament,**config)
             if setup.get('swiss_slots'):
                 tournament['competition']['swissSlots']=setup['swiss_slots']

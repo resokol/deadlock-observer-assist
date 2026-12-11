@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QDateTime, QLocale, Qt, Signal, QSignalBlocker, QSize
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
@@ -56,7 +56,21 @@ def logo_image(value, size=42):
     pixmap=QPixmap()
     if value:
         pixmap.loadFromData(b64decode(value[len(LOGO_PREFIX):]),'PNG')
-        pixmap=pixmap.scaled(size,size,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
+        if pixmap.isNull():return pixmap
+        pixmap=pixmap.scaled(max(1,size-8),max(1,size-8),Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
+        sample=pixmap.toImage().scaled(16,16,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
+        luminance=weight=0.0
+        for y in range(sample.height()):
+            for x in range(sample.width()):
+                c=sample.pixelColor(x,y);a=c.alphaF()
+                luminance+=a*(.2126*c.redF()+.7152*c.greenF()+.0722*c.blueF());weight+=a
+        tile=QPixmap(size,size);tile.fill(Qt.GlobalColor.transparent)
+        painter=QPainter(tile);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor('#efe9d8' if weight and luminance/weight<.48 else '#252927'))
+        painter.drawRoundedRect(0,0,size,size,5,5)
+        painter.drawPixmap((size-pixmap.width())//2,(size-pixmap.height())//2,pixmap);painter.end()
+        pixmap=tile
     return pixmap
 
 
@@ -256,7 +270,7 @@ class CatalogPage(QWidget):
         for r in data[self.kind]:
             if bool(r.get('archived')) != self.archive_filter.isChecked():continue
             if self.kind=='teams':
-                values=['—' if not r.get('logo') else '',r['name'],r['shortName'],r['country'],sum(p['teamId']==r['id'] and not p.get('archived') for p in data['players'])]
+                values=['—' if not r.get('logo') else '',r['name'],r['shortName'],r['country'],sum(p['teamId']==r['id'] and not p.get('archived') and not p['coach'] for p in data['players'])]
                 picture=r.get('logo')
             else:
                 values=['—' if not r.get('photo') else '',r['nickname'],' '.join(filter(None,[r['firstName'],r['lastName']])),names.get(r['teamId'],'—'),r['country'],
@@ -606,7 +620,7 @@ class TournamentPage(QWidget):
             for r in participants:inside.addWidget(QLabel(f"{r['wins']}–{r['losses']}   {r['name']}"))
             result_layout.addWidget(group)
         result_layout.addStretch();flow.addWidget(results);scroll.setWidget(frame);scroll.setMinimumHeight(320)
-        self.group_layout.addWidget(scroll)
+        self.group_layout.addWidget(scroll,1)
     def swiss_round_dialog(self,tid,number=None):
         if not self.desk.can_edit():return
         try:dialog=SwissRoundDialog(self.desk,tid,number,self)

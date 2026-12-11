@@ -135,10 +135,11 @@ def test_full_tournament_workbook_imports_logos_roles_and_schedule(manager,tmp_p
     for row in [(1,1,0,0,'2026-12-14T14:00'),(2,1,0,0,'2026-12-14T15:00'),
                 (3,2,1,0,'2026-12-15T14:00'),(4,2,0,1,'2026-12-15T15:00')]:slots.append(row)
     cfg=book.create_sheet('Tournament');cfg.append(['Setting','Value'])
+    cfg.add_image(Image(str(logo)),'D2')
     for r in [('Name','Full Cup'),('Structure','Swiss'),('BO',1),('Wins to qualify',2),('Losses to eliminate',2)]:cfg.append(r)
     book.save(path);arguments=load_swiss_setup(path);d=manager.desk.directory
     tid=d.import_swiss_setup(*arguments);snap=manager.tournament_store.get(tid)
-    assert len(d.players())==12 and all(t.get('logo') for t in snap['teams'])
+    assert len(d.players())==12 and all(t.get('logo') for t in snap['teams']) and snap.get('logo')
     assert all(len(t['players'])==2 for t in snap['teams'])
     assert len(snap['competition']['swissSlots'])==4
     assert d.import_swiss_setup(*arguments)==tid and len(d.players())==12

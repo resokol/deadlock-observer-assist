@@ -171,6 +171,16 @@ def load_swiss_setup(path):
                 slots.append({'label':str(title),'date':str(date or '')})
             setup['playoff_slots']=slots
     finally:book.close()
+    image_book=load_workbook(path,read_only=False,data_only=False)
+    try:
+        images=image_book['Tournament']._images
+        if images:
+            if len(images)!=1:raise ValueError('В листе Tournament должен быть один логотип турнира.')
+            from .tournament_panel import read_team_logo
+            with TemporaryDirectory() as temp:
+                source=Path(temp)/'logo.png';source.write_bytes(images[0]._data())
+                setup['logo']=read_team_logo(source)
+    finally:image_book.close()
     players=load_excel(path,'players',sheet_name='Players',allow_empty=True) if players_present else []
     pairs,dates=load_round_pairs(path,[{'name':name,'teamId':name} for name in names])
     return setup,teams,pairs,dates,players
