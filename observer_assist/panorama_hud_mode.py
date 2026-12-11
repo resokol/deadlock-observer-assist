@@ -439,6 +439,12 @@ class PanoramaTelemetryServer:
                 self._revision += 1
                 self._updates.notify_all()
 
+    def hud_live_available(self):
+        """Native HUD data, not a manual SourceTV statistics-only stream."""
+        with self._updates:
+            frame = self._hud_telemetry
+            return bool(frame and any(team.get('players') for team in frame.get('teams', [])))
+
     def _graphics_telemetry(self, preview):
         telemetry = (with_display_names(self._preview, self._player_aliases) if preview else
                      with_tournament_display_names(self._hud_telemetry, self._player_aliases,

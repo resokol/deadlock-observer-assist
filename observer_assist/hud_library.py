@@ -26,6 +26,7 @@ class HudLibrary(QGroupBox):
     desktop_monitor_changed = Signal(str)
     visibility_saved = Signal()
     active_changed = Signal(str)
+    obs_capture_changed = Signal(bool)
 
     def __init__(self, packages, settings, start_server):
         super().__init__('Кастомные HUD')
@@ -35,6 +36,7 @@ class HudLibrary(QGroupBox):
         self.explicit_team_names = set()
         self._telemetry_inspector = None
         self._obs_capture = None
+        self.nickname_scale_action = None
         try:
             self.player_aliases = clean_aliases(json.loads(settings.value('hudPlayerAliases', '{}', type=str)))
         except ValueError:
@@ -174,7 +176,7 @@ class HudLibrary(QGroupBox):
         self.obs_capture.setToolTip('В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.')
         self.obs_capture.clicked.connect(self._toggle_obs_capture)
         self.obs_source=QComboBox()
-        self.obs_source.addItem('OBS: эфир',False);self.obs_source.addItem('OBS: тестовые данные',True)
+        self.obs_source.addItem('OBS: авто (тест → эфир)',False);self.obs_source.addItem('OBS: тестовые данные',True)
         self.obs_source.currentIndexChanged.connect(self._change_obs_source)
         capture_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.capture_row=capture_row
@@ -447,16 +449,19 @@ class HudLibrary(QGroupBox):
         except (OSError, ValueError) as exc:
             self.show_message(f'Сервер HUD недоступен. {exc}')
             return
-        capture = ObsCaptureWindow(server.url, self, size=self._obs_size_value(),preview=bool(self.obs_source.currentData()))
+        capture = ObsCaptureWindow(server.url, self, size=self._obs_size_value(),
+                                   preview=bool(self.obs_source.currentData()),live_available=server.hud_live_available)
         self._obs_capture = capture
         capture.closed.connect(self._obs_capture_closed)
         self.obs_capture.setText(ui_text(self, 'Закрыть HUD оверлей'))
         capture.show()
-        self.show_message(ui_text(self, 'В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.') + (' · Тестовые данные' if self.obs_source.currentData() else ' · Эфир: без активного матча окно прозрачное. Для проверки выберите OBS: тестовые данные.'))
+        self.obs_capture_changed.emit(True)
+        self.show_message(ui_text(self, 'В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.') + (' · Тестовые данные' if self.obs_source.currentData() else ' · Ожидание матча: тестовые данные, затем автоматический переход в эфир.'))
 
     def _obs_capture_closed(self):
         self._obs_capture = None
         self.obs_capture.setText(ui_text(self, 'Открыть HUD оверлей'))
+        self.obs_capture_changed.emit(False)
 
     def close_obs_capture(self):
         if self._obs_capture is not None:
@@ -716,7 +721,8 @@ class HudLibrary(QGroupBox):
         url=self._open_url('/hud/?'+urlencode({'package':package.id,'preview':1,'fit':1,'variant':'','editorMinimap':1}))
         form = HudSettingsDialog(package, values, self, preview_url=url,
                                  preview_changed=lambda draft:self.packages.set_preview_settings(package.id,draft),
-                                 native_options=self.native_options(package.id))
+                                 native_options=self.native_options(package.id),
+                                 nickname_scale_action=self.nickname_scale_action)
         try:
             if form.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -800,110 +806,215 @@ class PlayerAliasesDialog(QDialog):
 
 
 class HudSettingsDialog(QDialog):
-    def __init__(self, package, values, parent, *, preview_url=None, preview_changed=None, native_backdrop=False, native_options=None):
+    # Stable order follows the operator's view of the screen, not the order
+    # fields happen to appear in a HUD ZIP or the native replacement table.
+    ELEMENT_ORDER = ('Верхняя панель', 'Составы команд', 'Нижняя панель',
+                     'Цели карты и объекты', 'События и покупки', 'Настраиваемые плашки')
+    LOWER_ORDER = ('Вся нижняя панель', 'Карточка героя', 'Здоровье и выносливость',
+                   'Способности и предметы', 'Души и уровень')
+    FIELD_SECTIONS = {
+        **dict.fromkeys(('showMatchBar','showTeamNames','showClock','showTeamSouls','showTeamKills',
+                        'showTeamRejuvenators','showSeries'), ('Верхняя панель','')),
+        **dict.fromkeys(('showRoster','showRosterNames','showRosterHealth','showRosterKda','showRosterSouls',
+                        'showRosterUltimates','showRejuvenators'), ('Составы команд','')),
+        'showPlayer': ('Нижняя панель','Вся нижняя панель'),
+        **dict.fromkeys(('showPlayerCard','showPlayerPortrait','showPlayerName','showPlayerHero'),
+                        ('Нижняя панель','Карточка героя')),
+        **dict.fromkeys(('showHealth','showRegen','showStamina','showProtection'),
+                        ('Нижняя панель','Здоровье и выносливость')),
+        **dict.fromkeys(('showAbilities','showItems','showActiveItems','showInvestment'),
+                        ('Нижняя панель','Способности и предметы')),
+        **dict.fromkeys(('showPlayerSouls','showPlayerLevel'), ('Нижняя панель','Души и уровень')),
+        **dict.fromkeys(('showObjectives','showMidBossTimer','showRiftTimer','showBossResult','showRiftNotice',
+                        'showBossNotices','showWinEstimate','showStructures','showRejuvenatorClaims',
+                        'showObjectiveHealth'), ('Цели карты и объекты','')),
+        **dict.fromkeys(('showEventFeed','showItemPurchases','showPurchaseHistory','showDamageMeters'),
+                        ('События и покупки','')),
+        **dict.fromkeys(('showFieldOne','labelOne','fieldOne','showFieldTwo','labelTwo','fieldTwo'),
+                        ('Настраиваемые плашки','')),
+    }
+    APPEARANCE_SECTIONS = {
+        **dict.fromkeys(('leftName','rightName','leftColor','rightColor'), 'Команды'),
+        **dict.fromkeys(('rosterNameScale','selectedNameScale','teamNameScale'), 'Размеры текста'),
+        'teamLogoScale': 'Логотипы команд',
+        **dict.fromkeys(('healthSegments','healthGradient'), 'Полоса HP героя'),
+        **dict.fromkeys(('objectiveSegments','objectiveGradient'), 'Полосы HP объектов'),
+    }
+
+    def __init__(self, package, values, parent, *, preview_url=None, preview_changed=None,
+                 native_backdrop=False, native_options=None, nickname_scale_action=None):
         super().__init__(parent)
         from .hud_replacements import replacement_groups
         self.setWindowTitle(f'Настройки · {package.name}')
         self.setMinimumWidth(440)
         self._values = {}
-        self._editors={}
-        self._draft=preview_changed
+        self._editors = {}
+        self._draft = preview_changed
         layout = QVBoxLayout(self)
         title=QLabel(package.name);title.setObjectName('workspaceHeading');layout.addWidget(title)
-        hint=QLabel('Отметьте кастомные элементы HUD. При снятии галочки для связанных блоков возвращается соответствующая штатная панель. Изменения игры применяются при следующем запуске Deadlock.')
+        hint=QLabel('Галочка показывает элемент HUD. У блоков «замена» при отключении возвращается штатная панель игры после перезапуска Deadlock. Настройки сохраняются отдельно для каждого HUD.')
         hint.setObjectName('subtle');hint.setWordWrap(True);layout.addWidget(hint)
         body=QHBoxLayout()
         tabs=QTabWidget();tabs.setObjectName('workspaceTabs')
-        elements, appearance, lower=QWidget(), QWidget(), QWidget()
-        for page in (elements,appearance,lower):page.setObjectName('scrollContent')
-        element_layout, appearance_layout,lower_layout=QVBoxLayout(elements), QVBoxLayout(appearance),QVBoxLayout(lower)
-        element_layout.setContentsMargins(4,4,4,4)
-        appearance_layout.setContentsMargins(4,4,4,4)
-        groups={}
+        self.tabs = tabs
+        elements, appearance=QWidget(), QWidget()
+        for page in (elements,appearance):page.setObjectName('scrollContent')
+        element_layout, appearance_layout=QVBoxLayout(elements), QVBoxLayout(appearance)
+        for host in (element_layout,appearance_layout):host.setContentsMargins(4,4,4,4)
         native_options=dict(native_options or {'nativeBackdrop':native_backdrop})
-        native_group=QGroupBox('Элементы с возвратом штатного HUD')
-        native_layout=QVBoxLayout(native_group)
-        lower_group=QGroupBox('Нижняя панель / штатная замена')
-        lower_native=QVBoxLayout(lower_group)
-        lower_keys={'showPlayer','showPlayerCard','showHealth','showAbilities','showItems','showActiveItems','showPlayerSouls','showPlayerLevel'}
-        mapped={}
         fields={field.key:field for field in package.fields}
-        for label,keys,_ in replacement_groups(package):
-            editor=QCheckBox(label)
-            editor.setChecked(all(fields[key].normalize(values.get(key)) for key in keys))
-            editor.setToolTip('Снимите галочку, чтобы при следующем запуске вернуть штатную панель.')
-            for key in keys:
-                self._values[key]=editor.isChecked;self._editors[key]=editor;mapped[key]=label
-            editor.toggled.connect(self._change_preview)
-            (lower_native if lower_keys.intersection(keys) else native_layout).addWidget(editor)
-        if mapped:element_layout.addWidget(native_group)
-        if lower_native.count():lower_layout.addWidget(lower_group)
+        replacements = {key:(label,keys) for label,keys,_ in replacement_groups(package) for key in keys}
+        # Group native-replacement and individual visibility editors together
+        # in the exact same visual sections; don't change their saved keys.
+        by_section={}
+        appearance_fields={}
+        seen=set()
         for field in package.fields:
-            if field.key in mapped:continue
-            toggle=field.kind=='toggle'
-            host=(lower_layout if field.group in ('Выбранный игрок','Здоровье и объекты') and field.key not in ('objectiveGradient','objectiveSegments','showObjectiveHealth') else element_layout) if toggle else appearance_layout
-            group_name=field.group or ('Элементы HUD' if toggle else 'Оформление')
-            if field.key=='showStructures':group_name='Индикатор башен'
-            if group_name=='Выбранный игрок':group_name='Нижняя панель · карточка и способности'
-            form=groups.get((toggle,group_name))
-            if form is None:
-                group=QGroupBox(group_name)
-                form=QVBoxLayout(group)
-                if field.key=='showStructures':host.insertWidget(1,group)
-                else:host.addWidget(group)
-                groups[(toggle,group_name)]=form
+            if field.key in seen:continue
+            if field.key in replacements:
+                label,keys=replacements[field.key]
+                seen.update(keys)
+                section,sub=self.FIELD_SECTIONS.get(keys[0],(field.group or 'Элементы HUD',''))
+                by_section.setdefault(section,{}).setdefault(sub,[]).append(('replacement',label,keys))
+                continue
+            seen.add(field.key)
+            if field.key in self.APPEARANCE_SECTIONS:
+                # Respect the declared grouping of unrelated imported numeric controls.
+                group=self.APPEARANCE_SECTIONS[field.key]
+                if field.key=='rosterNameScale' and field.group and field.group!='Размеры текста':
+                    group=field.group
+                appearance_fields.setdefault(group,[]).append(field)
+            elif field.key in self.FIELD_SECTIONS or field.kind=='toggle':
+                section,sub=self.FIELD_SECTIONS.get(field.key,(field.group or 'Элементы HUD',''))
+                by_section.setdefault(section,{}).setdefault(sub,[]).append(('field',field))
+            else:
+                appearance_fields.setdefault(field.group or 'Оформление',[]).append(field)
+
+        def field_editor(field, form):
             value=field.normalize(values.get(field.key))
-            if toggle:
-                editor=QCheckBox('Круговой индикатор башен' if field.key=='showStructures' else field.label)
-                editor.setChecked(value)
+            if field.kind=='toggle':
+                text='Круговой индикатор башен' if field.key=='showStructures' else field.label
+                editor=QCheckBox(text);editor.setChecked(value)
                 self._values[field.key]=editor.isChecked
-                self._editors[field.key]=editor
-                editor.setToolTip('Элемент оформления HUD. Если в игре есть связанный штатный блок, используйте переключатель штатной замены выше.')
                 editor.toggled.connect(self._change_preview)
                 form.addWidget(editor)
-                continue
-            if field.kind=='number':
-                editor=QSpinBox();editor.setRange(field.minimum,field.maximum);editor.setValue(value)
-                self._values[field.key]=editor.value
-                editor.valueChanged.connect(self._change_preview)
-            elif field.kind=='color':
-                editor=QPushButton(value);editor.clicked.connect(lambda checked=False,button=editor:self._select_color(button))
-                self._values[field.key]=editor.text
             else:
-                editor=QLineEdit(value);editor.setMaxLength(120);self._values[field.key]=editor.text
-                editor.textChanged.connect(self._change_preview)
+                if field.kind=='number':
+                    editor=QSpinBox();editor.setRange(field.minimum,field.maximum);editor.setValue(value)
+                    self._values[field.key]=editor.value
+                    editor.valueChanged.connect(self._change_preview)
+                elif field.kind=='color':
+                    editor=QPushButton(value);editor.clicked.connect(lambda checked=False,button=editor:self._select_color(button))
+                    self._values[field.key]=editor.text
+                else:
+                    editor=QLineEdit(value);editor.setMaxLength(120);self._values[field.key]=editor.text
+                    editor.textChanged.connect(self._change_preview)
+                label=QLabel(field.label);label.setWordWrap(True);label.setBuddy(editor)
+                row=QHBoxLayout();row.addWidget(label,1);row.addWidget(editor,1)
+                form.addLayout(row)
             editor.setAccessibleName(field.label)
-            label=QLabel(field.label);label.setWordWrap(True);label.setBuddy(editor)
-            form.addWidget(label);form.addWidget(editor)
+            self._editors[field.key]=editor
+
+        def replacement_editor(label,keys,form):
+            editor=QCheckBox(label+' · замена')
+            editor.setChecked(all(fields[key].normalize(values.get(key)) for key in keys))
+            editor.setToolTip('Снимите галочку, чтобы при следующем запуске вернуть штатную панель.')
+            editor.setAccessibleName(label)
+            for key in keys:
+                self._values[key]=editor.isChecked
+                self._editors[key]=editor
+            editor.toggled.connect(self._change_preview)
+            form.addWidget(editor)
+
+        def make_group(title,host):
+            group=QGroupBox(title);form=QVBoxLayout(group)
+            form.setSpacing(5)
+            host.addWidget(group)
+            return group,form
+        self.element_sections={}
+        order=[section for section in self.ELEMENT_ORDER if section in by_section and section!='Миникарта']
+        order += [section for section in by_section if section not in order and section!='Миникарта']
+        for section in order:
+            group,form=make_group(section,element_layout)
+            self.element_sections[section]=group
+            parts=by_section[section]
+            sub_order=[sub for sub in self.LOWER_ORDER if sub in parts] if section=='Нижняя панель' else []
+            sub_order += [sub for sub in parts if sub not in sub_order]
+            for sub in sub_order:
+                if sub and sub!='Вся нижняя панель':
+                    heading=QLabel(sub);heading.setStyleSheet('font-weight: 600; padding-top: 5px;')
+                    form.addWidget(heading)
+                for item in parts[sub]:
+                    if item[0]=='replacement':replacement_editor(item[1],item[2],form)
+                    else:field_editor(item[1],form)
+
         self.native_editors={}
         minimap=QWidget();minimap.setObjectName('scrollContent')
-        minimap_layout=QVBoxLayout(minimap)
-        map_group=QGroupBox('Штатная миникарта Deadlock')
-        map_form=QFormLayout(map_group)
+        minimap_layout=QVBoxLayout(minimap);minimap_layout.setContentsMargins(4,4,4,4)
+        map_group,map_layout=make_group('Штатная миникарта Deadlock',minimap_layout)
+        for items in by_section.get('Миникарта',{}).values():
+            for item in items:
+                if item[0]=='replacement':replacement_editor(item[1],item[2],map_layout)
+                else:field_editor(item[1],map_layout)
+        map_form=QFormLayout();map_layout.addLayout(map_form)
         for key,label,default in [('nativeBackground','Фон миникарты',True),
-                                  ('nativeBackdrop','Контурная рамка миникарты',False),
-                                  ('nativeNumbersBroadcast','Метки клавиш в трансляции',True),
-                                  ('nativeNumbersObserver','Метки клавиш наблюдателю',True),
-                                  ('nativeSelective','Оставлять только миникарту при запуске',False)]:
+                                  ('nativeBackdrop','Контурная рамка миникарты',False)]:
             box=QCheckBox(label);box.setChecked(native_options.get(key,default));self.native_editors[key]=box
             map_form.addRow(box)
         self.native_backdrop=self.native_editors['nativeBackdrop']
-        for key,label,choices,default in [('nativeNumbers','Клавиши игроков',[('Выкл.','off'),('Поверх портретов','overlay'),('Вместо портретов','replace')],'off'),
-                                          ('nativeMinimapColors','Цвета миникарты',[('Штатные цвета игры','native'),('Цвета HUD','hud')],'native')]:
+        for key,label,choices,default in [('nativeMinimapColors','Цвета миникарты',[('Штатные цвета игры','native'),('Цвета HUD','hud')],'native'),
+                                          ('nativeNumbers','Клавиши игроков',[('Выкл.','off'),('Поверх портретов','overlay'),('Вместо портретов','replace')],'off')]:
             combo=QComboBox()
             for caption,item in choices:combo.addItem(caption,item)
             combo.setCurrentIndex(max(0,combo.findData(native_options.get(key,default))))
             self.native_editors[key]=combo;map_form.addRow(label,combo)
-        minimap_layout.addWidget(map_group)
-        note=QLabel('Настройки сохраняются для этого HUD и применяются при следующем запуске игры. Режим «Только JSON» сохраняет штатную графику.')
-        note.setWordWrap(True);minimap_layout.addWidget(note)
+        for key,label,default in [('nativeNumbersObserver','Метки клавиш наблюдателю',True),
+                                  ('nativeNumbersBroadcast','Метки клавиш в трансляции',True),
+                                  ('nativeSelective','Оставлять только миникарту при запуске',False)]:
+            box=QCheckBox(label);box.setChecked(native_options.get(key,default));self.native_editors[key]=box
+            map_form.addRow(box)
+        note=QLabel('Штатные настройки применяются при следующем запуске Deadlock. Режим «Только JSON» сохраняет штатную графику.')
+        note.setWordWrap(True);note.setObjectName('subtle');map_layout.addWidget(note)
+        self.native_editors['nativeBackground'].toggled.connect(self.native_backdrop.setEnabled)
+        self.native_backdrop.setEnabled(self.native_editors['nativeBackground'].isChecked())
+        def number_visibility(*_):
+            enabled=self.native_editors['nativeNumbers'].currentData()!='off'
+            for key in ('nativeNumbersObserver','nativeNumbersBroadcast'):self.native_editors[key].setEnabled(enabled)
+        self.native_editors['nativeNumbers'].currentIndexChanged.connect(number_visibility)
+        number_visibility()
+
+        appearance_order=['Команды','Размеры текста','Логотипы команд','Полоса HP героя','Полосы HP объектов']
+        appearance_order += [group for group in appearance_fields if group not in appearance_order]
+        for group in appearance_order:
+            if group not in appearance_fields and not (group=='Размеры текста' and nickname_scale_action):continue
+            _,form=make_group(group,appearance_layout)
+            for field in appearance_fields.get(group,[]):field_editor(field,form)
+            if group=='Размеры текста' and nickname_scale_action:
+                self.nickname_scale_button=QPushButton('Размер ника игрока…')
+                self.nickname_scale_button.clicked.connect(lambda: nickname_scale_action(self))
+                form.addWidget(self.nickname_scale_button)
+
+        # A fixed jump control keeps the whole Elements page accessible
+        # without requiring the operator to hunt through a long scrollbar.
+        elements_page=QWidget();page_layout=QVBoxLayout(elements_page);page_layout.setContentsMargins(0,3,0,0)
+        jump_row=QHBoxLayout();jump_row.addWidget(QLabel('Перейти к разделу:'))
+        self.section_jump=QComboBox()
+        for title in self.element_sections:self.section_jump.addItem(title,title)
+        jump_row.addWidget(self.section_jump,1);page_layout.addLayout(jump_row)
+        element_layout.addStretch()
+        self.elements_scroll=QScrollArea();self.elements_scroll.setWidgetResizable(True);self.elements_scroll.setWidget(elements)
+        page_layout.addWidget(self.elements_scroll,1)
+        self.section_jump.currentIndexChanged.connect(lambda: self.elements_scroll.verticalScrollBar().setValue(
+            self.element_sections[self.section_jump.currentData()].y()))
         self._native_summary=QLabel();self._native_summary.setObjectName('subtle');self._native_summary.setWordWrap(True)
-        native_layout.addWidget(self._native_summary)
-        if not mapped:element_layout.insertWidget(0,native_group)
-        for title,content,host in [('Элементы',elements,element_layout),('Нижняя панель',lower,lower_layout),('Миникарта',minimap,minimap_layout),('Оформление',appearance,appearance_layout)]:
-            host.addStretch()
-            scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(content)
-            tabs.addTab(scroll,title)
+        page_layout.addWidget(self._native_summary)
+        tabs.addTab(elements_page,'Элементы')
+        minimap_layout.addStretch()
+        map_scroll=QScrollArea();map_scroll.setWidgetResizable(True);map_scroll.setWidget(minimap)
+        tabs.addTab(map_scroll,'Миникарта')
+        appearance_layout.addStretch()
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(appearance)
+        tabs.addTab(scroll,'Оформление')
         body.addWidget(tabs,2)
         self.preview=None
         fallback=Path(__file__).with_name('assets')/('hud-preview-'+package.id+'.png')

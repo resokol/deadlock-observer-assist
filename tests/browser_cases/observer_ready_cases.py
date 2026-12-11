@@ -607,3 +607,49 @@ def test_terminal_minimap_snapshot_is_shared_by_desktop_and_actual_obs_only_unti
     finally:
         obs.close()
         QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize('package_id,variant', [('deadlock-default',''),('battle-report','center-vitals')])
+def test_open_overlay_renders_selected_variant_before_match_then_automatically_live(hud,package_id,variant):
+    from PySide6.QtCore import QObject, QCoreApplication, QEvent, Qt
+    from observer_assist.hud_desktop import ObsCaptureWindow
+    _,_,packages,server,sample=hud
+    packages.activate(package_id)
+    packages.set_variant(package_id,variant)
+    server.telemetry=None
+    owner=QObject()
+    capture=ObsCaptureWindow(server.url,owner,live_available=server.hud_live_available)
+    capture.show()
+    try:
+        def actual_clock():
+            return js(capture.page, """document.querySelector('#overlay')?.contentDocument?.querySelector('#clock')?.textContent?.trim()""")
+        wait_for(lambda: js(capture.page, """Boolean(!document.querySelector('#overlay')?.hidden && document.querySelector('#overlay')?.contentDocument?.querySelector('#clock'))""") and actual_clock()=='14:32')
+        assert js(capture.page, "location.search === '?preview=1'")
+        assert capture.view.windowFlags() & Qt.WindowType.WindowTransparentForInput
+        assert capture.view.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+        if variant:
+            assert js(capture.page, "document.querySelector('#overlay').src.includes('variant=center-vitals')")
+        # Exact same real capture window and title remain when native data arrives.
+        handle=int(capture.view.winId())
+        import sys
+        if sys.platform=='win32':
+            from ctypes import WinDLL, wintypes, c_int, c_long
+            get_style=WinDLL('user32').GetWindowLongW
+            get_style.argtypes=[wintypes.HWND,c_int];get_style.restype=c_long
+            style=get_style(handle,-20)
+            # Actual native HWND, not just Qt's requested flags.
+            assert style & 0x20, 'OBS surface must be WS_EX_TRANSPARENT'
+            assert style & 0x08000000, 'OBS surface must be WS_EX_NOACTIVATE'
+        live=deepcopy(sample);live['gameClock']='15:43'
+        server.telemetry=live
+        wait_for(lambda: js(capture.page, "location.search === ''") and actual_clock()=='15:43')
+        assert int(capture.view.winId())==handle
+        assert capture.view.windowTitle()=='Deadlock HUD — OBS Capture'
+        if variant:
+            assert js(capture.page, "document.querySelector('#overlay').src.includes('variant=center-vitals')")
+        server.telemetry=None
+        QTest.qWait(500)
+        assert js(capture.page, "location.search === ''"), 'Loss of live signal must not display demo on air'
+    finally:
+        capture.close()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)

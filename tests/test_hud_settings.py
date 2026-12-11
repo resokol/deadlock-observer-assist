@@ -40,7 +40,7 @@ def test_grouped_settings_keep_legacy_fields_and_bound_numeric_editor(app, tmp_p
     dialog = HudSettingsDialog(package, packages.settings(package.id), None)
     try:
         assert {'Команды', 'Цели карты'} <= {group.title() for group in dialog.findChildren(QGroupBox)}
-        assert dialog.findChild(QLineEdit).text() == 'Матч'
+        assert dialog._editors['legacy'].text() == 'Матч'
         editor = dialog.findChild(QSpinBox)
         assert (editor.minimum(), editor.maximum(), editor.value()) == (50, 150, 100)
         assert editor.accessibleName() == 'Масштаб ников'

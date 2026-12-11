@@ -62,6 +62,7 @@ class HudManager(QWidget):
         self._match_backup = None
         self._broadcast_kda = BroadcastKda(self)
         self._desktop_hud = None
+        self._obs_desktop_owned = False
         self._local_minimap = None
         self._studio = None
         self._help_dialog = None
@@ -212,6 +213,7 @@ class HudManager(QWidget):
 
         self.hud_library = HudLibrary(self.hud_packages, self.settings, self._start_overlay_server)
         self.hud_library.desktop_overlay.toggled.connect(self._toggle_desktop_hud)
+        self.hud_library.obs_capture_changed.connect(self._obs_capture_changed)
         self.hud_library.desktop_monitor_changed.connect(self._change_desktop_monitor)
         self.hud_library.studio_requested.connect(self._open_studio)
         self.hud_library.visibility_saved.connect(self._configuration_saved)
@@ -365,12 +367,14 @@ class HudManager(QWidget):
             heading=QLabel(label+'\n'+description);heading.setWordWrap(True)
             form.addRow(heading,button)
         settings_layout.addWidget(game)
-        hud_layout.addWidget(self.minimap_appearance)
-        hud_layout.addWidget(launch_group)
-        # Per-player nickname scaling belongs to the graphic workspace.
-        self.hud_library.nickname_scale_button=QPushButton('Размер ника игрока…')
-        self.hud_library.nickname_scale_button.clicked.connect(self._edit_hud_nickname_scale)
-        hud_layout.addWidget(self.hud_library.nickname_scale_button)
+        # Keep the launch configuration model for per-HUD profile loading,
+        # but expose its controls only through the element settings dialog.
+        self.minimap_appearance.setParent(self)
+        self.minimap_appearance.hide()
+        self._launch_options_model = launch_group
+        launch_group.setParent(self)
+        launch_group.hide()
+        self.hud_library.nickname_scale_action = self._edit_hud_nickname_scale
         self._settings_section = self._add_section('Настройки', settings_page)
         self._advanced_button = self._sections.button(self._settings_section)
         self._sections.button(self._sync_section).hide()
@@ -546,9 +550,14 @@ class HudManager(QWidget):
         if json_only:
             with QSignalBlocker(overlay):
                 overlay.setChecked(False)
+            self._obs_desktop_owned=False
             self._close_desktop_hud()
         else:
-            overlay.setChecked(self.settings.value('desktopHudEnabled', False, type=bool))
+            preferred = self.settings.value('desktopHudEnabled', False, type=bool)
+            if not self._obs_desktop_owned:
+                overlay.setChecked(preferred)
+                if self.hud_library._obs_capture is not None:
+                    self._obs_capture_changed(True)
         self._prepare_external_profile()
 
     def _statistics_panel(self):
@@ -774,15 +783,15 @@ class HudManager(QWidget):
         self.tournaments.apply_shared(state)
         self._show_synced_series(series)
 
-    def _edit_hud_nickname_scale(self):
+    def _edit_hud_nickname_scale(self, parent=None):
         from PySide6.QtWidgets import QDialog,QDialogButtonBox
         from .tournaments import DEFAULT_NICKNAME_SCALE, MIN_NICKNAME_SCALE, MAX_NICKNAME_SCALE
         if self.tournaments._slave:return
         tid=self.tournaments.tournament.currentData()
         tournament=self.tournament_store.get(tid)
         if not tournament:
-            QMessageBox.information(self,'Размер ника игрока','Сначала выберите активный турнир.');return
-        dlg=QDialog(self);dlg.setWindowTitle('Размер ника игрока');form=QFormLayout(dlg)
+            QMessageBox.information(parent or self,'Размер ника игрока','Сначала выберите активный турнир.');return
+        dlg=QDialog(parent or self);dlg.setWindowTitle('Размер ника игрока');form=QFormLayout(dlg)
         players=QComboBox()
         for team in tournament['teams']:
             if team.get('archived'):continue
@@ -790,7 +799,7 @@ class HudManager(QWidget):
                 if not player.get('archived'):
                     players.addItem(f"{team['name']} · {player.get('displayName') or player['name']}",(team['id'],player['id'],player.get('nicknameScale',DEFAULT_NICKNAME_SCALE)))
         if not players.count():
-            QMessageBox.information(self,'Размер ника игрока','В турнире нет игроков.');return
+            QMessageBox.information(parent or self,'Размер ника игрока','В турнире нет игроков.');return
         scale=QSpinBox();scale.setRange(MIN_NICKNAME_SCALE,MAX_NICKNAME_SCALE);scale.setSuffix(' %')
         def current():scale.setValue(players.currentData()[2])
         players.currentIndexChanged.connect(current);current()
@@ -973,24 +982,49 @@ class HudManager(QWidget):
     def _save_minimap_broadcast(self, enabled):
         self.settings.setValue('minimapInBroadcast', enabled)
 
-    def _toggle_desktop_hud(self, enabled):
+    def _obs_capture_changed(self, opened):
+        # The renamed Open HUD overlay button must open the actual game HUD
+        # in full mode as well as the fixed-size OBS capture surface. This
+        # temporary ownership must never overwrite the independent checkbox
+        # preference, and JSON-only must retain its stock in-game graphics.
+        overlay = self.hud_library.desktop_overlay
+        if opened:
+            if not self._json_only and not overlay.isChecked():
+                with QSignalBlocker(overlay):
+                    overlay.setChecked(True)
+                self._obs_desktop_owned = self._toggle_desktop_hud(True, remember=False)
+        elif self._obs_desktop_owned:
+            self._obs_desktop_owned = False
+            with QSignalBlocker(overlay):
+                overlay.setChecked(False)
+            self._close_desktop_hud()
+
+    def _toggle_desktop_hud(self, enabled, *, remember=True):
+        if remember:
+            self._obs_desktop_owned = False
         if enabled and self._json_only:
             with QSignalBlocker(self.hud_library.desktop_overlay):
                 self.hud_library.desktop_overlay.setChecked(False)
-            return
-        if enabled:
+            return False
+        if enabled and self._desktop_hud is None:
             try:
-                self._desktop_hud = DesktopHud(self._start_overlay_server().url, self,
-                                               monitor_id=self.hud_library.desktop_monitor.currentData() or '')
+                server = self._start_overlay_server()
+                self._desktop_hud = DesktopHud(server.url, self,
+                                               monitor_id=self.hud_library.desktop_monitor.currentData() or '',
+                                               live_available=server.hud_live_available)
                 self._desktop_hud.start()
                 self.live_stats.graphics.raise_above_base()
             except (OSError, RuntimeError, ValueError) as exc:
-                self.hud_library.desktop_overlay.setChecked(False)
+                with QSignalBlocker(self.hud_library.desktop_overlay):
+                    self.hud_library.desktop_overlay.setChecked(False)
+                self._close_desktop_hud()
                 self.hud_library.show_message(f'Не удалось открыть оверлей. {exc}')
-                return
-        else:
+                return False
+        elif not enabled:
             self._close_desktop_hud()
-        self.settings.setValue('desktopHudEnabled', enabled)
+        if remember:
+            self.settings.setValue('desktopHudEnabled', enabled)
+        return True
 
     def _change_desktop_monitor(self, monitor):
         if self._desktop_hud is not None:

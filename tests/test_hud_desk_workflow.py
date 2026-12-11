@@ -263,3 +263,34 @@ def test_group_workbook_import_keeps_existing_catalog_and_tournament_rosters(man
     assert [r['bestOf'] for r in bracket]==[3,3,5]
     assert [r['date'] for r in bracket]==[r['date'] for r in data['competition']['playoffSlots']]
     assert manager.tournament_store.get(old)==before
+
+
+def test_hud_element_sections_are_navigable_and_no_settings_are_lost(manager,tmp_path):
+    from PySide6.QtWidgets import QGroupBox
+    from runpy import run_path
+    archive=tmp_path/'battle-report.zip'
+    run_path(str(Path(__file__).resolve().parents[1]/'hud-presets/pack.py'))['pack']('battle-report',archive)
+    package=manager.hud_packages.install(archive)
+    for package_id in (DEFAULT_ID, package.id):
+        package=manager.hud_packages.get(package_id)
+        values=manager.hud_packages.settings(package_id)
+        called=[]
+        dialog=HudSettingsDialog(package,values,manager,native_options=manager.hud_library.native_options(package_id),
+                                 nickname_scale_action=called.append)
+        try:
+            assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())]==['Элементы','Миникарта','Оформление']
+            assert set(dialog.values())=={f.key for f in package.fields}
+            assert dialog.values()==values
+            lower=dialog.element_sections['Нижняя панель']
+            assert lower.isAncestorOf(dialog._editors['showPlayer'])
+            assert dialog.element_sections['Цели карты и объекты'].isAncestorOf(dialog._editors['showStructures'])
+            assert dialog.element_sections['События и покупки'].isAncestorOf(dialog._editors['showEventFeed'])
+            assert dialog.tabs.widget(1).isAncestorOf(dialog.native_editors['nativeBackground'])
+            assert not dialog.tabs.widget(0).isAncestorOf(dialog.native_editors['nativeBackground'])
+            assert dialog.tabs.widget(2).isAncestorOf(dialog.nickname_scale_button)
+            dialog.nickname_scale_button.click()
+            assert called==[dialog]
+            assert dialog.tabs.widget(2).isAncestorOf(dialog._editors['healthSegments'])
+            dialog.section_jump.setCurrentIndex(dialog.section_jump.findData('Нижняя панель'))
+            assert dialog.section_jump.currentData()=='Нижняя панель'
+        finally:dialog.close()

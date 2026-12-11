@@ -127,13 +127,18 @@ class ObsCaptureWindow(QObject):
 
     closed = Signal()
 
-    def __init__(self, server_url, owner, *, size=OBS_CAPTURE_SIZES[0], preview=False):
+    def __init__(self, server_url, owner, *, size=OBS_CAPTURE_SIZES[0], preview=False, live_available=None):
         super().__init__(owner)
         self._closing = False
-        # No parent widget, Tool/exclusion/always-on-top flags, or click-through.
-        # Keep a stable title and HWND while the active HUD switches in its iframe.
+        # An independent OBS-selectable surface must never intercept the
+        # operator's mouse or take focus from Deadlock. Keep a normal Window
+        # (not a Tool or capture-excluded window) and its stable title/HWND.
         self.view = QWebEngineView()
-        self.view.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.view.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint |
+                                 Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.view.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         # Create a translucent native surface before the HWND is realized.
         # Modern OBS Windows Graphics Capture composites its alpha channel.
         self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -148,15 +153,33 @@ class ObsCaptureWindow(QObject):
         self._retry.timeout.connect(self._reload)
         self.page.renderProcessTerminated.connect(self._renderer_terminated)
         self.view.loadFinished.connect(self._load_finished)
-        # No desktop=1 (which substitutes telemetry) or preview=1 (demo data).
-        # The existing active route follows live package/variant changes itself.
-        self.server_url=server_url.rstrip('/')
-        self.set_source(preview)
+        self.server_url = server_url.rstrip('/')
+        self._live_available = live_available
+        self._live_seen = False
+        self._preview = None
+        self._forced_preview = bool(preview)
+        self._source_timer = None
+        if live_available is not None:
+            self._source_timer = QTimer(self, interval=350)
+            self._source_timer.timeout.connect(self._refresh_source)
+            self._source_timer.start()
+        self._refresh_source()
 
-    def set_source(self,preview=False):
-        # Keep live mode as the explicit default. Test graphics are never
-        # silently substituted into a running production capture.
-        self.view.setUrl(QUrl(self.server_url + '/hud/' + ('?preview=1' if preview else '')))
+    def set_source(self, preview=False):
+        self._forced_preview = bool(preview)
+        self._refresh_source()
+
+    def _refresh_source(self):
+        if self._closing:
+            return
+        if self._live_available is not None and self._live_available():
+            self._live_seen = True
+        # Show a clearly labelled test HUD while waiting for the first native
+        # match. Once live, a transient disconnect must not put test data on air.
+        preview = self._forced_preview or (self._live_available is not None and not self._live_seen)
+        if preview != self._preview:
+            self._preview = preview
+            self.view.setUrl(QUrl(self.server_url + '/hud/' + ('?preview=1' if preview else '')))
 
     def _keep_title(self, *_):
         if not self._closing:
@@ -165,7 +188,7 @@ class ObsCaptureWindow(QObject):
     def show(self):
         if not self._closing:
             self.view.show()
-            self.view.raise_()
+            # Do not raise/activate an OBS companion over the game.
 
     def set_size(self, size):
         if size not in OBS_CAPTURE_SIZES:
@@ -195,6 +218,8 @@ class ObsCaptureWindow(QObject):
             return
         self._closing = True
         self._retry.stop()
+        if self._source_timer is not None:
+            self._source_timer.stop()
         self.view.removeEventFilter(self)
         self.view.stop()
         if not view_already_closing:
@@ -212,12 +237,14 @@ class ObsCaptureWindow(QObject):
 class DesktopHud(QObject):
     closed = Signal()
 
-    def __init__(self, server_url, owner, api=None, *, pov_navigation=None, monitor_id='', route='/hud/', preview_when_idle=True, exclude_capture=True):
+    def __init__(self, server_url, owner, api=None, *, pov_navigation=None, monitor_id='', route='/hud/', preview_when_idle=True, exclude_capture=True, live_available=None):
         super().__init__(owner)
         self.owner = owner
         self.url = server_url + route
         self._active_hud_route = QUrl(route).path() == '/hud/'
         self.preview_when_idle = preview_when_idle
+        self._live_available = live_available
+        self._live_seen = False
         self.exclude_capture = exclude_capture
         self.api = api
         if self.api is None and sys.platform == 'win32':
@@ -377,6 +404,12 @@ class DesktopHud(QObject):
         self._game_foreground = game_foreground
         screens = QGuiApplication.screens()
         preview = game is None and self.preview_when_idle
+        if self.preview_when_idle and self._live_available is not None:
+            if self._live_available():
+                self._live_seen = True
+            elif game is None:
+                self._live_seen = False
+            preview = not self._live_seen
         selected = None
         if self._monitor_id:
             selected = screen_by_id(screens, self._monitor_id) or QGuiApplication.primaryScreen()

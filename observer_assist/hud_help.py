@@ -16,7 +16,10 @@ SETUP_INSTRUCTIONS = """
 <p>В разделе HUD выберите оформление, монитор и «Оверлей на рабочем столе». Для оверлея игра должна
 работать в оконном режиме без рамки. При запуске из HUD Manager на время игры подключается
 <code>pak88_dir.vpk</code> с выбранными настройками миникарты. До запуска виден предпросмотр.
-В игре HUD показывает данные открытого матча.</p>
+В игре HUD показывает данные открытого матча. Кнопка «Открыть HUD оверлей» открывает
+прозрачный HUD поверх игры и отдельное окно захвата для OBS. Оба окна не перехватывают
+мышь и клавиатуру. Если HUD пуст, проверьте данные Panorama на вкладке «Данные»,
+активный HUD, экран оверлея и оконный режим без рамки.</p>
 <h3>Запуск через Deadlock Mod Manager</h3>
 <p>Добавьте <code>HUD-Player-Positions-and-Stats-r7.vpk</code> из папки <code>ModManager</code>
 установленного HUD Manager в активный профиль модов и включите его. Оставьте одну версию мода данных.
@@ -25,6 +28,20 @@ SETUP_INSTRUCTIONS = """
 До запуска игры выберите режим в HUD Manager. В режиме «HUD и JSON» менеджер подготавливает выбранные игровые панели для активного профиля. При смене режима перезапустите игру, чтобы Panorama загрузила соответствующие ресурсы. HUD Manager читает <code>game/citadel/console.log</code> при обоих способах запуска.</p>
 <p>При запуске из HUD Manager параметр <code>-condebug</code> и путь загрузки
 в <code>gameinfo.gi</code> применяются автоматически. Для внешнего запуска пути SearchPaths задаёт Mod Manager.</p>
+<h3>Памятка: строки в gameinfo.gi</h3>
+<p>Если требуется проверить ручную настройку, полностью закройте игру, сделайте резервную
+копию файла <code>game/citadel/gameinfo.gi</code>. Внутри <code>FileSystem → SearchPaths</code>
+добавьте недостающие первые три строки перед существующими <code>Game citadel</code> и
+<code>Game core</code>. Не дублируйте строки и не меняйте остальные записи:</p>
+<pre>Mod   citadel
+Write citadel
+Game  citadel/addons
+Game  citadel
+Game  core</pre>
+<p>Последние две строки уже есть в файле; они показаны только для ориентира.
+Без Mod и Write игра может выбрать addons как primarydir и завершиться с ошибкой
+FATAL user_keys_default. После обновления Deadlock проверьте пути повторно.
+При штатном запуске через HUD Manager или Mod Manager вручную менять файл не нужно.</p>
 """
 
 SETUP_EN = """
@@ -37,7 +54,9 @@ Enable LAN access under Data and copy the individual URLs for POV Manager and St
 <h3>HUD and JSON</h3>
 <p>Select a HUD, a monitor and the desktop overlay. Use borderless windowed mode for Deadlock.
 A managed launch mounts <code>pak88_dir.vpk</code> with your selected minimap options until the game exits.
-The desktop preview switches to real match data when the game window opens.</p>
+The desktop preview switches to real match data when the game window opens.
+Open HUD overlay opens both the click-through game HUD and the independent OBS capture window.
+If the HUD is blank, check Panorama data, the active HUD, monitor and borderless windowed mode.</p>
 <h3>External launch with Deadlock Mod Manager</h3>
 <p>Import <code>HUD-Player-Positions-and-Stats-r7.vpk</code> from your HUD Manager installation's
 <code>ModManager</code> folder, enable it in the active profile and keep one version of the data mod.
@@ -45,6 +64,19 @@ Give it priority over mods replacing the same Panorama layouts. Enable <code>-co
 game launch options before starting Deadlock. HUD Manager reads <code>game/citadel/console.log</code>. Select the HUD Manager mode before starting the game. HUD and JSON prepares the selected native HUD for the active mod profile. Restart the game after changing modes to load the new native resources.</p>
 <p>Launching from HUD Manager automatically supplies <code>-condebug</code> and the temporary
 <code>gameinfo.gi</code> search path. Mod Manager handles its profiles' SearchPaths on external launches.</p>
+<h3>Reference: gameinfo.gi entries</h3>
+<p>For manual troubleshooting, close the game completely and back up
+<code>game/citadel/gameinfo.gi</code>. In <code>FileSystem → SearchPaths</code>,
+add the missing first three lines before the existing Game citadel and Game core entries.
+Keep other entries unchanged and do not duplicate existing lines.</p>
+<pre>Mod   citadel
+Write citadel
+Game  citadel/addons
+Game  citadel
+Game  core</pre>
+<p>The last two lines are already in the file. Without Mod and Write, the game may
+choose addons as primarydir and fail with FATAL user_keys_default. Recheck the paths
+after game updates. Manual edits are not needed for the normal HUD Manager or Mod Manager launch.</p>
 """
 
 

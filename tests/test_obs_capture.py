@@ -28,8 +28,13 @@ def test_capture_is_a_normal_window_with_stable_title_and_live_active_route(monk
     assert flags & Qt.WindowType.Window
     assert flags & Qt.WindowType.FramelessWindowHint
     view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_TranslucentBackground)
-    assert not flags & (Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus |
-                        Qt.WindowType.WindowStaysOnTopHint)
+    assert flags & Qt.WindowType.WindowTransparentForInput
+    assert flags & Qt.WindowType.WindowDoesNotAcceptFocus
+    assert not flags & Qt.WindowType.WindowStaysOnTopHint
+    view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    view.setAttribute.assert_any_call(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    view.setFocusPolicy.assert_called_once_with(Qt.FocusPolicy.NoFocus)
+    view.raise_.assert_not_called()
     assert (flags & Qt.WindowType.WindowType_Mask) == Qt.WindowType.Window
     url = view.setUrl.call_args.args[0]
     assert url.toString() == 'http://127.0.0.1:53557/hud/'
@@ -86,10 +91,11 @@ def test_library_uses_one_capture_window_persists_settings_and_keeps_active_hud(
 
     class Capture(QObject):
         closed = Signal()
-        def __init__(self, url, owner, *, size, preview=False):
+        def __init__(self, url, owner, *, size, preview=False, live_available=None):
             super().__init__(owner)
             self.url, self.size = url, size
             self.initial_preview=preview
+            self.live_available=live_available
             self.set_source=Mock()
             self.show = Mock()
             self.set_size = Mock()
@@ -140,3 +146,27 @@ def test_library_uses_one_capture_window_persists_settings_and_keeps_active_hud(
         library.close_obs_capture()
         library.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_capture_auto_preview_switches_to_live_and_does_not_show_demo_on_dropout(monkeypatch):
+    owner = QObject()
+    view, page = Mock(), Mock()
+    live = Mock(return_value=False)
+    monkeypatch.setattr(hud_desktop, 'QWebEngineView', Mock(return_value=view))
+    monkeypatch.setattr(hud_desktop, 'HudPage', Mock(return_value=page))
+    monkeypatch.setattr(hud_desktop, 'QTimer', Mock(side_effect=[Mock(),Mock()]))
+    capture = hud_desktop.ObsCaptureWindow('http://127.0.0.1:53557',owner,live_available=live)
+    try:
+        assert view.setUrl.call_args.args[0].query() == 'preview=1'
+        live.return_value=True
+        capture._refresh_source()
+        assert view.setUrl.call_args.args[0].query() == ''
+        count=view.setUrl.call_count
+        live.return_value=False
+        capture._refresh_source()
+        assert view.setUrl.call_count==count
+        capture.set_source(True)
+        assert view.setUrl.call_args.args[0].query()=='preview=1'
+        capture.set_source(False)
+        assert view.setUrl.call_args.args[0].query()==''
+    finally:capture.close()

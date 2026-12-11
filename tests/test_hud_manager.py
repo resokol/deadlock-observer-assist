@@ -186,6 +186,12 @@ def test_help_is_always_accessible_and_reuses_modeless_dialog(app, settings, tmp
         assert dialog.instructions.horizontalScrollBar().maximum() == 0
         assert 'Mod Manager' in dialog.instructions.toPlainText()
         assert '-condebug' in dialog.instructions.toPlainText()
+        for language in ('en','ru'):
+            dialog.set_language(language)
+            text=dialog.instructions.toPlainText()
+            assert 'game/citadel/gameinfo.gi' in text and 'SearchPaths' in text
+            for line in ('Mod   citadel','Write citadel','Game  citadel/addons','Game  citadel','Game  core'):
+                assert line in text
         dialog.close()
         assert not dialog.isVisible()
         manager.help_button.click()
@@ -456,7 +462,7 @@ def test_desktop_overlay_toggle_closes_window_and_remembers_preference(app, sett
         checkbox = window.hud_library.desktop_overlay
         assert not checkbox.isChecked()
         checkbox.setChecked(True)
-        factory.assert_called_once_with(server.url, window, monitor_id='')
+        factory.assert_called_once_with(server.url, window, monitor_id='', live_available=server.hud_live_available)
         factory.return_value.start.assert_called_once()
         checkbox.setChecked(False)
         factory.return_value.close.assert_called_once()
@@ -920,8 +926,9 @@ def test_operator_workspace_has_quick_links_and_collapsible_settings(app, settin
         assert not window.tournaments.dsm_lan_connect.isVisible()
         assert not window.legacy_series_controls.isVisible()
         window._open_section(window._hud_section)
-        assert window.minimap_appearance.isVisible() and window.selective_hud.isVisible()
-        assert window.hud_library.nickname_scale_button.isVisible()
+        assert not window.minimap_appearance.isVisible() and not window.selective_hud.isVisible()
+        assert not hasattr(window.hud_library,'nickname_scale_button')
+        assert callable(window.hud_library.nickname_scale_action)
         window._open_section(window._sync_section)
         assert window.sections.currentWidget().isAncestorOf(window.hud_sync)
         window.resize(710,590);app.processEvents()
@@ -1296,4 +1303,37 @@ def test_manual_sourcetv_statistics_reach_lan_without_fabricating_pov_and_native
             source.stop()
             assert server.stats()['status']=='waiting'
         finally:window.live_stats.stop()
+    finally:window.close()
+
+
+def test_open_hud_overlay_opens_clickthrough_game_layer_without_changing_preference(app,settings,tmp_path,monkeypatch):
+    from PySide6.QtCore import QObject, Signal
+    layer=Mock()
+    monkeypatch.setattr('observer_assist.hud_manager.DesktopHud',Mock(return_value=layer))
+    class Capture(QObject):
+        closed=Signal()
+        def __init__(self,*args,**kwargs):super().__init__()
+        def show(self):pass
+        def close(self):self.closed.emit()
+    monkeypatch.setattr('observer_assist.hud_library.ObsCaptureWindow',Capture)
+    monkeypatch.setattr('observer_assist.hud_manager.PanoramaTelemetryServer',partial(PanoramaTelemetryServer,port=0))
+    window=HudManager(settings,hud_directory=tmp_path/'HUDs')
+    try:
+        checkbox=window.hud_library.desktop_overlay
+        assert not checkbox.isChecked()
+        window.hud_library.obs_capture.click()
+        assert checkbox.isChecked() and window._desktop_hud is layer
+        assert not settings.value('desktopHudEnabled',False,type=bool)
+        layer.start.assert_called_once()
+        window.json_mode.click()
+        assert not checkbox.isChecked() and window._desktop_hud is None
+        window.hud_mode.click()
+        assert checkbox.isChecked() and window._desktop_hud is layer
+        window.hud_library.obs_capture.click()
+        assert not checkbox.isChecked() and window._desktop_hud is None
+        checkbox.setChecked(True)
+        window.hud_library.obs_capture.click()
+        window.hud_library.obs_capture.click()
+        assert checkbox.isChecked() and window._desktop_hud is layer
+        assert settings.value('desktopHudEnabled',False,type=bool)
     finally:window.close()
