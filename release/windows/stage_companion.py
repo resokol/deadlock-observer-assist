@@ -111,7 +111,7 @@ def stage(product, destination, key, channel, license_key, activation, pov_archi
         })
         for name in ('match_lifecycle.py', 'final_winner.py', 'match_stats.py', 'match_analytics.py', 'json_transport.py', 'broadcast_tables.py', 'fight_recap.py', 'hero_stats.py', 'pov_match_data.py',
                      'activation_ui.py', 'companion_update_qt.py', 'hud_theme.py', 'windows_paste.py',
-                     'hud_sync.py', 'tournament_result_sync.py', 'tournaments.py',
+                     'hud_sync.py', 'tournament_result_sync.py', 'tournaments.py', 'broadcast_competition.py',
                      'hud_export.py', 'tournament_analytics.py', 'tournament_live_context.py', 'dsm_overlay_history.py', 'roster_sheet.py', 'roster_import_qt.py', 'database_directory.py'):
             copy2(ROOT / 'observer_assist' / name, package)
     for name in SHARED:

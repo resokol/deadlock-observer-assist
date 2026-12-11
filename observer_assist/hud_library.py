@@ -4,13 +4,13 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal, QSize
+from PySide6.QtGui import QColor, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
     QScrollArea, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget, QListWidget, QListWidgetItem, QTabWidget, QFormLayout,
 )
 
 from .hud_desktop import (
@@ -24,6 +24,7 @@ from .i18n_qt import USER_TEXT_ROLE, ui_text
 class HudLibrary(QGroupBox):
     studio_requested = Signal(object)
     desktop_monitor_changed = Signal(str)
+    visibility_saved = Signal()
 
     def __init__(self, packages, settings, start_server):
         super().__init__('Кастомные HUD')
@@ -49,9 +50,8 @@ class HudLibrary(QGroupBox):
         self.create_hud = QPushButton('Создать HUD')
         self.create_hud.setObjectName('primary')
         self.create_hud.clicked.connect(lambda: self.studio_requested.emit(None))
-        self.edit_layout = QPushButton('Редактировать HUD')
+        self.edit_layout = QPushButton('Редактор макета HUD')
         self.edit_layout.clicked.connect(lambda: self.studio_requested.emit(self.selector.currentData()))
-        studio.addWidget(self.create_hud)
         studio.addWidget(self.edit_layout)
         aliases = QPushButton('Эфирные ники…')
         aliases.clicked.connect(self.edit_player_aliases)
@@ -66,12 +66,28 @@ class HudLibrary(QGroupBox):
         self.selector.setMinimumContentsLength(16)
         label.setBuddy(self.selector)
         self.selector.setAccessibleName('Активный HUD')
-        picker.addWidget(label)
-        picker.addWidget(self.selector, 1)
+        # The combo remains the canonical package selector for existing callers.
+        label.hide()
+        self.selector.hide()
+        picker.addStretch(1)
         self.import_button = QPushButton('Импорт ZIP…')
         self.import_button.clicked.connect(self._select_zip)
+        picker.addWidget(self.create_hud)
         picker.addWidget(self.import_button)
+        picker.insertWidget(0, QLabel('Библиотека HUD'))
         layout.addLayout(picker)
+        self.cards = QListWidget()
+        self.cards.setObjectName('hudCards')
+        self.cards.setViewMode(QListWidget.ViewMode.IconMode)
+        self.cards.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.cards.setMovement(QListWidget.Movement.Static)
+        self.cards.setSpacing(10)
+        self.cards.setIconSize(QSize(218,124))
+        self.cards.setGridSize(QSize(240,166))
+        self.cards.setMinimumHeight(178)
+        self.cards.setMaximumHeight(355)
+        self.cards.currentItemChanged.connect(self._select_card)
+        layout.addWidget(self.cards)
 
         self.monitor = None
         self.monitor_pending = settings.value('showHudMonitor', True, type=bool)
@@ -98,7 +114,7 @@ class HudLibrary(QGroupBox):
         self.preview.clicked.connect(self._preview)
         self.copy_obs = QPushButton('Копировать URL OBS / vMix')
         self.copy_obs.clicked.connect(self._copy_broadcast)
-        self.edit = QPushButton('Настройки…')
+        self.edit = QPushButton('Настроить элементы…')
         self.edit.clicked.connect(self._configure)
         self.remove = QPushButton('Удалить…')
         self.remove.clicked.connect(self._remove)
@@ -113,8 +129,10 @@ class HudLibrary(QGroupBox):
         for route, (shortcut, title) in PANELS.items():
             self.broadcast_route.addItem(f'{shortcut} / {title}', route)
         self.copy_obs.setObjectName('primary')
-        output_controls.addWidget(self.broadcast_route)
-        output_controls.addWidget(self.copy_obs)
+        output_link=QHBoxLayout()
+        output_link.addWidget(self.broadcast_route,1)
+        output_link.addWidget(self.copy_obs)
+        output_controls.addLayout(output_link)
         advanced_layout.addWidget(self.remove)
 
         variant_row = QHBoxLayout()
@@ -146,7 +164,6 @@ class HudLibrary(QGroupBox):
         self.obs_capture = QPushButton('Открыть окно захвата OBS')
         self.obs_capture.setToolTip('В OBS добавьте «Захват окна» → Deadlock HUD — OBS Capture. Выберите современный метод захвата Windows (WGC). Прозрачность встроена; фильтры не нужны. Не сворачивайте окно.')
         self.obs_capture.clicked.connect(self._toggle_obs_capture)
-        layout.addWidget(self.obs_capture)
         capture_row = QHBoxLayout()
         size_label = QLabel('Размер захвата')
         self.obs_size = QComboBox()
@@ -160,13 +177,14 @@ class HudLibrary(QGroupBox):
         for widget in (size_label, self.obs_size):
             capture_row.addWidget(widget)
         capture_row.addStretch()
+        capture_row.addWidget(self.obs_capture)
         layout.addLayout(capture_row)
 
         self.desktop_overlay = QCheckBox('Оверлей на рабочем столе')
         self.desktop_overlay.setToolTip('Показывает активный HUD поверх игры и на рабочем столе.')
-        layout.addWidget(self.desktop_overlay)
 
         monitor_row = QHBoxLayout()
+        monitor_row.addWidget(self.desktop_overlay)
         monitor_label = QLabel('&Экран оверлея')
         self.desktop_monitor = QComboBox()
         self.desktop_monitor.setAccessibleName('Экран оверлея')
@@ -282,9 +300,39 @@ class HudLibrary(QGroupBox):
         index = self.selector.findData(active)
         self.selector.setCurrentIndex(max(0, index))
         self.selector.blockSignals(False)
+        self._refresh_cards()
         self._activate()
+        self._resize_cards()
+
+    def _refresh_cards(self):
+        if not hasattr(self, 'cards'):return
+        with QSignalBlocker(self.cards):
+            self.cards.clear()
+            for package in self.packages.all():
+                item=QListWidgetItem(package.name)
+                item.setData(Qt.ItemDataRole.UserRole,package.id)
+                item.setToolTip(f'{package.name} · {package.author} · {package.version}')
+                picture=Path(__file__).with_name('assets')/('hud-preview-'+package.id+'.png')
+                if picture.is_file():item.setIcon(QIcon(str(picture)))
+                self.cards.addItem(item)
+                if package.id==self.selector.currentData():self.cards.setCurrentItem(item)
+    def _resize_cards(self):
+        if not hasattr(self,'cards'):return
+        columns=max(1,(self.cards.viewport().width()-12)//self.cards.gridSize().width())
+        rows=max(1,(self.cards.count()+columns-1)//columns)
+        self.cards.setFixedHeight(min(3,rows)*self.cards.gridSize().height()+24)
+
+    def _select_card(self,item,previous):
+        if item is not None:
+            self.selector.setCurrentIndex(self.selector.findData(item.data(Qt.ItemDataRole.UserRole)))
 
     def _activate(self):
+        if hasattr(self,'cards'):
+            with QSignalBlocker(self.cards):
+                for i in range(self.cards.count()):
+                    if self.cards.item(i).data(Qt.ItemDataRole.UserRole)==self.selector.currentData():
+                        self.cards.setCurrentRow(i)
+                        break
         package = self.packages.get(self.selector.currentData())
         if package is None:
             return
@@ -543,6 +591,7 @@ class HudLibrary(QGroupBox):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._arrange_monitor()
+        self._resize_cards()
 
     def _arrange_monitor(self):
         if hasattr(self, 'monitor_actions'):
@@ -608,16 +657,26 @@ class HudLibrary(QGroupBox):
         if package is None:
             return
         values = self.packages.settings(package.id)
-        form = HudSettingsDialog(package, values, self)
-        if form.exec() != QDialog.DialogCode.Accepted:
-            return
-        values = form.values()
+        url=self._open_url(self._package_route(preview=True,package_id=package.id))
+        form = HudSettingsDialog(package, values, self, preview_url=url,
+                                 preview_changed=lambda draft:self.packages.set_preview_settings(package.id,draft),
+                                 native_backdrop=self.settings.value(f'customHud/{package.id}/nativeBackdrop',
+                                     self.settings.value('nativeHud/customMinimapBackdrop',False,type=bool),type=bool))
+        try:
+            if form.exec() != QDialog.DialogCode.Accepted:
+                return
+            values = form.values()
+        finally:
+            self.packages.set_preview_settings(package.id)
+        self.settings.setValue(f'customHud/{package.id}/nativeReplacement',True)
+        self.settings.setValue(f'customHud/{package.id}/nativeBackdrop',form.native_backdrop.isChecked())
         self.packages.set_settings(package.id, values)
         for key, value in values.items():
             self.settings.setValue(f'customHud/{package.id}/{key}', value)
             if key in ('leftName', 'rightName'):
                 self.explicit_team_names.add((package.id, key))
         self.show_message('Настройки HUD сохранены.')
+        self.visibility_saved.emit()
 
 
 class PlayerAliasesDialog(QDialog):
@@ -686,75 +745,120 @@ class PlayerAliasesDialog(QDialog):
 
 
 class HudSettingsDialog(QDialog):
-    def __init__(self, package, values, parent):
+    def __init__(self, package, values, parent, *, preview_url=None, preview_changed=None, native_backdrop=False):
         super().__init__(parent)
+        from .hud_replacements import replacement_groups
         self.setWindowTitle(f'Настройки · {package.name}')
-        self.setMinimumWidth(390)
+        self.setMinimumWidth(440)
         self._values = {}
+        self._editors={}
+        self._draft=preview_changed
         layout = QVBoxLayout(self)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        content = QWidget()
-        content_layout = QVBoxLayout(content)
-        forms = {}
+        title=QLabel(package.name);title.setObjectName('workspaceHeading');layout.addWidget(title)
+        hint=QLabel('Отметьте кастомные элементы HUD. При снятии галочки для связанных блоков возвращается соответствующая штатная панель. Изменения игры применяются при следующем запуске Deadlock.')
+        hint.setObjectName('subtle');hint.setWordWrap(True);layout.addWidget(hint)
+        body=QHBoxLayout()
+        tabs=QTabWidget();tabs.setObjectName('workspaceTabs')
+        elements, appearance=QWidget(), QWidget()
+        elements.setObjectName('scrollContent');appearance.setObjectName('scrollContent')
+        element_layout, appearance_layout=QVBoxLayout(elements), QVBoxLayout(appearance)
+        element_layout.setContentsMargins(4,4,4,4)
+        appearance_layout.setContentsMargins(4,4,4,4)
+        groups={}
+        native_group=QGroupBox('Кастомные элементы / штатная замена')
+        native_layout=QVBoxLayout(native_group)
+        mapped={}
+        fields={field.key:field for field in package.fields}
+        for label,keys,_ in replacement_groups(package):
+            editor=QCheckBox(label)
+            editor.setChecked(all(fields[key].normalize(values.get(key)) for key in keys))
+            editor.setToolTip('Снимите галочку, чтобы при следующем запуске вернуть штатную панель.')
+            for key in keys:
+                self._values[key]=editor.isChecked;self._editors[key]=editor;mapped[key]=label
+            editor.toggled.connect(self._change_preview)
+            native_layout.addWidget(editor)
+        if mapped:element_layout.addWidget(native_group)
         for field in package.fields:
-            if field.group not in forms:
-                if field.group:
-                    group = QGroupBox(field.group)
-                    form = QVBoxLayout(group)
-                    content_layout.addWidget(group)
-                else:
-                    form = QVBoxLayout()
-                    content_layout.addLayout(form)
-                forms[field.group] = form
-            form = forms[field.group]
-            value = field.normalize(values.get(field.key))
-            if field.kind == 'toggle':
-                editor = QCheckBox()
+            if field.key in mapped:continue
+            toggle=field.kind=='toggle'
+            host=element_layout if toggle else appearance_layout
+            group_name=field.group or ('Элементы HUD' if toggle else 'Оформление')
+            form=groups.get((toggle,group_name))
+            if form is None:
+                group=QGroupBox(group_name)
+                form=QVBoxLayout(group);host.addWidget(group)
+                groups[(toggle,group_name)]=form
+            value=field.normalize(values.get(field.key))
+            if toggle:
+                editor=QCheckBox(field.label)
                 editor.setChecked(value)
-                self._values[field.key] = editor.isChecked
-            elif field.kind == 'number':
-                editor = QSpinBox()
-                editor.setRange(field.minimum, field.maximum)
-                editor.setValue(value)
-                self._values[field.key] = editor.value
-            elif field.kind == 'color':
-                editor = QPushButton(value)
-                editor.clicked.connect(lambda checked=False, button=editor: self._select_color(button))
-                self._values[field.key] = editor.text
-            else:
-                editor = QLineEdit(value)
-                editor.setMaxLength(120)
-                self._values[field.key] = editor.text
-            editor.setAccessibleName(field.label)
-            label = QLabel()
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setText(field.label)
-            label.setWordWrap(True)
-            label.setBuddy(editor)
-            if field.kind == 'toggle':
-                row = QHBoxLayout()
-                row.addWidget(editor, 0, Qt.AlignmentFlag.AlignTop)
-                row.addWidget(label, 1)
-                form.addLayout(row)
-            else:
-                form.addWidget(label)
+                self._values[field.key]=editor.isChecked
+                self._editors[field.key]=editor
+                editor.setToolTip('Элемент оформления HUD. Если в игре есть связанный штатный блок, используйте переключатель штатной замены выше.')
+                editor.toggled.connect(self._change_preview)
                 form.addWidget(editor)
-        content_layout.addStretch()
-        scroll.setWidget(content)
-        layout.addWidget(scroll)
-        controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+                continue
+            if field.kind=='number':
+                editor=QSpinBox();editor.setRange(field.minimum,field.maximum);editor.setValue(value)
+                self._values[field.key]=editor.value
+                editor.valueChanged.connect(self._change_preview)
+            elif field.kind=='color':
+                editor=QPushButton(value);editor.clicked.connect(lambda checked=False,button=editor:self._select_color(button))
+                self._values[field.key]=editor.text
+            else:
+                editor=QLineEdit(value);editor.setMaxLength(120);self._values[field.key]=editor.text
+                editor.textChanged.connect(self._change_preview)
+            editor.setAccessibleName(field.label)
+            label=QLabel(field.label);label.setWordWrap(True);label.setBuddy(editor)
+            form.addWidget(label);form.addWidget(editor)
+        self.native_backdrop=QCheckBox('Контурный фон миникарты')
+        self.native_backdrop.setChecked(native_backdrop)
+        self.native_backdrop.setToolTip('Если отключено, остаётся штатная рамка Deadlock.')
+        native_layout.addWidget(self.native_backdrop)
+        if not mapped:element_layout.insertWidget(0,native_group)
+        self._native_summary=QLabel();self._native_summary.setObjectName('subtle');self._native_summary.setWordWrap(True)
+        native_layout.addWidget(self._native_summary)
+        for title,content,host in [('Элементы',elements,element_layout),('Оформление',appearance,appearance_layout)]:
+            host.addStretch()
+            scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(content)
+            tabs.addTab(scroll,title)
+        body.addWidget(tabs,2)
+        self.preview=None
+        if preview_url:
+            from .hud_desktop import HudMonitor, HudPage
+            preview_panel=QGroupBox('Предпросмотр · тестовые данные')
+            preview_layout=QVBoxLayout(preview_panel)
+            self.preview=HudMonitor(preview_panel)
+            self.preview.setPage(HudPage(preview_url,self.preview))
+            self.preview.setUrl(QUrl(preview_url))
+            preview_layout.addWidget(self.preview)
+            preview_layout.addStretch()
+            body.addWidget(preview_panel,3)
+        layout.addLayout(body,1)
+        controls=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         controls.button(QDialogButtonBox.StandardButton.Save).setText('Сохранить')
+        controls.button(QDialogButtonBox.StandardButton.Save).setObjectName('primary')
         controls.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена')
-        controls.accepted.connect(self.accept)
-        controls.rejected.connect(self.reject)
-        layout.addWidget(controls)
-        self.resize(455, min(560, 120 + 35 * len(package.fields)))
+        controls.accepted.connect(self.accept);controls.rejected.connect(self.reject);layout.addWidget(controls)
+        self.package=package
+        self.native_backdrop.toggled.connect(self._change_preview)
+        self._change_preview()
+        self.resize(1160 if preview_url else 520, min(760,180+26*len(package.fields)))
+
+    def _change_preview(self,*_):
+        if not hasattr(self,'package'):return
+        from .hud_replacements import replacement_groups
+        values=self.values()
+        native=[label for label,keys,_ in replacement_groups(self.package) if any(values.get(key) is False for key in keys)]
+        if not self.native_backdrop.isChecked():native.append('Рамка миникарты')
+        self._native_summary.setText('Штатные элементы при запуске: '+(', '.join(native) or '—'))
+        if self._draft:self._draft(values)
 
     def _select_color(self, button):
         color = QColorDialog.getColor(QColor(button.text()), self, ui_text(self, 'Цвет HUD'))
         if color.isValid():
             button.setText(color.name())
+            self._change_preview()
 
     def values(self):
         return {key: read() for key, read in self._values.items()}

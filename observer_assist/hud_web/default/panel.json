@@ -73,6 +73,13 @@
       "default": true
     },
     {
+      "key": "showMatchBar",
+      "label": "Верхняя панель матча",
+      "type": "toggle",
+      "default": true,
+      "group": "Верхняя панель"
+    },
+    {
       "key": "showRoster",
       "label": "Показывать составы команд",
       "type": "toggle",

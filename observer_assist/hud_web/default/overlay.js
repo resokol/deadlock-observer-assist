@@ -413,6 +413,7 @@ function renderSeries(settings) {
         }
         return;
     }
+    document.documentElement.toggleAttribute('data-hide-matchbar', settings.showMatchBar === false);
     document.documentElement.toggleAttribute('data-hide-teamnames', settings.showTeamNames === false);
     for (const [index, side] of ['left', 'right'].entries()) {
         const team = node(side + '-name').parentElement;
@@ -1056,7 +1057,7 @@ function render({ telemetry, settings = {}, preview }) {
         renderTeam('left', left, settings.leftName ?? '', settings.leftColor ?? '#f5b868', selected, catalog, settings.leftLogo);
         renderTeam('right', right, settings.rightName ?? '', settings.rightColor ?? '#81c6ed', selected, catalog, settings.rightLogo);
     }
-    const showPlayer = variant !== 'scoreboard' && (variant === 'player' || settings.showPlayer !== false);
+    const showPlayer = variant !== 'scoreboard' && settings.showPlayer !== false;
     node('player').hidden = !showPlayer || !selected?.player;
     if (showPlayer && selected?.player) renderPlayer(selected, teams, preview, catalog, telemetry.selection, telemetry.sampledAt, settings, purchaseNotice);
     else {

@@ -453,6 +453,13 @@ class TournamentStore:
         return result
 
     def _write(self, data):
+        plan=data.get('competition')
+        if plan is not None:
+            prior=self.get(data['id'])
+            old=(prior or {}).get('competition') or {}
+            current={k:v for k,v in plan.items() if k!='revision'}
+            previous={k:v for k,v in old.items() if k!='revision'}
+            plan['revision']=old.get('revision',0)+(current!=previous)
         self._db.execute('INSERT INTO tournaments(id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',
                          (data['id'], json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':'))))
 
@@ -1671,6 +1678,11 @@ def validate_tournament(data):
             for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate'):
                 if p.get(k) is not None and (type(p[k]) not in (int, float) or _metric(p[k]) is None):
                     raise _match_metric_error(match, f'players[{row_number}].{k}')
+    if 'logo' in data:
+        validate_team_logo(data['logo'])
+    if 'competition' in data:
+        from .broadcast_competition import validate_competition
+        validate_competition(data)
     return deepcopy(data)
 
 

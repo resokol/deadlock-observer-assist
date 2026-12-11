@@ -118,6 +118,14 @@ def _report_table(store,identifier):
                 bool(selected.intersection((series['team_a_id'],series['team_b_id']))))
     def own_player(match,player):
         return selected is None or match['amber_team_id' if player['side']==2 else 'sapphire_team_id'] in selected
+    if kind in ('standings','teamresults','series') and day is None and not period_missing:
+        from .hud_competition_reports import calendar_report
+        planned=calendar_report(store,tid,season,selected)
+        if planned is not None:
+            series,results,standings=planned
+            if kind=='series':return _table(SERIES_FIELDS,series)
+            if kind=='teamresults':return _table(TEAM_RESULT_FIELDS+('series_draws',),results)
+            return ('rank','team_name','series_played','wins','losses','points','draws','group'),standings
     if kind=='standings':
         if day is not None:return None
         columns=('rank','team_name','series_played','wins','losses','points')

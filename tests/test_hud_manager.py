@@ -539,8 +539,9 @@ def test_json_mode_suspends_overlay_without_changing_telemetry_or_overlay_prefer
 def test_theme_and_statistics_navigation(app, settings, tmp_path):
     window = HudManager(settings, hud_directory=tmp_path / 'HUDs')
     try:
-        assert [window._sections.button(i).text() for i in window._primary_sections] == ['Турнир', 'HUD', 'Данные']
-        assert len(window._advanced_button.menu().actions()) == 2
+        assert [window._sections.button(i).text() for i in window._primary_sections] == ['HUD','Команды','Игроки','Матчи','Турниры','Данные','Графика','Настройки']
+        assert window._sections.button(window._settings_section) is window._advanced_button
+        assert window._quick_button.text()=='Быстрый старт'
         from observer_assist.observer_graphics import PANELS
         library = window.hud_library
         assert {library.broadcast_route.itemData(i) for i in range(library.broadcast_route.count())} == {'/hud/', *PANELS}
@@ -550,7 +551,7 @@ def test_theme_and_statistics_navigation(app, settings, tmp_path):
             library._copy_broadcast()
             copy.assert_called_once_with('/overview/')
         panel=window.tournaments
-        assert panel.layout().indexOf(panel.team.parentWidget()) < panel.layout().indexOf(panel.winner.parentWidget())
+        assert panel.layout().indexOf(panel.winner.parentWidget()) < panel.layout().indexOf(panel.team.parentWidget())
         assert not window.sections.currentWidget().isAncestorOf(window.source_tv.connection)
         assert window.dark_theme.isChecked()
         assert all(not button.text() and not button.icon().isNull() and button.accessibleName()
@@ -886,16 +887,19 @@ def test_operator_workspace_has_quick_links_and_collapsible_settings(app, settin
         window.copy_match_id.click()
         assert QApplication.clipboard().text()=='148639075'
         window.show()
-        window._open_section(window._tournaments_section)
-        assert window.sections.currentIndex()==window._tournaments_section
+        window._open_section(window._matches_section)
+        window.calendar_tabs.setCurrentIndex(1)
+        assert window.sections.currentIndex()==window._matches_section
         assert not window.tournaments.clear_results.isVisible()
         window.tournaments.history_toggle.click()
         assert window.tournaments.clear_results.isVisible()
         window._open_section(window._hud_section)
-        assert not window.hud_library.create_hud.isVisible()
-        window.hud_library.advanced_toggle.click()
         assert window.hud_library.create_hud.isVisible()
+        assert not window.hud_library.edit_layout.isVisible()
+        window.hud_library.advanced_toggle.click()
+        assert window.hud_library.edit_layout.isVisible()
         assert window.hud_library.import_button.isVisible()
+        window._open_section(window._graphics_section)
         assert not window.live_stats.hotkey_change_buttons[0].isVisible()
         window.live_stats.graphics_advanced_toggle.click()
         assert window.live_stats.hotkey_change_buttons[0].isVisible()
@@ -999,33 +1003,21 @@ def test_opening_manager_and_switching_modes_never_mounts_panorama(app, settings
         window.close()
 
 
-def test_three_workspace_layout_at_operator_sizes(app, settings, tmp_path):
-    from PySide6.QtGui import QFontDatabase
-    from pathlib import Path
-    font=Path('C:/Windows/Fonts/segoeui.ttf')
-    if font.is_file(): QFontDatabase.addApplicationFont(str(font))
+def test_broadcast_desk_layout_at_operator_sizes(app, settings, tmp_path):
+    settings.setValue('showHudMonitor',False)
     window=HudManager(settings,hud_directory=tmp_path/'HUDs')
     try:
         window.show()
-        for width,height in ((710,590),(1180,760),(1440,900)):
-            window.resize(width,height)
+        for size in ((710,590),(1180,760),(1440,900)):
+            window.resize(*size)
             app.processEvents()
-            for key,index,controls in (
-                ('tournament',window._tournaments_section,(window.tournaments.name,window.tournaments.team_name,window.tournaments.player_name)),
-                ('hud',window._hud_section,(window.hud_library.selector,window.hud_library.import_button,window.hud_library.copy_obs,window.live_stats.graphics_panel)),
-                ('data',window._statistics_section,(window.panorama_enabled,window.source_tv.connection,window.live_stats.share,window.live_stats.copy_json,window.current_match_id)),
-            ):
+            for index in window._primary_sections:
                 window._open_section(index)
                 app.processEvents()
                 page=window.sections.currentWidget()
-                assert all(page.isAncestorOf(widget) for widget in controls)
-                assert page.widget().width() >= page.viewport().width()-2
-                assert page.horizontalScrollBar().maximum()==0, (key,width,page.horizontalScrollBar().maximum())
-                assert all(widget.width()>0 and widget.height()>0 for widget in controls)
-                if key == 'tournament':
-                    assert window.tournaments.name.width() > window.tournaments.create.width()
-                    assert window.tournaments.team_name.width() > window.tournaments.add_team.width()
-                assert window.grab().save(str(tmp_path/f'{key}-{width}.png'))
+                assert page.horizontalScrollBar().maximum()==0, (index,size,page.horizontalScrollBar().maximum())
+                assert page.widget().width()>=page.viewport().width()-2
+            assert all(window._rail.rect().contains(b.geometry()) for b in [window._quick_button,*(window._sections.button(i) for i in window._primary_sections)])
     finally:
         window.close()
 

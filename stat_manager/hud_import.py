@@ -409,7 +409,11 @@ def _merge_tournament(old, new):
     if not old:
         return deepcopy(new)
     result = deepcopy(old)
-    result.update({k: deepcopy(v) for k, v in new.items() if k not in ('teams', 'matches')})
+    result.update({k: deepcopy(v) for k, v in new.items() if k not in ('teams', 'matches', 'competition')})
+    current=old.get('competition')
+    incoming=new.get('competition')
+    if incoming is not None and (current is None or incoming.get('revision',0)>current.get('revision',0) or incoming==current):
+        result['competition']=deepcopy(incoming)
     teams = {t['id']: t for t in result['teams']}
     registrations = {p['id']: (t, p) for t in result['teams'] for p in t['players']}
     # Resolve team metadata first so swaps and transfers into a new team are

@@ -303,7 +303,8 @@ const nativeHudOptions = null;
         }
         // Never reveal the top objective strip via a permitted child's
         // ancestor path or an operator option.
-        if (wantsMinimapOnly) for (const panel of nativeHealth) desired.add(panel);
+        if (wantsMinimapOnly && nativeHudOptions?.elements?.objectiveHealth !== true)
+            for (const panel of nativeHealth) desired.add(panel);
         for (const [panel, opacity] of hidden) {
             if (!desired.has(panel) || !panel.IsValid()) {
                 hidden.delete(panel);

@@ -102,8 +102,10 @@ class TournamentPanel(QWidget):
         self.remote_result.connect(self._remote_result, Qt.ConnectionType.QueuedConnection)
         self.remote_failure.connect(self._remote_failure, Qt.ConnectionType.QueuedConnection)
         layout = QVBoxLayout(self)
-        tournament = QGroupBox('Турнир')
+        tournament = QGroupBox('Активный турнир')
+        self.tournament_box = tournament
         form = QFormLayout(tournament)
+        self._tournament_form=form
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.tournament = QComboBox()
         form.addRow('Активный турнир', self.tournament)
@@ -114,6 +116,7 @@ class TournamentPanel(QWidget):
         entry_row.addWidget(self.name, 1)
         entry_row.addWidget(self.create)
         form.addRow(entry_row)
+        self._legacy_tournament_row=entry_row
         self.win_points, self.loss_points = QSpinBox(), QSpinBox()
         for field, caption in ((self.win_points, 'Очки за победу в серии'), (self.loss_points, 'Очки за поражение в серии')):
             field.setRange(-(2**31), 2**31-1)
@@ -144,8 +147,10 @@ class TournamentPanel(QWidget):
         # DSM settings are mounted in Data by HUD Manager.
         layout.addWidget(self.dsm_panel)
 
-        roster = QGroupBox('Команды и составы')
+        roster = QGroupBox('Состав активного турнира')
+        self.roster_box = roster
         form = QFormLayout(roster)
+        self._roster_form=form
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.team_name = QLineEdit(placeholderText='Название команды')
         self.add_team = QPushButton('Добавить команду')
@@ -155,6 +160,7 @@ class TournamentPanel(QWidget):
         entry_row.addWidget(self.team_name, 1)
         entry_row.addWidget(self.add_team)
         form.addRow(entry_row)
+        self._legacy_team_row=entry_row
         self.team = QComboBox()
         form.addRow('Команда', self.team)
         self.player_name = QLineEdit(placeholderText='Игровой ник')
@@ -205,6 +211,7 @@ class TournamentPanel(QWidget):
         logo_buttons.addWidget(self.clear_logo)
         logo_actions.addLayout(logo_buttons, 1)
         form.addRow(logo_actions)
+        self._legacy_logo_row=logo_actions
         self.edit_nickname = QPushButton('Изменить эфирный ник игрока')
         self.edit_nickname.setToolTip('Игровой ник и Steam ID остаются без изменений. '
                                       'Пустой эфирный ник возвращает исходное имя.')
@@ -257,8 +264,14 @@ class TournamentPanel(QWidget):
         hint = QLabel('Результат сохранится автоматически после завершения матча. Если команды не определены, выберите стороны.')
         hint.setWordWrap(True)
         form.addRow(hint)
-        layout.addWidget(roster)
+        self.match_box = match
         layout.addWidget(match)
+        self.roster_toggle = QPushButton('Дополнительные операции с составом…')
+        self.roster_toggle.setCheckable(True)
+        self.roster_toggle.toggled.connect(roster.setVisible)
+        layout.addWidget(self.roster_toggle)
+        layout.addWidget(roster)
+        roster.hide()
         self.history_toggle = QPushButton('История и обслуживание турнира…')
         self.history_toggle.setCheckable(True)
         layout.addWidget(self.history_toggle)
@@ -304,6 +317,14 @@ class TournamentPanel(QWidget):
             self.dsm_history_clear.setEnabled(True)
             self._dsm_timer.start()
             QTimer.singleShot(0,self._poll_dsm_history)
+
+    def use_catalog_mode(self):
+        self._tournament_form.setRowVisible(self._legacy_tournament_row,False)
+        self._tournament_form.setRowVisible(self.win_points,False)
+        self._tournament_form.setRowVisible(self.loss_points,False)
+        for row in (self._legacy_team_row,self.player_name,self.player_account,self.add_player,
+                    self.rename_team,self._legacy_logo_row,self.edit_nickname):
+            self._roster_form.setRowVisible(row,False)
 
     @staticmethod
     def _fill(combo, rows, selected, placeholder):

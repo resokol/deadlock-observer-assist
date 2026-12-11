@@ -436,6 +436,7 @@ class HudPackages:
         self._active = built_in.id
         self._opacity = 100
         self._settings = {}
+        self._preview_settings = {}
         self._variants = {}
         self.unreadable = []
         for path in sorted(self.directory.glob('*.zip')):
@@ -635,12 +636,20 @@ class HudPackages:
             package = self._packages[package_id]
             self._settings[package_id] = {field.key: field.normalize(values.get(field.key)) for field in package.fields}
 
-    def settings(self, package_id):
+    def set_preview_settings(self, package_id, values=None):
+        """Transient dialog draft; never change any on-air state."""
+        with self._lock:
+            if values is None:
+                self._preview_settings.pop(package_id,None)
+            elif package_id in self._packages:
+                self._preview_settings[package_id] = dict(values)
+
+    def settings(self, package_id, *, preview=False):
         with self._lock:
             package = self._packages.get(package_id)
             if package is None:
                 return None
-            saved = self._settings.get(package_id, {})
+            saved = self._preview_settings.get(package_id, self._settings.get(package_id, {})) if preview else self._settings.get(package_id, {})
             return {field.key: field.normalize(saved.get(field.key)) for field in package.fields}
 
     def asset(self, package_id, name):

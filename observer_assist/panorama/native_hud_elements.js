@@ -15,6 +15,7 @@ function doaNativeHudPanels(hud, minimap, options) {
         spectatorControls: ['spectate_bar'],
         announcements: ['CitadelHudGameAnnouncements'],
         chat: ['Chat'],
+        objectiveHealth: ['objectives_health_friendly', 'objectives_health_enemy'],
     };
     for (const [key, ids] of Object.entries(selectors)) {
         const enabled = options.elements?.[key];

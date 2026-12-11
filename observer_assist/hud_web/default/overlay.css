@@ -72,6 +72,7 @@ main { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 [data-legacy-team-plates] .team-emblem { order: 10; }
 [data-team-plates] .team[data-series] { padding-bottom: calc(var(--series-height) + 9px); }
 [data-team-plates] .team b { flex: 1 1 auto; text-align: center; }
+html[data-hide-matchbar] .matchbar { display: none !important; }
 html[data-hide-teamnames] [data-team-plates] .team > b { display: none !important; }
 [data-team-plates] .team-logo {
     --logo-size: calc(clamp(22px, 2.45vw, 46px) * var(--team-logo-scale, 1));

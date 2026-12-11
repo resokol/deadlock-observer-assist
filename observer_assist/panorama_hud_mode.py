@@ -875,8 +875,13 @@ class PanoramaTelemetryServer:
             self._revision += 1
             self._updates.notify_all()
 
-    def _display_settings(self, package_id):
-        settings = self.packages.settings(package_id) if self.packages else None
+    def publish_hud_settings(self):
+        with self._updates:
+            self._revision += 1
+            self._updates.notify_all()
+
+    def _display_settings(self, package_id, preview=False):
+        settings = self.packages.settings(package_id, preview=preview) if self.packages else None
         if settings and self.language == 'en' and (package_id in STOCK_PACKAGES or is_battle_report_id(package_id)):
             for key, russian, english in [('leftName', 'Янтарные', 'Amber'), ('rightName', 'Сапфировые', 'Sapphire')]:
                 if settings.get(key) == russian and (package_id, key) not in self.explicit_team_names:
@@ -884,7 +889,7 @@ class PanoramaTelemetryServer:
         return settings
 
     def _state(self, package_id, preview):
-        settings = self._display_settings(package_id)
+        settings = self._display_settings(package_id, preview)
         if settings is None:
             return None
         # Only the shipped renderers consume this manager-wide preference;
