@@ -2486,6 +2486,8 @@ class StatManagerWindow(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(panel)
+        scroll.viewport().setAutoFillBackground(False)
+        panel.setAutoFillBackground(False)
         scroll.setMinimumHeight(230)
         layout.addWidget(scroll, 1)
         for key, box in boxes.items():
@@ -2536,7 +2538,7 @@ class StatManagerWindow(QWidget):
         name.textChanged.connect(validate)
         for box in boxes.values():
             box.toggled.connect(validate)
-        dialog.resize(625, 520)
+        dialog.resize(625, 580)
         name.setFocus()
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted or not save.isEnabled():
