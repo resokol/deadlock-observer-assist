@@ -60,7 +60,7 @@ def test_sourcetv_keeps_raw_stats_and_maps_player_columns():
     result = match_snapshot('2000', {'gameSeconds': 74.7, 'players': [player]})
     assert result['matchId'] == '2000' and result['gameClock'] == '01:14'
     row = result['teams'][0]['players'][0]
-    assert row == {**player, 'souls': 2000, 'healing': 0}
+    assert row == {**player, 'souls': 2000, 'healing': 0, 'hero': 'Wraith'}
 
 
 def test_lan_panorama_collects_all_feeds_without_a_template(tmp_path, monkeypatch):

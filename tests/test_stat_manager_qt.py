@@ -1648,3 +1648,24 @@ def test_reworked_export_uses_one_scope_for_json_sheets_and_local_csv(window,app
     window.broadcast_tournament.setCurrentIndex(window.broadcast_tournament.findData(other))
     assert window.broadcast_player.count()==1 and window.broadcast_player.currentData()=='all'
     assert window.selected_graphics_document(identifier)['tournament_stats']['player_samples']==1
+    # Actual Sheets provider and writer contract, with an isolated fake tab.
+    # The previous pinned selection must remain unchanged after the UI moves.
+    from stat_manager.cloud_sync import CloudBinding,CloudSyncEngine
+    from test_cloud_sync import keyfile
+    from PySide6.QtTest import QTest
+    from stat_manager.export_profiles import profile_rows
+    binding=CloudBinding.create(identifier,'Scoped data','https://docs.google.com/spreadsheets/d/test-sheet/edit',
+                                'Selected players',keyfile(tmp_path))
+    assert window.persist_cloud_bindings((binding,))
+    writes=[]
+    class Writer:
+        def __init__(self,b):self.binding=b
+        def write(self,headers,values):writes.append((self.binding.dataset,profile_rows(headers,values)))
+        def close(self):pass
+    window.cloud_engine=CloudSyncEngine(Writer,clock=lambda:100.)
+    window.cloud_sync_tick()
+    for _ in range(400):
+        if window.cloud_job is None:break
+        QTest.qWait(25)
+    assert writes and writes[0][0]==identifier, (window.cloud_statuses,window.cloud_job,window.cloud_engine.status)
+    assert any(r['section']=='tournament_stats' and r['player_samples']==1 for r in writes[0][1])

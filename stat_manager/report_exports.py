@@ -219,6 +219,16 @@ def _report_table(store,identifier):
         return _table(MATCH_FIELDS,({**m,'winning_side':export_side(m['winning_side']),
                                      'played_at':datetime.fromtimestamp(m['played_at'],store.timezone).isoformat(timespec='seconds')} for m in matches))
     if kind=='teams':
+        # When selecting individual players, include full team measurements
+        # only for the actual sides on which those players appeared. Opponents
+        # stay in match context but do not become part of the selected totals.
+        if scope.players is not None:
+            projected=[]
+            for m in matches:
+                sides={p['side'] for p in m['players'] if own_player(m,p)}
+                projected.append({**m,'amber_team_id':m['amber_team_id'] if 2 in sides else None,
+                                  'sapphire_team_id':m['sapphire_team_id'] if 3 in sides else None})
+            matches=projected
         by_team=defaultdict(list)
         for m in matches:
             for side,prefix in ((2,'amber'),(3,'sapphire')):

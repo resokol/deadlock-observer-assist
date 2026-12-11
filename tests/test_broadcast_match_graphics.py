@@ -363,6 +363,8 @@ def test_selected_graphics_scope_uses_only_real_matching_samples(tmp_path):
         assert data['popular_heroes'][0]['hero_id']=='91' and data['popular_heroes'][0]['picks']==1
         assert [p['identity'] for p in data['mega_summary']['players']]==['account:20']
         assert data['mega_summary']['matches'][0]['match_id']=='12000001'
+        player_only=graphics_document(db,graphics_id(cup,player_ids=('account:20',)))
+        assert {t['team_id'] for t in player_only['mega_summary']['teams']}=={a}
         assert data['mvp']['match_id']=='12000001'
         records=profile_rows(*report_table(db,report_id(cup,'performances',**selected)))
         assert [(r['identity'],r['match_id'],r['hero_damage']) for r in records]==[('account:20','12000001',1200)]
