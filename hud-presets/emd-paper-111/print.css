@@ -1,4 +1,4 @@
-/* Paper 1.1.7. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.8. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top:16px; height:139px; --tower-offset:48px; }
 #hud.emd-paper .match-seal:not(:has(.hud-outlook:not([hidden]))) {
     height:100px; background-image:var(--paper-seal-compact); --tower-offset:9px;
@@ -89,13 +89,11 @@ html:not([data-hide-teamlogos]) #hud.emd-paper [data-team-plates] .team.right::a
 }
 #hud.emd-paper .roster-ultimate::before {display:none;}
 #hud.emd-paper .roster-ultimate[data-state="ready"] {
-    background:radial-gradient(ellipse,#156555,#092923 80%);
-    border-color:#79dabb; box-shadow:0 1px 3px #101414,0 0 5px #52efb954;
+    border-color:#69c2a8; background:#0d2926;
 }
 #hud.emd-paper .roster-ultimate[data-state="ready"]::after {
-    content:""; position:absolute; width:36px; height:22px; bottom:0;
+    content:""; width:26px; height:16px;
     background:url("ultimate-eye.svg") center / contain no-repeat;
-    filter:drop-shadow(0 0 2px #4dffc9a6);
 }
 #hud.emd-paper .roster-ultimate[data-state="locked"] { color:#b6b4aa; font-size:12px; border-color:#666354; }
 /* A newspaper clipping behind each duel, with its own torn reward stub. */
