@@ -803,7 +803,7 @@ def test_live_telemetry_inspector_preserves_expansion_and_scroll_across_updates(
 
 
 @pytest.mark.parametrize('package_id,variant', [
-    ('deadlock-default', ''), ('battle-report', ''), ('battle-report', 'center-vitals'), ('battle-report-emd', ''),
+    ('battle-report-stock-8703', ''), ('deadlock-default', ''), ('battle-report', ''), ('battle-report', 'center-vitals'), ('battle-report-emd', ''),
 ])
 def test_player_nickname_size_changes_only_that_player_and_follows_selection(hud, package_id, variant, tmp_path):
     from copy import deepcopy
@@ -813,6 +813,10 @@ def test_player_nickname_size_changes_only_that_player_and_follows_selection(hud
     if package_id == 'battle-report-emd':
         archive = tmp_path / 'emd-nicknames.zip'
         run_path(str(ROOT / 'hud-presets/pack.py'))['pack'](package_id, archive)
+        packages.install(archive)
+    elif package_id == 'battle-report-stock-8703':
+        archive = tmp_path / 'paper.zip'
+        run_path(str(ROOT / 'hud-presets/emd-paper-111/build.py'))['build'](archive)
         packages.install(archive)
     frame = deepcopy(sample)
     frame['matchId'] = '12345'
@@ -838,7 +842,7 @@ def test_player_nickname_size_changes_only_that_player_and_follows_selection(hud
             const pick = name => roster.find(n => n.textContent === name);
             const names = [pick('Ada'), pick('Ben'), pick('P22'), document.querySelector('#player-name')];
             if (names.some(n => !n)) return null;
-            return JSON.stringify(names.map(n => parseFloat(getComputedStyle(n).fontSize)));
+            return JSON.stringify(names.map(n => parseFloat(getComputedStyle(n.querySelector('.name > span') || n).fontSize)));
         })()"""
         def nickname_below(index, threshold):
             raw = js(page, script)
@@ -2243,3 +2247,54 @@ def test_paper_ready_ultimate_has_a_minimal_eye_and_keeps_cooldowns(hud, tmp_pat
                         && eye.display === 'block' && eye.filter === 'none' && e.offsetWidth === 48));
             });
     })()""")
+
+
+def test_paper_wide_rosters_stay_fixed_when_names_change(hud, tmp_path):
+    from copy import deepcopy
+
+    view, page, packages, server, sample = hud
+    archive = tmp_path / 'paper.zip'
+    run_path(str(ROOT / 'hud-presets/emd-paper-111/build.py'))['build'](archive)
+    pkg = packages.install(archive)
+    packages.activate(pkg.id)
+    data = deepcopy(sample)
+    names = ['64Fox', 'ищу горничную 1с', 'Amberok', 'Calico’s Cat', 'wisaster', 'Werkom',
+             'Anubis', 'hzzzzzzzzzzz', 'cantsaymeow', 'Пузырик (tw/Puz)', 'Nortax', 'magnificent deadlock']
+    players = [player for team in data['teams'] for player in team['players']]
+    for player, name in zip(players, names, strict=True):
+        player.pop('displayName', None)
+        player['name'] = name
+    data['selected'].pop('displayName', None)
+    data['selected']['player'] = names[0]
+    server.telemetry = deepcopy(data)
+    view.setUrl(QUrl(server.url + '/hud/packages/' + pkg.id + '/'))
+    wait_for(lambda: js(page, "document.querySelectorAll('#hud.emd-paper .roster .name > span').length === 12"))
+    measure = """(() => {
+        const rect = el => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight];
+        const rows = [...document.querySelectorAll('.roster li')];
+        if (rows.length !== 12 || !rows.every(e=>e.querySelector('.name > span'))) return null;
+        return JSON.stringify({
+            cards:rows.map(rect),
+            fixed:[...document.querySelectorAll('.match-seal,.roster,.roster-portrait,.name,.record,.roster-facts')].map(rect),
+            labels:rows.map(e => e.querySelector('.name').textContent),
+            fits:rows.every(e => {
+                const slot=e.querySelector('.name'), box=slot.getBoundingClientRect();
+                const text=slot.firstElementChild.getBoundingClientRect();
+                return text.width <= box.width && text.height <= box.height &&
+                    Math.abs(text.x+text.right-box.x-box.right)<1 && Math.abs(text.y+text.bottom-box.y-box.bottom)<1;
+            })
+        });
+    })()"""
+    before = settled_layout_measure(page, measure)
+    assert before['fits'] and all(card[2:] == [92, 174] for card in before['cards'])
+    assert before['labels'][7:9] == names[7:9]
+    assert before['labels'][11] == 'magnificent\ndeadlock'
+    assert [s.replace('\n', ' ') for s in before['labels']] == names
+    for i, player in enumerate(players):
+        player['name'] = f'Q{i}' if i % 2 else 'WW' * 40 + str(i)
+    data['selected']['player'] = players[0]['name']
+    data['gameClock'] = '12:02'
+    server.telemetry = deepcopy(data)
+    wait_for(lambda: js(page, "document.querySelector('.roster .name')?.textContent.endsWith('…')"))
+    after = settled_layout_measure(page, measure)
+    assert after['fits'] and before['cards'] == after['cards'] and before['fixed'] == after['fixed']

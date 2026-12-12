@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.8 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.9 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.8'
+NAME = 'EMD.ONE · Paper 1.1.9'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -76,16 +76,19 @@ def overlay_data(data):
                             f"catalog, settings.showTeamLogos === false ? null : settings.{side}Logo);")
     # nameSpace already excludes the nameplate padding reserved for the logo and charges.
     data = replace_once(data, '    let height = Infinity;', "    let height = kind === 'team' ? 44 : Infinity;")
-    data = replace_once(data, '    if (lineCount(base) === 1) {', """
-    if (kind === 'roster' && !/\\s/.test(text)) {
-        for (let size=base; size >= base*.76; size-=.25) {
-            if (lineCount(size) === 1) {
-                rememberNameFit(name, signature, {size,wrap:false});
-                return;
+    # The narrower team banner wraps at spaces before breaking words.
+    data = replace_once(data, "        let count = 1, current = '';", r"""        if (kind === 'team' && /\s/.test(text)) {
+            const words = text.trim().split(/\s+/);
+            for (let i=1; i<words.length; i++) {
+                if (measure(words.slice(0,i).join(' ')) <= width &&
+                    measure(words.slice(i).join(' ')) <= width) return 2;
             }
+            return Infinity;
         }
-    }
-    if (lineCount(base) === 1) {""")
+        let count = 1, current = '';""")
+    data = "import { fitPaperNames } from './roster-names.js';\n" + data
+    data = replace_once(data, "for (const name of document.querySelectorAll('.roster .name')) fitPlayerName(name, 'roster');",
+                        "fitPaperNames();")
     return english(data, 'application/javascript')
 
 
@@ -152,7 +155,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.8')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.9')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()
@@ -207,7 +210,7 @@ def build(destination):
 """ + s[end:]
                     data = s.encode()
                 out.writestr(name, data)
-            for name in ('print.css', 'surface.js', 'ultimate-eye.svg'):
+            for name in ('print.css', 'surface.js', 'roster-names.js', 'ultimate-eye.svg'):
                 out.write(ROOT / name, name)
             extras = (ROOT.parents[1] / 'observer_assist' / 'hud_web' / 'match-extras.js').read_text(encoding='utf-8')
             extras = replace_once(extras, "const english = () => /^en(?:-|$)/i.test(document.documentElement.lang);",
