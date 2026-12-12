@@ -192,3 +192,23 @@ for (let hero=0;hero<2;hero++){
 }
 """, encoding='utf-8')
             subprocess.run([node, run], check=True)
+
+
+def test_paper_transforms_windows_script_line_endings(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    read = ZipFile.read
+
+    def windows_read(self, name, *args, **kwargs):
+        data = read(self, name, *args, **kwargs)
+        if isinstance(name, str) and name.endswith('.js'):
+            return data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+        return data
+
+    archive = tmp_path / 'paper.zip'
+    with monkeypatch.context() as patch:
+        patch.setattr(ZipFile, 'read', windows_read)
+        run_path(str(ROOT / 'hud-presets/emd-paper-111/build.py'))['build'](archive)
+    with ZipFile(archive) as hud:
+        assert b"'hp-current'" in hud.read('overlay.js')
+        assert b'paintMatchSurface(state);' in hud.read('paper.js')

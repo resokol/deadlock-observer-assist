@@ -152,6 +152,8 @@ def build(destination):
                 if name == 'map-preview.png':
                     continue
                 data = source.read(name)
+                if name.endswith('.js'):
+                    data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
                     manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.3')

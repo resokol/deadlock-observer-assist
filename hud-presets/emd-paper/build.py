@@ -20,6 +20,9 @@ def build(destination: Path) -> None:
         with ZipFile(base) as source, ZipFile(destination, 'w', compression=ZIP_DEFLATED) as out:
             for name in source.namelist():
                 value = source.read(name)
+                # The Paper transforms match multi-line JavaScript on both Windows and Linux.
+                if name.endswith('.js'):
+                    value = value.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(value)
                     manifest.update(id=PACKAGE_ID, name='EMD.ONE · Бумажная сводка', version='1.1.0')
