@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EMD.ONE · Атлас Deadlock HUD</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101b1c;color:#f5e9d1;font:15px/1.45 system-ui,sans-serif}
+main{width:min(1360px,94%);margin:auto}header{padding:32px 0 18px;display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:700 clamp(26px,4vw,42px)/1.07 Georgia;margin:7px 0 0}b,summary{font-weight:620}small,a{color:#eeb565}
+p,footer{color:#bdcac3;max-width:92ch}p{margin-top:5px}input,button,select{font:inherit;color:inherit;background:#203132;border:1px solid #495d58;padding:9px 13px;border-radius:4px}button{cursor:pointer;white-space:nowrap}button:hover{border-color:#eeb565}button[aria-pressed=true]{background:#eeb565;color:#172222;border-color:transparent}
+nav{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;padding:13px 0;z-index:2;background:#101b1c;border-block:1px solid #736449}
+nav input{margin-left:auto;max-width:100%;flex:1;min-width:160px}#summary{display:flex;justify-content:space-between;gap:10px;padding:18px 0}
+#rows{display:grid;gap:9px;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))}
+article,details{display:flex;align-items:center;gap:13px;border:1px solid #364844;background:#162526;padding:12px;min-width:0}
+article i{flex:none;width:59px;height:59px;border-radius:3px;background-image:url(data:image/webp;base64,/*SPRITE*/)}
+article div{overflow-wrap:anywhere;min-width:0}article small{display:block;color:#aabeba}
+#rows.table{display:block}details{display:block;margin-bottom:6px}summary{cursor:pointer;overflow-wrap:anywhere}summary small{float:right}
+.row{display:grid;grid-template-columns:1fr 1.1fr 1.65fr;gap:13px;padding:11px 6px;border-bottom:1px solid #354442;overflow-wrap:anywhere}
+button.target{padding:3px 6px;font:13px monospace;margin:2px;white-space:normal;overflow-wrap:anywhere}code{font:13px/1.6 monospace;color:#a6e2c8}footer{margin:32px 0 60px}#print{width:100%;display:block}#print[hidden]{display:none}
+@media(max-width:730px){nav{position:static}.row{grid-template-columns:1fr;gap:3px}}
+</style>
+<main><header><div><small>EMD.ONE　 /　 PAPER　 1.1.1</small><h1>Атлас Deadlock HUD</h1></div><a id="source">Разметка Panorama ↗</a></header>
+<p>Выберите раздел и введите имя, ID, класс или ключ. Вкладка «Элементы» связывает настройки эфира с панелями игры. Нажмите ID элемента, чтобы найти его в разметке. Вкладка «Panorama» показывает разметку, включая состояния, которые игра рисует сама.</p>
+<nav id="tabs"><input id="q" type="search" placeholder="Поиск по разделу" aria-label="Поиск по разделу"></nav>
+<div id="summary"><b id="heading"></b><small id="count" aria-live="polite"></small></div>
+<img id="print" hidden alt="Общий вид Paper 1.1.1 на тестовых данных" src="data:image/png;base64,/*SAMPLE*/">
+<section id="rows"></section>
+<footer>В локальном каталоге есть 43 игровых героя, 172 основные способности и 184 магазинных предмета. Включены также служебные ID, общие изображения и варианты без доступной текстуры. Список зависит от сборки игры. Панели с условиями появления, включая контроль и модификаторы, сохраняют правила Deadlock. Для смены штатных панелей сохраните настройки и перезапустите игру из HUD Manager.</footer></main>
+<script>
+const data=/*CATALOG*/;
+const $=s=>document.querySelector(s), rows=$('#rows'), q=$('#q');
+const base='https://github.com/SteamTracking/GameTracking-Deadlock/tree/'+data.sha+'/';
+$('#source').href=base+'game/citadel/pak01_dir/panorama/layout';
+const names=['Элементы','Герои','Способности','Предметы','Текстуры','Panorama','Кадр'];
+let current=names[0];
+function el(parent,tag,text='',cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;parent.append(e);return e}
+function row(parent,a,b,c){const r=el(parent,'div','','row');el(r,'span',a);el(r,'code',b);const end=el(r,'span');
+ if(!Array.isArray(c)){end.textContent=c;return}
+ for(const id of c){
+  const button=el(end,'button',id,'target');
+  button.onclick=()=>{current='Panorama';q.value=id;draw();document.querySelector('details')?.setAttribute('open','');window.scrollTo(0,0)}
+ }
+}
+for (const n of names){const b=el($('#tabs'),'button',n);q.before(b);b.onclick=()=>{current=n;q.value='';draw();window.scrollTo(0,0)}}
+function draw(){
+ const query=q.value.trim().toLowerCase(), matches=o=>!query||JSON.stringify(o).toLowerCase().includes(query);
+ for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',String(b.textContent===current));
+ rows.replaceChildren();rows.className='table';$('#print').hidden=current!=='Кадр';q.hidden=!$('#print').hidden;
+ let count=0;$('#heading').textContent=current;
+ if(current==='Элементы'){
+   for(const c of data.controls.filter(matches)){row(rows,c.label,c.key,c.native.length?c.targets:'Только HUD');count++}
+   for (const [k,v] of Object.entries(data.retained))if(matches([k,v])){row(rows,'Штатные эффекты',k,v.slice(1).map(s=>s.replace(/^\./,'')));count++}
+ }else if(current==='Текстуры'){
+   for(const [src,layouts] of Object.entries(data.textures))if(matches([src,layouts])){
+     row(rows,src.split('/').pop(),src,layouts);count++;
+   }
+ }else if(current==='Panorama'){
+   for(const f of data.layouts){
+     const filtered=matches(f.file)?f.panels:f.panels.filter(matches);if(!filtered.length)continue;
+     const d=el(rows,'details'),s=el(d,'summary',f.file);el(s,'small',filtered.length+' узл.');count+=filtered.length;
+     const link=el(d,'a','Посмотреть XML ↗');link.href=base+f.path;
+     for(const {tag,parent,id,...attrs} of filtered)row(d,tag+(parent?' · '+parent:''),id||'—',Object.values(attrs).join(' · '));
+   }
+ }else if(current!=='Кадр'){
+   rows.className='';
+   for(const i of data.icons.filter(i=>i.group===current&&matches(i))){
+     const box=el(rows,'article');box.title=i.aliases.join(' · ');
+     if(i.xy){const icon=el(box,'i');icon.style.backgroundSize=data.columns*100+'% '+data.rows*100+'%';icon.style.backgroundPosition=i.xy[0]*100/(data.columns-1)+'% '+i.xy[1]*100/(data.rows-1)+'%'}
+     const div=el(box,'div');el(div,'b',i.name);el(div,'small','ID '+i.id+(i.xy?'':' · Без текстуры'));
+     if(i.category)el(div,'small',[i.category,i.tier?'T'+i.tier:'',i.cost].filter(Boolean).join(' · '));count++;
+   }
+ }
+ $('#count').textContent=q.hidden?'1920 × 1080':'Найдено · '+count;
+ if(!count&&!q.hidden)el(rows,'p','Совпадений нет. Попробуйте другой запрос.');
+}
+q.oninput=draw;draw();
+</script></html>

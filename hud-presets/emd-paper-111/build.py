@@ -1,0 +1,206 @@
+"""Build the EMD.ONE Paper 1.1.1 HUD from Paper 1.1.0 as a separate import."""
+from argparse import ArgumentParser
+import json
+from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from observer_assist.hud_web_language import localize
+from observer_assist.hud_parts import OPTIONAL_SWITCHES
+
+
+ROOT = Path(__file__).resolve().parent
+NAME = 'EMD.ONE · Paper 1.1.1'
+PACKAGE_ID = 'battle-report-stock-8703'
+
+
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError(f'The EMD.ONE base changed around {old!r}')
+    return text.replace(old, new)
+
+
+def english(data, kind):
+    return localize(data.encode(), kind, 'en').decode()
+
+
+def panel_data(data):
+    panel = json.loads(data)
+    panel['paperSwitches'] = list(OPTIONAL_SWITCHES)
+    defaults = {'leftName': 'TEAM 1', 'rightName': 'TEAM 2'}
+    for field in panel['fields']:
+        key = field['key']
+        if key in defaults:
+            field['default'] = defaults[key]
+        elif key == 'showProtection':
+            field['label'] = 'Щиты героя'
+        elif key == 'showPaperMinimap':
+            field['label'] = 'Миникарта в окне захвата'
+    panel['fields'].append(dict(key='showTeamLogos', label='Логотипы команд', group='Верхняя панель',
+                                type='toggle', default=True))
+    return json.dumps(panel, ensure_ascii=False, indent=2)
+
+
+def html_data(data):
+    html = english(data, 'text/html').replace('lang="en" data-custom-entry', 'lang="ru" data-custom-entry')
+    # The host injects its own language watcher. The broadcast surface has
+    # English copy in both of the manager's interface languages.
+    html = html.replace('<script defer src="/hud-language-watch.js"></script>', '')
+    html = replace_once(html, '<body>', '<body lang="en">')
+    html = html.replace('EMD.ONE · Бумажная сводка', NAME)
+    html = html.replace('<i class="team-emblem" aria-hidden="true"></i>', '')
+    html = replace_once(html, '<div class="utility-dock"></div>',
+                        '<div class="utility-dock"></div><div id="ammo" hidden>AMMO <b id="ammo-value"></b></div>')
+    return replace_once(html, '<link rel="stylesheet" href="paper.css">',
+                        '<link rel="stylesheet" href="paper.css">\n'
+                        '<link rel="stylesheet" href="print.css">')
+
+
+def overlay_data(data):
+    data = replace_once(data, "from '/hud-match-extras.js'", "from './match-extras-en.js'")
+    data = replace_once(
+        data, """    node('health-value').textContent = exact ? quantity.format(health.value) + ' / ' + quantity.format(max) + ' HP' :
+        quantity.format(health.value) + ' % HP';""",
+        """    const value = node('health-value');
+    const current = quantity.format(health.value);
+    const scale = exact ? ' / ' + quantity.format(max) + ' HP' : '% HP';
+    if (value.textContent !== current + scale) {
+        value.replaceChildren(element('strong', 'hp-current', current), element('span', 'hp-scale', scale));
+    }""",
+    )
+    data = replace_once(data, "const indicator = element('span', 'roster-ultimate', remaining ? String(remaining) : '');",
+                        "const indicator = element('span', 'roster-ultimate', locked ? 'LOCK' : available ? 'ULT' : remaining ? remaining + 's' : '–');")
+    for side in ('left','right'):
+        data = replace_once(data, f"catalog, settings.{side}Logo);",
+                            f"catalog, settings.showTeamLogos === false ? null : settings.{side}Logo);")
+    data = replace_once(data, '    const font = getComputedStyle(name);',
+        """    if (kind === 'team') {
+        const logo = parent.querySelector('.team-logo:not([hidden])');
+        if (logo) width -= logo.offsetWidth + 6;
+    }
+    const font = getComputedStyle(name);""")
+    data = replace_once(data, '    if (lineCount(base) === 1) {', """
+    if (kind === 'roster' && !/\\s/.test(text)) {
+        for (let size=base; size >= base*.76; size-=.25) {
+            if (lineCount(size) === 1) {
+                rememberNameFit(name, signature, {size,wrap:false});
+                return;
+            }
+        }
+    }
+    if (lineCount(base) === 1) {""")
+    return english(data, 'application/javascript')
+
+
+def paper_data(data):
+    data = "import { installMatchSurface, paintMatchSurface } from './surface.js';\n" + data
+    data = replace_once(data, "    get('insecure-value').closest('dd').previousElementSibling.textContent = 'Незащ. души';",
+                        "    get('insecure-value').closest('dd').previousElementSibling.textContent = 'Unsecured';")
+    data = replace_once(data, """    get('left-worth').after(lead);
+}""", """    get('left-worth').after(lead);
+    installMatchSurface(hud, map);
+}""")
+    data = replace_once(data, "cooldown: [12, 0, 23, 21][index], level: 1,", "cooldown: [12, 0, 23, 21][index], level: [3, 2, 1, 0][index],")
+    data = replace_once(data, 'nativeInvestment: {weapon:7200, vitality:4800, spirit:5700}',
+                        'nativeInvestment: {weapon:10000, vitality:4800, spirit:10000}')
+    data = replace_once(data, "['empty dreams', 'Ivy'", "['magnificent deadlock', 'Ivy'")
+    data = replace_once(data, '    const sample = state.telemetry.selected;', '''    const sample = state.telemetry.selected;
+    teams[0].kills = 13;
+    teams[1].kills = 3;
+    teams[1].players[1].ultimate = {unlocked:false};
+    teams[0].players[3].ultimate.cooldown = 28;''')
+    data = replace_once(data, "    context.lineWidth = 1.4;", '''
+    if (get('hud').hasAttribute('data-ticks') && maximum > 0) {
+        const step = maximum <= 2000 ? 100 : maximum <= 5000 ? 250 : 500;
+        context.lineWidth = 1.5;
+        context.strokeStyle = '#0a252592';
+        for (let n = 1; n * step < maximum && n < 60; n++) {
+            const a = left + (right-left)*n*step/maximum;
+            context.beginPath();
+            for (const r of [382, n%5 ? 390 : 395])
+                context.lineTo(centerX+Math.cos(a)*r,centerY+Math.sin(a)*r);
+            context.stroke();
+        }
+    }
+    context.lineWidth = 1.4;''')
+    data = replace_once(data, "context.strokeStyle = progress <= .25 ? '#ea6572' : '#9fe5ca';",
+                         "context.strokeStyle = health?.lowHp || progress <= .25 ? '#e45e66' : get('hud').hasAttribute('data-gradient') && progress <= .5 ? '#e9b05e' : '#56be98';")
+
+    data = replace_once(data, 'export function paintPaperTheme(state) {\n',
+                        'export function paintPaperTheme(state) {\n    paintMatchSurface(state);\n')
+    data, marker, _ = data.partition('    map.hidden = state.settings?.showPaperMinimap')
+    if not marker:
+        raise ValueError('The EMD.ONE minimap hook changed')
+    data += '}\n'
+    data = replace_once(data, 'const canvasHeight = 110;', 'const canvasHeight = 116;')
+
+    return english(data, 'application/javascript')
+
+
+def build(destination):
+    with TemporaryDirectory() as temporary:
+        package = Path(temporary) / 'emd-paper.zip'
+        run_path(str(ROOT.parent / 'emd-paper' / 'build.py'))['build'](package)
+        with ZipFile(package) as source, ZipFile(destination, 'w', compression=ZIP_DEFLATED) as out:
+            for name in source.namelist():
+                if name == 'map-preview.png':
+                    continue
+                data = source.read(name)
+                if name == 'hud.json':
+                    manifest = json.loads(data)
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.1')
+                    data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+                elif name == 'panel.json':
+                    data = panel_data(data).encode()
+                elif name == 'index.html':
+                    data = html_data(data.decode()).encode()
+                elif name == 'overlay.js':
+                    data = overlay_data(data.decode()).encode()
+                elif name == 'paper.js':
+                    data = paper_data(data.decode()).encode()
+                elif name == 'battle-report.js':
+                    script = replace_once(data.decode(), "'MatchBar', 'TeamNames',", "'MatchBar', 'TeamLogos', 'TeamNames',")
+                    script = replace_once(script, "fillFacts(node('protection'), settings.showProtection",
+                                          "fillFacts(node('protection'), settings.showStealth")
+                    script = english(script, 'application/javascript')
+                    script = replace_once(script, 'function broadcastState(input) {', """function broadcastState(input) {
+    const settings = input.settings ?? {};
+    if (settings.leftName === 'Янтарные' || settings.rightName === 'Сапфировые') {
+        input = {...input, settings:{...settings,
+            leftName:settings.leftName === 'Янтарные' ? 'AMBER' : settings.leftName,
+            rightName:settings.rightName === 'Сапфировые' ? 'SAPPHIRE' : settings.rightName}};
+    }""")
+                    data = script.encode()
+                elif name == 'overlay.css':
+                    css = replace_once(data.decode(), 'html[data-hide-protection] :is(#shield-status, #protection, #player-stealth),',
+                                       'html[data-hide-protection] #shield-status,')
+                    data = replace_once(css,
+                        'html[data-hide-playercard] :is(#player-details, .vitals-dock),',
+                        'html[data-hide-playercard] .player-line,').encode()
+                elif name == 'engraving.js':
+                    # Preserve the three outer engraved outlines. Move the internal
+                    # dividers away from the clock, scores and changing numbers.
+                    s = data.decode()
+                    start = s.index('        polygon(context, [[124,69]')
+                    end = s.index('        polygon(context, [[10,70]', start)
+                    s = s[:start] + """        for (const x of [115,241])
+            polygon(context, [[x,29],[x,62]], {stroke:'#84785f',close:false});
+""" + s[end:]
+                    data = s.encode()
+                out.writestr(name, data)
+            for name in ('print.css', 'surface.js'):
+                out.write(ROOT / name, name)
+            extras = (ROOT.parents[1] / 'observer_assist' / 'hud_web' / 'match-extras.js').read_text(encoding='utf-8')
+            extras = replace_once(extras, "const english = () => /^en(?:-|$)/i.test(document.documentElement.lang);",
+                                  'const english = () => true;')
+            extras = replace_once(extras, '        const minimum = lower?.[type];',
+                                  "        if (native[index] === 10000) cell.setAttribute('data-complete', '');\n"
+                                  '        const minimum = lower?.[type];')
+            out.writestr('match-extras-en.js', extras.encode())
+
+
+if __name__ == '__main__':
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('destination', type=Path)
+    build(parser.parse_args().destination)

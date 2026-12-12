@@ -61,6 +61,13 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
     resources[ADDON_SCRIPT] = write_resource(kind, {**blocks, b'DATA': compose_sampler(False, 'off')})
     full = tmp_path / 'full.vpk'
     write_vpk(full, resources)
+    if mode != 'standalone-data' and read_only:
+        # Exercise the actual manager rewrite, including independent stock
+        # details inside an otherwise hidden parent, in both full launch paths.
+        from observer_assist.native_hud_config import rewrite_native_hud_pack
+        full = rewrite_native_hud_pack(full, tmp_path/'mixed.vpk', {'elements':{
+            'topBar':False, 'showRosterHealth':True, 'showClock':True,
+            'health':False, 'showRegen':True, 'keepStatuses':True, 'keepModifiers':True}})
     entry = tmp_path / 'entry.js'
     entry_resource = read_vpk(full if mode == 'managed-full' else data, {ADDON_SCRIPT})[ADDON_SCRIPT]
     entry.write_bytes(read_resource(entry_resource)[1][b'DATA'])

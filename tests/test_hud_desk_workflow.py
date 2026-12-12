@@ -58,8 +58,9 @@ def test_native_custom_selection_and_preview_are_per_package(manager):
     values=manager.hud_packages.settings(package.id)
     dialog=HudSettingsDialog(package,values,manager,preview_changed=lambda v:manager.hud_packages.set_preview_settings(package.id,v))
     dialog._editors['showRoster'].setChecked(False)
-    assert dialog.values()['showMatchBar'] is False and dialog.values()['showRoster'] is False
-    assert native_replacements(package,dialog.values())['topBar'] is True
+    assert dialog.values()['showMatchBar'] is True and dialog.values()['showRoster'] is False
+    assert native_replacements(package,dialog.values())['topBar'] is False
+    assert native_replacements(package,dialog.values())['showRoster'] is True
     assert manager.hud_packages.settings(package.id)['showRoster'] is True
     assert manager.hud_packages.settings(package.id,preview=True)['showRoster'] is False
     manager.hud_packages.set_preview_settings(package.id)
@@ -67,7 +68,8 @@ def test_native_custom_selection_and_preview_are_per_package(manager):
     manager.settings.setValue('customHud/'+package.id+'/nativeReplacement',True)
     manager.hud_packages.set_settings(package.id,dialog.values())
     selective,options=manager._full_launch_options()
-    assert options['native_hud']['elements']['topBar'] is True
+    assert options['native_hud']['elements']['topBar'] is False
+    assert options['native_hud']['elements']['showRoster'] is True
     assert options['native_hud']['elements']['health'] is False
     manager.json_mode.click()
     with patch('observer_assist.steam.launch_deadlock') as launch:

@@ -31,7 +31,18 @@ def legacy_standalone(path, name=None):
 
 
 
+def _paper_source_assets():
+    # The source preview can read installed packs in place. Never use this
+    # development launcher override in the installed application.
+    if not getattr(sys, 'frozen', False) and os.environ.get('DHM_PAPER_SOURCE_ASSETS'):
+        return Path(os.environ['DHM_PAPER_SOURCE_ASSETS'])
+    return None
+
+
 def standalone_pack():
+    root = _paper_source_assets()
+    if root and (root / 'ModManager' / STANDALONE_NAME).is_file():
+        return root / 'ModManager' / STANDALONE_NAME
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).parent / 'ModManager' / STANDALONE_NAME
     return _cached_packs()[0].parent / 'ModManager' / STANDALONE_NAME
@@ -58,6 +69,11 @@ def _release_directory():
 
 
 def packs():
+    source = _paper_source_assets()
+    if source:
+        directory = source / 'Panorama' / '0.4.91'
+        if (directory / 'normal.vpk').is_file() and (directory / 'minimap.vpk').is_file():
+            return directory / 'normal.vpk', directory / 'minimap.vpk'
     root = _release_directory()
     if root is not None:
         from ._release_keys import RELEASE

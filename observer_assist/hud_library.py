@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal, QSize
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
+from PySide6.QtGui import QPainter, QPen, QPalette, QColor, QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
@@ -17,6 +17,7 @@ from .hud_desktop import (
     OBS_CAPTURE_SIZES, ObsCaptureWindow, TelemetryInspector, screen_by_id, screen_id,
 )
 from .hud_nicknames import MAX_ALIASES, MAX_DISPLAY_NAME, MAX_PLAYER_NAME, clean_aliases, roster_names
+from .hud_parts import STOCK_PARTS
 from .hud_packages import DEFAULT_ID, is_battle_report_id
 from .i18n_qt import USER_TEXT_ROLE, ui_text
 
@@ -814,6 +815,56 @@ class PlayerAliasesDialog(QDialog):
         super().accept()
 
 
+class HudElementSwitch(QCheckBox):
+    """Native checkbox accessibility, with a large hit area and a trailing switch."""
+    def __init__(self, label, *, stock=False):
+        super().__init__(label)
+        self.stock = stock
+        self.setMinimumHeight(29)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if stock:
+            self.setToolTip('Выключите, чтобы при следующем запуске вернуть элемент игры.')
+
+    def sizeHint(self):
+        size = super().sizeHint()
+        return QSize(size.width() + 55, max(29, size.height()))
+
+    def minimumSizeHint(self):
+        return QSize(140, self.sizeHint().height())
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            painter.setOpacity(.48)
+        y = (self.height() - 20) // 2
+        x = self.width() - 41
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor('#1e9659' if self.isChecked() else '#636966'))
+        painter.drawRoundedRect(x, y, 37, 20, 10, 10)
+        painter.setBrush(QColor('white'))
+        painter.drawEllipse(x + (19 if self.isChecked() else 2), y + 2, 16, 16)
+        color = self.palette().color(QPalette.ColorRole.WindowText)
+        painter.setPen(color)
+        label = self.rect().adjusted(4, 0, -89 if self.stock else -49, 0)
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, label.width())
+        painter.drawText(label, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        if self.stock:
+            font = self.font()
+            font.setPixelSize(11)
+            painter.setFont(font)
+            painter.setPen(self.palette().color(QPalette.ColorRole.PlaceholderText))
+            painter.drawText(self.rect().adjusted(x-44,0,-49,0), Qt.AlignmentFlag.AlignCenter,
+                             'HUD' if self.isChecked() else ui_text(self, 'Игра'))
+        if self.hasFocus():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(self.palette().highlight().color(), 1))
+            painter.drawRoundedRect(self.rect().adjusted(0,0,-1,-1), 5, 5)
+
+
 class HudSettingsDialog(QDialog):
     # Stable order follows the operator's view of the screen, not the order
     # fields happen to appear in a HUD ZIP or the native replacement table.
@@ -822,16 +873,16 @@ class HudSettingsDialog(QDialog):
     LOWER_ORDER = ('Вся нижняя панель', 'Карточка героя', 'Здоровье и выносливость',
                    'Способности и предметы', 'Души и уровень')
     FIELD_SECTIONS = {
-        **dict.fromkeys(('showMatchBar','showTeamNames','showClock','showTeamSouls','showTeamKills',
+        **dict.fromkeys(('showMatchBar','showTeamLogos','showEconomyLead','showTeamNames','showClock','showTeamSouls','showTeamKills',
                         'showTeamRejuvenators','showSeries'), ('Верхняя панель','')),
-        **dict.fromkeys(('showRoster','showRosterNames','showRosterHealth','showRosterKda','showRosterSouls',
+        **dict.fromkeys(('showRoster','showRespawn','showStreaks','showRosterNames','showRosterHealth','showRosterKda','showRosterSouls',
                         'showRosterUltimates','showRejuvenators'), ('Составы команд','')),
         'showPlayer': ('Нижняя панель','Вся нижняя панель'),
         **dict.fromkeys(('showPlayerCard','showPlayerPortrait','showPlayerName','showPlayerHero'),
                         ('Нижняя панель','Карточка героя')),
-        **dict.fromkeys(('showHealth','showRegen','showStamina','showProtection'),
+        **dict.fromkeys(('showHealth','showBuffs','showUrn','showStealth','showRegen','showStamina','showProtection'),
                         ('Нижняя панель','Здоровье и выносливость')),
-        **dict.fromkeys(('showAbilities','showItems','showActiveItems','showInvestment'),
+        **dict.fromkeys(('showAbilities','showAbilityRanks','showItemTiers','showAmmo','showItems','showActiveItems','showInvestment'),
                         ('Нижняя панель','Способности и предметы')),
         **dict.fromkeys(('showPlayerSouls','showPlayerLevel'), ('Нижняя панель','Души и уровень')),
         **dict.fromkeys(('showObjectives','showMidBossTimer','showRiftTimer','showBossResult','showRiftNotice',
@@ -839,7 +890,7 @@ class HudSettingsDialog(QDialog):
                         'showObjectiveHealth'), ('Цели карты и объекты','')),
         **dict.fromkeys(('showEventFeed','showItemPurchases','showPurchaseHistory','showDamageMeters'),
                         ('События и покупки','')),
-        **dict.fromkeys(('showFieldOne','labelOne','fieldOne','showFieldTwo','labelTwo','fieldTwo'),
+        **dict.fromkeys(('showTournament','showFieldOne','labelOne','fieldOne','showFieldTwo','labelTwo','fieldTwo'),
                         ('Настраиваемые плашки','')),
     }
     APPEARANCE_SECTIONS = {
@@ -861,7 +912,7 @@ class HudSettingsDialog(QDialog):
         self._draft = preview_changed
         layout = QVBoxLayout(self)
         title=QLabel(package.name);title.setObjectName('workspaceHeading');layout.addWidget(title)
-        hint=QLabel('Галочка показывает элемент HUD. У блоков «замена» при отключении возвращается штатная панель игры после перезапуска Deadlock. Настройки сохраняются отдельно для каждого HUD.')
+        hint=QLabel('Включено — элемент HUD. Выключено — элемент игры после перезапуска Deadlock. У строк без отметки HUD или Игра нет штатной замены.')
         hint.setObjectName('subtle');hint.setWordWrap(True);layout.addWidget(hint)
         body=QHBoxLayout()
         tabs=QTabWidget();tabs.setObjectName('workspaceTabs')
@@ -903,7 +954,7 @@ class HudSettingsDialog(QDialog):
             value=field.normalize(values.get(field.key))
             if field.kind=='toggle':
                 text='Круговой индикатор башен' if field.key=='showStructures' else field.label
-                editor=QCheckBox(text);editor.setChecked(value)
+                editor=HudElementSwitch(text, stock=field.key in STOCK_PARTS);editor.setChecked(value)
                 self._values[field.key]=editor.isChecked
                 editor.toggled.connect(self._change_preview)
                 form.addWidget(editor)
@@ -925,9 +976,8 @@ class HudSettingsDialog(QDialog):
             self._editors[field.key]=editor
 
         def replacement_editor(label,keys,form):
-            editor=QCheckBox(label+' · замена')
+            editor=HudElementSwitch(label, stock=True)
             editor.setChecked(all(fields[key].normalize(values.get(key)) for key in keys))
-            editor.setToolTip('Снимите галочку, чтобы при следующем запуске вернуть штатную панель.')
             editor.setAccessibleName(label)
             for key in keys:
                 self._values[key]=editor.isChecked
@@ -968,7 +1018,7 @@ class HudSettingsDialog(QDialog):
         map_form=QFormLayout();map_layout.addLayout(map_form)
         for key,label,default in [('nativeBackground','Фон миникарты',True),
                                   ('nativeBackdrop','Контурная рамка миникарты',False)]:
-            box=QCheckBox(label);box.setChecked(native_options.get(key,default));self.native_editors[key]=box
+            box=HudElementSwitch(label);box.setChecked(native_options.get(key,default));self.native_editors[key]=box
             map_form.addRow(box)
         self.native_backdrop=self.native_editors['nativeBackdrop']
         for key,label,choices,default in [('nativeMinimapColors','Цвета миникарты',[('Штатные цвета игры','native'),('Цвета HUD','hud')],'native'),
@@ -980,7 +1030,7 @@ class HudSettingsDialog(QDialog):
         for key,label,default in [('nativeNumbersObserver','Метки клавиш наблюдателю',True),
                                   ('nativeNumbersBroadcast','Метки клавиш в трансляции',True),
                                   ('nativeSelective','Оставлять только миникарту при запуске',False)]:
-            box=QCheckBox(label);box.setChecked(native_options.get(key,default));self.native_editors[key]=box
+            box=HudElementSwitch(label);box.setChecked(native_options.get(key,default));self.native_editors[key]=box
             map_form.addRow(box)
         note=QLabel('Штатные настройки применяются при следующем запуске Deadlock. Режим «Только JSON» сохраняет штатную графику.')
         note.setWordWrap(True);note.setObjectName('subtle');map_layout.addWidget(note)
@@ -1027,6 +1077,10 @@ class HudSettingsDialog(QDialog):
         body.addWidget(tabs,2)
         self.preview=None
         fallback=Path(__file__).with_name('assets')/('hud-preview-'+package.id+'.png')
+        if preview_url or fallback.exists():
+            # Never clip the trailing control column behind the preview.
+            tabs.setMinimumWidth(420)
+            self.setMinimumWidth(950)
         if preview_url:
             from .hud_desktop import HudMonitor, HudPage
             preview_panel=QGroupBox('Предпросмотр · тестовые данные')
@@ -1065,7 +1119,13 @@ class HudSettingsDialog(QDialog):
         from .hud_replacements import replacement_groups
         values=self.values()
         native=[label for label,keys,_ in replacement_groups(self.package) if any(values.get(key) is False for key in keys)]
+        grouped = {k for _,keys,_ in replacement_groups(self.package) for k in keys}
+        native.extend(f.label for f in self.package.fields if f.key in STOCK_PARTS and
+                      f.key not in grouped and values.get(f.key) is False)
         if not self.native_backdrop.isChecked():native.append('Рамка миникарты')
+        self._native_summary.setToolTip(', '.join(native))
+        if len(native)>3:
+            native = native[:3] + [f'+{len(native)-3}']
         self._native_summary.setText('Штатные элементы при запуске: '+(', '.join(native) or '—'))
         if self._draft:self._draft(values)
         self._update_minimap_preview()

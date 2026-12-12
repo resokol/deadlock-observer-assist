@@ -1,0 +1,170 @@
+/* Paper 1.1.1. All lengths are in the original 2048 × 1152 engraving. */
+#hud.emd-paper .match-seal { top: 16px; height: 139px; }
+#hud.emd-paper #clock { top: 14px; font: 680 21px/1 var(--face); letter-spacing: .5px; }
+#hud.emd-paper .match-score {
+    inset: 36px 10px auto; width:auto; gap:0;
+    height: 40px;
+    grid-template-columns: 105px 126px 105px;
+    align-items:center;
+}
+#hud.emd-paper .match-kills { display:flex; gap:22px; transform:none; padding:0; justify-content:center; }
+#hud.emd-paper .match-kills strong {
+    display:block; min-width:0; width:48px; font:850 36px/1 var(--face); text-align:left;
+}
+#hud.emd-paper .match-kills .left { text-align:right; }
+#hud.emd-paper .match-kills::before { inset:3px 0 auto; color:#d5c9b2; font-size:26px; }
+#hud.emd-paper .match-score .economy {
+    display:flex; transform:none; font:740 26px/1 var(--face);
+    min-height:0; align-self:start; justify-content:center; padding:0; height:25px; width:100%;
+}
+#hud.emd-paper #paper-economy-lead {
+    position:absolute; inset:25px auto auto 0; width:105px; border:0;
+    font:690 15px/1 var(--face); padding:0; text-align:center;
+}
+#hud.emd-paper #paper-economy-lead[data-side="3"] {left:auto;right:0;}
+#hud.emd-paper .hud-live-extras { top:81px; }
+#hud.emd-paper .hud-outlook { padding:5px 5px 0; }
+#hud.emd-paper .hud-outlook-label { font:660 12px/1 var(--face); letter-spacing:1px; }
+#hud.emd-paper .hud-outlook-row { margin-top:1px; font:760 15px/1 var(--face); }
+#hud.emd-paper .hud-outlook-bar {height:6px;}
+#hud.emd-paper .hud-structures, #hud.emd-paper .hud-outlook:not([hidden]) + .hud-structures {top:48px;}
+#hud.emd-paper .hud-structure-map { --tower-mark:6px; --tower-gap:3px; transform:none; }
+#hud.emd-paper .hud-structure-team[data-half="top"] .hud-structure-lanes {top:auto;bottom:4px;}
+#hud.emd-paper .hud-structure-team[data-half="bottom"] .hud-structure-lanes {bottom:auto;top:4px;}
+#hud.emd-paper #objectives {top:245px;}
+/* Tournament marks have a dark ink well on the inward edge of each banner. */
+#hud.emd-paper .team { --well:clamp(23px, calc(41px * var(--team-logo-scale,1)), 52px); }
+#hud.emd-paper [data-team-plates] .team .team-logo {
+    height:var(--well); width:var(--well); object-fit:contain; padding:3px;
+    border:1px solid #8e765a; background:#142526; top:42%; border-radius:3px;
+}
+#hud.emd-paper [data-team-plates] .team:has(.team-logo:not([hidden])) > b {
+    max-width:calc(100% - var(--well) - 6px); padding:0 3px; font-weight:790;
+}
+#hud.emd-paper .team.left:has(.team-logo:not([hidden])) b {margin-left:0;}
+#hud.emd-paper .team.right:has(.team-logo:not([hidden])) b {margin-right:0;}
+#hud.emd-paper .team-rejuvenator {position:absolute; inset:24px auto auto 6px; background:#182d2d; padding:4px 5px;font-size:13px; }
+#hud.emd-paper .team.right .team-rejuvenator {left:auto;right:5px;}
+/* Two centred lines reserved on both sides. */
+#hud.emd-paper .roster li {height:174px;grid-template-rows:67px 13px 40px 20px 19px;}
+#hud.emd-paper .roster li .name {font-weight:710;line-height:1.04;}
+#hud.emd-paper .roster li .record {font-weight:620;font-size:15px;}
+#hud.emd-paper .roster .roster-ultimate {
+    display:grid;place-items:center; width:48px; height:21px;min-height:0;
+    inset:auto auto -24px 50%; border:1px solid #93856a;
+    border-radius:10px; background:#142224; color:#dfd3ba;
+    font:750 15px/1 var(--face);letter-spacing:.35px;text-shadow:none;
+}
+#hud.emd-paper .roster-ultimate::before {display:none;}
+#hud.emd-paper .roster-ultimate[data-state="ready"] {
+    color:#0a2521;background:#8ef2cd;border-color:#efffe7;box-shadow:0 1px 3px #111c;
+}
+#hud.emd-paper .roster-ultimate[data-state="locked"] { color:#b6b4aa; font-size:12px; border-color:#666354; }
+#hud.emd-paper .match-notices {top:278px; width:377px;}
+#hud.emd-paper #event-feed {gap:5px; width:100%;}
+#hud.emd-paper #event-feed > li:has(.kill-duel) {
+    background:#132526f5;min-height:0;width:100%;padding:2px 3px;
+    border-block:1px solid #a49170;filter:none;
+}
+#hud.emd-paper #event-feed[data-portraits] .kill-duel {
+    background:none;min-height:0;border:0;box-shadow:none;padding:0;
+}
+#hud.emd-paper #event-feed[data-portraits] .kill-duel[data-layout="pair"] {
+    grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr) auto;
+}
+#hud.emd-paper #event-feed[data-portraits] .kill-duel .event-player {min-height:30px;border:0;background:none;}
+#hud.emd-paper #event-feed .kill-duel .event-player .art {height:28px;width:28px;flex-basis:28px;border:none;}
+#hud.emd-paper #event-feed .kill-duel .event-player[data-role] .event-player-name {font:700 17px/1 var(--face);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#hud.emd-paper #event-feed .kill-duel .event-arrow {width:23px;height:26px;background:none;border:0;outline:0;transform:none;}
+#hud.emd-paper #event-feed .kill-duel .event-arrow::after {transform:none; font-size:17px;}
+#hud.emd-paper #event-feed .kill-duel .kill-extras {
+    position:static;min-height:0;grid-row:1;grid-column:4;align-self:center; padding:0 4px 0 7px;background:none;
+}
+#hud.emd-paper #event-feed .kill-reward {color:#b4e1c8;font-size:14px;}
+#hud.emd-paper #event-feed .kill-reward::before {content:none;}
+/* Contrast stays fixed at all fill levels, including 100% and critical. */
+#hud.emd-paper.paper-full .vitals-dock {bottom:132px;}
+#hud.emd-paper .vitals-dock .health-bar .health-line {top:15px;height:35px;}
+#hud.emd-paper .health-bar #health-value {
+    display:flex; align-items:baseline; gap:6px; color:white; background:#0b1c20;
+    border-inline:1px solid #d5bd90; padding:0 10px 1px; text-shadow:none;
+}
+#hud.emd-paper .hp-current {font:850 32px/1.04 var(--face);}
+#hud.emd-paper .hp-scale {font:630 18px/1 var(--face);color:#c6d0c7;}
+#hud.emd-paper .vitals-dock .health-bar #regen {
+    position:absolute; top:48px; right:22px; transform:rotate(27deg);
+    color:#e4faeb; font-size:16px; padding:2px 4px; background:#11292c;
+}
+#hud.emd-paper #health-effects {bottom:calc(100% + 15px); --effect-size:40px;}
+#hud.emd-paper #health-effects .effect-value {background:#0b1c20; color:#fff; font:700 16px/1.1 var(--face);padding:1px 4px;}
+html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden]) {
+    display:block;position:absolute;inset:auto 155px 100%; padding:2px; background:#112428;border:1px solid #a29171;
+}
+#hud.emd-paper .stamina-bar {height:7px;}
+#hud.emd-paper .stamina-bar span[data-ready] {background:#ffe5a7;}
+#hud.emd-paper #ability-slots .upgrade-pips:not([hidden]) {
+    display:flex;inset:-10px auto auto 50%;transform:translateX(-50%);gap:3px;
+    background:#101f21; padding:3px 5px;border:1px solid #87795f;border-radius:6px;
+}
+#hud.emd-paper .upgrade-pip { width:11px;height:6px;border:1px solid #887f68;background:#223537; }
+#hud.emd-paper .upgrade-pip[data-lit] {background:#ffcf74;border-color:#ffe8b6;}
+#hud.emd-paper .hud-investment-cell {--done:#ffbd41;}
+#hud.emd-paper .hud-investment-cell.vitality {--done:#99e586;}
+#hud.emd-paper .hud-investment-cell.spirit {--done:#d093ff;}
+#hud.emd-paper .hud-investment-cell[data-complete] {outline:2px solid var(--done);box-shadow:0 0 9px var(--done);}
+#hud.emd-paper .hud-investment-cell[data-complete]::before {
+    content:'✓';position:absolute;z-index:3;inset:auto -1px -2px auto;border-radius:50%;
+    color:#142422;background:var(--done);width:20px;height:20px;border:2px solid #142422;
+    display:grid;place-items:center;font:bold 15px/1 sans-serif;
+}
+#hud.emd-paper .hud-investment-cell:not([data-complete])::after {opacity:.72;}
+#hud.emd-paper .paper-map {
+    width:458px;height:458px;right:11px;bottom:14px;border:2px solid #a89877;
+    background:#172627ed; border-radius:50%;
+}
+#hud.emd-paper .paper-map::before {content:none;}
+#hud.emd-paper .paper-map::after {opacity:.45;}
+#hud.emd-paper .paper-map > :is(img,canvas) {
+    position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
+    clip-path:circle(50%);filter:none;
+}
+#hud.emd-paper #event-feed .kill-duel:has(.kill-assist) .kill-extras {grid-row:2;grid-column:1 / -1;}
+#hud.emd-paper .team .team-rejuvenator::before {width:7px;}
+#hud.emd-paper .roster .name {text-wrap:balance;}
+#hud.emd-paper .match-score .left.economy {grid-column:1;grid-row:1;}
+#hud.emd-paper .match-score .match-kills {grid-column:2;grid-row:1;}
+#hud.emd-paper .match-score .right.economy {grid-column:3;grid-row:1;}
+#hud.emd-paper .roster li .roster-portrait {grid-row:1;}
+#hud.emd-paper .roster li .roster-status {grid-row:2;}
+#hud.emd-paper .roster li .name {grid-row:3;}
+#hud.emd-paper .roster li .record {grid-row:4;}
+#hud.emd-paper .roster li .roster-facts {grid-row:5;}
+#hud.emd-paper .ability-dock {height:129px;}
+#hud.emd-paper #active-items {padding-top:12px;}
+#hud.emd-paper #ability-slots > li { min-width:96px;max-width:96px;flex:none;}
+#hud.emd-paper #ability-slots .art {max-width:none;max-height:none;}
+html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden]) {display:block !important;}
+#hud.emd-paper .paper-arc {height:116px;top:0;}
+#hud.emd-paper .match-score .economy:not(:has(+ #paper-economy-lead[data-side="2"]:not([hidden]))) { align-self:center; }
+#hud.emd-paper .match-score:has(#paper-economy-lead[data-side="3"]:not([hidden])) .right.economy {align-self:start;}
+#hud.emd-paper .roster .name {font-size:calc(16px * var(--roster-name-scale, 1));}
+#hud.emd-paper #ammo {
+    position:absolute; left:15px; bottom:134px; background:#142526ed;
+    border-bottom:2px solid #ae996e; padding:4px 10px;
+    color:#cebc97; font:660 13px/1 var(--face); letter-spacing:.5px;
+}
+#hud.emd-paper #ammo-value {font:780 19px/1 var(--face);color:#f5eacb;margin-left:6px;letter-spacing:0;}
+#hud[data-off-ammo] #ammo,
+#hud[data-off-tournament] .paper-tournament,
+#hud[data-off-player] .paper-tournament,
+#hud[data-off-economylead] #paper-economy-lead,
+#hud[data-off-respawn] .roster-respawn,
+#hud[data-off-stealth] :is(#protection,.stealth),
+#hud[data-off-abilityranks] #ability-slots .upgrade-pips,
+#hud[data-off-buffs] #player-buffs,
+#hud[data-off-urn] :is(#urn-status,.urn-carrier),
+#hud[data-off-itemtiers] .item-tier,
+#hud[data-off-streaks] [data-streak]::before,
+#hud[data-off-streaks] [data-streak]::after,
+#hud[data-off-streaks] [data-streak] > .art::after {display:none !important;}
+#hud.emd-paper .team b {overflow:hidden;overflow-wrap:anywhere;line-height:1.04;}

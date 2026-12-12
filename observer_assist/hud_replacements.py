@@ -1,4 +1,5 @@
 """Independent custom HUD blocks and their exact counterparts in stock Panorama."""
+from .hud_parts import STOCK_PARTS, NATIVE_EFFECTS
 from .hud_packages import is_battle_report_id
 
 def replacement_groups(package):
@@ -6,15 +7,19 @@ def replacement_groups(package):
     groups=[]
     def add(label,custom,native):
         if all(k in keys for k in custom):groups.append((label,custom,native))
-    add('Верхняя панель и составы',('showMatchBar','showRoster'),('topBar',))
+    add('Табло матча', ('showMatchBar',), ('topBar',))
+    add('Составы команд', ('showRoster',), ('showRoster',))
     add('Нижняя панель — все блоки',('showPlayer',),('health','abilities','items','stats','spectatorControls'))
     if is_battle_report_id(package.id):
-        add('Карточка героя',('showPlayerCard',),('health','passiveItems','stats','spectatorControls'))
+        card = ('spectatorControls',) if 'showAbilityRanks' in keys else (
+            'health','passiveItems','stats','spectatorControls')
+        add('Карточка героя',('showPlayerCard',),card)
         add('Полоса здоровья',('showHealth',),('health',))
         add('Способности нижней панели',('showAbilities',),('abilities',))
         add('Инвентарь',('showItems',),('passiveItems',))
         add('Активные предметы',('showActiveItems',),('activeItems',))
-        add('Души и уровень игрока',('showPlayerSouls','showPlayerLevel'),('stats',))
+        add('Души игрока', ('showPlayerSouls',), ('showPlayerSouls',))
+        add('Уровень игрока', ('showPlayerLevel',), ('showPlayerLevel',))
     add('Лента событий',('showEventFeed',),('killFeed',))
     add('Полоски HP объектов',('showObjectiveHealth',),('objectiveHealth',))
     return groups
@@ -44,4 +49,21 @@ def native_replacements(package,values,variant=None):
     if values.get('showObjectives') is False:
         result['announcements']=True
         if 'showObjectiveHealth' in values:result['objectiveHealth']=True
+    # A full native top bar also contains the two rosters. For a mixed
+    # selection restore only the explicitly requested branches.
+    if 'topBar' in result:
+        full_top = variant in ('player', 'minimap', 'telemetry') or (
+            values.get('showMatchBar') is False and values.get('showRoster') is False)
+        result['topBar'] = full_top
+        if not full_top and values.get('showMatchBar') is False:
+            for key in ('showClock', 'showTeamSouls', 'showTeamKills', 'showTeamRejuvenators',
+                        'showStructures', 'showMidBossTimer', 'showRiftTimer'):
+                result[key] = True
+    if 'showEventFeed' in values and variant in ('player','minimap','telemetry'):
+        result['killFeed'] = True
+    for key in STOCK_PARTS:
+        if values.get(key) is False:
+            result[key] = True
+    if 'showAbilityRanks' in values:
+        result.update(dict.fromkeys(NATIVE_EFFECTS, True))
     return result

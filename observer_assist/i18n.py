@@ -1452,6 +1452,7 @@ K / D / A игроков	Player K / D / A
 Души героя	Hero souls
 Инвентарь	Inventory
 Активные предметы	Active items
+Щиты героя	Hero shields
 Щиты и состояния героя	Hero shields and status
 Цели карты — весь блок	Map objectives — entire section
 Цели карты и события	Map objectives and events
@@ -2647,6 +2648,14 @@ _DESK_TEXT = {
     '1. Команды':'1. Teams','2. Игроки':'2. Players','3. HUD':'3. HUD',
     'Заполнить по текущему матчу':'Fill from live match','Применить и запустить':'Apply and launch',
     'Открыть предпросмотр':'Open preview','Логотип не загружен':'No logo uploaded',
+    'Включено — элемент HUD. Выключено — элемент игры после перезапуска Deadlock. У строк без отметки HUD или Игра нет штатной замены.':
+        'On shows the HUD element. Off restores the game element on the next launch. Unmarked switches have no stock equivalent.',
+    'Выключите, чтобы при следующем запуске вернуть элемент игры.':'Turn off to restore the stock element on the next launch.',
+    'Игра':'Game', 'Табло матча':'Match scoreboard', 'Уровни способностей':'Ability ranks',
+    'Серии убийств':'Kill streaks', 'Боезапас':'Ammo', 'Усиления с моста':'Bridge buffs',
+    'Урна и время переноса':'Urn and carry time', 'Подпись турнира':'Tournament caption',
+    'Преимущество по душам':'Soul lead', 'Уровни предметов':'Item tiers',
+    'Таймер возрождения':'Respawn timer', 'Миникарта в окне захвата':'Minimap in capture window',
     'Кастомные элементы / штатная замена':'Custom blocks / native fallback',
     'Перейти к разделу:':'Jump to section:',
     'Нижняя панель':'Bottom panel','Вся нижняя панель':'Entire bottom panel',

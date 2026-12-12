@@ -356,11 +356,20 @@ def _text(data, key):
 
 
 def _read_fields(data):
-    fields = _parse_json(data, 'panel.json').get('fields')
+    from .hud_parts import OPTIONAL_SWITCHES
+    panel = _parse_json(data, 'panel.json')
+    fields = panel.get('fields')
     if not isinstance(fields, list) or len(fields) > 64:
         raise ValueError('В panel.json укажите список fields, не более 64 полей.')
+    # Fixed, optional controls keep the ZIP readable by older managers
+    # without increasing the 64-field limit for user-supplied definitions.
+    extras = panel.get('paperSwitches', [])
+    if not isinstance(extras, list) or len(extras) > len(OPTIONAL_SWITCHES) or any(
+            not isinstance(key, str) or key not in OPTIONAL_SWITCHES for key in extras):
+        raise ValueError('Неизвестный переключатель HUD.')
     seen = set()
-    for item in fields:
+    for item in fields + [dict(key=key, type='toggle', label=OPTIONAL_SWITCHES[key], default=True)
+                          for key in extras]:
         if not isinstance(item, dict):
             raise ValueError('Поле настроек должно быть объектом JSON.')
         key = _text(item, 'key')

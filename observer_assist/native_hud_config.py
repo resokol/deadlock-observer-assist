@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .hud_parts import PART_KEYS, add_stock_parts
 from .panorama_outline import OUTLINE_RESOURCE
 
 
@@ -30,7 +31,7 @@ def normalize_native_hud_options(options):
     objective_health=options.get('objectiveHealthEnabled',True)
     if (type(custom_backdrop) is not bool or type(background) is not bool or type(objectives) is not bool or type(suppress_rift) is not bool or type(native_minimap_colors) is not bool or type(objective_health) is not bool or
             not isinstance(elements, dict) or
-            elements.keys() - set(NATIVE_HUD_ELEMENTS) or any(type(value) is not bool for value in elements.values())):
+            elements.keys() - set(NATIVE_HUD_ELEMENTS + PART_KEYS) or any(type(value) is not bool for value in elements.values())):
         raise ValueError('Некорректные настройки элементов игрового HUD.')
     if colors is not None and (not isinstance(colors, dict) or colors.keys() != {'left', 'right'} or
                                any(not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value)
@@ -38,7 +39,7 @@ def normalize_native_hud_options(options):
         raise ValueError('Некорректные цвета команд на миникарте.')
     if background and custom_backdrop and not elements and colors is None and not objectives and not suppress_rift and not native_minimap_colors and objective_health:
         return None
-    normalized = {key: elements[key] for key in NATIVE_HUD_ELEMENTS if key in elements}
+    normalized = {key: elements[key] for key in NATIVE_HUD_ELEMENTS + PART_KEYS if key in elements}
     result = {'minimapBackground': background, 'elements': normalized}
     if not custom_backdrop:
         result['customMinimapBackdrop'] = False
@@ -78,6 +79,7 @@ def rewrite_native_hud_pack(source, output, options, *, outline=None):
         if script.count(old_gate) != 1:
             raise ValueError('Пакет Panorama не поддерживает выбор штатной рамки миникарты.')
         script = script.replace(old_gate, b'const backdropEnabled = false;')
+    script = add_stock_parts(script, normalized['elements'])
     body = json.dumps(normalized, separators=(',', ':'), sort_keys=True).encode('ascii')
     blocks[b'DATA'] = script.replace(NATIVE_HUD_MARKER, b'const nativeHudOptions = ' + body + b';', 1)
     resources[ADDON_SCRIPT] = write_resource(kind, blocks)
