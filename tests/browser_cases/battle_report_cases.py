@@ -2222,3 +2222,24 @@ def test_paper_score_frame_follows_prediction_and_totals_stay_level(hud, tmp_pat
         assert side == (None if left == right else '2' if left > right else '3')
         if towers:
             assert ring_offset == -10 and engraved
+
+
+def test_paper_ready_ultimate_has_a_check_and_keeps_cooldowns(hud, tmp_path):
+    view, page, packages, server, _ = hud
+    archive = tmp_path / 'paper.zip'
+    run_path(str(ROOT / 'hud-presets/emd-paper-111/build.py'))['build'](archive)
+    pkg = packages.install(archive)
+    packages.activate(pkg.id)
+    view.setUrl(QUrl(server.url + '/hud/packages/' + pkg.id + '/?preview=1'))
+    wait_for(lambda: js(page, """!!document.querySelector('#hud.emd-paper .roster-ultimate[data-state="ready"]')"""))
+    assert js(page, """(() => {
+        const markers = [...document.querySelectorAll('.roster-ultimate')];
+        return markers.length === 12 && markers.some(e => e.textContent === 'LOCK')
+            && markers.some(e => e.textContent === '28s') && markers.every(e => {
+                const ready = e.dataset.state === 'ready';
+                const check = getComputedStyle(e, '::after');
+                return check.clipPath.startsWith('polygon(') === ready
+                    && (!ready || (!e.textContent && e.getAttribute('aria-label').includes('ready')
+                        && check.display === 'block' && e.offsetWidth === 48));
+            });
+    })()""")
