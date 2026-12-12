@@ -2038,6 +2038,16 @@ def test_pvp_hits_remain_without_damage_rings(hud,tmp_path,profile):
     sample['selected']['damageReading']['hits']=[{'id':2,'gameSeconds':720,'amount':246,'critical':True}]
     server.telemetry=deepcopy(sample)
     wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup:not([hidden]) > span[data-critical]')?.textContent.includes('246 CRIT')"))
+    # A fresh packet from an older relay must also clear the old popup.
+    sample['selected']['damageReading']={'source':'sourcetv','gameSeconds':720,
+        'hits':[{'id':3,'gameSeconds':720,'amount':333}]}
+    server.telemetry=deepcopy(sample)
+    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup').hidden"))
+    assert not js(page,"document.querySelector('#damage-hit-popup').textContent")
+    sample['selected']['damageReading']={'source':'panorama','gameSeconds':720,
+        'hits':[{'id':4,'gameSeconds':720,'amount':99}]}
+    server.telemetry=deepcopy(sample)
+    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup:not([hidden])')?.textContent==='99'"))
     server.telemetry={**sample,'gameClock':'12:04'}
     wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup').hidden"))
 

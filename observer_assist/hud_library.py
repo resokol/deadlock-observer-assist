@@ -819,7 +819,7 @@ class PlayerAliasesDialog(QDialog):
 class HudSettingsDialog(QDialog):
     # Stable order follows the operator's view of the screen, not the order
     # fields happen to appear in a HUD ZIP or the native replacement table.
-    ELEMENT_ORDER = ('Верхняя панель', 'Составы команд', 'Нижняя панель',
+    ELEMENT_ORDER = ('Верхняя панель', 'Составы команд', 'Центр экрана', 'Нижняя панель',
                      'Цели карты и объекты', 'События и покупки', 'Настраиваемые плашки')
     LOWER_ORDER = ('Вся нижняя панель', 'Карточка героя', 'Здоровье и выносливость',
                    'Способности и предметы', 'Души и уровень')
@@ -839,7 +839,8 @@ class HudSettingsDialog(QDialog):
         **dict.fromkeys(('showObjectives','showMidBossTimer','showRiftTimer','showBossResult','showRiftNotice',
                         'showBossNotices','showWinEstimate','showStructures','showRejuvenatorClaims',
                         'showObjectiveHealth'), ('Цели карты и объекты','')),
-        **dict.fromkeys(('showEventFeed','showItemPurchases','showPurchaseHistory','showDamageMeters'),
+        **dict.fromkeys(('showDamageMeters','showCrosshair'), ('Центр экрана','')),
+        **dict.fromkeys(('showEventFeed','showItemPurchases','showPurchaseHistory'),
                         ('События и покупки','')),
         **dict.fromkeys(('showTournament','showFieldOne','labelOne','fieldOne','showFieldTwo','labelTwo','fieldTwo'),
                         ('Настраиваемые плашки','')),
@@ -904,7 +905,8 @@ class HudSettingsDialog(QDialog):
         def field_editor(field, form):
             value=field.normalize(values.get(field.key))
             if field.kind=='toggle':
-                text='Круговой индикатор башен' if field.key=='showStructures' else field.label
+                text={'showStructures':'Круговой индикатор башен',
+                      'showDamageMeters':'Цифры урона в HUD'}.get(field.key, field.label)
                 editor=HudElementSwitch(text, stock=field.key in STOCK_PARTS);editor.setChecked(value)
                 self._values[field.key]=editor.isChecked
                 editor.toggled.connect(self._change_preview)
@@ -923,7 +925,7 @@ class HudSettingsDialog(QDialog):
                 label=QLabel(field.label);label.setWordWrap(True);label.setBuddy(editor)
                 row=QHBoxLayout();row.addWidget(label,1);row.addWidget(editor,1)
                 form.addLayout(row)
-            editor.setAccessibleName(field.label)
+            editor.setAccessibleName(editor.text() if field.kind=='toggle' else field.label)
             self._editors[field.key]=editor
 
         def replacement_editor(label,keys,form):
@@ -957,6 +959,13 @@ class HudSettingsDialog(QDialog):
                 for item in parts[sub]:
                     if item[0]=='replacement':replacement_editor(item[1],item[2],form)
                     else:field_editor(item[1],form)
+
+            if section == 'Центр экрана':
+                tip = QLabel('Цифры HUD появляются только при получении попаданий из Panorama. '
+                             'Штатные цифры игры остаются. Прицел меняется после перезапуска Deadlock в режиме «HUD и JSON».')
+                tip.setWordWrap(True)
+                tip.setObjectName('subtle')
+                form.addWidget(tip)
 
         self.native_editors={}
         minimap=QWidget();minimap.setObjectName('scrollContent')

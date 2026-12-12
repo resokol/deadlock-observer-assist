@@ -16,6 +16,8 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 from zlib import error as CompressionError
 
+from .hud_web_language import STOCK_PACKAGES
+
 
 WEB_ROOT = Path(__file__).with_name('hud_web')
 DEFAULT_ID = 'deadlock-default'
@@ -414,6 +416,12 @@ def _describe(path, read, files, built_in=False):
     if is_battle_report_id(package_id):
         panel = _battle_panel(panel, stock_center_vitals, package_id)
     fields = tuple(_read_fields(panel)) if panel is not None else ()
+    # Manager controls are available on already installed layouts too. Keep
+    # their ZIPs and third-party settings schemas untouched.
+    if package_id in STOCK_PACKAGES or is_battle_report_id(package_id):
+        for key, label in (('showDamageMeters', 'Цифры урона в HUD'), ('showCrosshair', 'Прицел игры')):
+            if not any(field.key == key for field in fields):
+                fields += (HudField(key, label, 'toggle', True),)
     return HudPackage(package_id, _text(data, 'name'), _text(data, 'author'), _text(data, 'version'),
                       tuple(variants), fields, frozenset(files), path, built_in, stock_center_vitals)
 

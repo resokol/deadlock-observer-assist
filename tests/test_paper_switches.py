@@ -125,6 +125,10 @@ def test_switches_in_builtin_and_imported_presets(tmp_path):
         try:
             controls = dialog.findChildren(QCheckBox)
             assert controls and all(isinstance(s, HudElementSwitch) for s in controls), pkg.id
+            center = dialog.element_sections['Центр экрана']
+            for key in ('showCrosshair', 'showDamageMeters'):
+                assert center.isAncestorOf(dialog._editors[key])
+                assert sum(f.key == key for f in pkg.fields) == 1
             for switch in controls:
                 if switch.isEnabled():
                     initial = switch.isChecked()
@@ -132,7 +136,55 @@ def test_switches_in_builtin_and_imported_presets(tmp_path):
                     assert switch.isChecked() != initial
                     QTest.keyClick(switch, Qt.Key.Key_Space)
             assert dialog.values() == values
+            for sight in (True, False):
+                for numbers in (True, False):
+                    dialog._editors['showCrosshair'].setChecked(sight)
+                    dialog._editors['showDamageMeters'].setChecked(numbers)
+                    packages.set_settings(pkg.id, dialog.values())
+                    saved = packages.settings(pkg.id)
+                    assert saved['showDamageMeters'] == numbers
+                    assert native_replacements(pkg, saved).get('showCrosshair', True) == sight
         finally:
             dialog.close()
             dialog.deleteLater()
             app.processEvents()
+
+
+def test_sight_geometry_survives_hero_changes_without_hiding_resources(tmp_path):
+    import pytest
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Requires Node.js')
+    base = ROOT / 'observer_assist/panorama'
+    sampler = (base / 'health_sampler.js').read_text(encoding='utf-8')
+    panels = (base / 'native_hud_elements.js').read_bytes()
+    # Use the same native lifecycle harness as the pause/observer tests.
+    harness = (ROOT / 'tests/panorama_pause.test.cjs').read_text(encoding='utf-8')
+    harness = harness[harness.index('function panel('):harness.index("test('keeps the actual")]
+    run = tmp_path / 'sight.cjs'
+    for selective in (True, False):
+        for enabled in (True, False):
+            elements = {'showAmmo': True, 'showStamina': True}
+            if not enabled:
+                elements['showCrosshair'] = False
+            script = add_stock_parts(panels, elements).decode() + '\n' + sampler.replace(
+                'const nativeHudOptions = null;', 'const nativeHudOptions = '+json.dumps({'elements':elements})+';'
+            ).replace('const wantsMinimapOnly = false;', 'const wantsMinimapOnly = '+json.dumps(selective)+';')
+            run.write_text("const vm=require('node:vm'),assert=require('node:assert/strict');\n"
+                           + 'const script='+json.dumps(script)+', enabled='+json.dumps(enabled)+';\n'
+                           + harness + """
+const {crosshair, alive, tick}=spectatorHud([]);
+let current=crosshair;
+for (let hero=0;hero<2;hero++){
+    const dot=panel('Dot'),lines=panel('GunGrosshair'),ammo=panel('ammo_panel');
+    const gun=panel('gun',[dot,panel('gun_data',[lines,ammo])]),stamina=panel('stamina');
+    const scope=panel('crosshair',[gun,stamina]);
+    scope.FindChildrenWithClassTraverse=name=>({dot_bits:[dot],gun_crosshair:[lines],ability_element_charges:[stamina]})[name]||[];
+    alive.replace(current,scope);
+    current=scope;
+    tick();
+    for(const n of [dot,lines])assert.equal(n.style.opacity,enabled?'':'0.0',n.id);
+    for(const n of [alive,scope,gun,ammo,stamina])assert.equal(n.style.opacity,'',n.id);
+}
+""", encoding='utf-8')
+            subprocess.run([node, run], check=True)

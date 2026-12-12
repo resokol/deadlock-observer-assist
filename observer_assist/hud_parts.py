@@ -63,15 +63,17 @@ NATIVE_EFFECTS = {
     'keepPendingHealth': ('health_and_abilities_container', 'pending_incoming_heal',
                           'pending_incoming_damage', 'ratking_armor_bar', 'RejuvenatorContainer'),
 }
-PART_KEYS = tuple(STOCK_PARTS) + tuple(NATIVE_EFFECTS)
+PART_KEYS = tuple(STOCK_PARTS) + tuple(NATIVE_EFFECTS) + ('showCrosshair',)
 
 
 def add_stock_parts(script, elements):
     """Apply the same scoped resolver to existing and newly built manager VPKs."""
     import json
     selected = [path for option, path in {**STOCK_PARTS, **NATIVE_EFFECTS}.items()
-                if elements.get(option) is True]
-    if not selected:
+                # The sampler already retains the entire crosshair branch.
+                # Keeping individual descendants would hide their siblings.
+                if elements.get(option) is True and path[0] != 'crosshair']
+    if not selected and elements.get('showCrosshair') is not False:
         return script
     marker = b'function doaNativeHudPanels(hud, minimap, options) {'
     if script.count(marker) != 1:
@@ -81,6 +83,18 @@ def add_stock_parts(script, elements):
     wrapper = b'''function doaNativeHudPanels(hud, minimap, options) {
     const {show, hide} = doaBaseHudPanels(hud, minimap, options);
     if (!hud || !options) return {show,hide};
+    // The reticle shares its owner with ammo, stamina, status and ability
+    // indicators. Hide only the sight geometry, including hero-specific dots.
+    if (options.elements?.showCrosshair === false) {
+        const scope = hud.FindChildTraverse('crosshair');
+        if (scope?.IsValid()) {
+            for (const cls of ['dot_bits', 'gun_crosshair']) {
+                for (const part of scope.FindChildrenWithClassTraverse(cls)) {
+                    if (part?.IsValid()) hide.push(part);
+                }
+            }
+        }
+    }
     const selected = ''' + json.dumps(selected, separators=(',', ':')).encode() + b''';
     const keep = new Set(show);
     const top = hud.FindChildTraverse('TopBar');

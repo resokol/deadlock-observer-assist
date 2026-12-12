@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, ParserConfiguration } from '@deademx/deadlock';
 import { MatchEvents, SnapshotGate, matchClockSeconds } from './match_events.mjs';
-import { bridgeEffects, ObjectiveCombat, StructureCombat, HeroDamageHits, midBossHealth, patronHealth } from './objectives.mjs';
+import { bridgeEffects, ObjectiveCombat, StructureCombat, isHeroDamage, midBossHealth, patronHealth } from './objectives.mjs';
 import { readLoadout, readOwnedItems } from './player_upgrades.mjs';
 import { transientRelayError, retryableFragment, readFragmentWithRetry } from './relay_retry.mjs';
 
@@ -124,7 +124,7 @@ function accountId(controller) {
     return id > 0n && id <= 0xffffffffn ? Number(id) : null;
 }
 
-function readPlayers(demo, streaks, peaks, events, buffs, bossHits, patronHits, heroHits=null, structureHits=new Map()) {
+function readPlayers(demo, streaks, peaks, events, buffs, bossHits, patronHits, structureHits=new Map()) {
     return demo.getEntitiesByClassName('CCitadelPlayerController').flatMap(controller => {
         const team = controller.getField('m_iTeamNum');
         if (team !== 2 && team !== 3) return [];
@@ -162,7 +162,6 @@ function readPlayers(demo, streaks, peaks, events, buffs, bossHits, patronHits, 
             ...(patronHits.has(handle) && {patronHit: patronHits.get(handle)}),
             ...(structureHits.has(handle) && {structureHit: structureHits.get(handle)}),
             bridgeBuffs: buffs.get(handle) || [],
-            ...(heroHits ? {heroDamageHits:heroHits(controller)} : {}),
         }];
     }).sort((left, right) => left.team - right.team);
 }
@@ -241,14 +240,13 @@ async function follow(input, historySeconds) {
     const gate = new SnapshotGate();
     const combat = new ObjectiveCombat('CNPC_MidBoss');
     const patronCombat = new ObjectiveCombat('CNPC_Boss_Tier3');
-    const heroHits = new HeroDamageHits();
     const structures = new StructureCombat();
     parser.registerPostInterceptor(InterceptorStage.MESSAGE_PACKET, (packet, message) => {
         if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_DAMAGE)) {
             const demo = parser.getDemo();
             const clock = () => gameClock(demo, packet.tick, sync.tps);
             const bossHit=combat.hit(demo,message.data,clock),patronHit=patronCombat.hit(demo,message.data,clock);
-            const heroHit=heroHits.hit(demo,message.data,clock);
+            const heroHit=isHeroDamage(demo,message.data,clock);
             const structureHit=structures.hit(demo,message.data,clock);
             if (bossHit||patronHit) gate.urgent();
             if (heroHit||structureHit||combat.lastConfirmedHit||patronCombat.lastConfirmedHit) gate.combat(packet.tick,sync.tps);
@@ -273,7 +271,7 @@ async function follow(input, historySeconds) {
         if (!gate.wants(packet.tick)) return;
         const demo = parser.getDemo();
         const seconds = gameClock(demo, packet.tick, sync.tps);
-        const players = readPlayers(demo, streaks, peaks, events, bridgeEffects(demo, sync.tps), combat.recent(demo, seconds), patronCombat.recent(demo, seconds), controller=>heroHits.recent(controller,seconds), structures.recent(demo,seconds));
+        const players = readPlayers(demo, streaks, peaks, events, bridgeEffects(demo, sync.tps), combat.recent(demo, seconds), patronCombat.recent(demo, seconds), structures.recent(demo,seconds));
         if (!players.length) return;
         gate.sent(packet.tick, sync.tps);
         emit({ type: 'snapshot', tick: packet.tick, gameSeconds: seconds, ...(matchId !== 'match' && {matchId}),

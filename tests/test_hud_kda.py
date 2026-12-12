@@ -517,14 +517,17 @@ def test_selected_rolling_damage_15_seconds_and_dps_are_measured_not_match_total
     assert fill_kda(native,history)['selected']['damageReading']==native['selected']['damageReading']
 
 
-def test_recent_hero_hits_are_identity_bound_and_never_shown_from_delayed_source():
+def test_relay_hits_are_never_shown_even_if_fresh_and_identity_matches():
     from observer_assist.hud_kda import fill_kda
     p={'name':'A','team':2,'accountId':42,'heroId':12,'heroDamage':800,
         'heroDamageHits':[{'id':1,'gameSeconds':599.5,'amount':42,'critical':True},{'id':2,'gameSeconds':590,'amount':80}]}
     s={'matchId':'123','gameSeconds':600,'players':[p]}
     f={'matchId':'123','gameClock':'10:00','sampledAt':100000,'selected':{'player':'A','side':2},
        'teams':[{'side':2,'players':[{'name':'A','heroId':12,'_accountId':42}]},{'side':3,'players':[]}]}
-    assert fill_kda(f,[s])['selected']['damageReading']['hits']==[p['heroDamageHits'][0]]
+    assert 'damageReading' not in fill_kda(f,[s])['selected']
+    native = {'source':'panorama','gameSeconds':600,'hits':[dict(p['heroDamageHits'][0], amount=85)]}
+    f_native = {**f, 'selected':{**f['selected'], 'damageReading':native}}
+    assert fill_kda(f_native,[s])['selected']['damageReading'] == native
     assert 'damageReading' not in fill_kda({**f,'gameClock':'10:04'},[s])['selected']
     assert 'damageReading' not in fill_kda({**f,'matchId':'124'},[s])['selected']
 
@@ -564,7 +567,7 @@ def test_same_match_rejoin_cannot_resurrect_destroyed_lane_towers():
     assert memory.project(frame('124','04:00',True))['teams'][0]['structures']['guardians'][0] is True
 
 
-def test_buffered_hit_can_align_with_native_subsecond_clock_without_anticipation():
+def test_relay_hit_with_exact_subsecond_alignment_does_not_reach_hud():
     from observer_assist.hud_kda import fill_kda
     hit = {'id':3,'gameSeconds':600.25,'amount':85}
     source = {'matchId':'123','gameSeconds':600.3,'players':[
@@ -573,9 +576,9 @@ def test_buffered_hit_can_align_with_native_subsecond_clock_without_anticipation
              'selected':{'player':'A','side':2},
              'teams':[{'side':2,'players':[{'name':'A','heroId':12,'_accountId':42}]},{'side':3,'players':[]}]}
     assert 'damageReading' not in fill_kda(frame,[source],clock_anchor_ms=100200)['selected']
-    latest=fill_kda(frame,[source],clock_anchor_ms=100000)['selected']['damageReading']
-    assert latest['hits']==[hit]
-    assert latest['observedGameMillis']==600350
+    latest=fill_kda(frame,[source],clock_anchor_ms=100000)
+    assert 'damageReading' not in latest['selected']
+    assert latest['teams'][0]['players'][0]['heroDamage'] == 1200
     assert 'damageReading' not in fill_kda({**frame,'paused':True},[source],clock_anchor_ms=100000)['selected']
 
 

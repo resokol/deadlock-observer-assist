@@ -1469,6 +1469,10 @@ K / D / A игроков	Player K / D / A
 Градиент полос HP объектов	Objective HP gradient
 DMG и DPS по героям	Hero damage and DPS
 Цифры попаданий по героям	Hero hit numbers
+Центр экрана	Screen center
+Прицел игры	Game crosshair
+Цифры урона в HUD	HUD damage numbers
+Цифры HUD появляются только при получении попаданий из Panorama. Штатные цифры игры остаются. Прицел меняется после перезапуска Deadlock в режиме «HUD и JSON».	HUD numbers require hit data from Panorama. The game's own numbers remain visible. Restart Deadlock in HUD and JSON mode to apply the crosshair setting.
 Вся статистика турнира · единый источник	Tournament statistics · unified source
 Итоговая статистика · JSON / CSV	Final statistics · JSON / CSV
 Вся статистика турнира	All tournament statistics

@@ -193,32 +193,17 @@ export class StructureCombat {
     }
 }
 
-// A short exact hero-vs-hero hit journal. No damage is inferred from HP
-// loss, and a recycled pawn cannot inherit another player's last hit.
-export class HeroDamageHits {
-    #rows=new Map();
-    #last=null;
-    #sequence=0;
-    hit(demo,data,clock) {
-        if (!Number.isSafeInteger(data.damage)||data.damage<=0||
-            ![data.entindexAttacker,data.entindexVictim].every(i=>Number.isSafeInteger(i)&&i>0)) return false;
-        const a=demo.getEntity(data.entindexAttacker),v=demo.getEntity(data.entindexVictim);
-        if (!a||!v||a===v||a.class.name!=='CCitadelPlayerPawn'||v.class.name!=='CCitadelPlayerPawn') return false;
-        const owners=demo.getEntitiesByClassName('CCitadelPlayerController');
-        const attacker=owners.filter(p=>p.getField('m_hHeroPawn')===a.handle && [2,3].includes(p.getField('m_iTeamNum')));
-        const victim=owners.filter(p=>p.getField('m_hHeroPawn')===v.handle && [2,3].includes(p.getField('m_iTeamNum')));
-        if(attacker.length!==1||victim.length!==1||attacker[0].getField('m_iTeamNum')===victim[0].getField('m_iTeamNum'))return false;
-        const sec=typeof clock==='function'?clock():clock;
-        if(!Number.isFinite(sec)||sec<0)return false;
-        if(this.#last!==null&&sec<this.#last){this.#rows.clear();}
-        this.#last=sec;
-        const key=combatant(attacker[0]),rows=this.#rows.get(key)||[];
-        const crit=Number.isFinite(data.critDamage)&&data.critDamage>0;
-        rows.push({id:++this.#sequence,gameSeconds:sec,amount:data.damage,...(crit?{critical:true}: {})});
-        this.#rows.set(key,rows.filter(r=>sec-r.gameSeconds<=3).slice(-12));
-        return true;
-    }
-    recent(controller,seconds) {
-        return (this.#rows.get(combatant(controller))||[]).filter(r=>0<=seconds-r.gameSeconds&&seconds-r.gameSeconds<=2).slice(-4);
-    }
+// Keep the combat sampling cadence for statistics without collecting hit
+// amounts or individual events for the HUD.
+export function isHeroDamage(demo, data, clock) {
+    if (!Number.isSafeInteger(data.damage)||data.damage<=0||
+        ![data.entindexAttacker,data.entindexVictim].every(i=>Number.isSafeInteger(i)&&i>0)) return false;
+    const a=demo.getEntity(data.entindexAttacker),v=demo.getEntity(data.entindexVictim);
+    if (!a||!v||a===v||a.class.name!=='CCitadelPlayerPawn'||v.class.name!=='CCitadelPlayerPawn') return false;
+    const owners=demo.getEntitiesByClassName('CCitadelPlayerController');
+    const attacker=owners.filter(p=>p.getField('m_hHeroPawn')===a.handle && [2,3].includes(p.getField('m_iTeamNum')));
+    const victim=owners.filter(p=>p.getField('m_hHeroPawn')===v.handle && [2,3].includes(p.getField('m_iTeamNum')));
+    if(attacker.length!==1||victim.length!==1||attacker[0].getField('m_iTeamNum')===victim[0].getField('m_iTeamNum'))return false;
+    const sec=typeof clock==='function'?clock():clock;
+    return Number.isFinite(sec) && sec >= 0;
 }
