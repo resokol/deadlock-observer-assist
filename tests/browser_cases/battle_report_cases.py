@@ -2179,3 +2179,46 @@ def test_paper_investment_sectors_and_simultaneous_events(hud, tmp_path):
             && [...document.querySelectorAll('[data-team-plates] .team')].every(e =>
                 parseFloat(getComputedStyle(e, '::after').width) >= 54);
     })()""")
+
+
+def test_paper_score_frame_follows_prediction_and_totals_stay_level(hud, tmp_path):
+    from copy import deepcopy
+
+    view, page, packages, server, sample = hud
+    archive = tmp_path / 'paper.zip'
+    run_path(str(ROOT / 'hud-presets/emd-paper-111/build.py'))['build'](archive)
+    pkg = packages.install(archive)
+    packages.activate(pkg.id)
+    settings = packages.settings(pkg.id)
+    view.setUrl(QUrl(server.url + '/hud/packages/' + pkg.id + '/'))
+    wait_for(lambda: js(page, "!!document.querySelector('#hud.emd-paper #paper-economy-lead')"))
+    baseline = None
+    for i, (prediction, towers, left, right) in enumerate((
+        (False, False, 259, 273), (False, True, 273, 259),
+        (True, True, 266, 266), (True, False, 259, 273),
+    )):
+        packages.set_settings(pkg.id, dict(settings, showWinEstimate=prediction, showStructures=towers))
+        data = deepcopy(sample)
+        data.update(gameClock=f'38:5{i}', winEstimate=dict(method='heuristic', left=44, right=56, basis=['time']))
+        for team, worth in zip(data['teams'], (left, right)):
+            team['netWorth'] = f'{worth}k'
+        server.telemetry = data
+        wait_for(lambda: js(page, f"""document.querySelector('#clock')?.textContent === '38:5{i}'
+            && document.querySelector('.hud-outlook')?.hidden === {json.dumps(not prediction)}
+            && document.querySelector('.hud-structures')?.hidden === {json.dumps(not towers)}"""))
+        layout = settled_layout_measure(page, """(() => {
+            const get = selector => document.querySelector(selector);
+            const lead = get('#paper-economy-lead'), seal = get('.match-seal'), ring = get('.hud-structures');
+            const totals = [get('#left-worth'), get('#right-worth')].map(e => e.getBoundingClientRect().top);
+            return JSON.stringify([seal.offsetHeight, totals, lead.hidden ? null : lead.dataset.side,
+                ring.hidden ? null : ring.offsetParent.offsetTop + ring.offsetTop - seal.offsetHeight,
+                getComputedStyle(ring).backgroundImage.includes('url(')]);
+        })()""")
+        height, totals, side, ring_offset, engraved = layout
+        assert height == (139 if prediction else 100)
+        if baseline is None:
+            baseline = totals[0]
+        assert totals == [baseline, baseline]
+        assert side == (None if left == right else '2' if left > right else '3')
+        if towers:
+            assert ring_offset == -10 and engraved

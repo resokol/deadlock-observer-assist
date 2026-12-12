@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.4 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.5 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.4'
+NAME = 'EMD.ONE · Paper 1.1.5'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -152,7 +152,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.4')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.5')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()
@@ -181,14 +181,29 @@ def build(destination):
                     data = replace_once(css,
                         'html[data-hide-playercard] :is(#player-details, .vitals-dock),',
                         'html[data-hide-playercard] .player-line,').encode()
+                elif name == 'paper.css':
+                    # Keep the engraved tower ring above the stock theme even
+                    # when the prediction preceding it is hidden.
+                    data = replace_once(data.decode(), '.hud-outlook:not([hidden]) + .hud-structures',
+                                        '.match-seal .hud-structures').encode()
                 elif name == 'engraving.js':
                     # Preserve the three outer engraved outlines. Move the internal
                     # dividers away from the clock, scores and changing numbers.
-                    s = data.decode()
+                    # Remove the forecast band from the lower contour only. The
+                    # clock, vertical separators and top shoulders keep their scale.
+                    s = replace_once(data.decode(), 'function matchFrame() {',
+                                     'function matchFrame(compact = false) {')
+                    s = replace_once(s, 'const width = 356, height = 121;',
+                                     'const width = 356, height = compact ? 87 : 121;')
+                    s = replace_once(s, '[6,99],[1,99]];',
+                                     '[6,99],[1,99]].map(([x,y]) => [x, compact && y >= 99 ? y - 34 : y]);')
+                    s = replace_once(s, 'seal: matchFrame(),',
+                                     "seal: matchFrame(),\n        'seal-compact': matchFrame(true),")
                     start = s.index('        polygon(context, [[124,69]')
                     end = s.index('        polygon(context, [[10,70]', start)
                     s = s[:start] + """        for (const x of [115,241])
             polygon(context, [[x,29],[x,62]], {stroke:'#84785f',close:false});
+        if (compact) return;
 """ + s[end:]
                     data = s.encode()
                 out.writestr(name, data)

@@ -1,5 +1,8 @@
-/* Paper 1.1.4. All lengths are in the original 2048 × 1152 engraving. */
-#hud.emd-paper .match-seal { top: 16px; height: 139px; }
+/* Paper 1.1.5. All lengths are in the original 2048 × 1152 engraving. */
+#hud.emd-paper .match-seal { top:16px; height:139px; --tower-offset:48px; }
+#hud.emd-paper .match-seal:not(:has(.hud-outlook:not([hidden]))) {
+    height:100px; background-image:var(--paper-seal-compact); --tower-offset:9px;
+}
 #hud.emd-paper #clock { top: 14px; font: 680 21px/1 var(--face); letter-spacing: .5px; }
 #hud.emd-paper .match-score {
     inset: 36px 10px auto; width:auto; gap:0;
@@ -27,7 +30,7 @@
 #hud.emd-paper .hud-outlook-label { font:660 12px/1 var(--face); letter-spacing:1px; }
 #hud.emd-paper .hud-outlook-row { margin-top:1px; font:760 15px/1 var(--face); }
 #hud.emd-paper .hud-outlook-bar {height:6px;}
-#hud.emd-paper .hud-structures, #hud.emd-paper .hud-outlook:not([hidden]) + .hud-structures {top:48px;}
+#hud.emd-paper .match-seal .hud-structures {top:var(--tower-offset);}
 /* Each half is 38px tall. Marker centres at 5, 13, 22 and 31px
    keep Titan separate from the middle Walker, even with three lanes. */
 #hud.emd-paper .hud-structure-team[data-half="top"] .base {top:5px;}
@@ -37,7 +40,10 @@
 #hud.emd-paper .hud-structure-map { --tower-mark:6px; --tower-gap:3px; transform:none; }
 #hud.emd-paper .hud-structure-team[data-half="top"] .hud-structure-lanes {top:auto;bottom:4px;}
 #hud.emd-paper .hud-structure-team[data-half="bottom"] .hud-structure-lanes {bottom:auto;top:4px;}
-#hud.emd-paper #objectives {top:245px;}
+#hud.emd-paper #objectives {top:calc(100% + 106px);}
+#hud.emd-paper .match-seal:not(:has(.hud-structures:not([hidden]), .hud-objective-meters:not([hidden]))) #objectives {
+    top:calc(100% + 6px);
+}
 /* Keep the inward logo and outward charge count out of the team name box.
    The logo plate stays in place while tournament artwork is loading. */
 #hud.emd-paper [data-team-plates] .team {
@@ -224,8 +230,6 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
 #hud.emd-paper #ability-slots .art {max-width:none;max-height:none;}
 html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden]) {display:block !important;}
 #hud.emd-paper .paper-arc {height:124px;top:0;}
-#hud.emd-paper .match-score .economy:not(:has(+ #paper-economy-lead[data-side="2"]:not([hidden]))) { align-self:center; }
-#hud.emd-paper .match-score:has(#paper-economy-lead[data-side="3"]:not([hidden])) .right.economy {align-self:start;}
 #hud.emd-paper .roster .name {font-size:calc(16px * var(--roster-name-scale, 1));}
 #hud.emd-paper #ammo {
     position:absolute; left:15px; bottom:134px; background:#142526ed;
