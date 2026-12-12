@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.3 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.4 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.3'
+NAME = 'EMD.ONE · Paper 1.1.4'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -74,12 +74,8 @@ def overlay_data(data):
     for side in ('left','right'):
         data = replace_once(data, f"catalog, settings.{side}Logo);",
                             f"catalog, settings.showTeamLogos === false ? null : settings.{side}Logo);")
-    data = replace_once(data, '    const font = getComputedStyle(name);',
-        """    if (kind === 'team') {
-        const logo = parent.querySelector('.team-logo:not([hidden])');
-        if (logo) width -= logo.offsetWidth + 6;
-    }
-    const font = getComputedStyle(name);""")
+    # nameSpace already excludes the nameplate padding reserved for the logo and charges.
+    data = replace_once(data, '    let height = Infinity;', "    let height = kind === 'team' ? 44 : Infinity;")
     data = replace_once(data, '    if (lineCount(base) === 1) {', """
     if (kind === 'roster' && !/\\s/.test(text)) {
         for (let size=base; size >= base*.76; size-=.25) {
@@ -156,7 +152,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.3')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.4')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()
@@ -201,9 +197,14 @@ def build(destination):
             extras = (ROOT.parents[1] / 'observer_assist' / 'hud_web' / 'match-extras.js').read_text(encoding='utf-8')
             extras = replace_once(extras, "const english = () => /^en(?:-|$)/i.test(document.documentElement.lang);",
                                   'const english = () => true;')
-            extras = replace_once(extras, '        const minimum = lower?.[type];',
-                                  "        if (native[index] === 10000) cell.setAttribute('data-complete', '');\n"
-                                  '        const minimum = lower?.[type];')
+            # The stock fallback is a share of the build cost. Only the native meter
+            # measures progress toward a complete ring.
+            extras = replace_once(extras, "        const fill = element('i');\n", '')
+            extras = replace_once(extras, """        fill.style.height = (percent ?? (partial ? Math.round(100 * minimum / lowerTotal) : 0)) + '%';
+        track.append(fill);""", """        const progress = native[index];
+        if (progress === 10000) cell.setAttribute('data-complete', '');
+        if (progress !== null) track.style.setProperty('--progress', progress / 100 + '%');""")
+            extras = extras.replace("Math.round(percent)+'%'", "percent+'%'")
             out.writestr('match-extras-en.js', extras.encode())
 
 

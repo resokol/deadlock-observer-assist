@@ -2128,3 +2128,54 @@ def test_native_active_slots_with_missing_key_labels_remain_in_active_dock(hud,t
     server.telemetry=sample
     wait_for(lambda: js(page,"document.querySelectorAll('#active-item-slots li[title]').length===3"))
     assert js(page,"document.querySelectorAll('#active-item-slots li')[1].title")==''
+
+
+def test_paper_investment_sectors_and_simultaneous_events(hud, tmp_path):
+    from copy import deepcopy
+
+    view, page, packages, server, sample = hud
+    archive = tmp_path / 'paper.zip'
+    run_path(str(ROOT / 'hud-presets/emd-paper-111/build.py'))['build'](archive)
+    package = packages.install(archive)
+    packages.activate(package.id)
+    packages.set_settings(package.id, dict(packages.settings(package.id), showItemPurchases=True,
+                                           showRejuvenatorClaims=True, showTeamLogos=True))
+    sample = deepcopy(sample)
+    hero = sample['selected']
+    hero['nativeInvestment'] = dict(weapon=10000, vitality=5000, spirit=9999)
+    hero['purchaseHistory'] = [dict(id='old', name='Extra Health', gameSeconds=698)]
+    server.telemetry = deepcopy(sample)
+    view.setUrl(QUrl(server.url + '/hud/packages/' + package.id + '/'))
+    wait_for(lambda: js(page, "!!document.querySelector('#hud.emd-paper .hud-investment-cell[data-complete]')"))
+    assert js(page, """(() => {
+        const cells = [...document.querySelectorAll('.hud-investment-cell')];
+        return cells.length === 3 && cells.every((cell, i) => {
+            const track = cell.querySelector('.hud-investment-track');
+            const mask = getComputedStyle(track).maskImage;
+            return !track.childElementCount && cell.hasAttribute('data-complete') === (i === 0)
+                && track.style.getPropertyValue('--progress') === ['100%', '50%', '99.99%'][i]
+                && mask.includes('radial-gradient') && mask.includes('repeating-conic-gradient');
+        });
+    })()""")
+    now = int(time() * 1000)
+    hero['purchaseHistory'].append(dict(id='recent', name='Extra Spirit', gameSeconds=720))
+    hero.pop('nativeInvestment')
+    hero['estimatedInvestment'] = dict(weapon=1500, vitality=0, spirit=0)
+    sample.update(gameClock='12:01', sampledAt=now, midBoss={
+        'id': 'boss:1', 'killedBy': 2, 'killedAt': now - 1200,
+        'claims': [dict(id=f'claim:{i}', player=name, side=2 + i % 2, at=now - 800 + i * 100)
+                   for i, name in enumerate(('cantsaymeow', 'wisaster', 'Nortax'))],
+    })
+    server.telemetry = deepcopy(sample)
+    wait_for(lambda: js(page, """document.querySelectorAll('#event-feed .hud-claim').length === 3 &&
+        !!document.querySelector('#purchase:not([hidden])') && !!document.querySelector('[data-kind="midBossKilled"]')"""))
+    assert js(page, """(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const boss = rect('[data-kind="midBossKilled"]'), claims = rect('.hud-claims');
+        return !document.querySelector('.hud-investment-cell[data-complete]') && !document.querySelector('.hud-investment-track[style]')
+            && rect('#purchase').bottom < rect('.player-line').top
+            && (boss.bottom < claims.top || claims.bottom < boss.top)
+            && [...document.querySelectorAll('.hud-claim b')].every(e => e.offsetHeight <= 18 && e.scrollWidth <= e.clientWidth)
+            && [...document.querySelectorAll('[data-team-plates] .team')].every(e =>
+                parseFloat(getComputedStyle(e, '::after').width) >= 54);
+    })()""")
