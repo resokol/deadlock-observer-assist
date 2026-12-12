@@ -1,4 +1,4 @@
-/* Paper 1.1.6. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.7. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top:16px; height:139px; --tower-offset:48px; }
 #hud.emd-paper .match-seal:not(:has(.hud-outlook:not([hidden]))) {
     height:100px; background-image:var(--paper-seal-compact); --tower-offset:9px;
@@ -89,20 +89,13 @@ html:not([data-hide-teamlogos]) #hud.emd-paper [data-team-plates] .team.right::a
 }
 #hud.emd-paper .roster-ultimate::before {display:none;}
 #hud.emd-paper .roster-ultimate[data-state="ready"] {
-    background:linear-gradient(90deg,#133831,#218068 50%,#133831);
+    background:radial-gradient(ellipse,#156555,#092923 80%);
     border-color:#79dabb; box-shadow:0 1px 3px #101414,0 0 5px #52efb954;
 }
-#hud.emd-paper .roster-ultimate[data-state="ready"]::before,
 #hud.emd-paper .roster-ultimate[data-state="ready"]::after {
-    content:""; display:block; grid-area:1 / 1; margin:0; border:0; border-radius:0;
-}
-#hud.emd-paper .roster-ultimate[data-state="ready"]::before {
-    width:30px; height:19px; background:#99ffda; box-shadow:none;
-    clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);
-}
-#hud.emd-paper .roster-ultimate[data-state="ready"]::after {
-    width:14px; height:10px; background:#092c25;
-    clip-path:polygon(0 49%,16% 29%,40% 56%,83% 0,100% 20%,40% 100%);
+    content:""; position:absolute; width:36px; height:22px; bottom:0;
+    background:url("ultimate-eye.svg") center / contain no-repeat;
+    filter:drop-shadow(0 0 2px #4dffc9a6);
 }
 #hud.emd-paper .roster-ultimate[data-state="locked"] { color:#b6b4aa; font-size:12px; border-color:#666354; }
 /* A newspaper clipping behind each duel, with its own torn reward stub. */

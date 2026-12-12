@@ -2224,7 +2224,7 @@ def test_paper_score_frame_follows_prediction_and_totals_stay_level(hud, tmp_pat
             assert ring_offset == -10 and engraved
 
 
-def test_paper_ready_ultimate_has_a_check_and_keeps_cooldowns(hud, tmp_path):
+def test_paper_ready_ultimate_has_a_flame_eye_and_keeps_cooldowns(hud, tmp_path):
     view, page, packages, server, _ = hud
     archive = tmp_path / 'paper.zip'
     run_path(str(ROOT / 'hud-presets/emd-paper-111/build.py'))['build'](archive)
@@ -2237,9 +2237,9 @@ def test_paper_ready_ultimate_has_a_check_and_keeps_cooldowns(hud, tmp_path):
         return markers.length === 12 && markers.some(e => e.textContent === 'LOCK')
             && markers.some(e => e.textContent === '28s') && markers.every(e => {
                 const ready = e.dataset.state === 'ready';
-                const check = getComputedStyle(e, '::after');
-                return check.clipPath.startsWith('polygon(') === ready
+                const eye = getComputedStyle(e, '::after');
+                return eye.backgroundImage.includes('ultimate-eye.svg') === ready
                     && (!ready || (!e.textContent && e.getAttribute('aria-label').includes('ready')
-                        && check.display === 'block' && e.offsetWidth === 48));
+                        && eye.display === 'block' && e.offsetWidth === 48));
             });
     })()""")
