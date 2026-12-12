@@ -46,7 +46,7 @@ function draw(){
  rows.replaceChildren();rows.className='table';$('#print').hidden=current!=='Кадр';q.hidden=!$('#print').hidden;
  let count=0;$('#heading').textContent=current;
  if(current==='Элементы'){
-   for(const c of data.controls.filter(matches)){row(rows,c.label,c.key,c.native.length?c.targets:'Только HUD');count++}
+   for(const c of data.controls.filter(matches)){row(rows,c.label,c.key,c.note ?? (c.native.length?c.targets:'Только HUD'));count++}
    for (const [key,[name,note]] of Object.entries(data.mapOptions))if(matches([key,name,note])){row(rows,'Миникарта · '+name,key,note);count++}
    for (const [k,v] of Object.entries(data.retained))if(matches([k,v])){row(rows,'Штатные эффекты',k,v.slice(1).map(s=>s.replace(/^\./,'')));count++}
  }else if(current==='Источники'){

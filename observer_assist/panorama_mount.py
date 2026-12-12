@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from . import panorama_search_path
-from .native_hud_config import normalize_native_hud_options, rewrite_native_hud_pack
+from .native_hud_config import EMPTY_PARTICLE, normalize_native_hud_options, rewrite_native_hud_pack
 from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
 
 
@@ -171,20 +171,30 @@ def _configured_directory():
 def _configure_pack(selected, options, stock_index):
     if options is None:
         return selected
+    from struct import error as StructError
+    from .build_panorama_health import read_resource, read_vpk
+
+    empty_particle = None
+    if options.get('elements', {}).get('showNativeDamageNumbers') is False:
+        try:
+            empty_particle = read_vpk(stock_index, {EMPTY_PARTICLE})[EMPTY_PARTICLE]
+            if not read_resource(empty_particle)[1].get(b'DATA'):
+                raise ValueError('Пустой блок DATA.')
+        except (OSError, ValueError, StructError) as exc:
+            raise ValueError('Не удалось прочитать эффект Deadlock для скрытия цифр урона. '
+                             'Включите «Цифры урона в игре» или проверьте файлы игры.') from exc
     outline = None
     colors = options.get('minimapTeamColors')
     if colors:
-        from .build_panorama_health import read_vpk
-
         try:
             resource = read_vpk(stock_index, {OUTLINE_RESOURCE})[OUTLINE_RESOURCE]
             outline = recolor_spectator_outlines(resource, colors)
         except (IndexError, OSError, ValueError) as exc:
             logging.getLogger(__name__).warning('Could not apply Deadlock observer outline colors: %s', exc)
     config = _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
-    fingerprint = sha256(config + (outline or b'')).hexdigest()
+    fingerprint = sha256(config + (outline or b'') + (empty_particle or b'')).hexdigest()
     target = _configured_directory() / fingerprint / selected.name
-    return rewrite_native_hud_pack(selected, target, options, outline=outline)
+    return rewrite_native_hud_pack(selected, target, options, outline=outline, empty_particle=empty_particle)
 
 
 def _file_id(path):

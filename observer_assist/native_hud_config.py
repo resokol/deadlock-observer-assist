@@ -9,6 +9,9 @@ from .hud_parts import PART_KEYS, add_stock_parts
 from .panorama_outline import OUTLINE_RESOURCE
 
 
+DAMAGE_NUMBER_EFFECT = 'particles/msg_fx/msg_damage.vpcf_c'
+EMPTY_PARTICLE = 'particles/empty.vpcf_c'
+
 NATIVE_HUD_ELEMENTS = (
     'minimap', 'topBar', 'health', 'abilities', 'items', 'stats', 'killFeed',
     'spectatorControls', 'announcements', 'chat', 'objectiveHealth', 'passiveItems', 'activeItems',
@@ -55,7 +58,7 @@ def normalize_native_hud_options(options):
     return result
 
 
-def rewrite_native_hud_pack(source, output, options, *, outline=None):
+def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_particle=None):
     source = Path(source)
     normalized = normalize_native_hud_options(options)
     if normalized is None:
@@ -83,6 +86,12 @@ def rewrite_native_hud_pack(source, output, options, *, outline=None):
     body = json.dumps(normalized, separators=(',', ':'), sort_keys=True).encode('ascii')
     blocks[b'DATA'] = script.replace(NATIVE_HUD_MARKER, b'const nativeHudOptions = ' + body + b';', 1)
     resources[ADDON_SCRIPT] = write_resource(kind, blocks)
+    # Override only the damage effect in the temporary graphics pack. No
+    # game files, cumulative damage settings or shared number textures change.
+    if normalized['elements'].get('showNativeDamageNumbers') is False:
+        if not empty_particle:
+            raise ValueError('Не найден пустой эффект Deadlock для скрытия цифр урона.')
+        resources[DAMAGE_NUMBER_EFFECT] = empty_particle
     if outline is not None:
         resources[OUTLINE_RESOURCE] = outline
 

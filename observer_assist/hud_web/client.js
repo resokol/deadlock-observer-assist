@@ -12,70 +12,6 @@ function playerStateStyle() {
     document.head.append(style);
 }
 
-// All bundled layouts subscribe here, including layouts without a health
-// dock. Never infer a hit from totals or play a queued hit after a camera cut.
-function createHitDisplay() {
-    let context, layer, timer;
-    const seen = new Set();
-    function clear() {
-        clearTimeout(timer);
-        if (layer) {
-            layer.hidden = true;
-            layer.replaceChildren();
-        }
-    }
-    function update({telemetry, settings}) {
-        const selected = telemetry?.selected;
-        const reading = selected?.damageReading;
-        const key = JSON.stringify([telemetry?.matchId, telemetry?.selection, selected?.player]);
-        const reset = context !== key;
-        if (reset) {
-            context = key;
-            seen.clear();
-            clear();
-        }
-        if (reading?.source !== 'panorama' || !Array.isArray(reading.hits)) {
-            if (layer && !layer.hidden) clear();
-            return;
-        }
-        const match = /^(\d{1,4}):([0-5]\d)$/.exec(telemetry.gameClock || '');
-        const whole = match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
-        const millis = reading.observedGameMillis;
-        const sec = Number.isInteger(millis) && Math.floor(millis / 1000) === whole ? millis / 1000 : whole;
-        const enabled = settings?.showDamageMeters === true && selected.player && !selected.dead &&
-            !telemetry.cameraSwitching && !telemetry.frameHeld && !telemetry.matchEnded && !telemetry.paused &&
-            Number.isFinite(reading.gameSeconds) && sec >= reading.gameSeconds && sec - reading.gameSeconds <= .75;
-        const fresh = [];
-        for (const hit of reading.hits) {
-            if (!Number.isInteger(hit?.id) || !Number.isInteger(hit.amount) || hit.amount <= 0 ||
-                    !Number.isFinite(hit.gameSeconds) || hit.gameSeconds > sec) continue;
-            const id = hit.id + ':' + hit.gameSeconds;
-            if (seen.has(id)) continue;
-            seen.add(id);
-            if (!reset && enabled && sec - hit.gameSeconds <= .75) fresh.push(hit);
-        }
-        while (seen.size > 256) seen.delete(seen.values().next().value);
-        if (!enabled) return clear();
-        if (!fresh.length) return;
-        if (!layer) {
-            playerStateStyle();
-            layer = document.createElement('div');
-            layer.id = 'damage-hit-popup';
-            (document.getElementById('hud') || document.body).append(layer);
-        }
-        layer.replaceChildren(...fresh.slice(-3).map(hit => {
-            const text = document.createElement('span');
-            text.textContent = hit.amount.toLocaleString('en-US') + (hit.critical === true ? ' CRIT' : '');
-            if (hit.critical === true) text.dataset.critical = 'true';
-            return text;
-        }));
-        layer.hidden = false;
-        clearTimeout(timer);
-        timer = setTimeout(clear, 520);
-    }
-    return {update, remove() { clear(); layer?.remove(); }};
-}
-
 function applyPlayerState(selected, themed) {
     const root = document.documentElement;
     const lowHp = selected?.lowHp === true;
@@ -167,7 +103,6 @@ window.DeadlockHUD = Object.freeze({
         if (themed) playerStateStyle();
         const parameters = new URLSearchParams(location.search);
         const preview = parameters.get('preview') === '1';
-        const hits = ['', 'default-hud', 'center-vitals'].includes(parameters.get('variant') || '') ? createHitDisplay() : null;
         // Test surfaces and the in-app monitor share Chromium's HTTP/1.1
         // connection pool with the live capture. Leave long-lived streams
         // to the on-air HUD and graphics so metadata can still be fetched.
@@ -245,7 +180,6 @@ window.DeadlockHUD = Object.freeze({
                 riftNotice?.update(state.telemetry?.rift);
                 midBossNotice?.update(bossNoticeEvent(state.telemetry), { teams, settings: state.settings });
                 onState(state);
-                if (typeof state.settings?.showDamageMeters === 'boolean') hits?.update(state);
                 applyPlayerState(state.telemetry?.selected, themed);
                 observeNames();
                 decoratePlayers();
@@ -355,7 +289,6 @@ window.DeadlockHUD = Object.freeze({
             clearTimeout(retryTimer);
             stream?.close();
             delete document.documentElement.dataset.hudFrameAt;
-            hits?.remove();
             riftNotice?.remove();
             midBossNotice?.remove();
             nameObserver.disconnect();

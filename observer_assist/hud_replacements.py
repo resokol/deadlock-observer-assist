@@ -61,8 +61,9 @@ def native_replacements(package,values,variant=None):
                 result[key] = True
     if 'showEventFeed' in values and variant in ('player','minimap','telemetry'):
         result['killFeed'] = True
-    if values.get('showCrosshair') is False:
-        result['showCrosshair'] = False
+    for key in ('showCrosshair', 'showNativeDamageNumbers'):
+        if values.get(key) is False:
+            result[key] = False
     for key in STOCK_PARTS:
         if values.get(key) is False:
             result[key] = True

@@ -57,6 +57,7 @@ def test_native_custom_selection_and_preview_are_per_package(manager):
     package=manager.hud_packages.get(DEFAULT_ID)
     values=manager.hud_packages.settings(package.id)
     dialog=HudSettingsDialog(package,values,manager,preview_changed=lambda v:manager.hud_packages.set_preview_settings(package.id,v))
+    dialog._editors['showNativeDamageNumbers'].setChecked(False)
     dialog._editors['showRoster'].setChecked(False)
     assert dialog.values()['showMatchBar'] is True and dialog.values()['showRoster'] is False
     assert native_replacements(package,dialog.values())['topBar'] is False
@@ -71,6 +72,8 @@ def test_native_custom_selection_and_preview_are_per_package(manager):
     assert options['native_hud']['elements']['topBar'] is False
     assert options['native_hud']['elements']['showRoster'] is True
     assert options['native_hud']['elements']['health'] is False
+    assert options['native_hud']['elements']['showNativeDamageNumbers'] is False
+    assert 'showCrosshair' not in options['native_hud']['elements']
     manager.json_mode.click()
     with patch('observer_assist.steam.launch_deadlock') as launch:
         manager._launch()

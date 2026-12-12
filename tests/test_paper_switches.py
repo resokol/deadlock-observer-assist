@@ -126,7 +126,9 @@ def test_switches_in_builtin_and_imported_presets(tmp_path):
             controls = dialog.findChildren(QCheckBox)
             assert controls and all(isinstance(s, HudElementSwitch) for s in controls), pkg.id
             center = dialog.element_sections['Центр экрана']
-            for key in ('showCrosshair', 'showDamageMeters'):
+            assert 'showDamageMeters' not in dialog._editors
+            assert values['showNativeDamageNumbers'] is True
+            for key in ('showCrosshair', 'showNativeDamageNumbers'):
                 assert center.isAncestorOf(dialog._editors[key])
                 assert sum(f.key == key for f in pkg.fields) == 1
             for switch in controls:
@@ -139,11 +141,13 @@ def test_switches_in_builtin_and_imported_presets(tmp_path):
             for sight in (True, False):
                 for numbers in (True, False):
                     dialog._editors['showCrosshair'].setChecked(sight)
-                    dialog._editors['showDamageMeters'].setChecked(numbers)
+                    dialog._editors['showNativeDamageNumbers'].setChecked(numbers)
                     packages.set_settings(pkg.id, dialog.values())
                     saved = packages.settings(pkg.id)
-                    assert saved['showDamageMeters'] == numbers
-                    assert native_replacements(pkg, saved).get('showCrosshair', True) == sight
+                    assert saved['showNativeDamageNumbers'] == numbers
+                    native = native_replacements(pkg, saved)
+                    assert native.get('showCrosshair', True) == sight
+                    assert native.get('showNativeDamageNumbers', True) == numbers
         finally:
             dialog.close()
             dialog.deleteLater()

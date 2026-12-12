@@ -134,15 +134,3 @@ html[data-low-hp] #hp, html[data-low-hp] #health-value { color: #ff939b; }
 }
 
 .hud-midboss-card[data-objective="kill"] strong { text-transform:uppercase; }
-
-/* Lightweight layouts have no broadcast player dock. */
-#damage-hit-popup {
-    position:fixed; left:57%; top:43%; transform:translateY(-50%); display:grid;
-    gap:3px; color:#ffd68a; text-shadow:1px 1px 2px #151919,-1px -1px 2px #151919;
-    font:850 clamp(17px,1.6vw,30px)/1 var(--face,sans-serif); font-variant-numeric:tabular-nums;
-    pointer-events:none; z-index:2;
-}
-#damage-hit-popup[hidden] {display:none;}
-#damage-hit-popup > span {animation:damage-hit-fade .52s ease-out both;}
-#damage-hit-popup > span[data-critical] {color:#ffad45;font-size:1.18em;text-shadow:0 1px 3px #151919,0 0 4px #ff9f1c80;}
-@keyframes damage-hit-fade {0%{opacity:1;transform:translateY(5px);}65%{opacity:1;}100%{opacity:0;transform:translateY(-9px);}}

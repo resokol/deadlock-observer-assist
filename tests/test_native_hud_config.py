@@ -77,3 +77,48 @@ def test_stock_frame_in_previous_pack_keeps_pov_script(tmp_path):
     _, blocks = read_resource(read_vpk(target, {ADDON_SCRIPT})[ADDON_SCRIPT])
     assert b'const backdropEnabled = false;' in blocks[b'DATA']
     assert b'[DOA-POV-ROSTER-PART]' in blocks[b'DATA']
+
+
+@pytest.mark.parametrize('numbers', [True, False])
+@pytest.mark.parametrize('sight', [True, False])
+def test_native_damage_and_crosshair_are_independent(tmp_path, monkeypatch, numbers, sight):
+    from observer_assist import panorama_mount
+    from observer_assist.build_panorama_health import STOCK_LAYOUT, compose_sampler
+    from observer_assist.native_hud_config import DAMAGE_NUMBER_EFFECT, EMPTY_PARTICLE
+    from observer_assist.panorama_external import build_session_pack
+
+    monkeypatch.setattr(panorama_mount, '_configured_directory', lambda: tmp_path / 'cache')
+    stock = tmp_path / 'pak01_dir.vpk'
+    blank = write_resource(3, {b'DATA': b'empty particle'})
+    write_vpk(stock, {EMPTY_PARTICLE: blank, 'other/stock.vpcf_c': b'unrelated'})
+    source = tmp_path / 'base.vpk'
+    files = {ADDON_SCRIPT: write_resource(8, {b'DATA': compose_sampler(False, 'off')}),
+             STOCK_LAYOUT: write_resource(1, {b'DATA': b'layout'})}
+    write_vpk(source, files)
+    stock_bytes = stock.read_bytes()
+    options = {'elements': {'showCrosshair': sight, 'showNativeDamageNumbers': numbers}}
+    selected = panorama_mount._configure_pack(source, options, stock)
+    for path in (selected, build_session_pack(selected, tmp_path / 'external')):
+        result = read_vpk(path, None)
+        assert result.get(DAMAGE_NUMBER_EFFECT) == (None if numbers else blank)
+        assert EMPTY_PARTICLE not in result and 'other/stock.vpcf_c' not in result
+        script = read_resource(result[ADDON_SCRIPT])[1][b'DATA']
+        assert (b"['dot_bits', 'gun_crosshair']" in script) == (not sight)
+    assert read_vpk(source, None) == files
+    assert stock.read_bytes() == stock_bytes
+    assert panorama_mount._configure_pack(source, None, stock) == source
+
+
+def test_native_damage_requires_valid_stock_effect_only_when_hidden(tmp_path, monkeypatch):
+    from observer_assist import panorama_mount
+    from observer_assist.native_hud_config import EMPTY_PARTICLE
+
+    monkeypatch.setattr(panorama_mount, '_configured_directory', lambda: tmp_path / 'cache')
+    source = tmp_path / 'base.vpk'
+    write_vpk(source, {ADDON_SCRIPT: write_resource(8, {b'DATA': b'const nativeHudOptions = null;'})})
+    stock = tmp_path / 'pak01_dir.vpk'
+    write_vpk(stock, {EMPTY_PARTICLE: b'broken'})
+    with pytest.raises(ValueError, match='Цифры урона в игре'):
+        panorama_mount._configure_pack(source, {'elements': {'showNativeDamageNumbers': False}}, stock)
+    assert not (tmp_path / 'cache').exists()
+    assert panorama_mount._configure_pack(source, {'elements': {'showNativeDamageNumbers': True}}, stock).is_file()

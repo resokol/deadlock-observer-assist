@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
-from observer_assist.hud_packages import _read_fields
+from observer_assist.hud_packages import _read_zip
 from observer_assist.hud_parts import STOCK_PARTS, NATIVE_EFFECTS
 from observer_assist.hud_replacements import replacement_groups
 
@@ -62,10 +62,9 @@ def icon_data(catalog, local, hero_file):
 
 
 def build(args):
+    package = _read_zip(args.package)
     with ZipFile(args.package) as z:
-        fields = tuple(_read_fields(z.read('panel.json')))
         local = json.loads(z.read('battle-assets.json'))
-        package = argparse.Namespace(id=json.loads(z.read('hud.json'))['id'], fields=fields)
     stock = {k:v for _,keys,v in replacement_groups(package) for k in keys}
     stock.update(STOCK_PARTS)
     # Resolve broad stock switches to their actual game IDs for the offline viewer.
@@ -81,7 +80,12 @@ def build(args):
         return [panel for group in stock.get(key, ()) for panel in roots.get(group, [group])]
 
     controls = [dict(key=f.key, label=f.label, native=stock.get(f.key,()), targets=targets(f.key), default=f.default)
-                for f in fields if f.kind=='toggle']
+                for f in package.fields if f.kind=='toggle']
+    for control in controls:
+        if control['key'] == 'showNativeDamageNumbers':
+            control['note'] = 'Штатный эффект игры, требует проверки в матче'
+        elif control['key'] == 'showCrosshair':
+            control['note'] = 'Штатный прицел игры'
     tree = json.loads(args.tree.read_bytes())
     layouts = inventory(args.xml,tree)
     # Legacy releases resolve a second objective panel that is absent from

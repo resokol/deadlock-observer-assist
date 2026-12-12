@@ -63,7 +63,7 @@ NATIVE_EFFECTS = {
     'keepPendingHealth': ('health_and_abilities_container', 'pending_incoming_heal',
                           'pending_incoming_damage', 'ratking_armor_bar', 'RejuvenatorContainer'),
 }
-PART_KEYS = tuple(STOCK_PARTS) + tuple(NATIVE_EFFECTS) + ('showCrosshair',)
+PART_KEYS = tuple(STOCK_PARTS) + tuple(NATIVE_EFFECTS) + ('showCrosshair', 'showNativeDamageNumbers')
 
 
 def add_stock_parts(script, elements):

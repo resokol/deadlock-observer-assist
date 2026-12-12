@@ -2016,7 +2016,7 @@ def test_recorded_combat_reaches_custom_objective_hp(hud, tmp_path, profile):
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
-def test_pvp_hits_remain_without_damage_rings(hud,tmp_path,profile):
+def test_pvp_hits_never_draw_over_native_numbers(hud,tmp_path,profile):
     view,page,packages,server,sample=hud
     if profile=='battle-report-emd':
         archive=tmp_path/'damage-hits-emd.zip'
@@ -2035,21 +2035,14 @@ def test_pvp_hits_remain_without_damage_rings(hud,tmp_path,profile):
         for width,height in ((1280,720),(1920,1080)):
             wait_for_viewport(view,page,width,height)
             assert js(page,"Math.abs((document.querySelector('#center-effects').getBoundingClientRect().left+document.querySelector('#center-effects').getBoundingClientRect().right-document.querySelector('#health-bar').getBoundingClientRect().left-document.querySelector('#health-bar').getBoundingClientRect().right)/2)<2")
-    sample['selected']['damageReading']['hits']=[{'id':2,'gameSeconds':720,'amount':246,'critical':True}]
-    server.telemetry=deepcopy(sample)
-    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup:not([hidden]) > span[data-critical]')?.textContent.includes('246 CRIT')"))
-    # A fresh packet from an older relay must also clear the old popup.
-    sample['selected']['damageReading']={'source':'sourcetv','gameSeconds':720,
-        'hits':[{'id':3,'gameSeconds':720,'amount':333}]}
-    server.telemetry=deepcopy(sample)
-    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup').hidden"))
-    assert not js(page,"document.querySelector('#damage-hit-popup').textContent")
-    sample['selected']['damageReading']={'source':'panorama','gameSeconds':720,
-        'hits':[{'id':4,'gameSeconds':720,'amount':99}]}
-    server.telemetry=deepcopy(sample)
-    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup:not([hidden])')?.textContent==='99'"))
-    server.telemetry={**sample,'gameClock':'12:04'}
-    wait_for(lambda:js(page,"document.querySelector('#damage-hit-popup').hidden"))
+        for index, source in enumerate(('panorama', 'sourcetv'), 2):
+            # Even legacy readers that send hit events cannot add a second layer.
+            sample['selected']['damageReading'] = {'source':source, 'gameSeconds':720,
+                'hits':[{'id':index, 'gameSeconds':720, 'amount':246, 'critical':True}]}
+            sample['selected']['bulletShield'][0]['text'] = str(190 + index)
+            server.telemetry = deepcopy(sample)
+            wait_for(lambda:js(page,f"document.querySelector('#shield-status')?.textContent.includes('{190+index}')"))
+            assert js(page,"!document.querySelector('#damage-hit-popup') && !document.body.textContent.includes('246 CRIT')")
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])

@@ -419,7 +419,10 @@ def _describe(path, read, files, built_in=False):
     # Manager controls are available on already installed layouts too. Keep
     # their ZIPs and third-party settings schemas untouched.
     if package_id in STOCK_PACKAGES or is_battle_report_id(package_id):
-        for key, label in (('showDamageMeters', 'Цифры урона в HUD'), ('showCrosshair', 'Прицел игры')):
+        # Older panels shipped an overlay-only damage toggle. Its saved value
+        # must never disable the game's own numbers after an upgrade.
+        fields = tuple(field for field in fields if field.key != 'showDamageMeters')
+        for key, label in (('showNativeDamageNumbers', 'Цифры урона в игре'), ('showCrosshair', 'Прицел игры')):
             if not any(field.key == key for field in fields):
                 fields += (HudField(key, label, 'toggle', True),)
     return HudPackage(package_id, _text(data, 'name'), _text(data, 'author'), _text(data, 'version'),

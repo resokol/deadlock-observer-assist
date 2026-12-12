@@ -839,7 +839,7 @@ class HudSettingsDialog(QDialog):
         **dict.fromkeys(('showObjectives','showMidBossTimer','showRiftTimer','showBossResult','showRiftNotice',
                         'showBossNotices','showWinEstimate','showStructures','showRejuvenatorClaims',
                         'showObjectiveHealth'), ('Цели карты и объекты','')),
-        **dict.fromkeys(('showDamageMeters','showCrosshair'), ('Центр экрана','')),
+        **dict.fromkeys(('showNativeDamageNumbers','showCrosshair'), ('Центр экрана','')),
         **dict.fromkeys(('showEventFeed','showItemPurchases','showPurchaseHistory'),
                         ('События и покупки','')),
         **dict.fromkeys(('showTournament','showFieldOne','labelOne','fieldOne','showFieldTwo','labelTwo','fieldTwo'),
@@ -905,8 +905,7 @@ class HudSettingsDialog(QDialog):
         def field_editor(field, form):
             value=field.normalize(values.get(field.key))
             if field.kind=='toggle':
-                text={'showStructures':'Круговой индикатор башен',
-                      'showDamageMeters':'Цифры урона в HUD'}.get(field.key, field.label)
+                text='Круговой индикатор башен' if field.key=='showStructures' else field.label
                 editor=HudElementSwitch(text, stock=field.key in STOCK_PARTS);editor.setChecked(value)
                 self._values[field.key]=editor.isChecked
                 editor.toggled.connect(self._change_preview)
@@ -961,8 +960,7 @@ class HudSettingsDialog(QDialog):
                     else:field_editor(item[1],form)
 
             if section == 'Центр экрана':
-                tip = QLabel('Цифры HUD появляются только при получении попаданий из Panorama. '
-                             'Штатные цифры игры остаются. Прицел меняется после перезапуска Deadlock в режиме «HUD и JSON».')
+                tip = QLabel('Сохраните настройки и перезапустите Deadlock из менеджера в режиме «HUD и JSON».')
                 tip.setWordWrap(True)
                 tip.setObjectName('subtle')
                 form.addWidget(tip)
