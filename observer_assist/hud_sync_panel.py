@@ -3,10 +3,11 @@
 from time import monotonic
 import json
 
+from .hud_switch import HudElementSwitch
 from PySide6.QtCore import QRegularExpression, QSettings, QTimer, QUrl, Signal
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkInterface, QNetworkProxy, QNetworkRequest, QNetworkReply
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .i18n_qt import ui_text
@@ -79,7 +80,7 @@ class HudSyncPanel(QGroupBox):
         self.token_row, self.token_copy, self.token_update = self._code_row(
             'Код подключения', self.token, lambda: self._rotate_code('hudSync/mainToken', self.token))
         form.addRow(self.token_row)
-        self.results_enabled = QCheckBox('Разрешить запись результатов из DSM')
+        self.results_enabled = HudElementSwitch('Разрешить запись результатов из DSM')
         # Keep the long, self-describing check box across both form columns.
         form.addRow(self.results_enabled)
         self.result_token = QLineEdit(readOnly=True)

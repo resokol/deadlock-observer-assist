@@ -239,7 +239,7 @@ html[data-custom-entry] #hud .hud-structures {
     font-size: clamp(17px, 2vh, 28px);
 }
 .hud-structure-map {
-    --tower-mark: clamp(4px, calc(var(--structure-diameter) * .074), 10px);
+    --tower-mark: clamp(3px, calc(var(--structure-diameter) * .074), 10px);
     --tower-gap: calc(var(--structure-diameter) * .036);
     --lane-slant: calc(var(--structure-diameter) * .04);
     width: 100%;

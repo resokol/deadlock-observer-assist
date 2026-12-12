@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.2 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.3 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.2'
+NAME = 'EMD.ONE · Paper 1.1.3'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -94,7 +94,7 @@ def overlay_data(data):
 
 
 def paper_data(data):
-    data = "import { installMatchSurface, paintMatchSurface } from './surface.js';\n" + data
+    data = "import { installMatchSurface, paintMatchSurface, installArcReadout } from './surface.js';\n" + data
     data = replace_once(data, "    get('insecure-value').closest('dd').previousElementSibling.textContent = 'Незащ. души';",
                         "    get('insecure-value').closest('dd').previousElementSibling.textContent = 'Unsecured';")
     data = replace_once(data, """    get('left-worth').after(lead);
@@ -110,6 +110,11 @@ def paper_data(data):
     teams[1].kills = 3;
     teams[1].players[1].ultimate = {unlocked:false};
     teams[0].players[3].ultimate.cooldown = 28;''')
+    data = replace_once(data, 'function drawHealth(health) {', 'let syncArcReadout;\nfunction drawHealth(health) {')
+    data = replace_once(data, '    trace(398, left, right);', """    const radius = 398;
+    syncArcReadout ??= installArcReadout(arc, centerX, centerY, radius, left, right);
+    syncArcReadout();
+    trace(radius, left, right);""")
     data = replace_once(data, "    context.lineWidth = 1.4;", '''
     if (get('hud').hasAttribute('data-ticks') && maximum > 0) {
         const step = maximum <= 2000 ? 100 : maximum <= 5000 ? 250 : 500;
@@ -133,7 +138,7 @@ def paper_data(data):
     if not marker:
         raise ValueError('The EMD.ONE minimap hook changed')
     data += '}\n'
-    data = replace_once(data, 'const canvasHeight = 110;', 'const canvasHeight = 116;')
+    data = replace_once(data, 'const canvasHeight = 110;', 'const canvasHeight = 124;')
 
     return english(data, 'application/javascript')
 
@@ -149,7 +154,7 @@ def build(destination):
                 data = source.read(name)
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.2')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.3')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()

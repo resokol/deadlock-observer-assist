@@ -100,7 +100,20 @@ def build(args):
                 textures[src].append(layout['file'])
     catalog = json.loads((args.icons/'catalog.json').read_bytes())
     icons = icon_data(catalog,local,args.hero_file)
-    result = dict(sha=tree['sha'], version='1.1.2', coverage=catalog['coverage'], fingerprint=catalog['fingerprint'],
+    map_options = {
+        'nativeBackground': ['Фон миникарты', 'Вкл. или выкл.'],
+        'nativeBackdrop': ['Контурная рамка миникарты', 'Доступна при включённом фоне'],
+        'nativeMinimapColors': ['Цвета миникарты', 'Штатные цвета игры или цвета HUD'],
+        'nativeNumbers': ['Клавиши игроков', 'Выкл., поверх портретов или вместо портретов'],
+        'nativeNumbersObserver': ['Метки клавиш наблюдателю', 'При включённых клавишах игроков'],
+        'nativeNumbersBroadcast': ['Метки клавиш в трансляции', 'При включённых клавишах игроков'],
+        'nativeSelective': ['Оставлять только миникарту при запуске', 'Применяется при запуске в режиме «HUD и JSON»'],
+    }
+    source_columns = ('source', 'name', 'fields', 'note')
+    lines = (ROOT / 'SOURCES.md').read_text(encoding='utf-8').splitlines()
+    sources = [dict(zip(source_columns, map(str.strip, line.strip('|').split('|')), strict=True))
+               for line in lines if line.startswith('| ')][1:]
+    result = dict(mapOptions=map_options, sources=sources, sha=tree['sha'], version='1.1.3', coverage=catalog['coverage'], fingerprint=catalog['fingerprint'],
                   icons=icons, controls=controls, textures=textures, layouts=layouts, retained=NATIVE_EFFECTS,
                   columns=catalog['columns'], rows=catalog['rows'])
     data = json.dumps(result,ensure_ascii=False,separators=(',',':'))

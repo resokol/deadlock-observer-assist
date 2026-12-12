@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode
 
+from .hud_switch import HudElementSwitch
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal, QSize
-from PySide6.QtGui import QPainter, QPen, QPalette, QColor, QDesktopServices, QIcon, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
@@ -197,7 +198,7 @@ class HudLibrary(QGroupBox):
         capture_row.addWidget(self.obs_capture)
         layout.addLayout(capture_row)
 
-        self.desktop_overlay = QCheckBox('Оверлей на рабочем столе')
+        self.desktop_overlay = HudElementSwitch('Оверлей на рабочем столе')
         self.desktop_overlay.setToolTip('Показывает активный HUD поверх игры и на рабочем столе.')
 
         monitor_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
@@ -813,56 +814,6 @@ class PlayerAliasesDialog(QDialog):
             values[name] = display
         self.aliases = clean_aliases(values)
         super().accept()
-
-
-class HudElementSwitch(QCheckBox):
-    """Native checkbox accessibility, with a large hit area and a trailing switch."""
-    def __init__(self, label, *, stock=False):
-        super().__init__(label)
-        self.stock = stock
-        self.setMinimumHeight(29)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        if stock:
-            self.setToolTip('Выключите, чтобы при следующем запуске вернуть элемент игры.')
-
-    def sizeHint(self):
-        size = super().sizeHint()
-        return QSize(size.width() + 55, max(29, size.height()))
-
-    def minimumSizeHint(self):
-        return QSize(140, self.sizeHint().height())
-
-    def hitButton(self, pos):
-        return self.rect().contains(pos)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if not self.isEnabled():
-            painter.setOpacity(.48)
-        y = (self.height() - 20) // 2
-        x = self.width() - 41
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor('#1e9659' if self.isChecked() else '#636966'))
-        painter.drawRoundedRect(x, y, 37, 20, 10, 10)
-        painter.setBrush(QColor('white'))
-        painter.drawEllipse(x + (19 if self.isChecked() else 2), y + 2, 16, 16)
-        color = self.palette().color(QPalette.ColorRole.WindowText)
-        painter.setPen(color)
-        label = self.rect().adjusted(4, 0, -89 if self.stock else -49, 0)
-        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, label.width())
-        painter.drawText(label, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
-        if self.stock:
-            font = self.font()
-            font.setPixelSize(11)
-            painter.setFont(font)
-            painter.setPen(self.palette().color(QPalette.ColorRole.PlaceholderText))
-            painter.drawText(self.rect().adjusted(x-44,0,-49,0), Qt.AlignmentFlag.AlignCenter,
-                             'HUD' if self.isChecked() else ui_text(self, 'Игра'))
-        if self.hasFocus():
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(self.palette().highlight().color(), 1))
-            painter.drawRoundedRect(self.rect().adjusted(0,0,-1,-1), 5, 5)
 
 
 class HudSettingsDialog(QDialog):

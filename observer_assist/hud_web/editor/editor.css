@@ -157,3 +157,21 @@ legend { color: var(--muted); margin-bottom: 6px; font-size: 12px; padding: 0; }
     #selection-name { grid-column: 1 / -1; }
     .stage { height: clamp(260px, 54vh, 420px); min-height: 0; }
 }
+
+/* Match the native manager switches and keep keyboard / label activation. */
+input[type="checkbox"] {
+    appearance:none; flex:0 0 37px; width:37px; height:20px; margin:0;
+    border:0; border-radius:10px; padding:2px; box-sizing:border-box;
+    background:#636966; cursor:pointer; vertical-align:middle;
+}
+input[type="checkbox"]::before {
+    content:""; display:block; width:16px; height:16px;
+    background:white; border-radius:50%;
+}
+input[type="checkbox"]:checked {background:#1e9659;}
+input[type="checkbox"]:checked::before {transform:translateX(17px);}
+input[type="checkbox"]:focus-visible {outline:2px solid currentColor; outline-offset:2px;}
+input[type="checkbox"]:disabled {cursor:default; opacity:.48;}
+@media (prefers-reduced-motion:no-preference) {
+    input[type="checkbox"]::before {transition:transform 120ms ease-out;}
+}

@@ -3,11 +3,12 @@
 from ipaddress import IPv4Interface
 import sys
 
+from .hud_switch import HudElementSwitch
 from PySide6.QtCore import Qt, QTimer, QUrl, QSignalBlocker
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QApplication, QBoxLayout, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .match_stats import StatsLanServer, is_lan_address
@@ -103,7 +104,7 @@ class LiveStatsPanel(QGroupBox):
         data_layout = QVBoxLayout(self)
         self.graphics_panel = QGroupBox('Графика для эфира')
         layout = QVBoxLayout(self.graphics_panel)
-        self.graphics_enabled = QCheckBox('Глобальные горячие клавиши')
+        self.graphics_enabled = HudElementSwitch('Глобальные горячие клавиши')
         self.graphics_enabled.toggled.connect(self._set_graphics_enabled)
         layout.addWidget(self.graphics_enabled)
         self.graphics_buttons = {}
@@ -153,7 +154,7 @@ class LiveStatsPanel(QGroupBox):
         interval_row.addWidget(self.analytics_interval_controls, 1)
         self.analytics_interval_controls.setEnabled(self.analytics_mode.currentData() == 'carousel')
         advanced_layout.addLayout(interval_row)
-        self.fade_enabled = QCheckBox('Плавное появление и скрытие')
+        self.fade_enabled = HudElementSwitch('Плавное появление и скрытие')
         self.fade_enabled.setChecked(settings.value('observerFadeEnabled', True, type=bool))
         advanced_layout.addWidget(self.fade_enabled)
         fade_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
@@ -188,7 +189,7 @@ class LiveStatsPanel(QGroupBox):
         self.card_fields = {}
         selected = saved_player_card_fields(settings)
         for key, title in PLAYER_CARD_FIELDS.items():
-            option = QCheckBox(title)
+            option = HudElementSwitch(title)
             option.setChecked(key in selected)
             option.toggled.connect(self._save_card_fields)
             self.card_fields[key] = option
@@ -227,14 +228,14 @@ class LiveStatsPanel(QGroupBox):
         layout.addWidget(self.graphics_panel)
         # Keep the existing saved tournament-statistics preference and server
         # initialization, but no longer expose the legacy operator toggle.
-        self.hero_history = QCheckBox('Статистика текущего турнира', self)
+        self.hero_history = HudElementSwitch('Статистика текущего турнира', self)
         self.hero_history.hide()
         self.hero_history.setToolTip('Показывает статистику игроков из матчей выбранного турнира.')
         self.hero_history.toggled.connect(self._configure_history)
 
         access = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.responsive_rows.append(access)
-        self.share = QCheckBox('Доступ по локальной сети')
+        self.share = HudElementSwitch('Доступ по локальной сети')
         self.network = QComboBox()
         self.network.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.network.setMinimumContentsLength(12)

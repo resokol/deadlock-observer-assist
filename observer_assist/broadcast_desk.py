@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from sqlite3 import Error as SqliteError
 
+from .hud_switch import HudElementSwitch
 from PySide6.QtCore import QDateTime, QLocale, Qt, Signal, QSignalBlocker, QSize
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -249,7 +250,7 @@ class CatalogPage(QWidget):
         self.search=QLineEdit(placeholderText='Поиск по нику, имени, команде или Steam ID' if kind=='players' else 'Поиск по названию или стране')
         self.search.setClearButtonEnabled(True);self.search.textChanged.connect(self.refresh)
         top.addWidget(self.search,1)
-        self.archive_filter=QCheckBox('Архивные');self.archive_filter.toggled.connect(self.refresh);top.addWidget(self.archive_filter)
+        self.archive_filter=HudElementSwitch('Архивные');self.archive_filter.toggled.connect(self.refresh);top.addWidget(self.archive_filter)
         layout.addLayout(top)
         headers=['Логотип','Название команды','Краткое название','Страна','Игроки'] if kind=='teams' else ['Фото','Никнейм','Имя и фамилия','Команда','Страна','SteamID64','Роль']
         self.view=table(headers,stretch=1);self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection);self.view.cellDoubleClicked.connect(lambda *_:self.edit())
@@ -762,7 +763,7 @@ class SeriesDialog(QDialog):
         self.bo.setCurrentIndex(max(0,self.bo.findData(series.get('bestOf',1) if series else 1)))
         form.addRow('Формат',self.bo)
         self.date=QDateTimeEdit(QDateTime.currentDateTime());self.date.setDisplayFormat('dd.MM.yyyy HH:mm');self.date.setCalendarPopup(True)
-        self.has_date=QCheckBox('Запланировать на дату');self.has_date.setChecked(bool(series and series['date']))
+        self.has_date=HudElementSwitch('Запланировать на дату');self.has_date.setChecked(bool(series and series['date']))
         if series and series['date']:
             dt=QDateTime.fromString(series['date'] if 'T' in series['date'] else series['date']+'T00:00:00',Qt.DateFormat.ISODate)
             if dt.isValid():self.date.setDateTime(dt)

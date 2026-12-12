@@ -25,7 +25,7 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.2'
+    assert pkg.version == '1.1.3'
     values = packages.settings(pkg.id)
     assert OPTIONAL_SWITCHES.keys() <= values.keys()
     dialog = HudSettingsDialog(pkg, values, None)
@@ -107,3 +107,32 @@ def test_paper_source_launcher_reads_installed_packs_only_when_requested(tmp_pat
     assert not mount._configured_directory().is_relative_to(root)
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
     assert mount._paper_source_assets() is None
+
+
+def test_switches_in_builtin_and_imported_presets(tmp_path):
+    from PySide6.QtWidgets import QCheckBox
+
+    app = QApplication.instance() or QApplication([])
+    packages = HudPackages(tmp_path / 'HUDs')
+    pack = run_path(str(ROOT / 'hud-presets' / 'pack.py'))['pack']
+    for slug in ('amber-sapphire', 'battle-report', 'battle-report-emd', 'contour-esports'):
+        archive = tmp_path / (slug + '.zip')
+        pack(slug, archive)
+        packages.install(archive)
+    for pkg in packages.all():
+        values = packages.settings(pkg.id)
+        dialog = HudSettingsDialog(pkg, values, None)
+        try:
+            controls = dialog.findChildren(QCheckBox)
+            assert controls and all(isinstance(s, HudElementSwitch) for s in controls), pkg.id
+            for switch in controls:
+                if switch.isEnabled():
+                    initial = switch.isChecked()
+                    QTest.keyClick(switch, Qt.Key.Key_Space)
+                    assert switch.isChecked() != initial
+                    QTest.keyClick(switch, Qt.Key.Key_Space)
+            assert dialog.values() == values
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+            app.processEvents()

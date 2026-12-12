@@ -6,10 +6,11 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import mkdtemp
 
+from .hud_switch import HudElementSwitch
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+    QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
     QLabel, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -132,7 +133,7 @@ class HudManager(QWidget):
 
         launch_group = QGroupBox('Запуск игры')
         launch_layout = QVBoxLayout(launch_group)
-        self.selective_hud = QCheckBox('Оставлять только миникарту при запуске')
+        self.selective_hud = HudElementSwitch('Оставлять только миникарту при запуске')
         self.selective_hud.setChecked(self.settings.value('selectiveHud', False, type=bool))
         self.selective_hud.toggled.connect(self._save_hud_mode)
         launch_layout.addWidget(self.selective_hud)
@@ -300,7 +301,7 @@ class HudManager(QWidget):
         advanced_toggle.toggled.connect(observer_advanced.setVisible)
         observer_advanced.hide()
         modules_layout.addWidget(observer_advanced)
-        self.observer_enabled = QCheckBox('Распознавание миникарты по изображению (старый эксперимент)')
+        self.observer_enabled = HudElementSwitch('Распознавание миникарты по изображению (старый эксперимент)')
         self.observer_enabled.toggled.connect(self._toggle_observer)
         legacy_hint=QLabel('Не требуется для авторежиссёра. Только дополнительная диагностика изображения.')
         legacy_hint.setWordWrap(True)
@@ -314,12 +315,12 @@ class HudManager(QWidget):
         numbers_label.setBuddy(self.minimap_numbers)
         observer_advanced_layout.addWidget(numbers_label)
         observer_advanced_layout.addWidget(self.minimap_numbers)
-        self.minimap_for_observer = QCheckBox('Показывать локальные метки наблюдателю')
+        self.minimap_for_observer = HudElementSwitch('Показывать локальные метки наблюдателю')
         self.minimap_for_observer.setChecked(self.settings.value('minimapForObserver', True, type=bool))
         self.minimap_for_observer.setEnabled(self.minimap_numbers.currentData() != 'off')
         self.minimap_for_observer.toggled.connect(self._save_minimap_observer)
         observer_advanced_layout.addWidget(self.minimap_for_observer)
-        self.minimap_in_broadcast = QCheckBox('Показывать метки в трансляции')
+        self.minimap_in_broadcast = HudElementSwitch('Показывать метки в трансляции')
         self.minimap_in_broadcast.setChecked(self.settings.value('minimapInBroadcast', True, type=bool))
         self.minimap_in_broadcast.setEnabled(self.minimap_numbers.currentData() != 'off')
         self.minimap_in_broadcast.toggled.connect(self._save_minimap_broadcast)
@@ -588,7 +589,7 @@ class HudManager(QWidget):
         sources = QGroupBox('Данные матча')
         source_layout = QVBoxLayout(sources)
         self._source_layout = source_layout
-        self.panorama_enabled = QCheckBox('Читать данные из Deadlock (Panorama)')
+        self.panorama_enabled = HudElementSwitch('Читать данные из Deadlock (Panorama)')
         self.panorama_enabled.toggled.connect(self._toggle_panorama_health)
         source_layout.addWidget(self.panorama_enabled)
         self.panorama_status = QLabel()
@@ -858,12 +859,12 @@ class HudManager(QWidget):
     def _minimap_appearance_controls(self):
         group = QGroupBox('Миникарта')
         layout = QFormLayout(group)
-        self.minimap_background = QCheckBox('Показывать фон миникарты')
+        self.minimap_background = HudElementSwitch('Показывать фон миникарты')
         self.minimap_background.setChecked(self.settings.value('nativeHud/minimapBackground', True, type=bool))
         self.minimap_background.toggled.connect(
             lambda visible: self.settings.setValue('nativeHud/minimapBackground', visible))
         layout.addRow(self.minimap_background)
-        self.custom_minimap_backdrop = QCheckBox('Контурная рамка миникарты')
+        self.custom_minimap_backdrop = HudElementSwitch('Контурная рамка миникарты')
         self.custom_minimap_backdrop.setToolTip('Заменять штатную рамку миникарты контурным фоном')
         self.custom_minimap_backdrop.setChecked(self.settings.value('nativeHud/customMinimapBackdrop', False, type=bool))
         self.custom_minimap_backdrop.toggled.connect(

@@ -1,6 +1,7 @@
 """Operator controls for Deadlock's native spectator roaming speed."""
+from .hud_switch import HudElementSwitch
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QGroupBox, QHBoxLayout, QLabel, QPushButton, QSpinBox,
+    QApplication, QGroupBox, QHBoxLayout, QLabel, QPushButton, QSpinBox,
     QVBoxLayout,
 )
 
@@ -13,7 +14,7 @@ class SpectatorCameraPanel(QGroupBox):
         super().__init__(tr('Свободная камера наблюдателя'))
         self.settings = settings
         layout = QVBoxLayout(self)
-        self.enabled_box = QCheckBox(tr('Применять скорость при запуске Deadlock'))
+        self.enabled_box = HudElementSwitch(tr('Применять скорость при запуске Deadlock'))
         self.enabled_box.setChecked(settings.value('spectatorCamera/applyOnLaunch', False, type=bool))
         layout.addWidget(self.enabled_box)
 

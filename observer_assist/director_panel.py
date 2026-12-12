@@ -1,8 +1,9 @@
 """Opt-in operator controls and local camera confirmation loop."""
 from time import monotonic, time_ns
 from uuid import uuid4
+from .hud_switch import HudElementSwitch
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox,QGroupBox,QHBoxLayout,QLabel,QSpinBox,QVBoxLayout
+from PySide6.QtWidgets import QGroupBox,QHBoxLayout,QLabel,QSpinBox,QVBoxLayout
 from .auto_director import AutoDirector, live, aligned_relay
 from .director_input import WindowsCameraInput
 from .director_coordination import Standby
@@ -37,7 +38,7 @@ class DirectorPanel(QGroupBox):
         self.standby=Standby(self.client)
         self._next=0; self._generation=0; self._latest=None; self._request_at=0
         layout=QVBoxLayout(self)
-        self.enabled=QCheckBox('Включить авторежиссёр')
+        self.enabled=HudElementSwitch('Включить авторежиссёр')
         layout.addWidget(self.enabled)
         row=QHBoxLayout(); row.addWidget(QLabel('Минимальная длительность кадра (с)'))
         self.hold=QSpinBox(); self.hold.setRange(3,15); self.hold.setValue(settings.value('director/hold',5,type=int))

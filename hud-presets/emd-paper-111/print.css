@@ -1,4 +1,4 @@
-/* Paper 1.1.2. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.3. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top: 16px; height: 139px; }
 #hud.emd-paper #clock { top: 14px; font: 680 21px/1 var(--face); letter-spacing: .5px; }
 #hud.emd-paper .match-score {
@@ -28,6 +28,12 @@
 #hud.emd-paper .hud-outlook-row { margin-top:1px; font:760 15px/1 var(--face); }
 #hud.emd-paper .hud-outlook-bar {height:6px;}
 #hud.emd-paper .hud-structures, #hud.emd-paper .hud-outlook:not([hidden]) + .hud-structures {top:48px;}
+/* Each half is 38px tall. Marker centres at 5, 13, 22 and 31px
+   keep Titan separate from the middle Walker, even with three lanes. */
+#hud.emd-paper .hud-structure-team[data-half="top"] .base {top:5px;}
+#hud.emd-paper .hud-structure-team[data-half="bottom"] .base {bottom:5px;}
+#hud.emd-paper .hud-structure-team[data-half="top"] .titan {top:13px;}
+#hud.emd-paper .hud-structure-team[data-half="bottom"] .titan {bottom:13px;}
 #hud.emd-paper .hud-structure-map { --tower-mark:6px; --tower-gap:3px; transform:none; }
 #hud.emd-paper .hud-structure-team[data-half="top"] .hud-structure-lanes {top:auto;bottom:4px;}
 #hud.emd-paper .hud-structure-team[data-half="bottom"] .hud-structure-lanes {bottom:auto;top:4px;}
@@ -127,17 +133,17 @@
 }
 /* Contrast stays fixed at all fill levels, including 100% and critical. */
 #hud.emd-paper.paper-full .vitals-dock {bottom:132px;}
-#hud.emd-paper .vitals-dock .health-bar .health-line {top:15px;height:35px;}
-#hud.emd-paper .health-bar #health-value {
-    display:flex; align-items:baseline; gap:6px; color:white; background:#0b1c20;
-    border-inline:1px solid #d5bd90; padding:0 10px 1px; text-shadow:none;
+#hud.emd-paper.paper-full .vitals-dock #health {overflow:visible;}
+#hud.emd-paper #health-bar:has(.arc-readout) .health-line {opacity:0;}
+#hud.emd-paper .arc-readout {
+    position:absolute; inset:0; width:480px; height:124px; pointer-events:none;
+    font-variant-numeric:tabular-nums; fill:white; stroke:#091b20;
+    stroke-linejoin:round; stroke-width:4px; paint-order:stroke fill;
 }
-#hud.emd-paper .hp-current {font:850 32px/1.04 var(--face);}
-#hud.emd-paper .hp-scale {font:630 18px/1 var(--face);color:#c6d0c7;}
-#hud.emd-paper .vitals-dock .health-bar #regen {
-    position:absolute; top:48px; right:22px; transform:rotate(27deg);
-    color:#e4faeb; font-size:16px; padding:2px 4px; background:#11292c;
-}
+#hud.emd-paper .hp-current {font:850 31px/1 var(--face);}
+#hud.emd-paper .hp-scale {font:650 20px/1 var(--face);fill:#e2ebe4;color:#e2ebe4;}
+#hud.emd-paper .hp-regen {font:720 16px/1 var(--face);fill:#e4faeb;stroke-width:3px;}
+html[data-hide-regen] #hud.emd-paper .hp-regen {display:none;}
 #hud.emd-paper #health-effects {bottom:calc(100% + 15px); --effect-size:40px;}
 #hud.emd-paper #health-effects .effect-value {background:#0b1c20; color:#fff; font:700 16px/1.1 var(--face);padding:1px 4px;}
 html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden]) {
@@ -186,7 +192,7 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
 #hud.emd-paper #ability-slots > li { min-width:96px;max-width:96px;flex:none;}
 #hud.emd-paper #ability-slots .art {max-width:none;max-height:none;}
 html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden]) {display:block !important;}
-#hud.emd-paper .paper-arc {height:116px;top:0;}
+#hud.emd-paper .paper-arc {height:124px;top:0;}
 #hud.emd-paper .match-score .economy:not(:has(+ #paper-economy-lead[data-side="2"]:not([hidden]))) { align-self:center; }
 #hud.emd-paper .match-score:has(#paper-economy-lead[data-side="3"]:not([hidden])) .right.economy {align-self:start;}
 #hud.emd-paper .roster .name {font-size:calc(16px * var(--roster-name-scale, 1));}

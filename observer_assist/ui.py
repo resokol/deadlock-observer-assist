@@ -8,11 +8,12 @@ import os
 from ctypes import wintypes
 import cv2
 import numpy as np
+from .hud_switch import HudElementSwitch
 from PySide6.QtCore import Qt, QRectF, QTimer, Signal, QAbstractNativeEventFilter, QRegularExpression
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QFont, QRegularExpressionValidator
 from PySide6.QtWidgets import (QApplication, QWidget, QMainWindow, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QComboBox, QFileDialog, QGroupBox, QFormLayout,
-    QSpinBox, QLineEdit, QTabWidget, QInputDialog, QScrollArea, QSplitter, QCheckBox)
+    QSpinBox, QLineEdit, QTabWidget, QInputDialog, QScrollArea, QSplitter)
 from .capture import MssSource, desktop_roi, physical_to_logical, validate_snapshot
 from .panorama import DEFAULT_PORTRAIT_KEYS, MAX_AGE, PanoramaSession, export_stats
 from .profile import Profile, Rect, TeamColor, Objective
@@ -390,7 +391,7 @@ class ControlPanel(QMainWindow):
             match_row.addStretch()
             layout.addLayout(match_row)
             panorama_controls=QHBoxLayout()
-            self.live_stats=QCheckBox('Карточка игрока в vMix' if broadcast else 'Карточка при выборе игрока')
+            self.live_stats=HudElementSwitch('Карточка игрока в vMix' if broadcast else 'Карточка при выборе игрока')
             self.live_stats.setChecked(True)
             self.export_button=QPushButton('Выгрузить итоги в CSV…')
             self.export_button.setEnabled(False)
@@ -463,7 +464,7 @@ class ControlPanel(QMainWindow):
         self.quick_status.setWordWrap(True);box.addWidget(self.quick_status)
         self.quick_preview=MinimapPreview()
         box.addWidget(self.quick_preview,1)
-        self.quick_confirm=QCheckBox('Кружки отмечают героев, а не объекты карты')
+        self.quick_confirm=HudElementSwitch('Кружки отмечают героев, а не объекты карты')
         self.quick_confirm.setEnabled(False)
         self.quick_confirm.toggled.connect(self.confirm_auto_setup)
         box.addWidget(self.quick_confirm)

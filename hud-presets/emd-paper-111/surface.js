@@ -113,3 +113,42 @@ export function paintMatchSurface(state) {
     mapPanel.toggleAttribute('data-preview-map', showExample);
     mapPanel.hidden = !showExample && mapCanvas.hidden;
 }
+
+// SVG bends the individual glyphs along the same circle used by the HP canvas.
+// Keep the original meter and text for accessibility and the flat HUD variants.
+export function installArcReadout(canvas, cx, cy, radius, start, end) {
+    const svg = (tag, attrs = {}) => {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        return node;
+    };
+    const point = (r, a) => [cx + r * Math.cos(a), cy + r * Math.sin(a)].join(' ');
+    const readout = svg('svg', {class:'arc-readout', viewBox:'0 0 480 124', 'aria-hidden':'true'});
+    function arcLabel(id, baseline, anchor, offset) {
+        const r = radius - baseline;
+        const path = svg('path', {id, fill:'none', stroke:'none',
+            d:'M ' + point(r,start) + ' A ' + r + ' ' + r + ' 0 0 1 ' + point(r,end)});
+        const text = svg('text', {'text-anchor':anchor});
+        const label = svg('textPath', {href:'#'+id, startOffset:offset});
+        text.append(label);
+        readout.append(path, text);
+        return label;
+    }
+    const hp = arcLabel('paper-hp-path', 10, 'middle', '50%');
+    const current = svg('tspan', {class:'hp-current'});
+    const scale = svg('tspan', {class:'hp-scale'});
+    hp.append(current,scale);
+    const regen = arcLabel('paper-regen-path', 5, 'end', '97%');
+    regen.setAttribute('class','hp-regen');
+    canvas.after(readout);
+    const sync = (target, value) => {
+        if (target.textContent !== value) target.textContent = value;
+    };
+    const source = document.getElementById('health-value');
+    const rate = document.getElementById('regen');
+    return () => {
+        sync(current, source.firstElementChild?.textContent ?? source.textContent);
+        sync(scale, source.lastElementChild !== source.firstElementChild ? source.lastElementChild.textContent : '');
+        sync(regen, rate.textContent);
+    };
+}

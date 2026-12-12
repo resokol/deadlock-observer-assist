@@ -3,9 +3,10 @@
 import json
 from ipaddress import ip_address
 
+from .hud_switch import HudElementSwitch
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
@@ -33,7 +34,7 @@ class VmixPovPanel(QGroupBox):
             config = {}
 
         layout = QVBoxLayout(self)
-        self.enabled = QCheckBox('Переключать вход в vMix вслед за игроком в кадре')
+        self.enabled = HudElementSwitch('Переключать вход в vMix вслед за игроком в кадре')
         self.enabled.setChecked(config.get('enabled') is True)
         layout.addWidget(self.enabled)
         form = QFormLayout()

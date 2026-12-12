@@ -356,3 +356,12 @@ def test_center_vitals_keeps_full_hud_replacements(manager, package_id, tmp_path
     manager.hud_packages.set_variant(package_id,'player')
     _,options=manager._full_launch_options()
     assert options['native_hud']['elements']['topBar'] is True
+
+
+def test_manager_boolean_settings_use_switches(manager):
+    from PySide6.QtWidgets import QCheckBox
+    from observer_assist.hud_switch import HudElementSwitch
+
+    settings = [w for w in manager.findChildren(QCheckBox) if w.text()]
+    assert manager.panorama_enabled in settings
+    assert all(isinstance(w, HudElementSwitch) for w in settings)
