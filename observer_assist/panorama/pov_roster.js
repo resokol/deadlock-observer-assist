@@ -99,6 +99,7 @@
         for (let index=0;index<total;index++)
             $.Msg(marker + encode({session,sequence,index,total,part:payload.slice(index*size,(index+1)*size)}));
     }
+    let previousFocus = null;
     function sample() {
         if (!valid(root)) return;
         const now = Date.now();
@@ -131,7 +132,12 @@
                     const portrait=card.FindChildTraverse?.('HeroImageArea') || card;
                     let coord;
                     try {const pos=portrait.GetPositionWithinWindow?.();coord=pos?.x ?? pos?.[0];} catch (_) {}
-                    players.push({...(useHudMatchId ? doaCardStats(card) : {}),name,cameraSlot: (side===2?0:6)+index+1,
+                    const details = useHudMatchId ? doaCardStats(card) : {};
+                    if (useHudMatchId && card.FindChildTraverse?.('UltimateStatus')?.IsValid()) {
+                        const unlocked = !!card.BHasClass?.('UltimateUnlocked');
+                        details.ultimate = {unlocked, ready: unlocked && !!card.BHasClass?.('UltimateCooldownReady')};
+                    }
+                    players.push({...details,name,cameraSlot: (side===2?0:6)+index+1,
                                   ...(Number.isFinite(coord)?{portraitX:coord}:{})});
                     if (card.BHasClass?.('SpectatorTarget')) focused.push({player:name,side});
                 }
@@ -147,7 +153,7 @@
             // Require two coherent observations of the same exact match,
             // so a single transitional panel never publishes a lineup.
             const shape=JSON.stringify([matchId,teams.map(t=>t.players.map(p=>p.name))]);
-            if (candidate!==shape) {lastLive=null;candidate=shape;state('confirming_roster',now,count);return;}
+            if (candidate!==shape) {previousFocus=null;lastLive=null;candidate=shape;state('confirming_roster',now,count);return;}
             state('live',now,12);
             const roster = {version:1,stream:session,sampledAt:now,
                 teams:teams.map(({side,players})=>({side,players})),
@@ -156,6 +162,18 @@
                 packet({...roster,matchId}, '[DOA-POV-ROSTER-PART] ');
             }
             if (useHudMatchId) {
+                const focus = focused.length === 1 ? JSON.stringify([shape,focused[0]]) : null;
+                if (focus && focus === previousFocus && typeof doaHeroReadings === 'function') {
+                    const {player,side} = focused[0];
+                    const targets = teams.find(t => t.side === side).players.filter(p => p.name === player);
+                    if (targets.length === 1) {
+                        const target = targets[0], readings = doaHeroReadings(hud);
+                        if (readings.heroResource) target.heroResource = readings.heroResource;
+                        if (readings.ultimate && target.ultimate?.unlocked !== false && !target.ultimate?.ready)
+                            target.ultimate = {...target.ultimate, ...readings.ultimate};
+                    }
+                }
+                previousFocus = focus;
                 if (previousMatch !== matchId) { previousMatch = matchId; lifecycle++; }
                 const clock = doaPanelField(top, 'GameTime') || doaPanelField(hud, 'GameTime');
                 lastLive = {hud, matchId, seen:now, clock:/^\d{1,4}:[0-5]\d$/.test(clock) ? clock : null};

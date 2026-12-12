@@ -35,7 +35,7 @@ $compiler = Join-Path $compilerRoot 'ISCC.exe'
 $out = Join-Path $root 'build/studio-packages'
 $hud = Get-Content "$PSScriptRoot/dhm-client-config.json" -Raw | ConvertFrom-Json
 & ./release/windows/build.ps1 -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -Assets $assets -LicensePublicKey $hud.licenseKey -UpdatePublicKey $hud.updateKey -Channel $hud.channel -Activation $hud.activation -WithoutActivation -SetupArchX64 -OutDir $out
-Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r7.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r7.zip"
+Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r8.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r8.zip"
 $products = @(
     @{ Setup='Deadlock-HUD-Manager-Setup-0.4.91.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
 )
@@ -59,9 +59,9 @@ foreach ($variant in $variants) {
     $installed = Join-Path $fullPackages $variant.Name
     if ((Get-FileHash $installed).Hash -ne (Get-FileHash $variant.FullName).Hash) { throw "Installed package differs: $($variant.Name)" }
 }
-$installedR7 = Join-Path $env:RUNNER_TEMP 'check-hud/ModManager/HUD-Player-Positions-and-Stats-r7.vpk'
-if ((Get-FileHash $installedR7).Hash -ne 'a2c8a429dbf14123444cfa850b811927250d4398fb74485fead897b3ce4c5556') { throw 'Installed r7 differs from the independently built reference' }
-Write-Host "STUDIO_VERIFIED $($variants.Count) native HUD packages and standalone Mod Manager r7"
+$installedR8 = Join-Path $env:RUNNER_TEMP 'check-hud/ModManager/HUD-Player-Positions-and-Stats-r8.vpk'
+if ((Get-FileHash $installedR8).Hash -ne 'f2759c842ee3ad192bacdd3d721de7da5c7c3c143543abb15d8e568d48de71b7') { throw 'Installed r8 differs from the independently built reference' }
+Write-Host "STUDIO_VERIFIED $($variants.Count) native HUD packages and standalone Mod Manager r8"
 foreach ($asset in (Get-ChildItem $out -File)) {
     $hash = (Get-FileHash $asset.FullName).Hash.ToLowerInvariant()
     Write-Host "STUDIO_SHA256 $($asset.Name) $hash $($asset.Length)"

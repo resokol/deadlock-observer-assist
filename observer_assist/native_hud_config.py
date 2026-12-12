@@ -58,10 +58,10 @@ def normalize_native_hud_options(options):
     return result
 
 
-def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_particle=None):
+def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_particle=None, upgrade_reader=False):
     source = Path(source)
     normalized = normalize_native_hud_options(options)
-    if normalized is None:
+    if normalized is None and not upgrade_reader:
         return source
 
     from .build_panorama_health import ADDON_SCRIPT, read_resource, read_vpk, write_resource, write_vpk
@@ -73,22 +73,25 @@ def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_part
     if ADDON_SCRIPT not in resources:
         raise ValueError('Пакет Panorama не поддерживает настройки игрового HUD.')
     kind, blocks = read_resource(resources[ADDON_SCRIPT])
-    script = blocks.get(b'DATA', b'')
+    from .build_panorama_health import with_hero_reader
+    script = with_hero_reader(blocks.get(b'DATA', b''))
     if script.count(NATIVE_HUD_MARKER) != 1:
         raise ValueError('Пакет Panorama не поддерживает настройки игрового HUD.')
     # Previously shipped VPKs have the same contour logic with only the transparency switch.
-    if normalized.get('customMinimapBackdrop') is False and b'nativeHudOptions?.customMinimapBackdrop' not in script:
+    if normalized and normalized.get('customMinimapBackdrop') is False and b'nativeHudOptions?.customMinimapBackdrop' not in script:
         old_gate = b'const backdropEnabled = spectating && nativeHudOptions?.minimapBackground !== false;'
         if script.count(old_gate) != 1:
             raise ValueError('Пакет Panorama не поддерживает выбор штатной рамки миникарты.')
         script = script.replace(old_gate, b'const backdropEnabled = false;')
-    script = add_stock_parts(script, normalized['elements'])
-    body = json.dumps(normalized, separators=(',', ':'), sort_keys=True).encode('ascii')
-    blocks[b'DATA'] = script.replace(NATIVE_HUD_MARKER, b'const nativeHudOptions = ' + body + b';', 1)
+    if normalized:
+        script = add_stock_parts(script, normalized['elements'])
+        body = json.dumps(normalized, separators=(',', ':'), sort_keys=True).encode('ascii')
+        script = script.replace(NATIVE_HUD_MARKER, b'const nativeHudOptions = ' + body + b';', 1)
+    blocks[b'DATA'] = script
     resources[ADDON_SCRIPT] = write_resource(kind, blocks)
     # Override only the damage effect in the temporary graphics pack. No
     # game files, cumulative damage settings or shared number textures change.
-    if normalized['elements'].get('showNativeDamageNumbers') is False:
+    if normalized and normalized['elements'].get('showNativeDamageNumbers') is False:
         if not empty_particle:
             raise ValueError('Не найден пустой эффект Deadlock для скрытия цифр урона.')
         resources[DAMAGE_NUMBER_EFFECT] = empty_particle

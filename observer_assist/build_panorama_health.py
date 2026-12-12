@@ -141,6 +141,18 @@ def _layout_resource(resource, xml):
     return write_resource(kind, layout_blocks)
 
 
+HERO_READER_HOOK = b'...selectedResources(minimap, hud),'
+
+
+def with_hero_reader(script):
+    # Both prebuilt Windows packs and source builds use this exact frame hook.
+    if script.count(HERO_READER_HOOK) != 1 or b'function doaHeroReadings(' in script:
+        return script
+    helper = (Path(__file__).parent / 'panorama' / 'hero_state.js').read_text(encoding='utf-8').encode()
+    return helper + b'\n' + script.replace(HERO_READER_HOOK, HERO_READER_HOOK +
+        b'\n                    ...(confirmedCard && !switched && !confirmedDead ? doaHeroReadings(hud) : {}),')
+
+
 def compose_sampler(minimap_only, numbers):
     directory = Path(__file__).parent / 'panorama'
     script = b'\n'.join((directory / name).read_bytes().replace(b'\r\n',b'\n') for name in (
@@ -157,7 +169,7 @@ def compose_sampler(minimap_only, numbers):
         if module.count(default_numbers) != 1:
             raise ValueError('Не найдено место для режима номеров на миникарте.')
         script += b'\n' + module.replace(default_numbers, f"const mode = '{numbers}';".encode())
-    return script
+    return with_hero_reader(script)
 
 
 def build(citadel, output, minimap_only=False, numbers='off'):

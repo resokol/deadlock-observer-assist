@@ -1204,7 +1204,7 @@ def test_data_only_launch_uses_telemetry_pack_and_stock_minimap(app, settings, m
     game = tmp_path / 'game' / 'citadel'
     game.mkdir(parents=True)
     (game / 'gameinfo.gi').write_bytes(b'GameInfo { FileSystem { SearchPaths { Game citadel Game core } } }')
-    bundled = tmp_path / 'ModManager' / 'HUD-Player-Positions-and-Stats-r7.vpk'
+    bundled = tmp_path / 'ModManager' / 'HUD-Player-Positions-and-Stats-r8.vpk'
     build(bundled)
     monkeypatch.setattr(panorama_mount, 'standalone_pack', lambda: bundled, raising=False)
     monkeypatch.setattr(steam, 'sys', SimpleNamespace(platform='win32'))

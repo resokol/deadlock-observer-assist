@@ -16,6 +16,7 @@ import pytest
 
 from observer_assist.build_panorama_health import ADDON_SCRIPT, compose_sampler, read_resource, read_vpk, write_resource, write_vpk
 from observer_assist.hud_match_backup import MatchBackup
+from observer_assist.hud_kda import fill_kda
 from observer_assist.match_stats import StatsLanServer
 from observer_assist.panorama_external import SESSION_SCRIPT, build_session_pack
 from observer_assist.panorama_health import PanoramaHealthLog
@@ -107,6 +108,7 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
         clients = resources.enter_context(ThreadPoolExecutor(2))
         stat, state = HudReader(), MatchState()
         subprocess.run([node, fixture, tmp_path, entry, session, identity], check=True)
+        history = []
         for step in ('live', 'end', 'winner', 'next'):
             mid = '150779938' if step == 'next' else '150779937'
             if step == 'next':
@@ -123,7 +125,16 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
             sampler.poll()
             for final in sampler.drain_final_matches():
                 hud.archive_match_final(final)
-            hud.publish(sampler.telemetry(), match_id=sampler.match_id, pov_value=sampler.pov_telemetry())
+            native = sampler.telemetry()
+            if step == 'live':
+                rows = [dict(team=t['side'], name=p['name'], kills=p['kills'], assists=p['assists'],
+                             deaths=p['deaths'], ultimate={'cooldown': 10 + i},
+                             heroResource={'kind':'ink', 'current':0, 'maximum':100},
+                             controlEffects=[dict(kind='stun', duration=2, secondsRemaining=1.5)])
+                        for t in native['teams'] for i, p in enumerate(t['players'])]
+                history = [dict(matchId=mid, gameSeconds=24*60+17, players=rows)]
+            frame = fill_kda({**native, 'matchId':sampler.match_id}, history)
+            hud.publish(frame, match_id=sampler.match_id, pov_value=sampler.pov_telemetry())
             backup.flush()
             if step in ('live', 'next'):
                 # DSM's production reader uses the atomic endpoint derived
@@ -155,6 +166,13 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
                 assert frame['gameClock'] == ('24:17' if step == 'live' else '00:04')
                 for team in frame['teams']:
                     for slot, player in enumerate(team['players']):
+                        if step == 'live':
+                            assert player['ultimate']['cooldown'] == 10 + slot
+                            observed = mode == 'standalone-data' and team['side'] == 2 and slot == 0
+                            assert player['heroResource']['current'] == (47 if observed else 0)
+                            assert player['controlEffects'][0]['secondsRemaining'] == 1.5
+                        else:
+                            assert not {'controlEffects', 'heroResource', 'ultimate'}.intersection(player)
                         assert (player['kills'], player['deaths'], player['objectiveDamage']) == (3+slot, 0, 100*slot)
                 assert state.update(frame)
                 database.record_match(frame)

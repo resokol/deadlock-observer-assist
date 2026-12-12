@@ -39,6 +39,10 @@ const teams = ['Friendly', 'Enemy'].map((side, sideIndex) => {
     });
     return panel('Team' + side, 'Panel', [], [panel('PlayersContainer', 'Panel', [], cards)]);
 });
+slots[0].classes.add('SpectatorTarget');
+const resource = panel('resource_available', 'Label');
+resource.text = '47 / 100';
+const meter = panel('ability_resource', 'Panel', [], [panel('rage','Panel',['resource_container','rage'],[resource])]);
 const clock = panel('GameTime', 'Label');
 clock.text = '24:17';
 const debug = panel('ClientServerDebugStats', 'Label');
@@ -48,7 +52,7 @@ const map = panel('minimap_persp', 'Panel', ['TeamSpectator'], [
     panel('minimap_container', 'Panel', [], [panel('hud_minimap')]),
 ]);
 const end = panel('MatchEnd', 'CitadelHudMatchEnd');
-const root = panel('Hud', 'Panel', ['TeamSpectator'], [top, map, debug, end]);
+const root = panel('Hud', 'Panel', ['TeamSpectator'], [top, map, debug, end, meter]);
 const callbacks = [];
 const messages = [];
 let now = Date.now() - 4000;
@@ -94,6 +98,8 @@ tick(); save('end');
 end.classes.add(explicit ? 'Team1Victory' : 'Team2Victory');
 tick(); save('winner');
 end.classes.clear();
+meter.visible = false;
+slots[0].classes.delete('SpectatorTarget');
 if (explicit) debug.text = 'Match ID 150779938';
 slots[0].variables['{s:player_name}'] = 'Next player';
 clock.text = '00:01'; tick(); tick();

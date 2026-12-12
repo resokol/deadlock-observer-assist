@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QObject, QProcess
 
 from .game_icons import aliases, icon_root
+from .hero_state import with_hero_state
 from .match_analytics import number
 from .source_tv_panel import SOURCE_TV, node_executable
 
@@ -654,6 +655,7 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
         current += (stamp-clock_anchor_ms)/1000
     source = next((row for row in reversed(history) if 0 <= current - row['gameSeconds'] <= 7
                    and (not snapshot.get('matchId') or str(snapshot['matchId'])==str(row.get('matchId')))), None)
+    snapshot = with_hero_state(snapshot, source, current)
     if source is None:
         return _native_feed(_cumulative_backfill(snapshot, history, current), feed_memory)
     if source.get('firstBlood') and source.get('matchId'):

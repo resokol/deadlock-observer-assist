@@ -30,7 +30,8 @@ def build(destination):
     if source.count(mode) != 1:
         raise ValueError('Standalone roster entry point changed')
     source = source.replace(mode, 'const useHudMatchId = true;')
-    script = (MODULES / 'spectator_slots.js').read_text(encoding='utf-8') + '\n' + source
+    script = '\n'.join([(MODULES / name).read_text(encoding='utf-8')
+                        for name in ('spectator_slots.js', 'hero_state.js')] + [source])
     loader = (MODULES / 'external_loader.js').read_text(encoding='utf-8')
     script = loader + '\nif (!doaLoadExternalSession()) {\n' + script + '\n}\n'
     files[ADDON_SCRIPT] = write_resource(kind, {**blocks, b'DATA':script.encode('utf-8')})

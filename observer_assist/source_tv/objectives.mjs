@@ -1,40 +1,92 @@
+import { controlKinds } from './control_catalog.mjs';
+
 // Confirmed in the ActiveModifiers table of a recorded Deadlock match. The
 // runtime token is the qualified VData name, e.g. gun_powerup_pickup/gun_powerup_pickup.
 const bridgeSubclasses = new Map([
     [1166470543, 'movement'], [2161948557, 'gun'], [2661205816, 'survival'], [323340124, 'casting'],
 ]);
 
+// EModifierState (GameTracking-Deadlock f01138fa6ce7). Some broadcasts
+// replicate state bits without the associated timed modifier, or vice versa.
+const stateBits = new Map([
+    [8,'blind'], [13,'root'], [14,'disarm'], [15,'mute'], [17,'silence'],
+    [18,'movementSilenced'], [20,'stun'], [31,'commandRestricted'],
+    [48,'movementRestricted'], [59,'dashDisabled'], [67,'slow'], [81,'sleep'],
+    [94,'chained'], [113,'meleeDisabled'], [115,'glitch'], [153,'sleep'],
+    [205,'frozen'], [351,'fear'],
+]);
+
+function activeStates(pawn, disabledKinds) {
+    const enabled = pawn?.getField?.('m_pModifierProp.m_bvEnabledStateMask');
+    const disabled = pawn?.getField?.('m_pModifierProp.m_bvDisabledStateMask');
+    const kinds = new Set();
+    for (const [bit, kind] of stateBits) {
+        const word = bit >>> 5, flag = 1 << (bit & 31);
+        if (disabled?.[word] & flag) disabledKinds.add(kind);
+        else if (enabled?.[word] & flag) kinds.add(kind);
+    }
+    return kinds;
+}
+
 export function bridgeEffects(demo, tickRate) {
-    const result = new Map();
+    return playerEffects(demo, tickRate).buffs;
+}
+
+export function playerEffects(demo, tickRate) {
+    const result = {buffs: new Map(), controls: new Map(), now: null};
     const table = demo.stringTableContainer.getByName('ActiveModifiers');
     const rules = demo.getEntitiesByClassName('CCitadelGameRulesProxy')[0];
     const paused = rules?.getField('m_pGameRules.m_nTotalPausedTicks');
-    if (!table || !Number.isInteger(paused) || paused < 0 || !Number.isFinite(tickRate) || tickRate <= 0) return result;
-    const owners = new Set();
+    const states = new Map();
+    const owners = new Map();
     let tickBase = 0;
     for (const p of demo.getEntitiesByClassName('CCitadelPlayerController')) {
         const handle = p.getField('m_hHeroPawn'), tick = p.getField('m_nTickBase');
-        if (![2,3].includes(p.getField('m_iTeamNum')) || !Number.isInteger(handle) || !demo.getEntityByHandle(handle)) continue;
-        owners.add(handle);
+        if (![2,3].includes(p.getField('m_iTeamNum')) || !Number.isInteger(handle)) continue;
+        const pawn = demo.getEntityByHandle(handle);
+        if (!pawn || pawn.active === false) continue;
+        const disabled = new Set();
+        owners.set(handle, disabled);
+        const kinds = activeStates(pawn, disabled);
+        if (kinds.size) states.set(handle, kinds);
         if (Number.isSafeInteger(tick)) tickBase = Math.max(tickBase, tick);
     }
-    if (!tickBase || tickBase < paused) return result;
+    const validClock = tickBase > 0 && Number.isInteger(paused) && paused >= 0 && tickBase >= paused &&
+        Number.isFinite(tickRate) && tickRate > 0;
     // GameTime_t is pawn simulation time with accumulated pauses removed.
     // The scoreboard clock uses a different origin.
-    const now = (tickBase - paused) / tickRate;
-    for (const row of table.getEntries()) {
+    const now = validClock ? (tickBase - paused) / tickRate : null;
+    result.now = now;
+    for (const row of table && validClock ? table.getEntries() : []) {
         const entry = row.value;
-        const kind = bridgeSubclasses.get(entry?.modifierSubclass);
-        if (!kind || entry.entryType !== 1 || !owners.has(entry.parent) ||
+        if (entry?.entryType !== 1 || !owners.has(entry.parent) ||
             !Number.isFinite(entry.lastAppliedTime) || entry.lastAppliedTime > now ||
             !Number.isFinite(entry.duration) || entry.duration <= 0) continue;
-        const secondsRemaining = Math.ceil(entry.lastAppliedTime + entry.duration - now);
-        if (secondsRemaining <= 0) continue;
-        if (!result.has(entry.parent)) result.set(entry.parent, []);
-        const buffs = result.get(entry.parent);
+        const remaining = entry.lastAppliedTime + entry.duration - now;
+        if (remaining <= 0) continue;
+        const controls = controlKinds.get(entry.modifierSubclass);
+        if (controls && entry.duration <= 300) {
+            for (const kind of controls) {
+                if (owners.get(entry.parent).has(kind)) continue;
+                if (!result.controls.has(entry.parent)) result.controls.set(entry.parent, []);
+                const list = result.controls.get(entry.parent);
+                list.push({kind, duration: entry.duration, secondsRemaining: remaining});
+                states.get(entry.parent)?.delete(kind);
+            }
+        }
+        const kind = bridgeSubclasses.get(entry.modifierSubclass);
+        if (!kind) continue;
+        const secondsRemaining = Math.ceil(remaining);
+        if (!result.buffs.has(entry.parent)) result.buffs.set(entry.parent, []);
+        const buffs = result.buffs.get(entry.parent);
         const existing = buffs.find(buff => buff.kind === kind);
         if (existing) existing.secondsRemaining = Math.max(existing.secondsRemaining, secondsRemaining);
         else buffs.push({kind, secondsRemaining});
+    }
+    for (const [handle, kinds] of states) {
+        if (kinds.size) result.controls.set(handle, [
+            ...(result.controls.get(handle) || []), ...Array.from(kinds, kind => ({kind}))
+        ]);
     }
     return result;
 }

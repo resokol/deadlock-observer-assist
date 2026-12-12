@@ -2,8 +2,8 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DemoSource, InterceptorStage, Logger, MessagePacketType, Parser, ParserConfiguration } from '@deademx/deadlock';
 import { MatchEvents, SnapshotGate, matchClockSeconds } from './match_events.mjs';
-import { bridgeEffects, ObjectiveCombat, StructureCombat, isHeroDamage, midBossHealth, patronHealth } from './objectives.mjs';
-import { readLoadout, readOwnedItems } from './player_upgrades.mjs';
+import { playerEffects, ObjectiveCombat, StructureCombat, isHeroDamage, midBossHealth, patronHealth } from './objectives.mjs';
+import { heroResource, readAbilities, readOwnedItems } from './player_upgrades.mjs';
 import { transientRelayError, retryableFragment, readFragmentWithRetry } from './relay_retry.mjs';
 
 const emit = record => process.stdout.write(`${JSON.stringify(record)}\n`);
@@ -124,7 +124,7 @@ function accountId(controller) {
     return id > 0n && id <= 0xffffffffn ? Number(id) : null;
 }
 
-function readPlayers(demo, streaks, peaks, events, buffs, bossHits, patronHits, structureHits=new Map()) {
+function readPlayers(demo, streaks, peaks, events, effects, bossHits, patronHits, structureHits=new Map()) {
     return demo.getEntitiesByClassName('CCitadelPlayerController').flatMap(controller => {
         const team = controller.getField('m_iTeamNum');
         if (team !== 2 && team !== 3) return [];
@@ -136,6 +136,7 @@ function readPlayers(demo, streaks, peaks, events, buffs, bossHits, patronHits, 
         const key = accountId(controller) ?? controller.handle;
         if (key != null && Number.isSafeInteger(observedStreak) && observedStreak >= 0)
             peaks.set(key, Math.max(peaks.get(key) ?? 0, observedStreak));
+        const {loadout, ultimate} = readAbilities(demo, hero, controller, effects.now);
         return [{
             team,
             name: controller.getField('m_iszPlayerName') || '',
@@ -155,13 +156,16 @@ function readPlayers(demo, streaks, peaks, events, buffs, bossHits, patronHits, 
             netWorth: stats('m_iGoldNetWorth'),
             health: hero?.getField('m_iHealth') ?? stats('m_iHealth'),
             maxHealth: hero?.getField('m_iMaxHealth') ?? stats('m_iHealthMax'),
-            loadout: readLoadout(demo, hero, controller),
+            loadout,
+            ultimate,
+            heroResource: heroResource(hero, stats('m_nHeroID')),
+            controlEffects: effects.controls.get(handle),
             ownedItems: readOwnedItems(controller),
             purchaseHistory: events.purchasesFor(controller),
             ...(bossHits.has(handle) && {midBossHitAt: bossHits.get(handle)}),
             ...(patronHits.has(handle) && {patronHit: patronHits.get(handle)}),
             ...(structureHits.has(handle) && {structureHit: structureHits.get(handle)}),
-            bridgeBuffs: buffs.get(handle) || [],
+            bridgeBuffs: effects.buffs.get(handle) || [],
         }];
     }).sort((left, right) => left.team - right.team);
 }
@@ -242,7 +246,11 @@ async function follow(input, historySeconds) {
     const patronCombat = new ObjectiveCombat('CNPC_Boss_Tier3');
     const structures = new StructureCombat();
     parser.registerPostInterceptor(InterceptorStage.MESSAGE_PACKET, (packet, message) => {
-        if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_DAMAGE)) {
+        if (message.is(MessagePacketType.SVC_UPDATE_STRING_TABLE)) {
+            // Short disables can start and finish between regular roster snapshots.
+            const modifiers = parser.getDemo().stringTableContainer.getByName('ActiveModifiers');
+            if (modifiers && modifiers.id === message.data.tableId) gate.combat(packet.tick, sync.tps);
+        } else if (message.is(MessagePacketType.CITADEL_USER_MESSAGE_DAMAGE)) {
             const demo = parser.getDemo();
             const clock = () => gameClock(demo, packet.tick, sync.tps);
             const bossHit=combat.hit(demo,message.data,clock),patronHit=patronCombat.hit(demo,message.data,clock);
@@ -271,7 +279,7 @@ async function follow(input, historySeconds) {
         if (!gate.wants(packet.tick)) return;
         const demo = parser.getDemo();
         const seconds = gameClock(demo, packet.tick, sync.tps);
-        const players = readPlayers(demo, streaks, peaks, events, bridgeEffects(demo, sync.tps), combat.recent(demo, seconds), patronCombat.recent(demo, seconds), structures.recent(demo,seconds));
+        const players = readPlayers(demo, streaks, peaks, events, playerEffects(demo, sync.tps), combat.recent(demo, seconds), patronCombat.recent(demo, seconds), structures.recent(demo,seconds));
         if (!players.length) return;
         gate.sent(packet.tick, sync.tps);
         emit({ type: 'snapshot', tick: packet.tick, gameSeconds: seconds, ...(matchId !== 'match' && {matchId}),
