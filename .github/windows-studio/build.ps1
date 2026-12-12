@@ -12,7 +12,7 @@ New-Item $assets -ItemType Directory | Out-Null
 Copy-Item "$installDir/Panorama/0.4.87" "$assets/Panorama" -Recurse
 Copy-Item "$env:LOCALAPPDATA/DeadlockHUDManager/HUDs" "$assets/HUDs" -Recurse
 Copy-Item "$env:LOCALAPPDATA/DeadlockHUDManager/GameIcons" "$assets/GameIcons" -Recurse
-# No native mod or game-asset changes in this release.
+# Managed Panorama templates are upgraded when a session is configured.
 $python = (Get-Command python).Source
 $node = (Get-Command node).Source
 $nodeDir = Join-Path $env:RUNNER_TEMP 'studio-node'
@@ -37,7 +37,7 @@ $hud = Get-Content "$PSScriptRoot/dhm-client-config.json" -Raw | ConvertFrom-Jso
 & ./release/windows/build.ps1 -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -Assets $assets -LicensePublicKey $hud.licenseKey -UpdatePublicKey $hud.updateKey -Channel $hud.channel -Activation $hud.activation -WithoutActivation -SetupArchX64 -OutDir $out
 Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r8.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r8.zip"
 $products = @(
-    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.91.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
+    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.92.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
 )
 foreach ($product in $products) {
     $dest = Join-Path $env:RUNNER_TEMP $product.Dir
@@ -47,12 +47,14 @@ foreach ($product in $products) {
     if ($smoke.ExitCode) { throw "$($product.App) startup check failed: $($smoke.ExitCode)" }
     Write-Host "STUDIO_INSTALLED $($product.Setup) $($product.App)"
 }
-$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.91'
-$thumbnail = 'observer_assist/assets/hud-preview-battle-report-stock-8701.png'
-$installedThumbnail = Join-Path $env:RUNNER_TEMP "check-hud/_internal/$thumbnail"
-if (!(Test-Path -LiteralPath $installedThumbnail) -or
-    (Get-FileHash $installedThumbnail).Hash -ne (Get-FileHash (Join-Path $root $thumbnail)).Hash) {
-    throw 'Installed EMD.ONE thumbnail is missing or differs from the source image'
+$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.92'
+foreach ($resource in @('assets/hud-preview-battle-report-stock-8701.png', 'assets/hud-preview-battle-report-stock-8703.png', 'panorama/hero_state.js', 'source_tv/control_catalog.mjs')) {
+    $relative = "observer_assist/$resource"
+    $installedResource = Join-Path $env:RUNNER_TEMP "check-hud/_internal/$relative"
+    if (!(Test-Path -LiteralPath $installedResource) -or
+        (Get-FileHash $installedResource).Hash -ne (Get-FileHash (Join-Path $root $relative)).Hash) {
+        throw "Installed HUD resource is missing or differs from the source: $resource"
+    }
 }
 $variants = @(Get-ChildItem (Join-Path $assets 'Panorama') -Filter '*.vpk')
 foreach ($variant in $variants) {
