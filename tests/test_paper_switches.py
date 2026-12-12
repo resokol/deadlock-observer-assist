@@ -25,7 +25,7 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.1'
+    assert pkg.version == '1.1.2'
     values = packages.settings(pkg.id)
     assert OPTIONAL_SWITCHES.keys() <= values.keys()
     dialog = HudSettingsDialog(pkg, values, None)

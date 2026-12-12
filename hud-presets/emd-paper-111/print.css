@@ -1,4 +1,4 @@
-/* Paper 1.1.1. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.2. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top: 16px; height: 139px; }
 #hud.emd-paper #clock { top: 14px; font: 680 21px/1 var(--face); letter-spacing: .5px; }
 #hud.emd-paper .match-score {
@@ -60,28 +60,71 @@
     color:#0a2521;background:#8ef2cd;border-color:#efffe7;box-shadow:0 1px 3px #111c;
 }
 #hud.emd-paper .roster-ultimate[data-state="locked"] { color:#b6b4aa; font-size:12px; border-color:#666354; }
+/* A newspaper clipping behind each duel, with its own torn reward stub. */
 #hud.emd-paper .match-notices {top:278px; width:377px;}
-#hud.emd-paper #event-feed {gap:5px; width:100%;}
-#hud.emd-paper #event-feed > li:has(.kill-duel) {
-    background:#132526f5;min-height:0;width:100%;padding:2px 3px;
-    border-block:1px solid #a49170;filter:none;
+#hud.emd-paper #event-feed {gap:8px; width:100%; max-width:100%; grid-template-columns:minmax(0,1fr);}
+#hud.emd-paper #event-feed > li.kill-event {
+    justify-self:end; width:max-content; min-width:min(275px,100%); max-width:100%;
+    padding:9px 10px 10px 0; min-height:0; border:0; background:none;
+    isolation:isolate; filter:drop-shadow(0 2px 2px #100f0caf);
+}
+#hud.emd-paper #event-feed > li.kill-event:has(.kill-extras) {margin-bottom:14px;}
+#hud.emd-paper #event-feed > li.kill-event::before {
+    content:""; position:absolute; inset:0 0 0 7px; z-index:-1;
+    background:linear-gradient(#f8eaca9f,#fff3d4a0), url("newsprint.png") 43% 69% / 280px auto;
+    mask:var(--paper-texture) center / 100% 100% no-repeat;
+    transform:rotate(-.6deg);
+}
+#hud.emd-paper #event-feed > li.kill-event:nth-child(even)::before {
+    background-position:center, 18% 87%; transform:rotate(.45deg);
 }
 #hud.emd-paper #event-feed[data-portraits] .kill-duel {
-    background:none;min-height:0;border:0;box-shadow:none;padding:0;
+    min-height:44px; padding:4px 5px;
+    background:#162b2e; border:1px solid #bcaa83;
+    box-shadow:inset 0 0 0 2px #19292a, inset 0 0 0 3px #8e8165;
 }
 #hud.emd-paper #event-feed[data-portraits] .kill-duel[data-layout="pair"] {
-    grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr) auto;
+    grid-template-columns:minmax(0,auto) 56px minmax(0,auto);
 }
-#hud.emd-paper #event-feed[data-portraits] .kill-duel .event-player {min-height:30px;border:0;background:none;}
-#hud.emd-paper #event-feed .kill-duel .event-player .art {height:28px;width:28px;flex-basis:28px;border:none;}
-#hud.emd-paper #event-feed .kill-duel .event-player[data-role] .event-player-name {font:700 17px/1 var(--face);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-#hud.emd-paper #event-feed .kill-duel .event-arrow {width:23px;height:26px;background:none;border:0;outline:0;transform:none;}
-#hud.emd-paper #event-feed .kill-duel .event-arrow::after {transform:none; font-size:17px;}
+#hud.emd-paper #event-feed[data-portraits] .kill-duel .event-player {
+    border:0; min-height:34px; background:none; gap:7px; padding-inline:1px;
+}
+#hud.emd-paper #event-feed .kill-duel .event-player .art {
+    width:32px; height:32px; flex-basis:32px; margin:0; border:1px solid #b39f78;
+}
+#hud.emd-paper #event-feed .kill-duel .event-player[data-role] .event-player-name {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    align-self:center; min-height:0; flex:0 1 auto; text-align:center;
+    font:750 18px/17px var(--face); overflow:hidden; white-space:normal; text-wrap:balance;
+}
+#hud.emd-paper #event-feed[data-portraits] .kill-duel[data-layout="victim"] {
+    justify-content:space-between; flex-wrap:nowrap;
+}
+#hud.emd-paper #event-feed .kill-duel .event-arrow {
+    position:relative; width:35px; height:35px; background:#1b3032; border:1px solid #baa47c;
+    outline:1px solid #897b5b; outline-offset:-4px; box-shadow:0 0 0 2px #162b2e;
+}
+/* Draw the engraved mark consistently when Windows chooses a colour emoji font. */
+#hud.emd-paper #event-feed .kill-duel .event-arrow::before,
+#hud.emd-paper #event-feed .kill-duel .event-arrow::after {
+    content:""; position:absolute; inset:0; margin:auto; width:10px; height:25px;
+    background:#d3be96; transform:none;
+    clip-path:polygon(50% 0,64% 12%,59% 65%,100% 62%,100% 72%,61% 72%,61% 88%,71% 94%,50% 100%,29% 94%,39% 88%,39% 72%,0 72%,0 62%,41% 65%,36% 12%);
+}
+#hud.emd-paper #event-feed .kill-duel .event-arrow::after {transform:rotate(-90deg);}
 #hud.emd-paper #event-feed .kill-duel .kill-extras {
-    position:static;min-height:0;grid-row:1;grid-column:4;align-self:center; padding:0 4px 0 7px;background:none;
+    top:calc(100% - 1px); left:12px; width:max-content; max-width:calc(100% - 16px);
+    padding:4px 11px 5px; gap:4px; min-height:25px; transform:rotate(-2deg);
+    background:var(--paper-texture) center / 100% 100% no-repeat; --kill-assist:17px;
 }
-#hud.emd-paper #event-feed .kill-reward {color:#b4e1c8;font-size:14px;}
-#hud.emd-paper #event-feed .kill-reward::before {content:none;}
+#hud.emd-paper #event-feed .kill-duel .kill-reward {
+    white-space:nowrap; color:#1b3030; font:790 15px/1 var(--face); gap:5px;
+}
+#hud.emd-paper #event-feed .kill-reward::before {
+    content:""; width:9px; height:13px;
+    background:radial-gradient(circle,#1b3030 0 1px,transparent 1.4px 2px,#1b3030 2.4px 4px,transparent 4.4px),
+        linear-gradient(#1b3030,#1b3030) center / 3px 100% no-repeat;
+}
 /* Contrast stays fixed at all fill levels, including 100% and critical. */
 #hud.emd-paper.paper-full .vitals-dock {bottom:132px;}
 #hud.emd-paper .vitals-dock .health-bar .health-line {top:15px;height:35px;}
@@ -128,7 +171,6 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
     position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
     clip-path:circle(50%);filter:none;
 }
-#hud.emd-paper #event-feed .kill-duel:has(.kill-assist) .kill-extras {grid-row:2;grid-column:1 / -1;}
 #hud.emd-paper .team .team-rejuvenator::before {width:7px;}
 #hud.emd-paper .roster .name {text-wrap:balance;}
 #hud.emd-paper .match-score .left.economy {grid-column:1;grid-row:1;}

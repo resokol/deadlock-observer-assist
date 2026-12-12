@@ -100,7 +100,7 @@ def build(args):
                 textures[src].append(layout['file'])
     catalog = json.loads((args.icons/'catalog.json').read_bytes())
     icons = icon_data(catalog,local,args.hero_file)
-    result = dict(sha=tree['sha'], version='1.1.1', coverage=catalog['coverage'], fingerprint=catalog['fingerprint'],
+    result = dict(sha=tree['sha'], version='1.1.2', coverage=catalog['coverage'], fingerprint=catalog['fingerprint'],
                   icons=icons, controls=controls, textures=textures, layouts=layouts, retained=NATIVE_EFFECTS,
                   columns=catalog['columns'], rows=catalog['rows'])
     data = json.dumps(result,ensure_ascii=False,separators=(',',':'))
