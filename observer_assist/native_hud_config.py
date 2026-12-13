@@ -84,6 +84,15 @@ def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_part
             raise ValueError('Пакет Panorama не поддерживает выбор штатной рамки миникарты.')
         script = script.replace(old_gate, b'const backdropEnabled = false;')
     if normalized:
+        # Legacy Windows packs omit objectiveHealth from the selector map and
+        # unconditionally hide the strip *after* restoring permitted children.
+        # Keep the actual game visibility, including the path to both roots.
+        if normalized['elements'].get('objectiveHealth') is True:
+            hide = b'if (wantsMinimapOnly) for (const panel of nativeHealth) desired.add(panel);'
+            hook = b'const desired = new Set(hide);'
+            if script.count(hide) == script.count(hook) == 1 and b'const nativeHealth =' in script:
+                script = script.replace(hide, b'')
+                script = script.replace(hook, b'for (const panel of nativeHealth) if (!show.includes(panel)) show.push(panel);\n        ' + hook)
         script = add_stock_parts(script, normalized['elements'])
         body = json.dumps(normalized, separators=(',', ':'), sort_keys=True).encode('ascii')
         script = script.replace(NATIVE_HUD_MARKER, b'const nativeHudOptions = ' + body + b';', 1)

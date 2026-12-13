@@ -187,6 +187,8 @@ test('both damaged base Patrons support a named spectator bar with no titan clas
     const hud=panel('Hud',[],[panel('TeamObjectiveHealthPanel',[],teams,{id:'objectives_health_friendly'})]);
     assert.equal(read(hud)[2].percent,60);
     assert.equal(read(hud)[3].percent,45);
+    assert.equal(read(hud)[2].patron,'king');
+    assert.equal(read(hud)[3].patron,'archmother');
     names[0].text='Walker';
     assert.equal(read(hud)[2],undefined);
 });

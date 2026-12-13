@@ -351,6 +351,8 @@ def _patron_readings(snapshot, source, combat_side=None):
             # A native active reading or direct participant damage corroborates this phase.
             continue
         result[side] = {'current':hp,'maximum':maximum,'phase':phase}
+        if isinstance(reading, dict) and reading.get('patron') in ('king', 'archmother'):
+            result[side]['patron'] = reading['patron']
     return result or None
 
 def _engagement(snapshot, source, replay, current, clock_anchor_ms, hit):

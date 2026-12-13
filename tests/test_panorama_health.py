@@ -625,7 +625,7 @@ def test_native_patron_health_follows_current_roster_and_validates_stage(tmp_pat
             f.write('[DOA-TELEMETRY] '+json.dumps(dict(version=1,kind=kind,stream='test',**fields))+'\n')
         reader.poll()
         return reader.telemetry()
-    valid={'2':{'phase':0,'percent':60},'3':{'phase':1,'percent':25},'4':{'phase':1,'percent':55}}
+    valid={'2':{'phase':0,'percent':60,'patron':'king'},'3':{'phase':1,'percent':25,'patron':'archmother'},'4':{'phase':1,'percent':55}}
     state=append('roster',gameClock='12:00',teams=[],patronHealth=valid)
     assert state['patronHealth']=={'2':valid['2'],'3':valid['3']}
     blocked={'2':{'phase':2,'percent':99},'3':{'phase':1,'percent':-1}}

@@ -28,6 +28,11 @@
 | Alt+6 /overview/ | `observer_assist/hud_kda.py#RosterObservations` → `observer_assist/hud_web/overview.js#render` | Сверить сборки 12 игроков и выбранного. `tests/test_hud_kda.py` |
 | Alt+7 /tournament-analytics/ | `observer_assist/tournament_analytics.py#tournament_analytics` → `observer_assist/hud_web/tournament-analytics.js#cards` | Все зачтённые карты выбранного турнира. Среднее по разным героям сохраняет отдельный portraitHero для иконки. Проверить обе формы показа. `tests/test_tournament_analytics.py` и `tests/test_tournament_analytics_browser.py` |
 
+## Полосы HP и редактор
+
+- Покровители. `observer_assist/panorama/native_objectives.js#doaPatronHealth` → `observer_assist/panorama_health.py#_patron_fields` → `observer_assist/hud_kda.py#_patron_readings` → `observer_assist/hud_web/match-extras.js#paintObjectiveMeters`. Проверять обе команды, смену фазы, свободную камеру и финал. Отключение замены проходит через `observer_assist/hud_replacements.py#native_replacements` и `observer_assist/native_hud_config.py#rewrite_native_hud_pack`. Тесты в `tests/test_native_hud_config.py`.
+- Макет. `observer_assist/hud_layout.py#HudLayoutEditor` → `observer_assist/hud_web/layout.js#snapAxis`. Привязка и подсказки работают только при перетаскивании в редакторе. Координаты хранятся для 1920 × 1080. Проверять масштаб родителя, равные интервалы и Shift в `tests/layout_snap.test.cjs`.
+
 ## Сборка и регрессии
 
 1. Сравнить свежий сценарий и обновляемый шаблон Windows через `observer_assist/build_panorama_health.py#with_hero_reader` и `observer_assist/panorama_mount.py#_configure_pack`. При изменении чтения проверить ключ кеша и автономный пакет `tools/build_standalone_stats_mod.py#build`.

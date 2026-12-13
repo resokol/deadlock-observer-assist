@@ -2662,8 +2662,8 @@ _DESK_TEXT = {
     'Смещение X':'X offset', 'Смещение Y':'Y offset', 'Масштаб':'Scale',
     'Сбросить элемент':'Reset element', 'Сбросить всё':'Reset all',
     'Инвертировать левый логотип':'Invert left logo', 'Инвертировать правый логотип':'Invert right logo',
-    'Перетащите блок в предпросмотре. Для точного выбора детали используйте список или Alt + перетаскивание.':
-        'Drag a block in the preview. To move a specific element, use the list or Alt + drag.',
+    'Перетащите блок в предпросмотре. Alt выбирает деталь, Shift отключает привязку. Бирюзовые линии показывают выравнивание, золотые — равные промежутки.':
+        'Drag a block in the preview. Alt selects a detail. Hold Shift to disable snapping. Teal guides show alignment and gold guides show equal spacing.',
     'Смещения заданы для 1920 × 1080. Штатные элементы Deadlock остаются на своих местах.':
         'Offsets use a 1920 × 1080 canvas. Native Deadlock elements stay in place.',
     'Преимущество по душам':'Soul lead', 'Уровни предметов':'Item tiers',

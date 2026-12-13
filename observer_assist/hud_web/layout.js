@@ -150,13 +150,97 @@
                 (!basic || basicKeys.includes(key) || /^(left|right|skill|active)-/.test(key)))
                 .map(([id,t]) => [id, english ? t.en : t.ru]);
         },
-        edit(on, key) { enabled = on; selected = key; drag = null; draw(draft); },
+        edit(on, key) { enabled = on; selected = key; finishDrag(); draw(draft); },
         write,
-        reset() { draft = {}; change = null; draw(draft); },
+        reset() { finishDrag(); draft = {}; change = null; draw(draft); },
         read() { const result = change; change = null; return result; },
         values() { return draft; }
     });
-    addEventListener('resize', () => { signature = null; if (draft) draw(draft); });
+    addEventListener('resize', () => { finishDrag(); signature = null; if (draft) draw(draft); });
+
+    // Work in preview pixels. The selected node can be inside independently
+    // scaled parents, so only convert back to layout units at the last step.
+    const guides = document.createElement('div');
+    guides.id = 'layout-guides';
+    guides.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden';
+    document.body.append(guides);
+    function finishDrag() {
+        drag = null;
+        guides.replaceChildren();
+    }
+    function references(found) {
+        const view = frame.getBoundingClientRect(), fit = view.width / 1920;
+        function box(node) {
+            const r = node.getBoundingClientRect();
+            const axis = (start,end,origin) => node === map ? [start,end] : [origin+start*fit,origin+end*fit];
+            return [axis(r.left,r.right,view.left),axis(r.top,r.bottom,view.top)];
+        }
+        const others = new Set();
+        for (const [key, t] of targets) {
+            if (key === found.key || (found.main && !t.primary)) continue;
+            const nodes = key === 'map' && map ? [map] : frame.contentDocument.querySelectorAll(t.selector);
+            for (const node of nodes) {
+                if (found.node.contains(node) || node.contains(found.node) || node.hidden) continue;
+                if (!node.getClientRects().length || node.ownerDocument.defaultView.getComputedStyle(node).visibility === 'hidden') continue;
+                others.add(node);
+            }
+        }
+        const peers = [...others].map(box).filter(r=>r.every(([a,b])=>b-a>=2));
+        return {peers, origin:box(found.node), bounds:[[view.left,view.right],[view.top,view.bottom]]};
+    }
+
+    function snapAxis(moving, peers, bounds, axis) {
+        const [start,end] = moving[axis], [low,high] = moving[1-axis];
+        const size = end-start, middle = (low+high)/2;
+        let best;
+        function offer(delta, lines, gap=false) {
+            if (Math.abs(delta)>5 || best && Math.abs(delta)>=Math.abs(best.delta)) return;
+            best = {delta,lines,gap};
+        }
+        // Repeat adjacent gaps, or centre the moving box between neighbours.
+        // Use the nearest non-overlapping neighbours in the same row/column.
+        const row = peers.filter(r=>r[1-axis][0]<high && r[1-axis][1]>low).map(r=>r[axis]);
+        const before = row.filter(r=>r[1]<=start+5).sort((a,b)=>b[1]-a[1]);
+        const after = row.filter(r=>r[0]>=end-5).sort((a,b)=>a[0]-b[0]);
+        const left=before[0], right=after[0];
+        const prev=before.find(r=>left[0]>r[1]), next=after.find(r=>right[1]<r[0]);
+        if (left && right && right[0]-left[1]>size) {
+            const gap=(right[0]-left[1]-size)/2;
+            offer(left[1]+gap-start, [[left[1],left[1]+gap,middle],[right[0]-gap,right[0],middle]], true);
+        }
+        if (prev && left) {
+            const gap=left[0]-prev[1];
+            if (!right || left[1]+gap+size<=right[0])
+                offer(left[1]+gap-start, [[prev[1],left[0],middle],[left[1],left[1]+gap,middle]], true);
+        }
+        if (next && right) {
+            const gap=next[0]-right[1];
+            if (!left || right[0]-gap-size>=left[1])
+                offer(right[0]-gap-end, [[right[1],next[0],middle],[right[0]-gap,right[0],middle]], true);
+        }
+        for (const other of [bounds,...peers]) {
+            const [a,b]=other[axis], [c,d]=other[1-axis];
+            for (const [from,to] of [[start,a],[(start+end)/2,(a+b)/2],[end,b]])
+                offer(to-from, [[Math.min(c,low),Math.max(d,high),to]]);
+        }
+        return best;
+    }
+    function drawGuide(axis, snap) {
+        if (!snap) return;
+        for (const [a,b,at] of snap.lines) {
+            const line = document.createElement('i');
+            const horizontal = snap.gap ? axis===0 : axis===1;
+            const color = snap.gap ? '#ffbd57' : '#53e6dc';
+            const edge = snap.gap ? '2px solid '+color : 'none';
+            line.style.cssText = 'position:absolute;box-sizing:border-box;background:'+color+';';
+            const len = (b-a)+'px', pos = (at-(snap.gap?4:0))+'px', width=snap.gap?'9px':'1px';
+            Object.assign(line.style, horizontal ?
+                {left:a+'px',top:pos,width:len,height:width,borderInline:edge} :
+                {left:pos,top:a+'px',width,height:len,borderBlock:edge});
+            if (snap.gap) line.style.background = 'linear-gradient('+(horizontal?'0deg':'90deg')+',transparent 4px,'+color+' 4px 5px,transparent 5px)';
+            guides.append(line);
+        }
+    }
 
     function hit(e) {
         const viewport = frame.getBoundingClientRect();
@@ -167,7 +251,7 @@
             if (key === 'map' && map && !map.hidden) {
                 const r = map.getBoundingClientRect();
                 if (r.left <= e.clientX && e.clientX <= r.right && r.top <= e.clientY && e.clientY <= r.bottom)
-                    return {key, ratio};
+                    return {key, ratio, node:map, main:true};
             }
             for (const node of frame.contentDocument.querySelectorAll(t.selector)) {
                 const r = node.getBoundingClientRect();
@@ -175,7 +259,7 @@
                 let scale = ratio;
                 for (let p = node.parentElement; p; p = p.parentElement)
                     scale *= parseFloat(frame.contentWindow.getComputedStyle(p).scale) || 1;
-                hits.push({key, ratio:scale, area:r.width*r.height, main:t.primary});
+                hits.push({key, node, ratio:scale, area:r.width*r.height, main:t.primary});
             }
         }
         hits.sort((a,b) => a.area - b.area);
@@ -190,17 +274,24 @@
         document.documentElement.setPointerCapture(e.pointerId);
         selected = found.key;
         const pos = draft[selected] ?? defaults;
-        drag = {...found, x:e.clientX, y:e.clientY, pos};
+        drag = {...found, ...references(found), x:e.clientX, y:e.clientY, pos};
         change = [selected, pos];
         draw(draft);
     });
     addEventListener('pointermove', e => {
         if (!drag) return;
         const shift = (old, delta, max) => Math.max(-max, Math.min(max, old + Math.round(delta / drag.ratio)));
-        const pos = [shift(drag.pos[0], e.clientX - drag.x, 3840),
-                     shift(drag.pos[1], e.clientY - drag.y, 2160), drag.pos[2]];
+        guides.replaceChildren();
+        const deltas = [e.clientX-drag.x, e.clientY-drag.y];
+        const moving = drag.origin.map((pair,i)=>pair.map(n=>n+deltas[i]));
+        const pos = deltas.map((delta,axis)=>{
+            const snap = e.shiftKey ? null : snapAxis(moving,drag.peers,drag.bounds,axis);
+            drawGuide(axis,snap);
+            return shift(drag.pos[axis],delta+(snap?.delta ?? 0),axis===0?3840:2160);
+        });
+        pos.push(drag.pos[2]);
         write(drag.key, pos);
         change = [drag.key, pos];
     });
-    addEventListener('lostpointercapture', () => { drag = null; });
+    for (const event of ['lostpointercapture','pointercancel','pointerup','blur']) addEventListener(event, finishDrag);
 })();

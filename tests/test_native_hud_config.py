@@ -135,3 +135,20 @@ function playerRows(row) { const name = labelText(firstLabel(row, 'PlayerName'))
     assert b'const name=doaPlayerName(card);' in upgraded
     assert b'const name = doaPlayerName(row);' in upgraded
     assert upgraded.count(b'function doaPlayerName(')==1
+
+
+def test_windows_template_restores_both_native_objective_paths_only_when_disabled(tmp_path):
+    from observer_assist.native_hud_config import rewrite_native_hud_pack
+
+    script = b'''const nativeHudOptions = null;
+const nativeHealth = [friendly,enemy];
+const desired = new Set(hide);
+if (wantsMinimapOnly) for (const panel of nativeHealth) desired.add(panel);
+'''
+    source = tmp_path / 'old.vpk'
+    write_vpk(source, {ADDON_SCRIPT:write_resource(1,{b'DATA':script})})
+    for stock in (True, False):
+        out = rewrite_native_hud_pack(source,tmp_path/'configured.vpk',{'elements':{'objectiveHealth':stock}})
+        code = read_resource(read_vpk(out,None)[ADDON_SCRIPT])[1][b'DATA']
+        assert (b'show.push(panel)' in code) is stock
+        assert (b'desired.add(panel)' in code) is not stock

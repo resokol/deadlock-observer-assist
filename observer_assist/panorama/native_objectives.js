@@ -119,6 +119,12 @@ function doaObjectivePercent(objective) {
     return bp === null ? null : Math.max(1,Math.round(bp/100));
 }
 
+function doaPatronName(row) {
+    const name = row.FindChildTraverse('name')?.text?.trim().toLowerCase();
+    if (['#npc_male_patron','hidden king','the hidden king','скрытый король'].includes(name)) return 'king';
+    if (['#npc_female_patron','archmother','the archmother','архиматерь'].includes(name)) return 'archmother';
+}
+
 function doaPatronHealth(hud) {
     // Stock TeamObjectiveHealthPanel: TeamSpectator maps Friendly to team1
     // and Enemy to team2. The is_titan marker identifies the Patron, never
@@ -138,13 +144,10 @@ function doaPatronHealth(hud) {
         const patrons = [...candidates].filter(p => {
             if (!p.IsValid() || p.BHasClass('is_shield_generator') || p.BHasClass('is_tier2') ||
                     p.BHasClass('is_tier1')) return false;
-            if (!p.BHasClass('is_titan')) {
-                const label = p.FindChildTraverse('name')?.text?.trim().toLowerCase();
-                const names = ['#npc_male_patron','hidden king','the hidden king','скрытый король',
-                               '#npc_female_patron','archmother','the archmother','архиматерь'];
-                if (!names.includes(label)) return false;
-            }
-            return p.BHasClass('is_active') || p.BHasClass('on_damaged') || p.BHasClass('is_dead') ||
+            const named = doaPatronName(p);
+            if (!p.BHasClass('is_titan') && !named) return false;
+            return (named && p.visible !== false && !p.BHasClass('out_of_combat')) ||
+                p.BHasClass('is_weakened') || p.BHasClass('is_active') || p.BHasClass('on_damaged') || p.BHasClass('is_dead') ||
                 p.BHasClass('is_transforming') || p.BHasClass('ObjectiveInvulnerable');
         });
         if (patrons?.length !== 1) continue;
@@ -160,6 +163,8 @@ function doaPatronHealth(hud) {
         const percent = visible ? doaObjectivePercent(patron) : null;
         if (!visible && phase === 0) continue;
         result[side] = percent === null ? {phase} : {phase,percent};
+        const name = doaPatronName(patron);
+        if (name) result[side].patron = name;
     }
     return result;
 }
@@ -178,7 +183,7 @@ function doaVisibleObjectiveBars(hud) {
                 row.BHasClass('ObjectiveInvulnerable') || row.BHasClass('cant_damage') ||
                 (row.BHasClass('is_titan') && row.BHasClass('out_of_combat') && !row.BHasClass('on_damaged'))) continue;
             const kind = row.BHasClass('show_roar_threshold') ? 'midboss' :
-                row.BHasClass('is_titan') ? 'patron' :
+                row.BHasClass('is_titan') || doaPatronName(row) ? 'patron' :
                 row.BHasClass('is_tier2') ? 'walker' :
                 row.BHasClass('is_tier1') ? 'guardian' :
                 row.BHasClass('is_shield_generator') ? 'shield' : null;

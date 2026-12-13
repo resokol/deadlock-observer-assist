@@ -210,7 +210,7 @@ def _configure_pack(selected, options, stock_index):
             outline = recolor_spectator_outlines(resource, colors)
         except (IndexError, OSError, ValueError) as exc:
             logging.getLogger(__name__).warning('Could not apply Deadlock observer outline colors: %s', exc)
-    config = b'hero-state-v5' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
+    config = b'hero-state-v6' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
     fingerprint = sha256(config + (outline or b'') + (empty_particle or b'')).hexdigest()
     target = _configured_directory() / fingerprint / selected.name
     return rewrite_native_hud_pack(selected, target, options, outline=outline, empty_particle=empty_particle, upgrade_reader=True)

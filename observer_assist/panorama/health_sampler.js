@@ -228,9 +228,8 @@ const nativeHudOptions = null;
         nextHudRefresh = now + 200;
         const hud = activeHud(minimap);
         const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions) : {show: [], hide: []};
-        // Broadcast HUD must never paint the stock top objective HP strip.
-        // Opacity suppression preserves the original game progress readings
-        // for our labeled custom meters, even when no measurement is ready.
+        // Opacity suppression preserves progress readings for custom meters.
+        // Keep both native branches when the operator disables custom HP.
         const nativeHealth = ['objectives_health_friendly', 'objectives_health_enemy']
             .map(id => hud.FindChildTraverse(id))
             .filter(panel => validPanel(panel) && panel.paneltype === 'TeamObjectiveHealthPanel');
@@ -301,8 +300,7 @@ const nativeHudOptions = null;
                 desired.add(panel);
             }
         }
-        // Never reveal the top objective strip via a permitted child's
-        // ancestor path or an operator option.
+        // Only suppress the original strip while the custom replacement owns it.
         if (wantsMinimapOnly && nativeHudOptions?.elements?.objectiveHealth !== true)
             for (const panel of nativeHealth) desired.add(panel);
         for (const [panel, opacity] of hidden) {

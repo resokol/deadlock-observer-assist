@@ -228,6 +228,8 @@ def _patron_fields(roster, game_clock=None, *, match_ended=False):
                 result[side] = {'phase':phase,'unavailable':True}
                 continue
             result[side] = {'phase':phase}
+            if reading.get('patron') in ('king', 'archmother'):
+                result[side]['patron'] = reading['patron']
             percent = reading.get('percent')
             if type(percent) is int and 1 <= percent <= 100:
                 result[side]['percent'] = percent

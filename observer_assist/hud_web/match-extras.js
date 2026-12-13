@@ -317,8 +317,8 @@ function paintObjectiveMeters(state, now) {
     root.toggleAttribute('data-objective-gradient', settings.objectiveGradient !== false);
     if (!objectiveMeter) return;
     const context = JSON.stringify([t?.matchId,t?.selection,selected?.player]);
-    const eligible = t && !t.matchEnded && !t.cameraSwitching &&
-        selected?.player && !selected.dead && selected.hp !== 0 && settings.showObjectives !== false && settings.showObjectiveHealth !== false;
+    const eligible = t && !t.matchEnded && settings.showObjectives !== false && settings.showObjectiveHealth !== false;
+    const inEye = !t?.cameraSwitching && selected?.player && !selected.dead && selected.hp !== 0;
     if (!eligible || context!==objectiveContext) {
         lastObjectiveRows=[];objectiveMissingSince=undefined;
     }
@@ -327,11 +327,12 @@ function paintObjectiveMeters(state, now) {
     const selectionSide=selected?.side ?? selected?.team ?? selectedRosterMember(selected,t?.teams)?.side;
     const records = valid && Array.isArray(t.objectiveBars) &&
         (t.objectiveSelection == null || t.objectiveSelection===t.selection)
-        ? t.objectiveBars.filter(r=>r.kind==='midboss'||r.side===5-selectionSide ||
-            r.kind==='patron' && r.damaged && (r.side===2 || r.side===3)).slice(0,6).map(r=>({...r})) : [];
+        ? t.objectiveBars.filter(r=>r.kind==='patron' ? [2,3].includes(r.side) &&
+            (r.damaged || r.percent<100 || r.phase===1 || inEye && r.side===5-selectionSide) :
+            inEye && (r.kind==='midboss'||r.side===5-selectionSide)).slice(0,6).map(r=>({...r})) : [];
     const exact = value => Number.isFinite(value?.current) && Number.isFinite(value?.maximum) &&
         value.current > 0 && value.current <= value.maximum;
-    const match = marker => marker?.player === selected?.player &&
+    const match = marker => inEye && marker?.player === selected?.player &&
         marker.side === (selected.side ?? selected.team ?? selectedRosterMember(selected,t.teams)?.side) &&
         (marker.selection == null || marker.selection === t.selection) &&
         Number.isFinite(marker.expiresAt) && marker.expiresAt > now;
@@ -360,16 +361,15 @@ function paintObjectiveMeters(state, now) {
         const hit=t.patronEngagement, hp=t.patronHealth?.[hit?.targetSide];
         if (match(hit) && hit.targetSide===5-selectionSide && hp?.phase===hit.phase && !hp.unavailable && (exact(hp) || Number.isFinite(hp.percent)))
             supplement('patron',hit.targetSide,hit.phase,hp,hp.percent ?? 100*hp.current/hp.maximum);
-        // The native spectator bar is itself evidence of an active Patron.
-        // Global relay health alone does not establish a visible encounter.
-        if (t.objectiveSelection == null || t.objectiveSelection === t.selection) {
-            for (const side of [2,3]) {
-                const native=t.patronHealth?.[side];
-                const percent = native?.percent ?? (exact(native) ? 100*native.current/native.maximum : null);
-                if (!native?.unavailable && [0,1].includes(native?.phase) && Number.isFinite(percent) &&
-                        percent > 0 && percent < 100 && !records.some(r=>r.kind==='patron' && r.side===side))
-                    supplement('patron',side,native.phase,native,percent);
-            }
+        // Patron readings belong to a team and phase, independent of the
+        // current camera. Only targeted objectiveBars require a selection.
+        for (const side of [2,3]) {
+            const native=t.patronHealth?.[side];
+            const percent = native?.percent ?? (exact(native) ? 100*native.current/native.maximum : null);
+            if (!native?.unavailable && [0,1].includes(native?.phase) && Number.isFinite(percent) &&
+                    percent > 0 && (percent < 100 || native.phase===1) &&
+                    !records.some(r=>r.kind==='patron' && r.side===side && r.phase===native.phase))
+                supplement('patron',side,native.phase,native,percent);
         }
         const structure=t.structureEngagement, health=t.structureHealth;
         if (match(structure) && structure.targetSide===5-selectionSide && health?.side===structure.targetSide &&
@@ -382,20 +382,24 @@ function paintObjectiveMeters(state, now) {
         r.kind==='patron' ? match(t?.patronEngagement) && t.patronEngagement.targetSide===r.side &&
         t.patronEngagement.phase===r.phase : match(t?.structureEngagement)&&r.kind===t.structureEngagement.kind&&
         r.side===t.structureEngagement.targetSide&&r.target===t.structureEngagement.target;
-    // Never stack several different objective bars. Prefer a verified hit by
-    // this camera, then a visible damaged native objective, then the sole
-    // active candidate. Stable priorities avoid jumping between equal rows.
+    // A Patron is unique per team. Keep both when both bases are under
+    // attack, otherwise retain the single-target priority for other types.
     const priority = r => (confirmed(r)?100:0)+(r.damaged?20:0)+
         ({patron:r.phase===1?8:5,midboss:6,walker:3,shield:2,guardian:1}[r.kind]||0);
     const candidates=records.filter(r=>r.kind!=='patron' || (!t.patronHealth?.[r.side]?.unavailable &&
         (t.patronHealth?.[r.side]?.phase == null || t.patronHealth[r.side].phase===r.phase)))
         .filter(r=>labels[r?.kind] && Number.isFinite(r.percent) && r.percent>0 && r.percent<=100)
         .sort((a,b)=>priority(b)-priority(a));
-    let rows = candidates.slice(0,1)
+    const patrons = candidates.filter((r,i) => r.kind==='patron' &&
+        candidates.findIndex(p=>p.kind==='patron' && p.side===r.side)===i);
+    const patronNames = english() ? {king:'Hidden King',archmother:'Archmother'} :
+        {king:'Скрытый король',archmother:'Архиматерь'};
+    let rows = (patrons.length ? patrons.sort((a,b)=>a.side-b.side) : candidates.slice(0,1))
         .map(r=>{
             const reading=exact(r)?r:r.kind==='midboss'? t.midBossHealth : r.kind==='patron'?t.patronHealth?.[r.side]:null;
             const measured=exact(reading) && Math.abs(100*reading.current/reading.maximum-r.percent)<=2;
-            return {kind:r.kind, side:r.side, phase:r.phase, target:r.target, label:labels[r.kind], percent:Number.isInteger(r.basisPoints) && r.basisPoints>0 && r.basisPoints<=10000 ? r.basisPoints/100 : r.percent,
+            const label = r.kind==='patron' ? patronNames[t.patronHealth?.[r.side]?.patron] ?? labels.patron : labels[r.kind];
+            return {kind:r.kind, side:r.side, phase:r.phase, target:r.target, label, percent:Number.isInteger(r.basisPoints) && r.basisPoints>0 && r.basisPoints<=10000 ? r.basisPoints/100 : r.percent,
                 text:measured ? numbers[language()].format(reading.current)+' / '+numbers[language()].format(reading.maximum)+' HP' : Math.round(r.percent)+'%'};
         });
     // Brief gaps in the same camera's held native frame must not remove
@@ -404,7 +408,7 @@ function paintObjectiveMeters(state, now) {
     if (rows.length) {
         lastObjectiveRows=rows;objectiveMissingSince=undefined;
     } else if (eligible && (t.objectiveSelection==null||t.objectiveSelection===t.selection) && lastObjectiveRows.length &&
-            !lastObjectiveRows.some(row=>row.kind==='midboss' && t.midBossAvailable===false ||
+            !lastObjectiveRows.some(row=>!inEye && row.kind!=='patron' || row.kind==='midboss' && t.midBossAvailable===false ||
                 row.kind==='patron' && (t.patronHealth?.[row.side]?.unavailable===true ||
                 Number.isInteger(t.patronHealth?.[row.side]?.phase) && t.patronHealth[row.side].phase!==row.phase))) {
         objectiveMissingSince ??= now;
@@ -434,6 +438,8 @@ function paintObjectiveMeters(state, now) {
         bar.style.setProperty('--objective-hp',r.percent+'%');
         bar.style.setProperty('--objective-color',r.kind==='midboss'?'#e46769':teamColor(r.side,settings));
         bar.dataset.kind=r.kind;
+        bar.dataset.side=String(r.side ?? '');
+        bar.toggleAttribute('data-low',r.percent<=25);
         bar.setAttribute('role','meter');bar.setAttribute('aria-label',r.label);
         bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.setAttribute('aria-valuenow',String(r.percent));
         const text=r.label+' · '+r.text;

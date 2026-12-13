@@ -23,7 +23,7 @@ class HudLayoutEditor(QWidget):
         self.pending = False
         self.setObjectName('scrollContent')
         layout = QVBoxLayout(self)
-        tip = QLabel('Перетащите блок в предпросмотре. Для точного выбора детали используйте список или Alt + перетаскивание.')
+        tip = QLabel('Перетащите блок в предпросмотре. Alt выбирает деталь, Shift отключает привязку. Бирюзовые линии показывают выравнивание, золотые — равные промежутки.')
         tip.setWordWrap(True)
         layout.addWidget(tip)
         self.search = QLineEdit()

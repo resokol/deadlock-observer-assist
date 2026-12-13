@@ -403,3 +403,26 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
 #hud.emd-paper #purchase-history-list[data-empty]::after {
     content:"No purchases recorded"; color:var(--paper-cream); font:650 14px/1.5 var(--face);
 }
+
+/* Straight counterpart to the player arc. Team trims stay outside the fill. */
+#hud.emd-paper .hud-objective-meters { width:352px; gap:7px; }
+#hud.emd-paper .hud-objective-meter[data-kind="patron"] {
+    height:32px; box-sizing:border-box; border:1px solid #e8c17a;
+    background:#0f2325; outline:1px solid #101818; box-shadow:inset 0 0 0 2px #0e1718,inset 0 0 0 3px #ab956c;
+    font:800 18px/1 var(--face); color:#fff9ed;
+}
+#hud.emd-paper .hud-objective-meter[data-kind="patron"] .hud-objective-fill {
+    inset:3px auto 3px 3px; width:calc(var(--objective-hp) * .98);
+    background:#56be98;
+}
+#hud.emd-paper .hud-objective-meter[data-kind="patron"][data-low] .hud-objective-fill {background:#e45e66;}
+#hud.emd-paper .hud-objective-meter[data-kind="patron"]::after {inset:3px;}
+#hud.emd-paper .hud-objective-meter[data-kind="patron"] .hud-objective-value {
+    text-shadow:0 1px 2px #071719,0 0 3px #071719;
+    -webkit-text-stroke:2px #0d2122; paint-order:stroke fill;
+}
+#hud.emd-paper .hud-objective-meter[data-kind="patron"]::before {
+    content:""; position:absolute; inset:6px auto 6px 6px; width:7px; z-index:2;
+    background:var(--objective-color); border:1px solid #172928;
+}
+#hud.emd-paper .hud-objective-meter[data-kind="patron"][data-side="3"]::before {left:auto; right:6px;}
