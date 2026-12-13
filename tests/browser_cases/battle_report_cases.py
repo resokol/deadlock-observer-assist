@@ -2321,7 +2321,11 @@ def test_spawn_announcements_use_their_own_countdown_positions(hud, tmp_path, pr
     initial = {**sample, 'gameClock':'9:55', 'midBossTimer':'0:05', 'midBossRespawnAt':600,
                'rift':{'id':'g:r1', 'phase':'warning', 'secondsUntil':5}}
     server.telemetry = initial
-    view.setUrl(QUrl(server.url + '/hud/packages/' + profile + '/'))
+    # The fixture already displays Battle Report. Its old document may
+    # consume the new telemetry before navigation commits, even for Paper.
+    # Require the requested document and a rendered countdown in both nodes.
+    url = server.url + '/hud/packages/' + profile + '/?case=spawn'
+    view.setUrl(QUrl(url))
     boss = '.hud-boss-clock' if profile == 'deadlock-default' else '#boss-timer'
     script = """JSON.stringify([%s,'#rift-warning'].map(selector => {
         const node = document.querySelector(selector);
@@ -2330,15 +2334,26 @@ def test_spawn_announcements_use_their_own_countdown_positions(hud, tmp_path, pr
         return {x:r.x+r.width/2,y:r.y+r.height/2, text:node.innerText.trim(), height:r.height,
                 glow:style.filter.includes('drop-shadow') || style.boxShadow !== 'none'};
     }))""" % json.dumps(boss)
-    wait_for(lambda:js(page, "!!document.querySelector('#rift-warning:not([hidden])') && "
-                             f"!!document.querySelector('{boss}:not([hidden])')"))
+    wait_for(lambda: js(page, f"location.href === {json.dumps(url)} && "
+                              "document.documentElement.lang === 'en' && "
+                              "document.querySelector('#clock')?.textContent.trim() === '9:55' && "
+                              "document.querySelector('#rift-warning:not([hidden])')?.innerText.includes('5') && "
+                              f"document.querySelector('{boss}:not([hidden])')?.innerText.includes('0:') && "
+                              "!!document.querySelector('link[href=\"/hud-match-extras.css\"]')?.sheet"))
     before = settled_layout_measure(page,script)
+    assert all(before), before
     stamp = int(time()*1000)
     spawned = {**initial, 'gameClock':'10:00','midBossTimer':None,'midBossRespawnAt':None,
                'midBossAvailable':True,'midBossSpawnedAt':stamp,
                'rift':{'id':'g:r1','phase':'spawned','spawnedAt':stamp}}
     server.telemetry = spawned
-    wait_for(lambda: js(page, "document.querySelectorAll('[data-spawn]:not([hidden])').length === 2"))
+    try:
+        wait_for(lambda: js(page, "document.querySelectorAll('[data-spawn]:not([hidden])').length === 2"))
+    except pytest.fail.Exception:
+        status = js(page, """JSON.stringify({url:location.href, time:Date.now(),
+            frame:document.documentElement.dataset.hudFrameAt, clock:document.querySelector('#clock')?.textContent,
+            nodes:[...document.querySelectorAll('#boss-timer, .hud-boss-clock, #rift-warning')].map(e=>e.outerHTML)})""")
+        pytest.fail(f'Both spawn announcements expected at {stamp}, renderer reported {status}')
     after = json.loads(js(page, script))
     assert [r['text'] for r in after] == ['MID-BOSS SPAWNED','RIFT OPENED'], after
     assert all(r['glow'] for r in after)
