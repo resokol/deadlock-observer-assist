@@ -1127,24 +1127,30 @@ const nativeHudOptions = null;
         } catch (_) {} // Optional fields must never suppress the native end.
     }
 
+    function readQuickBuy(hud, result) {
+        try {
+            const next = hud.FindChildTraverse('CitadelHudQuickbuy')?.FindChildTraverse('QuickbuyNext');
+            if (next?.IsValid() && visibleMap(next)) {
+                const name = doaPanelField(next, 'ModName') || doaPlayerVariable(next, '{s:quickbuy_item_name}');
+                if (name && !/^[#{—-]/.test(name)) {
+                    const icon = next.FindChildTraverse('ModIcon');
+                    result.quickBuy = {name};
+                    try {
+                        const image = icon?.GetImage?.() || icon?.src;
+                        if (typeof image === 'string' && image.length < 256) result.quickBuy.image=image;
+                    } catch (_) {}
+                }
+            }
+        } catch (_) {} // The queue may be removed during a purchase.
+    }
+
     function selectedResources(minimap, hud) {
         if (!minimap?.IsValid() || !isSpectating(minimap)) return {};
         const result = {};
         const gold = hud.FindChildTraverse('gold_and_ap_container');
         const balance = doaSpendableSouls(gold);
         if (balance !== undefined) result.spendableSouls = balance;
-        const next = hud.FindChildTraverse('CitadelHudQuickbuy')?.FindChildTraverse('QuickbuyNext');
-        if (next?.IsValid() && visibleMap(next)) {
-            const name = doaPanelField(next, 'ModName') || doaPlayerVariable(next, '{s:quickbuy_item_name}');
-            if (name && !/^[#{—-]/.test(name)) {
-                const icon = next.FindChildTraverse('ModIcon');
-                result.quickBuy = {name};
-                try {
-                    const image = icon?.GetImage?.() || icon?.src;
-                    if (typeof image === 'string' && image.length < 256) result.quickBuy.image=image;
-                } catch (_) {}
-            }
-        }
+        readQuickBuy(hud, result);
         const insecureText = soulLabel(gold, 'hudDeathGoldLabel')?.replace(/[\s\u00a0\u202f]/g, '');
         // Never use the spendable balance as unsecured or total souls.
         if (/^\d{1,9}$/.test(insecureText ?? '')) result.insecureSouls = Number(insecureText);

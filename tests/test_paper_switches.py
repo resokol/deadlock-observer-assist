@@ -25,9 +25,11 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.14'
+    assert pkg.version == '1.1.15'
     values = packages.settings(pkg.id)
-    assert OPTIONAL_SWITCHES.keys() <= values.keys()
+    assert OPTIONAL_SWITCHES.keys() - {'showBuffs'} <= values.keys()
+    assert 'showBuffs' not in values
+    assert native_replacements(pkg,values)['keepModifiers']
     dialog = HudSettingsDialog(pkg, values, None)
     try:
         assert dialog.values() == values

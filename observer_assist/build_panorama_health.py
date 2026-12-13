@@ -181,6 +181,9 @@ def with_hero_reader(script):
             script = script[:script.index(start)] + sampler[sampler.index(start):sampler.index(end)] + script[script.index(end):]
     # Also upgrade existing full-mode Windows templates.
     end_hook = b"logTelemetry({version: 1, kind: 'match-end', stream: session,"
+    if b'function terminalPlayers(' in script and b'function readQuickBuy(' not in script:
+        start, end = b'function readQuickBuy(', b'function selectedResources('
+        script = script.replace(end, sampler[sampler.index(start):sampler.index(end)] + end)
     if b'function terminalPlayers(' not in script and script.count(end_hook)==1 and b'const observedIdentity =' in script:
         helper = sampler[sampler.index(b'function terminalPlayers('):sampler.index(b'function selectedResources(')]
         script = script.replace(b'function selectedResources(',helper+b'function selectedResources(')

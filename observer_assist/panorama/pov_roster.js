@@ -66,7 +66,7 @@
     }
     let previousMatch, lifecycle = 0;
     let lastLive = null;
-    function standaloneEnd(hud, end, now) {
+    function standaloneEnd(hud, end, now, top) {
         const matchId = identity();
         if (!lastLive || lastLive.hud !== hud || now - lastLive.seen > 15000 ||
             matchId === false || (matchId && matchId !== lastLive.matchId)) {
@@ -77,6 +77,7 @@
         const sapphire = end.BHasClass('Team2Victory');
         packet({version:1, stream:session, sampledAt:now, kind:'match-end', matchEnded:true,
             finalEvidence:'native-visible-match-end',
+            ...(typeof terminalPlayers === 'function' ? {terminalPlayers:terminalPlayers(top,matchId,lastLive.matchId)} : {}),
             ...(lastLive.matchId ? {matchId:lastLive.matchId, matchLifecycle:lifecycle} : {}),
             ...(lastLive.clock ? {gameClock:lastLive.clock} : {}),
             ...(amber !== sapphire ? {winningSide:amber ? 2 : 3} : {})}, '[DOA-TELEMETRY-PART] ');
@@ -113,7 +114,7 @@
             const end = hud.FindChildTraverse?.('MatchEnd');
             const inHideout = context.some(p=>p.BHasClass?.('InHideout'));
             if (!inHideout && visible(end) && end.BHasClass?.('ShowMatchEnd') && end.BHasClass?.('MatchFinished')) {
-                if (useHudMatchId && end.paneltype === 'CitadelHudMatchEnd') standaloneEnd(hud, end, now);
+                if (useHudMatchId && end.paneltype === 'CitadelHudMatchEnd') standaloneEnd(hud, end, now, top);
                 candidate=null; state('match_ended',now); return;
             }
             if (!context.some(p=>p.BHasClass?.('TeamSpectator')) || inHideout) {
@@ -181,6 +182,7 @@
                         const target = targets[0], readings = doaHeroReadings(hud);
                         const balance = doaSpendableSouls(hud.FindChildTraverse('gold_and_ap_container'));
                         if (balance !== undefined) roster.selected.spendableSouls = balance;
+                        if (typeof readQuickBuy === 'function') readQuickBuy(hud,roster.selected);
                         if (readings.heroResource) target.heroResource = readings.heroResource;
                         if (readings.ultimate && target.ultimate?.unlocked !== false && !target.ultimate?.ready)
                             target.ultimate = {...target.ultimate, ...readings.ultimate};

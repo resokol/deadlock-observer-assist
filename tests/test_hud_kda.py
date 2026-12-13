@@ -797,3 +797,26 @@ def test_first_blood_uses_single_credited_kill_not_first_row_on_connect():
     frame['teams'][0]['kills']=2
     assert detector.project(frame,16)['events'][0]['firstBlood']
     assert not detector.project({**frame,'matchId':'82'},50)['events'][0].get('firstBlood')
+
+
+def test_panorama_sweeps_on_both_teams_without_selecting_any_player():
+    from observer_assist.hud_kda import RosterObservations
+    obs=RosterObservations()
+    def read(sec,mid='812',**flags):
+        teams=[dict(side=side,players=[
+            dict(name=f'{side}.{i}',ultimate=dict(dict(unlocked=True,ready=False,
+                sweepDegrees=(300+i-3*sec if side==2 else 60+i+3*sec)), **flags))
+            for i in range(6)]) for side in (2,3)]
+        data=obs.project(dict(matchId=mid,teams=teams),sec,{}, {}, {})
+        return [p['ultimate'] for t in data['teams'] for p in t['players']]
+    for sec in range(4):
+        assert all('cooldown' not in u for u in read(sec))
+    values=read(4)
+    assert len(values)==12 and all(u['estimated'] and u['source']=='panoramaSweep' for u in values)
+    assert values[0]['cooldown']==values[6]['cooldown']==96
+    assert all('estimated' not in u and u['cooldown']==25 for u in read(5,cooldown=25))
+    assert all('cooldown' not in u for u in read(6,ready=True))
+    assert all('cooldown' not in u for u in read(7))
+    assert all('cooldown' not in u for u in read(8,mid='813'))
+    for t in range(9,17):
+        assert all('cooldown' not in u for u in read(t,mid='813',sweepDegrees=120))

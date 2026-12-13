@@ -1,5 +1,7 @@
 # HUD Manager data export — schema v1
 
+HUD 0.4.98 adds optional fields to existing overlay payloads. Alt+2 teams may include winRate (fraction from confirmed tournament results). Alt+3 player.matchStatus is live, won, lost or unknown. A live result is never a loss. ultimate.sweepDegrees is the measured angle of the ability mask. A cooldown derived from its motion carries estimated=true and source=panoramaSweep. These presentation fields require no SQLite migration.
+
 The versioned export is a point-in-time copy of the data known **locally**
 to HUD Manager; it is not a replay parser or a complete event log. It does
 not ask the game, API, or other observer to fill missing values.

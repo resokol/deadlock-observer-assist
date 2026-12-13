@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.14 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.15 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.14'
+NAME = 'EMD.ONE · Paper 1.1.15'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -27,7 +27,7 @@ def english(data, kind):
 
 def panel_data(data):
     panel = json.loads(data)
-    panel['paperSwitches'] = list(OPTIONAL_SWITCHES)
+    panel['paperSwitches'] = [key for key in OPTIONAL_SWITCHES if key != 'showBuffs']
     # Reuse the slot of the obsolete, ignored damage meter. One bit per side
     # keeps the ZIP readable by managers with a 64-field panel schema.
     panel['fields'] = [f for f in panel['fields'] if f['key'] != 'showDamageMeters']
@@ -59,8 +59,9 @@ def html_data(data):
         badge = f'<i class="team-rejuvenator" id="{side}-rejuvenator" hidden></i>'
         html = replace_once(html, badge, '')
         html = replace_once(html, '<div class="match-seal">', '<div class="match-seal">' + badge)
-    html = replace_once(html, '<dl class="soul-counters">',
-                        '<dl class="soul-counters"><div><dt>Available</dt><dd id="available-souls">—</dd></div>')
+    html = replace_once(html, '<div><dt>Total souls</dt><dd id="total-souls-value">—</dd></div>',
+                        '<div><dt>Available</dt><dd id="available-souls">—</dd></div>')
+    html = replace_once(html, '<div id="player-buffs" class="player-buffs" aria-label="Bridge buffs" hidden></div>', '')
     html = replace_once(html, '<div class="utility-dock"></div>',
                         '<div class="utility-dock"></div><div id="ammo" hidden>AMMO <b id="ammo-value"></b></div>')
     return replace_once(html, '<link rel="stylesheet" href="paper.css">',
@@ -83,7 +84,13 @@ def overlay_data(data):
     data = replace_once(data, "    const locked = unlocked === false || level === 0;", """    const locked = unlocked === false || level === 0;
     if (locked || !(unlocked === true || level > 0 || ready === true || cooldown > 0)) return null;""")
     data = replace_once(data, "const indicator = element('span', 'roster-ultimate', remaining ? String(remaining) : '');",
-                        "const indicator = element('span', 'roster-ultimate', available ? '' : remaining ? remaining + 's' : '–');")
+                        """const indicator = element('span', 'roster-ultimate', available ? '' :
+        remaining ? remaining + 's' : '–');
+    if (!available && !remaining && Number.isFinite(ultimate.sweepDegrees)) {
+        indicator.classList.add('ultimate-sweep');
+        indicator.style.setProperty('--sweep', ultimate.sweepDegrees + 'deg');
+        indicator.textContent = '';
+    }""")
     data = replace_once(data, "showHistory && history.length > 0", "showHistory")
     data = replace_once(data, "    renderPurchaseHistory(history, catalog, showHistory,", """    const queue = selected.quickBuy;
     const queuedId = itemId(queue, catalog, battleAssets?.itemAliases);
@@ -195,7 +202,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.14')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.15')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()
@@ -209,6 +216,7 @@ def build(destination):
                     script = replace_once(data.decode(), "'MatchBar', 'TeamNames',", "'MatchBar', 'TeamLogos', 'TeamNames',")
                     script = replace_once(script, "fillFacts(node('protection'), settings.showProtection",
                                           "fillFacts(node('protection'), settings.showStealth")
+                    script = replace_once(script, "    node('total-souls-value').textContent = display(observedTotalSouls(state.telemetry, observed));", "")
                     script = english(script, 'application/javascript')
                     script = replace_once(script, 'function broadcastState(input) {', """function broadcastState(input) {
     const settings = input.settings ?? {};
@@ -267,6 +275,8 @@ def build(destination):
         if (progress === 10000) cell.setAttribute('data-complete', '');
         if (progress !== null) track.style.setProperty('--progress', progress / 100 + '%');""")
             extras = extras.replace("Math.round(percent)+'%'", "percent+'%'")
+            extras = replace_once(extras, """: (english() ? 'Rift opened' : 'Рифт открыт')).join(' · ');""",
+                                  r""": (english() ? 'Rift opened' : 'Рифт открыт')).join('\n');""")
             out.writestr('match-extras-en.js', extras.encode())
 
 

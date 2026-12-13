@@ -51,6 +51,7 @@ function render(snapshot) {
         for (const [target,value] of cells) set(target,value);
         return enabled;
     }
+    const result = {live:'In progress...', won:'100%', lost:'0%'}[player.matchStatus];
     const shown = [
         row('kda-row',visible('kda')||visible('historyKda'),[
             ['kda',visible('kda')?kda:null],['history-kda',visible('historyKda')&&Number.isFinite(confirmed?.kda)?ratio.format(confirmed.kda):null]]),
@@ -58,7 +59,7 @@ function render(snapshot) {
         row('damage-row',visible('avgHeroDamage'),[['current-damage',integer(player.matchHeroDamage)],['damage',integer(confirmed?.avgHeroDamage)]]),
         row('healing-row',visible('avgHeroHealing'),[['current-healing',integer(player.matchHeroHealing)],['healing',integer(confirmed?.avgHeroHealing)]]),
         row('objective-row',visible('avgObjectiveDamage'),[['current-objective',integer(player.matchObjectiveDamage)],['objective',integer(confirmed?.avgObjectiveDamage)]]),
-        row('win-row',visible('winRate'),[['wins',historic&&Number.isFinite(history?.winRate)?percent.format(history.winRate):null]]),
+        row('win-row',visible('winRate'),[['current-result',result],['wins',historic&&Number.isFinite(history?.winRate)?percent.format(history.winRate):null]]),
         row('sample-row',visible('matches'),[['matches',history?.matches!=null?integer(history.matches):null]]),
     ];
     node('card').querySelector('dl').hidden=!shown.some(Boolean);

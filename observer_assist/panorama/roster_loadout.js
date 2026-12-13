@@ -18,18 +18,38 @@ function doaCardLoadout(card, ultimate) {
     const timer = icon => {
         try {
             if (!icon?.IsValid() || ['active','toggled_on','channeling','not_trained','NoAbility'].some(c=>icon.BHasClass?.(c))) return;
-            const bound = p => typeof doaPlayerVariable === 'function' && doaPlayerVariable(p,'{s:cooldown_sec}');
-            const direct = readSeconds(bound(icon));
+            const bound = p => {
+                if (!p?.IsValid()) return;
+                const value = readSeconds(p.GetAttributeString?.('cooldown_sec',''));
+                if (value) return value;
+                if (typeof doaPlayerVariable !== 'function') return;
+                for (const token of ['{s:cooldown_sec}','{d:cooldown_sec}','{i:cooldown_sec}']) {
+                    const seconds = readSeconds(doaPlayerVariable(p,token));
+                    if (seconds) return seconds;
+                }
+            };
+            const direct = bound(icon);
             if (direct) return direct;
             const values = new Set();
             for (const cls of ['cooldown_timer','cooldownSeconds']) {
                 for (const label of icon.FindChildrenWithClassTraverse?.(cls) ?? []) {
                     if (!label.IsValid()) continue;
-                    const seconds = readSeconds(label.text) ?? readSeconds(bound(label));
+                    const seconds = readSeconds(label.text) ?? bound(label);
                     if (seconds) values.add(seconds);
                 }
             }
             if (values.size === 1) return [...values][0];
+            if (values.size) return;
+            // Collapsed timer labels may have no text. The actual dialog
+            // variable belongs to the ability inside the mini-icon host.
+            const mask = icon.FindChildTraverse?.('cooldown_mask');
+            if (mask?.IsValid()) {
+                for (let p = mask, depth = 0; depth < 6 && p?.IsValid() && p !== icon; depth++, p = p.GetParent?.()) {
+                    const seconds = bound(p);
+                    if (seconds) return seconds;
+                    if (p === card || p.paneltype === 'CitadelAbilityIcon') break;
+                }
+            }
         } catch (_) {} // Optional panel destroyed mid-frame.
     };
     let fourth;
@@ -38,8 +58,21 @@ function doaCardLoadout(card, ultimate) {
         if (ultimate?.unlocked !== false && !ultimate?.ready && (ultimate?.unlocked && ultimate.ready === false ||
                 fourth?.BHasClass?.('cooling_down') || fourth?.BHasClass?.('inCooldown'))) {
             const status = card.FindChildTraverse('UltimateStatus');
-            const cooldown = timer(fourth) ?? timer(status?.FindChildTraverse?.('UltimateAbilityIconMini')) ?? timer(status);
+            const mini = status?.FindChildTraverse?.('UltimateAbilityIconMini');
+            const cooldown = timer(mini) ?? timer(fourth) ?? timer(status);
             if (cooldown) result.ultimate = {...ultimate, cooldown};
+            else for (const host of [mini, fourth, status]) {
+                if (!host?.IsValid() || ['not_trained','active','toggled_on','channeling'].some(c=>host.BHasClass?.(c))) continue;
+                const mask = host.FindChildTraverse?.('cooldown_mask') ?? host.FindChildTraverse?.('CooldownAbilityImage');
+                // The angular sweep is dimensionless. Never read degrees as seconds.
+                const clip = mask?.style?.clip;
+                const sweep = typeof clip === 'string' && /radial\([^()]*,\s*(-?\d+(?:\.\d+)?)deg\s*\)/i.exec(clip);
+                const degrees = sweep && Math.abs(Number(sweep[1]));
+                if (degrees > 0 && degrees < 360) {
+                    result.ultimate = {...ultimate, sweepDegrees:Math.round(degrees*1000)/1000};
+                    break;
+                }
+            }
         }
     } catch (_) {}
     try {

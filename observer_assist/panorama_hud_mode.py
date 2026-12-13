@@ -612,7 +612,26 @@ class PanoramaTelemetryServer:
     def hero_stats(self, preview=False):
         with self._updates:
             stats = match_stats(self._preview) if preview else self._named_stats(self._hero_source)
-        return {**self._hero_statistics.state(stats, preview), **self._overlay_context(preview)}
+            context = self._overlay_context(preview)
+            history = self._tournament_history
+            teams = self._analytics.get('teams', []) if history and not preview else []
+            rates = {}
+            for side in (2, 3):
+                if not teams:
+                    break
+                # DSM can use different IDs. Only accept a unique registered name.
+                ident = history.left if side == 2 else history.right
+                name = history.team_name(side)
+                rows = [t for t in teams if t['id'] == ident] if ident else []
+                if not rows and name:
+                    rows = [t for t in teams if t['name'].strip().casefold() == name.strip().casefold()]
+                if len(rows) == 1 and rows[0].get('matches'):
+                    rates[side] = rows[0]['winRate']
+        result = self._hero_statistics.state(stats, preview)
+        for team in result.get('teams', []):
+            if team['side'] in rates:
+                team['winRate'] = rates[team['side']]
+        return {**result, **context}
 
     def player_card(self, preview=False):
         with self._updates:
@@ -632,7 +651,7 @@ class PanoramaTelemetryServer:
             isinstance(item,dict) and (value := item.get('text')) is not None and
             bool(str(value).strip()) and not re.fullmatch(r'0(?:\.0+)?', str(value).strip())
             for key in ('bulletShield','techShield') for item in selected.get(key) or [])
-        buffs = any(isinstance(b,dict) and b.get('kind') in ('gun','casting','movement','survival') and
+        buffs = context.get('hudPackage') != 'battle-report-stock-8703' and any(isinstance(b,dict) and b.get('kind') in ('gun','casting','movement','survival') and
                     type(b.get('secondsRemaining')) in (int,float) and b['secondsRemaining'] > 0
                     for b in member.get('bridgeBuffs') or [])
         health_visible = settings.get('showHealth') is not False

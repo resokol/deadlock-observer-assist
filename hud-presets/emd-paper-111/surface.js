@@ -140,7 +140,7 @@ export function paintMatchSurface(state) {
     const known = !frame?.cameraSwitching && !frame?.frameHeld && Number.isSafeInteger(wallet) && wallet >= 0;
     available.textContent = known ? walletFormat.format(wallet) : '—';
     const root = document.getElementById('hud');
-    for (const key of ['AbilityRanks','Ammo','Buffs','Urn','Streaks','Tournament','EconomyLead',
+    for (const key of ['AbilityRanks','Ammo','Urn','Streaks','Tournament','EconomyLead',
                        'Stealth','Respawn','ItemTiers','Player']) {
         root.toggleAttribute('data-off-' + key.toLowerCase(), state.settings?.['show' + key] === false);
     }

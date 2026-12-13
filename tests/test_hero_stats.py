@@ -190,3 +190,15 @@ def test_player_card_current_match_damage_rates_and_missing_data_are_distinct():
     snapshot['teams'][0]['players'][0]['heroDamage'] = 12000
     snapshot['gameClock'] = '00:00'
     assert 'matchDps' not in stats.player_card(snapshot)['player']
+
+
+def test_current_card_result_uses_confirmed_side_not_kda():
+    stats = HeroStatistics(lambda *a, **kw: [])
+    frame = roster()
+    frame['selected']={'player':'3'}
+    frame['teams'][0]['players'][0].update(kills=2,deaths=0,assists=0)
+    assert stats.player_card(frame)['player']['matchStatus']=='live'
+    frame.update(final=True)
+    for winner, label in ((None,'unknown'),(3,'lost'),(2,'won')):
+        frame['winningSide']=winner
+        assert stats.player_card(frame)['player']['matchStatus']==label

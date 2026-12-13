@@ -154,6 +154,7 @@ function rosterUltimate(ultimate) {
     const state = locked ? 'не изучена' : available ? 'готова' : remaining ? remaining + ' с' :
         ready === false ? 'недоступна' : 'изучена';
     const indicator = element('span', 'roster-ultimate', remaining ? String(remaining) : '');
+    if (remaining && ultimate.estimated) indicator.textContent = '≈' + indicator.textContent;
     indicator.dataset.state = locked ? 'locked' : available ? 'ready' : 'waiting';
     indicator.setAttribute('role', 'img');
     indicator.setAttribute('aria-label', 'Ультимативная способность: ' + state);

@@ -90,7 +90,7 @@ export function renderPlayerEffects(state) {
         if(value) shields.push([key,value]);
     }
     const buffMap=new Map();
-    if(active) for(const buff of Array.isArray(member?.player?.bridgeBuffs)?member.player.bridgeBuffs:[]) {
+    if(active && node('player-buffs')) for(const buff of Array.isArray(member?.player?.bridgeBuffs)?member.player.bridgeBuffs:[]) {
         if(!['gun','casting','movement','survival'].includes(buff?.kind)||!Number.isFinite(buff.secondsRemaining)||buff.secondsRemaining<=0) continue;
         buffMap.set(buff.kind,Math.max(buffMap.get(buff.kind)??0,Math.ceil(buff.secondsRemaining)));
     }

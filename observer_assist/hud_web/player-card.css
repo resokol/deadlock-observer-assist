@@ -14,6 +14,9 @@ body { margin: 0; background: transparent; }
 }
 #card[data-side='2'] { --accent: #efad45; }
 #card[data-side='3'] { --accent: #94b8ff; }
+#tournament { padding:.42rem .9rem; font-size:.95rem; line-height:1.2; font-weight:800;
+    background:#ffffff0b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#current-result { font-size:.9em; align-self:center; color:var(--accent); }
 header { padding: 12px 14px; }
 h1 { margin: 0; font-size: 1.25rem; line-height: 1.15; overflow-wrap: anywhere; }
 p, dl, dd { margin: 0; }

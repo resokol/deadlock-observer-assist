@@ -221,3 +221,19 @@ test('all twelve fourth slots resolve localized and dialog timers without select
         assert.equal(read(card,{unlocked:true,ready:false}).ultimate,undefined);
     }
 });
+
+test('mini-icon reads its own ability binding or radial mask without selecting the hero',()=>{
+    const source=fs.readFileSync(path.join(__dirname,'../observer_assist/panorama/roster_loadout.js'),'utf8');
+    const read=vm.runInNewContext(source+'\ndoaCardLoadout',{doaPlayerVariable:(p,k)=>p[k]});
+    const mask=panel('Panel',[],[],{id:'cooldown_mask',style:{clip:'radial(50% 50%, 0deg, -187.25deg)'}});
+    const ability=panel('CitadelAbilityIcon',['cooling_down'],[mask],{'{d:cooldown_sec}':'52'});
+    mask.GetParent=()=>ability;
+    const card=panel('Panel',[],[panel('Panel',[],[panel('Panel',[],[ability],{id:'UltimateAbilityIconMini'})],{id:'UltimateStatus'})]);
+    const flags={unlocked:true,ready:false};
+    assert.equal(read(card,flags).ultimate.cooldown,52);
+    delete ability['{d:cooldown_sec}'];
+    assert.equal(read(card,flags).ultimate.sweepDegrees,187.25);
+    assert.equal(read(card,{...flags,ready:true}).ultimate,undefined);
+    mask.style.clip='none';
+    assert.equal(read(card,flags).ultimate,undefined);
+});

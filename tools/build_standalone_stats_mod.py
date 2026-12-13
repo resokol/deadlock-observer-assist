@@ -33,6 +33,9 @@ def build(destination):
     sampler = (MODULES / 'health_sampler.js').read_text(encoding='utf-8')
     graph = sampler[sampler.index('    function nativeInvestment('):sampler.index('    function playerRows(')]
     graph = graph.replace('validPanel(', 'valid(')
+    # Share terminal identity checks and selected quick-buy with managed HUD.
+    readers = sampler[sampler.index('    function terminalPlayers('):sampler.index('    function selectedResources(')]
+    graph += readers.replace('terminalPlayers(top, identity)', 'terminalPlayers(top, identity, matchIdentity)').replace('visibleMap(', 'visible(')
     source = source.replace('    let previousFocus = null;', graph + '    let previousFocus = null;')
     script = '\n'.join([(MODULES / name).read_text(encoding='utf-8')
                         for name in ('spectator_slots.js', 'hero_state.js', 'roster_loadout.js')] + [source])

@@ -54,10 +54,15 @@ thead th { color: var(--muted); font-size: .73rem; font-weight: 700; }
 thead .history-band { background: #22313b; color: var(--paper); font-size: .72rem; }
 td, th { padding: .28rem .12rem; text-align: center; overflow: hidden; }
 td { border-top: 1px solid var(--rule); white-space: nowrap; text-overflow: ellipsis; }
-td.live-value { color: var(--accent); font-size: 1.04rem; font-weight: 800; }
-col.identity { width: 27%; }
-col.rank { width: 12%; }
-col.damage { width: 13%; }
+col.identity { width: 28%; }
+.teams .team > h2 { display:flex; align-items:center; gap:.68rem; font-size:1.28rem; min-height:3.6rem; }
+.teams .team > h2 .broadcast-team-logo {
+    width:4.2rem; height:3.6rem; margin:0; padding:.1rem; object-fit:contain;
+    background:radial-gradient(ellipse, #9dabb5a8, transparent 72%);
+    filter:drop-shadow(0 1px 2px #05080c);
+}
+.team-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.team-rate { flex:none; border-inline-start:1px solid #718593; padding-inline-start:.7rem; font-size:1rem; color:var(--paper); }
 .identity-cell {
     display: flex;
     align-items: center;

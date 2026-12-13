@@ -362,6 +362,9 @@ class HeroStatistics:
             **({'tournamentName': self._tournament_history.name} if not preview and self._tournament_history is not None else {}),
             'player': {
                 'name': selected.get('displayName') or name, 'side': side,
+                'matchStatus': ('live' if not stats.get('final') else
+                                'unknown' if stats.get('winningSide') not in (2, 3) else
+                                'won' if stats['winningSide'] == side else 'lost'),
                 'hero': player.get('hero') or selected.get('hero'), 'rank': rank,
                 'kda': [player.get(key) for key in ('kills', 'deaths', 'assists')],
                 'history': history,

@@ -23,6 +23,13 @@
 | Счёт карт | `observer_assist/broadcast_desk.py#SeriesDialog` → `observer_assist/broadcast_competition.py#series_maps` → `stat_manager/tournament_exports.py#_match_series` | competition.series[].winnerOverrides хранит Match ID → ID команды. Авто удаляет поправку. Поле mapWinners означает уже учтённые командные очки, total считается один раз. Первичный исход карты сохраняется. `tests/test_broadcast_competition.py` и `tests/test_hud_competition_reports.py`. |
 | Paper | `observer_assist/panorama/health_sampler.js#selectedResources` → `hud-presets/emd-paper-111/build.py#overlay_data` и `hud-presets/emd-paper-111/print.css` | selected.quickBuy существует только в выбранном кадре. event.firstBlood оформляется на строке убийства. Проверки в `tests/panorama_player_resources.test.cjs` и `tests/test_hud_kda.py`. |
 
+### Проверка Paper 1.1.15 и общих данных
+
+- В карточке выбранного игрока показывать только selected.spendableSouls и selected.insecureSouls. Суммы команд и netWorth в истории не менять. Штатные модификаторы остаются в игре. Проверять keepModifiers в `tests/test_paper_switches.py`.
+- `observer_assist/panorama/roster_loadout.js#doaCardLoadout` читает вложенную миниатюру четвёртого слота. `observer_assist/hud_kda.py#RosterObservations` принимает секунды и только при их отсутствии оценивает остаток по равномерному ходу угла за четыре игровые секунды. Признак estimated даёт ≈. Смена матча, изучение и готовность сбрасывают замеры.
+- `observer_assist/panorama_hud_mode.py#hero_stats` использует рассчитанный для Alt+7 winRate по ID команды либо уникальному имени при импорте DSM. `observer_assist/hero_stats.py#player_card` возвращает matchStatus по факту окончания карты и winningSide. Счётчики K/D/A не определяют победу.
+- `hud-presets/emd-paper-111/print.css` оформляет только отсчёты и появление рифта и босса. Убийство босса, урна и реювенатор используют прежние события.
+
 ## Экранные панели
 
 Назначения по умолчанию находятся в `observer_assist/observer_graphics.py#PANELS`. Оператор может их изменить.

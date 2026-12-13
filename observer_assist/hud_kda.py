@@ -1218,6 +1218,7 @@ class RosterObservations:
         seconds = ult.get('cooldown')
         if ult.get('ready') or ult.get('unlocked') is False or ult.get('level') == 0 or seconds == 0:
             state.pop('timer', None)
+            state.pop('sweep', None)
             state['clearedAt'] = clock
             return
         slots = [slot for slot in selected.get('abilitySlots') or () if isinstance(slot, dict)
@@ -1236,6 +1237,7 @@ class RosterObservations:
         if seconds is not None:
             state['timerSeen'] = ult.get('observedAt', clock)
         if type(seconds) in (float, int) and 0 < seconds <= 3600:
+            state.pop('sweep', None)
             if ult.get('stopped'):
                 state.pop('timer', None)
             else:
@@ -1244,6 +1246,31 @@ class RosterObservations:
             row['ultimate'] = {**ult, 'cooldown': state['timer'] - clock, 'source': 'gameClock'}
         else:
             state.pop('timer', None)
+            # Some top-bar masks advance, others drain. Measure motion in
+            # game time; a static ring alone carries no duration information.
+            angle = ult.get('sweepDegrees')
+            if type(angle) not in (int,float) or not 0 < angle < 360:
+                state.pop('sweep', None)
+                return
+            samples = state.setdefault('sweep', [])
+            if samples and clock - samples[-1][0] > 1:
+                samples.clear()
+            if not samples or clock > samples[-1][0]:
+                samples.append((clock,angle))
+                del samples[:-6]
+            if len(samples) < 5:
+                return
+            elapsed = samples[-1][0] - samples[0][0]
+            if elapsed < 4:
+                return
+            speed = (samples[-1][1] - samples[0][1]) / elapsed
+            if not 360/600 <= abs(speed) <= 360/5:
+                return
+            if any(abs(a - samples[0][1] - speed*(t-samples[0][0])) > abs(speed)*.25 for t,a in samples):
+                return
+            left = ((360 if speed > 0 else 0) - angle) / speed
+            if 0 < left <= 600:
+                row['ultimate'] = {**ult, 'cooldown':left, 'estimated':True, 'source':'panoramaSweep'}
 
     @staticmethod
     def _inventory(row, selected, state, clock, names, catalog, economy, key):

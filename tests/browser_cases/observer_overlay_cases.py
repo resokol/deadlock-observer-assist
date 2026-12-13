@@ -760,7 +760,9 @@ def test_alt2_measured_headshots_and_precision_update_ready_table(hud, tmp_path)
     measured = json.loads(wait_for(lambda: js(page, script)))
     assert [value.replace(' ', '').replace('\u00a0', '') for value, _ in measured] == ['29,6%', '63,6%']
     assert all('1/1' in title for _, title in measured)
-    assert js(page, "document.querySelectorAll('#teams tbody tr')[1].cells[8].textContent") == '—'
+    assert js(page, "document.querySelectorAll('#teams tbody tr')[1].cells.length") == 7
+    assert js(page, "document.querySelectorAll('#teams tbody tr')[1].lastElementChild.textContent") == '—'
+    assert js(page, "document.querySelector('.team-rate').textContent.includes('100')")
 
 
 def test_player_card_explicit_live_and_empty_tournament_fields(hud):
@@ -776,6 +778,8 @@ def test_player_card_explicit_live_and_empty_tournament_fields(hud):
     server.telemetry=sample
     view.setUrl(QUrl(server.url+'/player-card/?observer=1'))
     wait_for(lambda: js(page,"location.pathname === '/player-card/' && document.querySelector('#current-healing')?.textContent==='321'"))
+    assert js(page,"document.querySelector('#current-result').textContent==='In progress...'")
+    assert js(page,"document.querySelector('#card').firstElementChild.id==='tournament'")
     assert js(page,"!document.querySelector('#win-row').hidden && !document.querySelector('#healing-row').hidden")
     assert js(page,"document.querySelector('#wins').textContent==='—' && document.querySelector('#healing').textContent==='—'")
     assert js(page,"document.querySelector('#current-objective').textContent.replace(/\\s/g,'')==='1234'")

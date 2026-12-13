@@ -52,18 +52,19 @@ function teamTable(team, title) {
     const heading = element('h2', '');
     const logo = window.DeadlockPalette.logo(team?.side);
     if (logo) heading.append(logo);
-    heading.append(element('span', '', title));
+    heading.append(element('span', 'team-title', title));
+    heading.append(element('span', 'team-rate', 'Винрейт ' + format(team?.winRate, percentage)));
     section.append(heading);
     const table = element('table');
     table.setAttribute('aria-label', title);
     const sizes = element('colgroup');
-    for (const kind of ['identity', 'rank', 'damage', ...historyColumns.map(() => '')]) {
+    for (const kind of ['identity', ...historyColumns.map(() => '')]) {
         sizes.append(element('col', kind));
     }
     table.append(sizes);
     const head = table.createTHead();
     const first = head.insertRow();
-    for (const label of ['Игрок', 'Ранг', 'Урон сейчас']) {
+    for (const label of ['Игрок']) {
         const th = element('th', '', label);
         th.scope = 'col';
         th.rowSpan = 2;
@@ -87,10 +88,6 @@ function teamTable(team, title) {
         label.append(element('strong', '', player.displayName || player.name), element('small', '', player.hero ?? ''));
         identity.append(portrait(player), label);
         row.insertCell().append(identity);
-        row.insertCell().textContent = player.rank ?? '—';
-        const damage = row.insertCell();
-        damage.className = 'live-value';
-        damage.textContent = format(player.heroDamage);
         for (const [, field, formatter] of historyColumns) {
             const cell = row.insertCell();
             cell.textContent = format(player.history?.[field], formatter);
