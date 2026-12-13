@@ -426,6 +426,7 @@ test('selected soul resources and roster totals follow the current visible HUD o
             ]),
             panel('gold_and_ap_container', [], [
                 label('hudCurGoldLabel', '', '9999'),
+                panel('CurrentGoldAmount', [], [label('hudCurGoldLabel', '', '1,234')]),
                 label('', 'hudDeathGoldLabel', insecure),
             ]),
         ], {visible});
@@ -456,6 +457,12 @@ test('selected soul resources and roster totals follow the current visible HUD o
     let {frame, roster} = tick();
     assert.equal(frame.selected.player, 'Shy');
     assert.equal(frame.selected.insecureSouls, 1720);
+    assert.equal(frame.selected.spendableSouls, 1234);
+    const balance = root.children[1].FindChildTraverse('CurrentGoldAmount').FindChildTraverse('hudCurGoldLabel');
+    balance.text = '0';
+    assert.equal(tick().frame.selected.spendableSouls, 0);
+    balance.text = '—';
+    assert.equal(tick().frame.selected.spendableSouls, undefined);
     assert.equal(roster.teams[0].players[0].souls, '12.5k');
     root.children[1].FindChildTraverse('gold_and_ap_container').FindChildrenWithClassTraverse('hudDeathGoldLabel')[0].text = '—';
     assert.equal(tick().frame.selected.insecureSouls, undefined, 'missing value is not an invented zero');

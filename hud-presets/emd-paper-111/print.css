@@ -1,21 +1,21 @@
-/* Paper 1.1.12. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.13. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top:16px; height:139px; --tower-offset:48px; }
 #hud.emd-paper .match-seal:not(:has(.hud-outlook:not([hidden]))) {
     height:100px; background-image:var(--paper-seal-compact); --tower-offset:9px;
 }
-#hud.emd-paper #clock { top: 14px; font: 680 21px/1 var(--face); letter-spacing: .5px; }
+#hud.emd-paper #clock { inset:14px 0 auto; transform:none; width:auto; text-align:center; font:680 21px/1 var(--face); font-variant-numeric:tabular-nums; }
 #hud.emd-paper .match-score {
     inset: 36px 10px auto; width:auto; gap:0;
     height: 40px;
     grid-template-columns: 105px 126px 105px;
     align-items:center;
 }
-#hud.emd-paper .match-kills { display:flex; gap:22px; transform:none; padding:0; justify-content:center; }
+#hud.emd-paper .match-kills { display:flex; align-items:center; gap:7px; transform:none; padding:0; justify-content:center; }
 #hud.emd-paper .match-kills strong {
-    display:block; min-width:0; width:48px; font:850 36px/1 var(--face); text-align:left;
+    display:block; min-width:0; width:auto; flex:none; font:850 36px/1 var(--face); text-align:left;
 }
-#hud.emd-paper .match-kills .left { text-align:right; }
-#hud.emd-paper .match-kills::before { inset:3px 0 auto; color:#d5c9b2; font-size:26px; }
+#hud.emd-paper .match-kills .left { order:-1; text-align:right; }
+#hud.emd-paper .match-kills::before { position:static; line-height:1; color:#d5c9b2; font-size:26px; }
 #hud.emd-paper .match-score .economy {
     display:flex; transform:none; font:740 26px/1 var(--face);
     min-height:0; align-self:start; justify-content:center; padding:0; height:25px; width:100%;
@@ -56,7 +56,7 @@
     text-align:center; background:#142729; border:1px solid #a48d63;
 }
 #hud.emd-paper .paper-objectives #rift-warning {border-color:#a88bba; background:#251f2b;}
-/* Keep the inward logo and outward charge count out of the team name box.
+/* Keep the inward logo out of the team name box.
    An absent logo gives the name its full width. */
 #hud.emd-paper [data-team-plates] .team {
     width:220px;
@@ -67,8 +67,6 @@
     padding:6px var(--inner) 14px var(--outer) !important;
 }
 #hud.emd-paper [data-team-plates] .team.right {padding-inline:var(--inner) var(--outer) !important;}
-#hud.emd-paper .team:has(.team-rejuvenator:not([hidden])) {--outer:39px;}
-html[data-hide-teamrejuvenators] #hud.emd-paper [data-team-plates] .team {--outer:10px;}
 #hud.emd-paper [data-team-plates] .team:has(.team-logo:not([hidden])) {--inner:calc(var(--logo-width) + 8px);}
 #hud.emd-paper [data-team-plates] .team > b,
 #hud.emd-paper [data-team-plates] .team:has(.team-logo:not([hidden])) > b {
@@ -100,10 +98,22 @@ html[data-hide-teamrejuvenators] #hud.emd-paper [data-team-plates] .team {--oute
 #hud.emd-paper[data-invert-right] .team.right .team-logo {filter:invert(1);}
 #hud.emd-paper [data-team-plates] .team.right .team-logo { inset-inline:6px auto; }
 #hud.emd-paper .team-rejuvenator {
-    position:absolute; inset:21px auto auto 7px; justify-content:center;
-    width:29px; height:22px; background:#182d2d; font-size:14px;
+    position:absolute; inset:61px auto auto 87px; display:inline-flex; align-items:center;
+    justify-content:center; gap:2px; width:24px; height:16px; font:800 15px/1 var(--face); color:var(--left);
 }
-#hud.emd-paper .team.right .team-rejuvenator {left:auto;right:7px;}
+#hud.emd-paper #right-rejuvenator {left:auto; right:87px; color:var(--right);}
+#hud.emd-paper .team-rejuvenator::before {
+    content:""; width:12px; height:14px; rotate:none; border:none;
+    background:linear-gradient(132deg,#fff0ac 34%,#5aebd3 35% 71%,#27a88e 72%);
+    clip-path:polygon(50% 0,98% 31%,80% 76%,50% 100%,20% 76%,2% 31%);
+}
+#hud.emd-paper .team-rejuvenator[hidden],
+html[data-hide-teamrejuvenators] #hud.emd-paper .team-rejuvenator {display:none;}
+#hud.emd-paper .soul-counters {grid-template-columns:74px 68px 74px; width:216px;}
+#hud.emd-paper .soul-counters > div {padding:2px 4px; text-align:center;}
+#hud.emd-paper .soul-counters dt {font-size:10px; white-space:nowrap;}
+#hud.emd-paper .soul-counters dd {font-size:20px; white-space:nowrap;}
+#hud.emd-paper #available-souls {color:#ffd283;}
 /* Six 92px cards and five 6px gaps. Keep the inner edges at x=825 and x=1223. */
 #hud.emd-paper .roster {width:582px;}
 #hud.emd-paper .roster.left {left:243px;}
@@ -253,7 +263,6 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
     position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
     clip-path:circle(50%);filter:none;
 }
-#hud.emd-paper .team .team-rejuvenator::before {width:7px;}
 #hud.emd-paper .roster .name {text-wrap:balance;}
 #hud.emd-paper .match-score .left.economy {grid-column:1;grid-row:1;}
 #hud.emd-paper .match-score .match-kills {grid-column:2;grid-row:1;}

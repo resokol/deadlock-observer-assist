@@ -1,5 +1,7 @@
 # Project instructions
 
+Before editing HUD, POV or Stat, consult [the function atlas](docs/function-atlas.md). Reuse the existing data path and keep affected entries and regression checks current.
+
 ## Live Deadlock telemetry — mandatory source priority
 - **Panorama is the primary source for live HUD, spectator camera, match lifecycle, and events.** Process native frames/events immediately; never block or delay them waiting for SourceTV.
 - SourceTV is supplementary only: use it for fields not available from Panorama and validate exact Match ID, player identity and game-clock freshness. Do not overwrite fresh native observations with delayed relay data, invent missing measurements, or reuse previous-match events.

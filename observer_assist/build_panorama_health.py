@@ -174,10 +174,11 @@ def with_hero_reader(script):
         tail = script.index(b'\n}', script.index(end)) + 2
         reader = (directory / 'roster_loadout.js').read_bytes().replace(b'\r\n', b'\n').rstrip()
         script = script[:script.index(begin)] + reader[reader.index(begin):] + script[tail:]
-    start, end = b'function abilitySlots(', b'function hasAncestorClass('
-    if script.count(start) == script.count(end) == 1 and script.index(start) < script.index(end):
-        sampler = (directory / 'health_sampler.js').read_bytes().replace(b'\r\n', b'\n')
-        script = script[:script.index(start)] + sampler[sampler.index(start):sampler.index(end)] + script[script.index(end):]
+    sampler = (directory / 'health_sampler.js').read_bytes().replace(b'\r\n', b'\n')
+    for start, end in ((b'function abilitySlots(', b'function hasAncestorClass('),
+                       (b'function selectedResources(', b'function clockSeconds(')):
+        if script.count(start) == script.count(end) == 1 and script.index(start) < script.index(end):
+            script = script[:script.index(start)] + sampler[sampler.index(start):sampler.index(end)] + script[script.index(end):]
     hook = b'                ultimate,'
     if script.count(hook) == 1 and b'function doaCardLoadout(' not in script and b'function playerRows(' in script:
         reader = (directory / 'roster_loadout.js').read_bytes().replace(b'\r\n', b'\n')

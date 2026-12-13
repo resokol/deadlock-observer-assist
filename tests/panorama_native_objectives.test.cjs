@@ -204,3 +204,18 @@ test('untrained is distinct from an unlocked zero-tier skill and the mini timer 
     assert.equal(read(card,{unlocked:true,ready:true}).ultimate,undefined);
     assert.equal(read(card,{unlocked:false,ready:false}).ultimate,undefined);
 });
+
+test('all twelve fourth slots resolve localized and dialog timers without selecting a player', () => {
+    const source=fs.readFileSync(path.join(__dirname,'../observer_assist/panorama/roster_loadout.js'),'utf8');
+    const read=vm.runInNewContext(source+'\ndoaCardLoadout',{doaPlayerVariable:p=>p.bound});
+    for (let i=0;i<12;i++) {
+        const value = 60+i;
+        const props = [{text:'1:'+String(i).padStart(2,'0')},{text:value+'s'},{text:value+' с'},{bound:String(value)}][i%4];
+        const labels = ['cooldown_timer','cooldownSeconds'].map(cls=>panel('Label',[cls],[],props));
+        const icon=panel('CitadelAbilityIcon',[],labels,{id:'AbilityButton4'});
+        const card=panel('Panel',[],[icon]);
+        assert.equal(read(card,{unlocked:true,ready:false}).ultimate.cooldown,value);
+        labels[1].text='10';
+        assert.equal(read(card,{unlocked:true,ready:false}).ultimate,undefined);
+    }
+});

@@ -2,29 +2,51 @@
 // the current camera. Send only compact keys, never image URLs or panel objects.
 function doaCardLoadout(card, ultimate) {
     const result = {};
-    try {
-        // The small UltimateStatus can retain a bound label even while
-        // read-only AbilityButton4 is collapsed. Never unhide the stock HUD.
-        const timer = icon => {
-            if (!icon?.IsValid() || ['active','toggled_on','channeling','not_trained'].some(c=>icon.BHasClass?.(c))) return;
-            const bound = typeof doaPlayerVariable === 'function' && doaPlayerVariable(icon,'{s:cooldown_sec}');
-            const values = [bound];
-            for (const cls of ['cooldown_timer','cooldownSeconds']) {
-                const labels = icon.FindChildrenWithClassTraverse?.(cls);
-                if (labels?.length === 1) values.push(labels[0].text?.trim());
-            }
-            const value = values.find(v=>typeof v==='string' && /^\d{1,3}(?:[.,]\d{1,2})?$/.test(v) && Number(v.replace(',', '.'))>0);
-            if (value) result.ultimate = {...ultimate, cooldown: Number(value.replace(',', '.'))};
-        };
-        if (ultimate?.unlocked && ultimate.ready === false) {
-            const status = card.FindChildTraverse('UltimateStatus');
-            timer(status?.FindChildTraverse?.('UltimateAbilityIconMini'));
-            if (!result.ultimate) timer(status);
+    // Read the ultimate before optional inventory/rank panels. A hidden panel
+    // may still have the bound dialog variable even when label.text is empty.
+    const readSeconds = raw => {
+        if (typeof raw !== 'string') return;
+        const text = raw.replace(/<[^>]+>/g, '').trim();
+        const clock = /^(\d{1,2}):([0-5]\d)$/.exec(text);
+        if (clock) {
+            const seconds = Number(clock[1]) * 60 + Number(clock[2]);
+            return seconds > 0 && seconds <= 3600 ? seconds : undefined;
         }
+        const match = /^(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:s|с|сек\.?)?$/i.exec(text);
+        if (match) return Number(match[1].replace(',', '.')) || undefined;
+    };
+    const timer = icon => {
+        try {
+            if (!icon?.IsValid() || ['active','toggled_on','channeling','not_trained','NoAbility'].some(c=>icon.BHasClass?.(c))) return;
+            const bound = p => typeof doaPlayerVariable === 'function' && doaPlayerVariable(p,'{s:cooldown_sec}');
+            const direct = readSeconds(bound(icon));
+            if (direct) return direct;
+            const values = new Set();
+            for (const cls of ['cooldown_timer','cooldownSeconds']) {
+                for (const label of icon.FindChildrenWithClassTraverse?.(cls) ?? []) {
+                    if (!label.IsValid()) continue;
+                    const seconds = readSeconds(label.text) ?? readSeconds(bound(label));
+                    if (seconds) values.add(seconds);
+                }
+            }
+            if (values.size === 1) return [...values][0];
+        } catch (_) {} // Optional panel destroyed mid-frame.
+    };
+    let fourth;
+    try {
+        fourth = card.FindChildTraverse('AbilityButton4');
+        if (ultimate?.unlocked !== false && !ultimate?.ready && (ultimate?.unlocked && ultimate.ready === false ||
+                fourth?.BHasClass?.('cooling_down') || fourth?.BHasClass?.('inCooldown'))) {
+            const status = card.FindChildTraverse('UltimateStatus');
+            const cooldown = timer(fourth) ?? timer(status?.FindChildTraverse?.('UltimateAbilityIconMini')) ?? timer(status);
+            if (cooldown) result.ultimate = {...ultimate, cooldown};
+        }
+    } catch (_) {}
+    try {
         const ranks = [];
         const trained = [];
         for (let i=0; i<4; i++) {
-            const icon = card.FindChildTraverse('AbilityButton' + (i+1));
+            const icon = i === 3 ? fourth : card.FindChildTraverse('AbilityButton' + (i+1));
             if (!icon?.IsValid() || icon.BHasClass?.('NoAbility')) continue;
             if (icon.BHasClass?.('not_trained') ||
                 (icon.paneltype === 'CitadelHudAbilityButton' || icon.BHasClass?.('canUnlock')) && !icon.BHasClass?.('isUnlocked'))
@@ -35,11 +57,6 @@ function doaCardLoadout(card, ultimate) {
             if (tiers.length === 1) ranks[i] = tiers[0];
             else if (!tiers.length && pips?.length === 3 && pips.every(p=>p.IsValid()))
                 ranks[i] = pips.filter(p=>p.BHasClass('upgraded')).length;
-            if (i !== 3 || ultimate?.unlocked === false || ultimate?.ready ||
-                    !(icon.BHasClass?.('cooling_down') || icon.BHasClass?.('inCooldown') ||
-                      ultimate?.unlocked && ultimate.ready === false) ||
-                    ['active','toggled_on','channeling'].some(c=>icon.BHasClass(c))) continue;
-            if (!result.ultimate) timer(icon);
         }
         if (ranks.length) result.cardRanks = ranks;
         if (trained.length) result.cardTrained = trained;

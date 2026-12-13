@@ -2089,6 +2089,10 @@ def series_final_history(history, backup, latest=None):
     teams = {t['id']:t for t in data['teams']}
     for mid, (winner, other) in credits.items():
         snap = finals.get(mid)
+        if mid in finals and snap is None:
+            # Count a verified calendar win even if the personal archive
+            # has not arrived. Never infer which faction the winner played.
+            data.setdefault('teamOnlyResults', {})[mid] = (winner, other)
         if (not snap or str(snap.get('matchId')) != mid or not bound_final(snap)
                 or snap.get('matchEnded') is not True or snap.get('winningSide') not in (2,3)):
             continue

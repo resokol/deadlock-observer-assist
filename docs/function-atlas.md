@@ -1,0 +1,35 @@
+# Атлас функций HUD, POV и Stat
+
+Перед правкой найдите строку по полю или горячей клавише. Путь до символа указан от корня репозитория. Сначала проверьте источник, затем обработку, JSON и отрисовку. При переносе функции обновите ссылку и тест в той же правке. Существующий `hud-presets/emd-paper-111/atlas.py` описывает оформление.
+
+## Матч и данные
+
+| Что проверяем | Где уже реализовано | Условия и проверка |
+|---|---|---|
+| Часы, команды, выбранный игрок | `observer_assist/panorama/health_sampler.js#playerRows` → `observer_assist/panorama_health.py#PanoramaHealthLog` → `observer_assist/panorama_hud_mode.py#publish` | При смене камеры и карты проверить идентификатор, сторону и игрока. Снимок для диагностики доступен через /api/v1/stats/all. `tests/test_panorama_health.py` |
+| Баланс, всего, незащищённые | `observer_assist/panorama/spectator_slots.js#doaSpendableSouls` → `observer_assist/panorama/health_sampler.js#selectedResources` и `observer_assist/panorama/pov_roster.js#doaSpendableSouls` → `hud-presets/emd-paper-111/surface.js#paintMatchSurface` | selected.spendableSouls берётся только из CurrentGoldAmount. В соседней панели тот же ID у стоимости вещей. Отдельно проверять 0, пропуск, insecureSouls и общий заработок. `tests/panorama_player_resources.test.cjs` |
+| КД, уровни, изучение | `observer_assist/panorama/roster_loadout.js#doaCardLoadout` и `observer_assist/source_tv/player_upgrades.mjs#readAbilities` → `observer_assist/hud_kda.py#_delayed_timer` → `observer_assist/hud_kda.py#_timer` → `observer_assist/hud_web/default/overlay.js#rosterUltimate` | Для всех 12 слотов. Активный отсчёт следует игровым часам. Сброс при готовности, смене карты и личности. Неизученный навык и нулевой ранг различаются. `tests/panorama_native_objectives.test.cjs` и `tests/test_hud_kda.py` |
+| Убийства и лента | `observer_assist/hud_kda.py#NativeDeaths` и `observer_assist/hud_kda.py#_merge_feed` → `observer_assist/hud_web/default/overlay.js#renderEventFeed` | Не удваивать событие при позднем повторе SourceTV. Проверять паузу и возрождение. `tests/test_hud_kda.py` |
+| Календарь BO и ники | `observer_assist/broadcast_competition.py#resolve_series` → `observer_assist/tournaments.py#presentation_members` → `observer_assist/panorama_hud_mode.py#_named_stats` | Одна победа на Match ID. При обмене сторонами победа остаётся у команды. Отображаемое имя отделено от идентификатора. `tests/test_broadcast_competition.py` |
+| Финал, сводки и статистика | `observer_assist/hud_match_backup.py#overlay_finals` → `observer_assist/tournaments.py#series_final_history` → `observer_assist/panorama_hud_mode.py#_refresh_overlay_history` | Приоритет имеет явно выбранная история Stat. В локальной истории полная запись заменяет командный результат. Промежуточный снимок не даёт победу. Не менять регистрации. `tests/test_hud_match_backup.py` |
+| POV, Stat и MVP | `observer_assist/pov_match_data.py#read_pov_snapshot` и `stat_manager/hud_feed.py#HudReader` → `stat_manager/history.py#HistoryStore` → `stat_manager/stat_manager.py#mvp` | Проверять порядок камер, одинаковые Match ID и время в двух клиентах. В экспорте сверять build_item_ids и item_1…item_12 с последним полным замером. `tests/test_panorama_two_readers.py`, `tests/test_stat_history.py` |
+
+## Экранные панели
+
+Назначения по умолчанию находятся в `observer_assist/observer_graphics.py#PANELS`. Оператор может их изменить.
+
+| Клавиши и маршрут | Данные → отображение | Проверка |
+|---|---|---|
+| Alt+1 /stats/ | `observer_assist/match_stats.py#match_stats` → `observer_assist/hud_web/stats.js#render` | Player DMG использует heroDamage. `tests/test_match_stats.py` |
+| Alt+2 /hero-stats/ | `observer_assist/tournaments.py#history` → `observer_assist/hud_web/hero-stats.js#teamTable` | Сверить число матчей, долю побед и показатели 12 игроков. `tests/test_hero_stats.py` |
+| Alt+3 /player-card/ | `observer_assist/hero_stats.py#player_card` → `observer_assist/hud_web/player-card.js#render` | Смена камеры, текущие показатели и confirmedStats. Для средних брать только карты с замерами. `tests/test_alt3_qualification_rates.py` |
+| Alt+4 /fight-recap/ | `observer_assist/panorama_hud_mode.py#fight_recap` → `observer_assist/hud_web/fight-recap.js#render` | Сбитый порядок событий и завершение боя. `tests/test_fight_recap.py` |
+| Alt+5 /purchases/ | `observer_assist/hud_kda.py#_inventory` → `observer_assist/hud_web/default/overlay.js#renderPurchaseHistory` и `observer_assist/hud_web/purchases.js#render` | История и текущие вещи различаются при продаже и улучшении. Время первого наблюдения сохраняет источник inventory. `tests/test_hud_kda.py` |
+| Alt+6 /overview/ | `observer_assist/hud_kda.py#RosterObservations` → `observer_assist/hud_web/overview.js#render` | Сверить сборки 12 игроков и выбранного. `tests/test_hud_kda.py` |
+| Alt+7 /tournament-analytics/ | `observer_assist/tournament_analytics.py#tournament_analytics` → `observer_assist/hud_web/tournament-analytics.js#cards` | Все зачтённые карты выбранного турнира. Среднее по разным героям сохраняет отдельный portraitHero для иконки. Проверить обе формы показа. `tests/test_tournament_analytics.py` и `tests/test_tournament_analytics_browser.py` |
+
+## Сборка и регрессии
+
+1. Сравнить свежий сценарий и обновляемый шаблон Windows через `observer_assist/build_panorama_health.py#with_hero_reader` и `observer_assist/panorama_mount.py#_configure_pack`. При изменении чтения проверить ключ кеша и автономный пакет `tools/build_standalone_stats_mod.py#build`.
+2. Базовый HUD и импортируемый Paper проверять раздельно. Генератор `hud-presets/emd-paper-111/build.py#build` встраивает скрипты. После изменения пересобрать ZIP, сверить переключатели, щиты и центр в `hud-presets/emd-paper-111/print.css`. Проверки в `tests/test_paper_switches.py`.
+3. Прогнать совместные проверки по AGENTS.md в обоих порядках загрузки с двумя картами и идентификатором, известным только HUD. Проверить установщики, хеши и подписи до переключения канала.

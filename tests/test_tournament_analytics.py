@@ -107,6 +107,18 @@ def test_archived_entries_keep_historical_results_but_not_unused_registrations()
     assert tournament_analytics(data) == report
 
 
+def test_mixed_heroes_keep_all_objective_samples_and_have_a_stable_portrait():
+    data = fixture()
+    data['matches'][1]['players'][0].update(hero=9, heroName='Mo', objectiveDamage=3000)
+    for _ in range(2):
+        row = tournament_analytics(data)['objectives'][0]
+        assert row['hero'] is None and row['n'] == 2 and row['value'] == 2500
+        assert row['portraitHero'] == {'hero': 9, 'heroName': 'Mo'}
+        data['matches'].reverse()
+    data['matches'].append({**data['matches'][0], 'id': 'another'})
+    assert tournament_analytics(data)['objectives'][0]['portraitHero']['hero'] == 1
+
+
 def test_kda_context_is_scoped_to_observations_and_match():
     data = fixture()
     one, two = data['matches']

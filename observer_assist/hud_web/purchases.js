@@ -47,7 +47,7 @@ function purchaseRow(item) {
     }
     const row = element('li', '');
     const seconds = Math.floor(item.gameSeconds);
-    const time = (item.source === 'inventory' ? '≈' : '') + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     const details = element('div', 'details');
     details.append(element('time', '', time));
     const tier = catalog?.itemTiers?.[id] ?? item.tier;

@@ -132,7 +132,13 @@ async function fetchMap() {
     }
 }
 
+const walletFormat = new Intl.NumberFormat('en-US');
 export function paintMatchSurface(state) {
+    const frame = state.telemetry;
+    const wallet = frame?.selected?.spendableSouls;
+    const available = document.getElementById('available-souls');
+    const known = !frame?.cameraSwitching && !frame?.frameHeld && Number.isSafeInteger(wallet) && wallet >= 0;
+    available.textContent = known ? walletFormat.format(wallet) : '—';
     const root = document.getElementById('hud');
     for (const key of ['AbilityRanks','Ammo','Buffs','Urn','Streaks','Tournament','EconomyLead',
                        'Stealth','Respawn','ItemTiers','Player']) {

@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.12 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.13 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.12'
+NAME = 'EMD.ONE · Paper 1.1.13'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -55,6 +55,12 @@ def html_data(data):
     html = html.replace('<script defer src="/hud-language-watch.js"></script>', '')
     html = replace_once(html, '<body>', '<body lang="en">')
     html = html.replace('EMD.ONE · Бумажная сводка', NAME)
+    for side in ('left', 'right'):
+        badge = f'<i class="team-rejuvenator" id="{side}-rejuvenator" hidden></i>'
+        html = replace_once(html, badge, '')
+        html = replace_once(html, '<div class="match-seal">', '<div class="match-seal">' + badge)
+    html = replace_once(html, '<dl class="soul-counters">',
+                        '<dl class="soul-counters"><div><dt>Available</dt><dd id="available-souls">—</dd></div>')
     html = html.replace('<i class="team-emblem" aria-hidden="true"></i>', '')
     html = replace_once(html, '<div class="utility-dock"></div>',
                         '<div class="utility-dock"></div><div id="ammo" hidden>AMMO <b id="ammo-value"></b></div>')
@@ -90,7 +96,7 @@ def overlay_data(data):
     for side in ('left','right'):
         data = replace_once(data, f"catalog, settings.{side}Logo);",
                             f"catalog, settings.showTeamLogos === false ? null : settings.{side}Logo);")
-    # nameSpace already excludes the nameplate padding reserved for the logo and charges.
+    # nameSpace already excludes the nameplate padding reserved for the logo.
     data = replace_once(data, '    let height = Infinity;', "    let height = kind === 'team' ? 44 : Infinity;")
     # The narrower team banner wraps at spaces before breaking words.
     data = replace_once(data, "        let count = 1, current = '';", r"""        if (kind === 'team' && /\s/.test(text)) {
@@ -109,6 +115,7 @@ def overlay_data(data):
 
 
 def paper_data(data):
+    data = replace_once(data, 'insecureSouls:318,', 'insecureSouls:318, spendableSouls:1234,')
     data = "import { installMatchSurface, paintMatchSurface, installArcReadout } from './surface.js';\n" + data
     data = replace_once(data, "    get('insecure-value').closest('dd').previousElementSibling.textContent = 'Незащ. души';",
                         "    get('insecure-value').closest('dd').previousElementSibling.textContent = 'Unsecured';")
@@ -171,7 +178,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.12')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.13')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()

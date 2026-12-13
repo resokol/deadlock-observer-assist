@@ -155,7 +155,7 @@ function teamOf(data, row) {
     const matching = data.teams.filter(team => team.name === row.teamName);
     return matching.length === 1 ? matching[0] : null;
 }
-const playerArt = (data, row) => portrait(row) ?? teamLogo(teamOf(data, row));
+const playerArt = (data, row) => portrait(row) ?? portrait(row.portraitHero) ?? teamLogo(teamOf(data, row));
 function itemStrip(items) {
     const result = element('div', 'items');
     const knownNames = [];

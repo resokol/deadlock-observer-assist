@@ -69,7 +69,7 @@ def tournament_analytics(data):
                         'teamId': t['id'], 'teamName': t['name']}
               for t in data['teams'] for p in t['players']}
     player_stats = defaultdict(lambda: {'matches': 0, 'wins': 0, 'metrics': defaultdict(list)})
-    metric_heroes = defaultdict(set)
+    metric_heroes = defaultdict(lambda: defaultdict(list))
     hero_names, item_names = {}, {}
     hero_stats = defaultdict(lambda: {'picks': 0, 'wins': 0})
     hero_player_stats = defaultdict(lambda: {'matches': 0, 'wins': 0})
@@ -82,6 +82,17 @@ def tournament_analytics(data):
     if selected is not None:
         matches=[m for m in matches if selected.intersection((m['left'],m['right']))]
     report['matches'] = sum(not match.get('provisional') for match in matches)
+    # Calendar credits without a matching final affect only the teams and
+    # match counter. A full record always supersedes the credit for that ID.
+    completed = {m['id'] for m in matches if not m.get('provisional')}
+    for mid, pair in data.get('teamOnlyResults', {}).items():
+        if mid in completed or (selected is not None and not selected.intersection(pair)):
+            continue
+        report['matches'] += 1
+        for index, team_id in enumerate(pair):
+            if selected is None or team_id in selected:
+                teams[team_id]['matches'] += 1
+                teams[team_id]['wins'] += index == 0
     provisional_matches=[m for m in matches if m.get('provisional')]
     if provisional_matches:
         report['intermediateMatches']=len(provisional_matches)
@@ -156,7 +167,7 @@ def tournament_analytics(data):
             for field, value in measurements.items():
                 if value is not None:
                     values['metrics'][field].append(value)
-                    metric_heroes[player_id, field].add(hero if _identity(hero) else None)
+                    metric_heroes[player_id, field][hero if _identity(hero) else None].append(value)
             historical_team = teams[match['left' if p['side'] == 2 else 'right']]
             record_row = {**person, **match_context, 'teamId': historical_team['id'],
                           'teamName': historical_team['name'], 'hero': hero if _identity(hero) else None,
@@ -208,7 +219,15 @@ def tournament_analytics(data):
 
     def leader_hero(player, metric):
         observed = metric_heroes[player['id'], metric]
-        return hero_label(next(iter(observed)) if len(observed) == 1 else None)
+        if len(observed) == 1:
+            return hero_label(next(iter(observed)))
+        # A mixed average does not belong to one hero. Supply separate artwork
+        # from contributing maps, independent of the order results arrived in.
+        candidates = [h for h in observed if h is not None]
+        if not candidates:
+            return hero_label(None)
+        portrait = min(candidates, key=lambda h: (-len(observed[h]), -sum(observed[h]), _sort_id(h)))
+        return {**hero_label(None), 'portraitHero': hero_label(portrait)}
 
     for entry in records.values():
         if 'hero' in entry:

@@ -493,6 +493,12 @@ def test_alt2_alt7_use_credited_series_final_without_changing_registration_or_sc
             assert bridge.tournament_analytics()['matches']==0
             assert cal.record_team_result(tid,b,a,snap)
             saved=store.get(tid)
+            from observer_assist.tournaments import series_final_history
+            from observer_assist.tournament_analytics import tournament_analytics
+            with MatchBackup(tmp_path/'before-archive.sqlite') as waiting:
+                summary = tournament_analytics(series_final_history(TournamentHistory(saved,b,a), waiting).data)
+                assert summary['matches'] == 1 and not summary['players']
+                assert {r['name']:r['wins'] for r in summary['teams']} == {'A':1,'B':0}
             for _ in range(2):
                 bridge.set_tournament_history(TournamentHistory(saved,b,a))
                 report=bridge.tournament_analytics()
@@ -500,11 +506,14 @@ def test_alt2_alt7_use_credited_series_final_without_changing_registration_or_sc
                 assert {r['name']:r['wins'] for r in report['teams']}=={'A':1,'B':0}
                 assert report['buildSamples']==1
             bridge.set_hero_history_enabled(True)
-            bridge.publish(frame(),match_id='180023')
+            bridge.publish(frame(selected={'player':'Opponent','side':3}),match_id='180023')
             stats=bridge.hero_stats()['teams']
             assert stats[0]['players'][1]['history']['winRate']==0
             assert stats[1]['players'][0]['history']['avgHeroDamage']==4000
             assert stats[1]['players'][0]['history']['winRate']==1
+            card = bridge.player_card()['player']
+            assert card['history']['avgHeroDamage'] == report['leaders']['heroDamage'][0]['value'] == 4000
+            assert card['history']['winRate'] == 1
             assert saved==store.get(tid) and saved['matches']==[]
             assert resolve_series(saved)[0]['total']==[1,0]
             store.add_player_by_account(tid,b,12)

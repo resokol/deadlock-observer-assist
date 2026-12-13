@@ -179,6 +179,8 @@
                     const targets = teams.find(t => t.side === side).players.filter(p => p.name === player);
                     if (targets.length === 1) {
                         const target = targets[0], readings = doaHeroReadings(hud);
+                        const balance = doaSpendableSouls(hud.FindChildTraverse('gold_and_ap_container'));
+                        if (balance !== undefined) roster.selected.spendableSouls = balance;
                         if (readings.heroResource) target.heroResource = readings.heroResource;
                         if (readings.ultimate && target.ultimate?.unlocked !== false && !target.ultimate?.ready)
                             target.ultimate = {...target.ultimate, ...readings.ultimate};

@@ -77,6 +77,17 @@ function doaPanelField(panel, key) {
         return undefined;
     }
 }
+// Only this panel holds the wallet. Its sibling has the same label ID
+// for item value, and must never be used for a missing balance.
+function doaSpendableSouls(gold) {
+    try {
+        const wallet = gold?.FindChildTraverse('CurrentGoldAmount');
+        if (!wallet?.IsValid()) return;
+        return doaObjectiveInteger(doaPanelField(wallet, 'hudCurGoldLabel')?.replace(/<[^>]+>/g, '')) ??
+            doaObjectiveInteger(doaPlayerVariable(wallet, '{i:hud_cur_gold}'));
+    } catch (_) { return undefined; }
+}
+
 function doaCardStats(card, live = true) {
     const result = {};
     const objective = live ? doaObjectiveDamage(card) : undefined;

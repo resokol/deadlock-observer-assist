@@ -1091,6 +1091,8 @@ const nativeHudOptions = null;
         if (!minimap?.IsValid() || !isSpectating(minimap)) return {};
         const result = {};
         const gold = hud.FindChildTraverse('gold_and_ap_container');
+        const balance = doaSpendableSouls(gold);
+        if (balance !== undefined) result.spendableSouls = balance;
         const insecureText = soulLabel(gold, 'hudDeathGoldLabel')?.replace(/[\s\u00a0\u202f]/g, '');
         // Never use the spendable balance as unsecured or total souls.
         if (/^\d{1,9}$/.test(insecureText ?? '')) result.insecureSouls = Number(insecureText);

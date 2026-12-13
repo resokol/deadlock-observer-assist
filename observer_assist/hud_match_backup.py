@@ -452,6 +452,9 @@ class MatchBackup:
             result = {}
             for mid, raw in rows:
                 # The UI can credit the map before the background writer commits it.
+                # None means visible and credited, with no individual measurements yet.
+                # A hidden ID is absent altogether.
+                result[mid] = None
                 snapshot = json.loads(raw) if raw else latest
                 if snapshot and str(snapshot.get('matchId')) == mid and bound_final(snapshot):
                     result[mid] = snapshot
