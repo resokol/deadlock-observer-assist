@@ -51,7 +51,13 @@ function render(snapshot) {
         for (const [target,value] of cells) set(target,value);
         return enabled;
     }
-    const result = {live:'In progress...', won:'100%', lost:'0%'}[player.matchStatus];
+    const live = player.matchStatus === 'live';
+    const [kills, deaths, assists] = player.kda;
+    const complete = [kills, deaths, assists].every(n => Number.isSafeInteger(n) && n >= 0);
+    const total = complete ? kills + deaths + assists : 0;
+    const result = live && total ? percent.format((kills + assists) / total)
+        : {won:'100%', lost:'0%'}[player.matchStatus];
+    node('current-result').title = live ? '(K + A) / (K + D + A)' : '';
     const shown = [
         row('kda-row',visible('kda')||visible('historyKda'),[
             ['kda',visible('kda')?kda:null],['history-kda',visible('historyKda')&&Number.isFinite(confirmed?.kda)?ratio.format(confirmed.kda):null]]),
@@ -60,7 +66,7 @@ function render(snapshot) {
         row('healing-row',visible('avgHeroHealing'),[['current-healing',integer(player.matchHeroHealing)],['healing',integer(confirmed?.avgHeroHealing)]]),
         row('objective-row',visible('avgObjectiveDamage'),[['current-objective',integer(player.matchObjectiveDamage)],['objective',integer(confirmed?.avgObjectiveDamage)]]),
         row('win-row',visible('winRate'),[['current-result',result],['wins',historic&&Number.isFinite(history?.winRate)?percent.format(history.winRate):null]]),
-        row('sample-row',visible('matches'),[['matches',history?.matches!=null?integer(history.matches):null]]),
+        row('sample-row',visible('matches'),[['current-match',live?'In match...':null],['matches',history?.matches!=null?integer(history.matches):null]]),
     ];
     node('card').querySelector('dl').hidden=!shown.some(Boolean);
     card.hidden = !name && !identity && !shown.some(Boolean);

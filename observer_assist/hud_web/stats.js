@@ -15,8 +15,8 @@ const schema = [
     ['Души', 'souls', 'souls'],
     ['Душ/мин', 'soulsPerMinute', 'status'],
     ['Player DMG', 'heroDamage', 'player-damage'],
-    ['Отхил', 'heroHealing', 'healing'],
     ['Урон объектам', 'objectiveDamage', 'objective'],
+    ['Отхил', 'heroHealing', 'healing'],
 ];
 const builtIn = '/hud/packages/deadlock-default/';
 let baked, native, latest;

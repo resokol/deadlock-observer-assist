@@ -367,7 +367,7 @@ function paintObjectiveMeters(state, now) {
             const native=t.patronHealth?.[side];
             const percent = native?.percent ?? (exact(native) ? 100*native.current/native.maximum : null);
             if (!native?.unavailable && [0,1].includes(native?.phase) && Number.isFinite(percent) &&
-                    percent > 0 && (percent < 100 || native.phase===1) &&
+                    percent > 0 && (percent < 100 || native.phase===1 || Number.isFinite(native.percent)) &&
                     !records.some(r=>r.kind==='patron' && r.side===side && r.phase===native.phase))
                 supplement('patron',side,native.phase,native,percent);
         }

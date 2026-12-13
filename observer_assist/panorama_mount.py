@@ -16,10 +16,12 @@ from .native_hud_config import EMPTY_PARTICLE, normalize_native_hud_options, rew
 from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
 
 
-STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r13.vpk'
+STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r14.vpk'
 # Exact public previous package, for existing DMM profiles and abandoned
 # manager-owned mounts even after a clean application installation.
-LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r12.vpk':
+LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r13.vpk':
+    (40947, 'cc9270b00b1791c86ab7809f849e1e994dfa462078fc87fcd0f44b50b3a5c0a7'),
+    'HUD-Player-Positions-and-Stats-r12.vpk':
     (35203, 'fd4f97253d36838093d9c1ffa5448f8d34b22c0237aed3b3c5c600f2f53c4719'),
     'HUD-Player-Positions-and-Stats-r11.vpk':
     (33827, 'e3affb9f790fdea3675fb0d8b9cfbcff14771bee84920761111f5b26d22be06b'),
@@ -86,7 +88,7 @@ def _release_directory():
 def packs():
     source = _paper_source_assets()
     if source:
-        for version in ('0.4.98', '0.4.97', '0.4.96', '0.4.95', '0.4.94', '0.4.93', '0.4.92', '0.4.91'):
+        for version in ('0.4.99', '0.4.98', '0.4.97', '0.4.96', '0.4.95', '0.4.94', '0.4.93', '0.4.92', '0.4.91'):
             directory = source / 'Panorama' / version
             if (directory / 'normal.vpk').is_file() and (directory / 'minimap.vpk').is_file():
                 return directory / 'normal.vpk', directory / 'minimap.vpk'
@@ -212,7 +214,7 @@ def _configure_pack(selected, options, stock_index):
             outline = recolor_spectator_outlines(resource, colors)
         except (IndexError, OSError, ValueError) as exc:
             logging.getLogger(__name__).warning('Could not apply Deadlock observer outline colors: %s', exc)
-    config = b'hero-state-v8' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
+    config = b'hero-state-v10' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
     fingerprint = sha256(config + (outline or b'') + (empty_particle or b'')).hexdigest()
     target = _configured_directory() / fingerprint / selected.name
     return rewrite_native_hud_pack(selected, target, options, outline=outline, empty_particle=empty_particle, upgrade_reader=True)

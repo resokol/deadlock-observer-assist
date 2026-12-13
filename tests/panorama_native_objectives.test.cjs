@@ -237,3 +237,28 @@ test('mini-icon reads its own ability binding or radial mask without selecting t
     mask.style.clip='none';
     assert.equal(read(card,flags).ultimate,undefined);
 });
+
+test('spectator wrapper and a collapsed empty boss container do not lose active team HP', () => {
+    const source=fs.readFileSync(path.join(__dirname,'../observer_assist/panorama/native_objectives.js'),'utf8');
+    const read=vm.runInNewContext(source+'\ndoaPatronHealth');
+    const team=(id, text, value, classes=[]) => {
+        const name = panel('Label',[],[],{id:'name',text});
+        const hp = panel('ProgressBarWithMiddle',[],[],{id:'healthbar_progress',min:0,max:10000,value});
+        const row = panel('Panel',['objective','is_titan','is_active',...classes],[name,hp]);
+        const placeholder = panel('Panel',['group_container'],[],{id:'base_boss_container',visible:false});
+        const retired = panel('Panel',['objective','is_titan','is_dead'],[],{visible:false});
+        return panel('Panel',['team_container'],[placeholder,retired,row],{id});
+    };
+    const teams=[team('team_friendly_container','The Archmother',7020),
+                 team('team_enemy_container','The Hidden King',1850,['is_weakened'])];
+    const hud=panel('Hud',[],[panel('Panel',[],teams,{id:'objectives_health_friendly'})]);
+    assert.deepEqual(JSON.parse(JSON.stringify(read(hud))),{
+        2:{phase:0,percent:70,patron:'archmother'},3:{phase:1,percent:19,patron:'king'}});
+    const numbered=panel('Hud',[],[panel('Panel',[],[team('team_1_container','The Hidden King',4100),
+        team('team_2_container','The Archmother',10000)],{id:'objectives_health_friendly'})]);
+    assert.deepEqual(JSON.parse(JSON.stringify(read(numbered))),{
+        2:{phase:0,percent:41,patron:'king'},3:{phase:0,percent:100,patron:'archmother'}});
+    const fixture=team('team_friendly_container','The Archmother',8800,['out_of_combat']);
+    const hidden=panel('Hud',[],[panel('Panel',[],[fixture],{id:'objectives_health_friendly'})]);
+    assert.equal(read(hidden)[2]?.percent, undefined);
+});

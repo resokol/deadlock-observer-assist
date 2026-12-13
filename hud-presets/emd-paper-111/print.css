@@ -1,4 +1,4 @@
-/* Paper 1.1.15. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.17. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top:16px; height:139px; --tower-offset:48px; }
 #hud.emd-paper .match-seal:not(:has(.hud-outlook:not([hidden]))) {
     height:100px; background-image:var(--paper-seal-compact); --tower-offset:9px;
@@ -43,31 +43,37 @@
 #hud.emd-paper .paper-objectives {
     position:absolute; inset:calc(100% + 6px) 0 auto; display:flex;
     flex-direction:column; align-items:center; gap:5px; z-index:4;
+    /* Reserve the same clear line below all top-bar variants. Each visible
+       timer or HP bar pushes the arrival message farther down. */
+    --spawn-gap:calc(206px - var(--tower-offset));
 }
 #hud.emd-paper .match-seal:has(.hud-structures:not([hidden])) .paper-objectives {
-    top:calc(100% + 106px);
+    top:calc(100% + 106px); --spawn-gap:calc(106px - var(--tower-offset));
 }
 #hud.emd-paper .paper-objectives > * {
     position:static; margin:0; transform:none; translate:none; max-width:100%;
 }
 #hud.emd-paper .paper-objectives #objectives {
-    position:static; width:max-content; max-width:790px; background:none; border:none; box-shadow:none;
+    position:static; width:max-content; max-width:395px; background:none; border:none; box-shadow:none;
 }
 #hud.emd-paper .paper-objectives :where(#boss-timer,#rift-status,.hud-spawn-notice,#rift-warning,.hud-rift-card) {
-    position:relative; inset:auto; margin:0; width:max-content; max-width:790px; box-sizing:border-box;
-    padding:13px 32px; color:#152628; font:800 51px/1.05 var(--face);
+    position:relative; inset:auto; margin:0; width:max-content; max-width:395px; box-sizing:border-box;
+    padding:6.5px 16px; color:#152628; font:800 25.5px/1.05 var(--face);
     text-align:center; text-transform:uppercase; white-space:normal; text-shadow:none;
     background:linear-gradient(#fff0d3bd,#f8eacaad),url("newsprint.png") 32% 64% / 425px auto;
     mask:var(--paper-texture) center / 100% 100% no-repeat;
-    border:none; box-shadow:none; letter-spacing:.5px;
+    border:none; box-shadow:none; letter-spacing:.25px;
 }
-#hud.emd-paper .paper-objectives :is(#boss-timer,#rift-status) {align-items:center;gap:14px;}
-#hud.emd-paper .paper-objectives :is(#boss-timer,#rift-status) span {font:800 42px/1 var(--face);color:#152628;}
+#hud.emd-paper .paper-objectives :is(#boss-timer,#rift-status) {align-items:center;gap:7px;}
+#hud.emd-paper .paper-objectives :is(#boss-timer,#rift-status) span {font:800 21px/1 var(--face);color:#152628;}
 #hud.emd-paper .paper-objectives :is(#boss-time,#rift-detail) {
-    font:800 48px/1 var(--face);color:#ffe7b0;background:#162b2e;padding:3px 12px;
+    font:800 24px/1 var(--face);color:#ffe7b0;background:#162b2e;padding:1.5px 6px;
 }
 #hud.emd-paper .paper-objectives :is(#rift-warning,.hud-rift-card) {color:#452f58;}
-#hud.emd-paper .match-seal .paper-objectives .hud-spawn-notice[role="status"] {white-space:pre-line; color:#842f1b;}
+#hud.emd-paper .match-seal .paper-objectives .hud-spawn-notice[role="status"] {
+    white-space:pre-line; color:#842f1b; margin-top:var(--spawn-gap);
+}
+#hud.emd-paper .match-seal .paper-objectives .hud-rift-floating {margin-top:var(--spawn-gap);}
 /* Both event readers can see the same rift. Print one announcement. */
 #hud.emd-paper .paper-objectives:has(.hud-spawn-notice:not([hidden])) .hud-rift-floating {display:none;}
 #hud.emd-paper .roster .roster-ultimate.ultimate-sweep::after {
@@ -125,12 +131,16 @@
 #hud.emd-paper [data-team-plates] .team .team-logo {
     position:absolute; inset:calc(50% - 4px) 5px auto auto; z-index:1; transform:translateY(-50%);
     box-sizing:border-box; width:var(--logo-size); height:var(--logo-size); max-width:none; max-height:none;
-    padding:3px; object-fit:contain; border:1px solid #c09650; border-radius:50%;
-    background:radial-gradient(circle,#75807b,#263c3a 75%);
-    box-shadow:0 0 0 1px #172927;
+    padding:3px; object-fit:contain; border:0; border-radius:50%;
+    background:radial-gradient(ellipse,#9dabb5a8,transparent 72%),#19252f;
+    filter:drop-shadow(0 1px 2px #05080c);
 }
 #hud.emd-paper[data-invert-left] .team.left .team-logo,
-#hud.emd-paper[data-invert-right] .team.right .team-logo {filter:invert(1);}
+#hud.emd-paper[data-invert-right] .team.right .team-logo {
+    /* The operator inverts the crest only. Compensate the two backdrop colours. */
+    background:radial-gradient(ellipse,#62544aa8,transparent 72%),#e6dad0;
+    filter:invert(1) drop-shadow(0 1px 2px #05080c);
+}
 #hud.emd-paper [data-team-plates] .team.right .team-logo { inset-inline:5px auto; }
 #hud.emd-paper .team-rejuvenator {
     position:absolute; inset:61px auto auto 87px; display:inline-flex; align-items:center;
@@ -254,8 +264,6 @@ html[data-hide-teamrejuvenators] #hud.emd-paper .team-rejuvenator {display:none;
 #hud.emd-paper .hp-scale {font:650 20px/1 var(--face);fill:#e2ebe4;color:#e2ebe4;}
 #hud.emd-paper .hp-regen {font:720 16px/1 var(--face);fill:#e4faeb;stroke-width:3px;}
 html[data-hide-regen] #hud.emd-paper .hp-regen {display:none;}
-#hud.emd-paper #health-effects {bottom:calc(100% + 15px); --effect-size:40px;}
-#hud.emd-paper #health-effects .effect-value {background:#0b1c20; color:#fff; font:700 16px/1.1 var(--face);padding:1px 4px;}
 html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden]) {
     display:block;position:absolute;inset:71px 155px auto; padding:2px; background:#112428;border:1px solid #a29171;
 }
@@ -327,7 +335,6 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
 #hud[data-off-respawn] .roster-respawn,
 #hud[data-off-stealth] :is(#protection,.stealth),
 #hud[data-off-abilityranks] #ability-slots .upgrade-pips,
-#hud[data-off-urn] :is(#urn-status,.urn-carrier),
 #hud[data-off-itemtiers] .item-tier,
 #hud[data-off-streaks] [data-streak]::before,
 #hud[data-off-streaks] [data-streak]::after,
@@ -361,8 +368,18 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
     background:none; color:var(--paper-cream); padding:0 0 0 12px;
     border-left:1px solid #827759; flex:none; min-height:23px; font-size:17px;
 }
-#hud.emd-paper #event-feed > li[data-kind^="urn"] {
-    width:max-content; max-width:min(100%, 286px); min-width:0; justify-self:end;
+#hud.emd-paper #event-feed > li:is([data-kind="midBossKilled"],[data-kind^="urn"]) {
+    width:max-content; max-width:100%; min-width:0; justify-self:end;
+}
+#hud.emd-paper #event-feed > li[data-kind^="urn"] {max-width:min(100%, 286px);}
+#hud.emd-paper #event-feed[data-portraits] li[data-kind="midBossKilled"] .event-participants {
+    justify-content:flex-start;
+}
+#hud.emd-paper #event-feed li[data-kind="midBossKilled"] .event-player {
+    flex:0 1 auto; min-width:0; max-width:none;
+}
+#hud.emd-paper #event-feed li[data-kind="midBossKilled"] .event-player-name {
+    min-width:0; overflow-wrap:anywhere;
 }
 #hud.emd-paper #event-feed[data-portraits] li[data-kind^="urn"] .event-participants {
     min-height:32px; padding:4px 9px;

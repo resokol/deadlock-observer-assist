@@ -68,6 +68,10 @@ def native_replacements(package,values,variant=None):
     for key in STOCK_PARTS:
         if values.get(key) is False:
             result[key] = True
+    # Paper 1.1.17 removed the effects dock. Use the actual installed
+    # package schema, not a stale toggle from an earlier import.
+    if package.id == 'battle-report-stock-8703' and not any(f.key == 'showProtection' for f in package.fields):
+        result['showProtection'] = True
     if 'showAbilityRanks' in values:
         result.update(dict.fromkeys(NATIVE_EFFECTS, True))
     return result

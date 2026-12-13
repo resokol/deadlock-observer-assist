@@ -193,3 +193,38 @@ test('leaves Escape, settings, and quit confirmation under stock control through
     assert.equal(next.style.opacity, '');
     assert.equal(next.FindChildTraverse('Settings').style.opacity, '');
 });
+
+test('retained old camera cannot mask a new in-eye reticle branch', () => {
+    const {hud, crosshair, tick, leave} = spectatorHud([]);
+    const branch = panel('new-camera');
+    hud.add(branch);
+    tick();
+    assert.equal(branch.style.opacity, '0.0');
+    for (let i=0; i<12; ++i) {
+        const gun = panel('gun', [panel('Dot'), panel('GunGrosshair'), panel('ammo_panel')]);
+        gun.className = 'ability_element_gun';
+        const scope = panel('crosshair', [gun, panel('stamina')]);
+        branch.add(scope);
+        tick();
+        assert.equal(crosshair.IsValid(), true);
+        for (const p of [branch, scope, gun, gun.GetChild(0), gun.GetChild(1), gun.GetChild(2)])
+            assert.equal(p.style.opacity, '', p.id);
+    }
+    const loading = panel('gameplay_hud_alive', [panel('crosshair')]);
+    const gameplay = panel('Gameplay', [loading]);
+    gameplay.className = 'gameplay_hud';
+    hud.add(gameplay);
+    tick();
+    for (const p of [gameplay, loading, loading.GetChild(0)]) assert.equal(p.style.opacity, '', p.id);
+    // The game can attach the new prefab before assigning its stock ID.
+    const orphan = panel('Gun', [panel('Dot'), panel('GunGrosshair')]);
+    orphan.className = 'ability_element_gun';
+    const owner = panel('new-scope', [orphan, panel('Ammo')]);
+    owner.paneltype = 'Citadel_AbilityHUDPanels';
+    hud.add(owner);
+    tick();
+    for (const p of [owner, orphan, ...[0,1].map(n=>orphan.GetChild(n))]) assert.equal(p.style.opacity, '', p.id);
+    leave();
+    tick();
+    assert.equal(branch.style.opacity, '');
+});

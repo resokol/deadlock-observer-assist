@@ -120,13 +120,13 @@ def test_tournament_shot_rates_use_only_exact_completed_match_metadata(tmp_path)
         return {'match_info': {'match_id': int(match_id), 'duration_s': 581, 'players': [
             {'account_id': 5003, 'hero_id': 3, 'team': 0, 'stats': [
                 {'time_stamp_s': 580, 'shots_hit': 0, 'shots_missed': 50, 'hero_bullets_hit': 50, 'hero_bullets_hit_crit': 0},
-                {'time_stamp_s': 581, 'shots_hit': 75, 'shots_missed': 25, 'hero_bullets_hit': 25, 'hero_bullets_hit_crit': 5},
+                {'time_stamp_s': 581, 'net_worth':11620, 'shots_hit': 75, 'shots_missed': 25, 'hero_bullets_hit': 25, 'hero_bullets_hit_crit': 5},
             ]},
             {'account_id': 5006, 'hero_id': 6, 'team': 1, 'stats': [
                 {'time_stamp_s': 581, 'shots_hit': 60, 'shots_missed': 40, 'hero_bullets_hit': 10, 'hero_bullets_hit_crit': 3},
             ]},
             {'account_id': 5007, 'hero_id': 7, 'team': 1, 'stats': [
-                {'time_stamp_s': 581, 'shots_hit': 0, 'shots_missed': 25, 'hero_bullets_hit': 0, 'hero_bullets_hit_crit': 0},
+                {'time_stamp_s': 581, 'net_worth':5810, 'shots_hit': 0, 'shots_missed': 25, 'hero_bullets_hit': 0, 'hero_bullets_hit_crit': 0},
             ]},
             {'account_id': 5002, 'hero_id': 2, 'team': 1, 'stats': [
                 {'time_stamp_s': 580, 'shots_hit': 10, 'shots_missed': 20, 'hero_bullets_hit': 5, 'hero_bullets_hit_crit': 1},
@@ -145,6 +145,10 @@ def test_tournament_shot_rates_use_only_exact_completed_match_metadata(tmp_path)
             break
         sleep(.01)
     assert rows[0]['players'][0]['history']['accuracy'] == .625
+    assert rows[0]['players'][0]['history']['soulsPerMinute'] == 1200
+    assert rows[0]['players'][0]['history']['soulsSamples'] == 1
+    assert rows[1]['players'][0]['history']['soulsPerMinute'] == 600
+    assert rows[0]['players'][1]['history']['soulsPerMinute'] is None
     assert abs(rows[0]['players'][0]['history']['headshotRate'] - .15) < 1e-9
     assert rows[0]['players'][0]['history']['shotSamples'] == {'accuracy': 2, 'headshotRate': 2}
     assert rows[0]['players'][1]['history']['accuracy'] is None  # Wrong side on same account+hero.
@@ -202,3 +206,19 @@ def test_current_card_result_uses_confirmed_side_not_kda():
     for winner, label in ((None,'unknown'),(3,'lost'),(2,'won')):
         frame['winningSide']=winner
         assert stats.player_card(frame)['player']['matchStatus']==label
+
+
+def test_missing_terminal_data_retries_without_erasing_measured_values():
+    from observer_assist.hero_stats import _MatchShotLookup
+    sample = {'account_id':5003,'hero_id':3,'team':0,'stats':[
+        {'time_stamp_s':600,'net_worth':12000,'shots_hit':3,'shots_missed':1},
+        {'time_stamp_s':599,'net_worth':11000}]}
+    documents = [{'match_info':{'match_id':101,'duration_s':600,'players':[sample]}}]
+    def fetch(mid):
+        if not documents:
+            raise TimeoutError
+        return documents.pop()
+    provider = _MatchShotLookup(fetch)
+    for _ in range(2):
+        provider._load(['101'])
+        assert provider.get(['101'])['101'][(5003,3,2)] == {'soulsPerMinute':1200,'accuracy':.75}

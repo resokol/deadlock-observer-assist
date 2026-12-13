@@ -284,7 +284,7 @@ class MatchState:
 
     clock: int | None = None
     sampled_at: int | None = None
-    retired_match_ids: set[str] = field(default_factory=set, init=False, repr=False)
+    retired_match_ids: dict[str, tuple] = field(default_factory=dict, init=False, repr=False)
 
     load_saved_kda: Callable | None = field(default=None, repr=False, compare=False)
     _saved_kda: tuple = field(default=(), init=False, repr=False, compare=False)
@@ -365,7 +365,25 @@ class MatchState:
                 return False
         else:
             if match_id in self.retired_match_ids:
-                return False
+                # A spectator may return to a live map after visiting another
+                # one. A delayed packet or a cached final cannot reclaim it.
+                old_clock, old_stamp, ended, previous = self.retired_match_ids[match_id]
+                if (ended or final or not has_players or snapshot.get('nativeMatchLive') is not True
+                        or snapshot.get('matchEnded') is not False or snapshot.get('matchBinding') != BOUND_END
+                        or type(stamp) is not int or old_stamp is None or stamp <= old_stamp
+                        or self.sampled_at is None or stamp <= self.sampled_at
+                        or seconds is None or old_clock is None or seconds <= old_clock):
+                    return False
+                # The first native frames can still carry a placeholder roster,
+                # or list a player on both sides. Match every previously seen
+                # slot on its own side before accepting the returning stream.
+                incoming = {t['side']: t.get('players') or [] for t in teams}
+                if not previous or any(len(side) > 6 for side in incoming.values()):
+                    return False
+                for side, known in previous.items():
+                    matches = roster_assignments(known, incoming.get(side, []), supplement=True)
+                    if sum(1 for _ in matches) != len(known):
+                        return False
             comparable_stamp = type(stamp) is int and self.sampled_at is not None
             older_stamp = comparable_stamp and stamp < self.sampled_at
             older_clock = (match_id and match_id==self.match_id and seconds is not None and
@@ -388,7 +406,11 @@ class MatchState:
         if self.final and not final and not (restarted or changed_id):
             return False
         if changed_id:
-            self.retired_match_ids.add(self.match_id)
+            identity_keys = ('accountId', '_accountId', 'name', 'heroId', 'hero')
+            roster = {side: {i: {k: p[k] for k in identity_keys if k in p} for i, p in slots.items()}
+                      for side, slots in self.players.items() if slots}
+            self.retired_match_ids[self.match_id] = (self.clock, self.sampled_at, self.final, roster)
+            self.retired_match_ids.pop(match_id, None)
         if restarted or changed_id:
             self.players = {}
             self.final = False
@@ -534,7 +556,53 @@ class MatchState:
             return False
         return self.update(merged, supplement=True)
 
+    def apply_final_awards(self, snapshot):
+        """Update an already finished display, never switch or finalize its match."""
+        if (not self.final or not self.match_id or self.match_id != snapshot.get('matchId')
+                or not bound_final(snapshot) or snapshot.get('matchEnded') is not True
+                or self.winner not in (2, 3) or self.winner != snapshot.get('winningSide')):
+            return False
+        awards = [(t['side'], p) for t in snapshot.get('teams', []) if t.get('side') in (2, 3)
+                  for p in t.get('players') or [] if isinstance(p, dict)
+                  and type(p.get('mvpRank')) is int and p['mvpRank'] in (1, 2, 3)]
+        if sum(p['mvpRank'] == 1 for _, p in awards) != 1:
+            return False
+        changes = []
+        for side, source in awards:
+            account = player_account(source)
+            matches = [(index, player) for index, player in self.players.get(side, {}).items()
+                       if source.get('heroId') and str(player.get('heroId')) == str(source['heroId'])
+                       and (account == player_account(player) if account and player_account(player)
+                            else source.get('name') and source['name'] == player.get('name'))]
+            if len(matches) != 1:
+                if source['mvpRank'] == 1:
+                    return False
+                continue
+            index, player = matches[0]
+            rank_source = (source.get('statisticsSources') or {}).get('mvpRank', 'official')
+            changes.append((side, index, source['mvpRank'], rank_source))
+        if len(set((side, index) for side, index, _, _ in changes)) != len(changes):
+            return False
+        for side, index, player in self.player_slots():
+            if 'mvpRank' in player:
+                player = {**player, 'statisticsSources':dict(player.get('statisticsSources') or {})}
+                player.pop('mvpRank')
+                player['statisticsSources'].pop('mvpRank', None)
+                self.players[side][index] = player
+        for side, index, rank, rank_source in changes:
+            player = self.players[side][index]
+            self.players[side][index] = {**player, 'mvpRank': rank, 'statisticsSources':
+                {**(player.get('statisticsSources') or {}), 'mvpRank': rank_source}}
+        return True
+
     def mvp(self):
+        if self.final:
+            # Only Rank1 is the game trophy. Rank2 and Rank3 are honorable
+            # mentions. Until confirmation keep the previous calculated leader.
+            trophy = [(side, p) for side, p in self.player_data()
+                      if type(p.get('mvpRank')) is int and p['mvpRank'] == 1]
+            if len(trophy) == 1:
+                return trophy[0]
         sides = (self.winner,) if self.final and self.winner else (2, 3)
         candidates = [(side, player) for side in sides
                       for player in self.players.get(side, {}).values()]
@@ -928,6 +996,10 @@ def run(args, *, stop=None, observe=None):
 
     def receive(kind, snapshot):
         nonlocal match_problem, last_atomic, atomic_sections
+        if kind == 'final_awards':
+            for record in snapshot:
+                state.apply_final_awards(record['snapshot'])
+            return
         if kind == 'tournament_sync':
             # Do not include tournament contents in outgoing live exports,
             # match state, or the ordinary observation JSONL.
@@ -1044,8 +1116,11 @@ def run(args, *, stop=None, observe=None):
     if endpoints and final_sink is not None:
         final_url = final_matches_endpoint(args.source)
         if final_url is not None:
+            def receive_finals(records):
+                final_sink(records)
+                incoming.put(('final_awards', records))
             sources.append(Thread(target=poll_final_matches,
-                                  args=(final_url, final_sink, stopped), daemon=True))
+                                  args=(final_url, receive_finals, stopped), daemon=True))
     intermediate_sink = getattr(args, 'intermediate_match_sink', None)
     if endpoints and intermediate_sink is not None:
         intermediate_url = intermediate_matches_endpoint(args.source)

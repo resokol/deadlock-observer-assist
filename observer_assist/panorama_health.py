@@ -287,6 +287,8 @@ def _world_feed(events):
             continue
         ids.add(identifier)
         event = {'id': identifier, 'kind': row['kind'], 'at': at}
+        if row['kind'] == 'urnDelivery' and row.get('actorFromMarker') is True:
+            event['_fromMarker'] = True
         for field, limit in (('actor', 256), ('target', 256), ('gameClock', 32)):
             value = row.get(field)
             if isinstance(value, str) and 0 < len(value) <= limit:
@@ -300,6 +302,57 @@ def _world_feed(events):
                 event[field] = value
         result.append(event)
     return result
+
+
+def _urn_deliveries(events, previous, roster):
+    """Fill an unnamed delivery only from an uninterrupted native held marker.
+
+    The sampler emits urnCarriedSeconds only for a witnessed pickup whose
+    unique minimap marker has stayed with this player. Keep the raw journal
+    separate so late native details always take precedence.
+    """
+    if not any(row['kind'] == 'urnDelivery' for row in events):
+        return events
+    known = {(e['id'], e['at'], e.get('gameClock')): e for e in previous or []
+             if e['kind'] == 'urnDelivery' and e.get('actor')}
+    roster = roster or {}
+    stamp = roster.get('sampledAt')
+    clock = clock_seconds(roster.get('gameClock'))
+    carriers = [(team.get('side'), player) for team in roster.get('teams', []) if isinstance(team, dict)
+                and isinstance(team.get('players'), list) for player in team['players']
+                if isinstance(player, dict) and player.get('carryingUrn') is True]
+
+    def resolve(row):
+        if row['kind'] != 'urnDelivery':
+            return row
+        if '_fromMarker' in row:
+            row = {k: v for k, v in row.items() if k != '_fromMarker'}
+        key = (row['id'], row['at'], row.get('gameClock'))
+        prior = known.get(key)
+        if prior and all(row.get(k, prior.get(k)) == prior.get(k) for k in ('actor', 'actorSide')):
+            return {**prior, **row}
+        at = clock_seconds(row.get('gameClock'))
+        if (row.get('actor') or len(carriers) != 1 or roster.get('matchEnded') or
+                type(stamp) is not int or not 0 <= row['at'] - stamp <= 1000 or
+                clock is None or at is None or not 0 <= at - clock <= 1):
+            return row
+        side, player = carriers[0]
+        name, duration = player.get('name'), player.get('urnCarriedSeconds')
+        if (side not in (2, 3) or row.get('actorSide', side) != side or
+                not isinstance(name, str) or not name.strip() or len(name) > 256 or
+                type(duration) is not int or not 0 <= duration <= clock or
+                row.get('durationSeconds', duration + at - clock) != duration + at - clock):
+            return row
+        # The marker can go stale between a roster and the next feed delta.
+        for other in events:
+            if other is row or not stamp <= other['at'] <= row['at']:
+                continue
+            if (other['kind'] in ('urnPickup', 'urnDelivery') or
+                    other['kind'] == 'kill' and other.get('target') == name):
+                return row
+        return {**row, 'actor': name, 'actorSide': side, 'durationSeconds': duration + at - clock}
+
+    return [resolve(row) for row in events]
 
 
 def _mid_boss_state(value):
@@ -470,7 +523,7 @@ class _SoulReadings:
         return packet
 
 
-def terminal_counters(teams, rows):
+def terminal_counters(teams, rows, match_id=None):
     """Only enrich the existing native lifecycle. Never replace its roster."""
     if not isinstance(rows,list) or not 1<=len(rows)<=12:
         return teams
@@ -484,11 +537,19 @@ def terminal_counters(teams, rows):
         if len(matches)!=1:
             return p
         row=matches[0]
+        if 'boardMatchId' in row and (not match_id or row['boardMatchId'] != match_id):
+            return p
         if p.get('heroId') and row.get('heroId'):
             if str(p['heroId'])!=str(row['heroId']):
                 return p
         elif not p.get('hero') or str(p['hero']).casefold()!=str(row.get('hero')).casefold():
             return p
+        rank = row.get('mvpRank')
+        if (match_id and row.get('boardMatchId') == match_id and type(rank) is int and rank in (1, 2, 3)
+                and sum(isinstance(q, dict) and q.get('boardMatchId') == match_id and
+                        q.get('mvpRank') == rank for q in rows) == 1):
+            # The award can be visible before the numeric labels resolve.
+            p = {**p, 'mvpRank': rank, 'statisticsSources': {**p.get('statisticsSources', {}), 'mvpRank': 'panorama'}}
         if not all(type(row.get(k)) is int and 0<=row[k]<=1000 and
                    (type(p.get(k)) is not int or row[k]>=p[k]) for k in totals):
             return p
@@ -537,7 +598,7 @@ class PanoramaHealthLog:
         self._native_end_evidence = self._native_end_winner = None
         self._rift = self._rift_time = None
         self._mid_boss = self._mid_boss_time = self._roster_time = None
-        self._world_events = self._world_feed_time = None
+        self._world_events = self._display_events = self._world_feed_time = None
         self._minimap = None
         self._director_map = None
         self._minimap_state = self._minimap_state_time = None
@@ -794,7 +855,7 @@ class PanoramaHealthLog:
         if self._mid_boss_time is not None and now - self._mid_boss_time <= boss_lifetime:
             objectives['midBoss'] = self._mid_boss
         if self._world_feed_time is not None and now - self._world_feed_time <= WORLD_FEED_LIFETIME:
-            objectives['events'] = self._world_events
+            objectives['events'] = self._display_events
         if objectives:
             return {**(snapshot or {'version': 1, 'teams': [], 'selected': {}}), **objectives}
         return snapshot
@@ -876,7 +937,7 @@ class PanoramaHealthLog:
         self._native_end_evidence = self._native_end_winner = None
         self._rift = self._rift_time = None
         self._mid_boss = self._mid_boss_time = self._roster_time = None
-        self._world_events = self._world_feed_time = None
+        self._world_events = self._display_events = self._world_feed_time = None
         self._minimap_state = self._minimap_state_time = None
         self._stream = self._roster = self._frame = self._frame_time = None
         self._native_match_missing = False
@@ -911,7 +972,7 @@ class PanoramaHealthLog:
         base=self._lifecycle_rosters.get(key) or prior or {}
         teams=(previous or {}).get('teams') or base.get('teams') or packet.get('teams') or []
         if lifecycle is not None and packet.get('terminalPlayers'):
-            teams=terminal_counters(teams,packet['terminalPlayers'])
+            teams=terminal_counters(teams,packet['terminalPlayers'],ident)
         # The end screen may reuse all twelve slots with different names and zero counters.
         # The last live roster belongs to this exact lifecycle; never substitute the end screen.
         final={'version':1,'matchId':ident,'matchEnded':True,'final':True,
@@ -1071,6 +1132,10 @@ class PanoramaHealthLog:
         if kind in ('world-feed', 'world-feed-delta'):
             events = _world_feed(packet.get('events'))
             if events is not None:
+                terminal = self._lifecycle_ends.get(lifecycle) or {}
+                ended_at = terminal.get('terminalSampledAt') or self._native_end_stamp
+                if type(ended_at) is int:
+                    events = [row for row in events if row['kind'] != 'urnDelivery' or row['at'] <= ended_at]
                 if kind == 'world-feed-delta':
                     # Preserve the first confirmed event identity/time while
                     # accepting late verified details from the same native row.
@@ -1078,6 +1143,15 @@ class PanoramaHealthLog:
                     for event in events:
                         prior = journal.get(event['id'])
                         if prior is not None:
+                            # A real persona label can appear a tick after an
+                            # anonymous IdolReturned. Correct only this precise
+                            # inferred event, keeping its original lifetime.
+                            if (prior.get('_fromMarker') and event['kind'] == 'urnDelivery'
+                                    and not event.get('_fromMarker') and prior['at'] == event['at']
+                                    and event.get('gameClock') == prior.get('gameClock')
+                                    and (event.get('actor') or event.get('actorSide') not in (None, prior.get('actorSide')))):
+                                prior = {k:v for k,v in prior.items()
+                                         if k not in ('actor','actorSide','durationSeconds','_fromMarker')}
                             if any(key in prior and key in event and prior[key] != event[key]
                                    for key in ('kind', 'actor', 'target', 'actorSide', 'targetSide')):
                                 continue
@@ -1086,6 +1160,9 @@ class PanoramaHealthLog:
                                 event['gameClock'] = prior['gameClock']
                         journal[event['id']] = event
                     events = list(journal.values())[-12:]
+                roster = self._roster if (self._native_end_time is None and self._roster_time is not None
+                                          and now - self._roster_time <= NATIVE_ROSTER_GRACE) else None
+                self._display_events = _urn_deliveries(events, self._display_events, roster)
                 self._world_events = events
                 self._world_feed_time = now if events else None
             return

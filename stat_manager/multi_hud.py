@@ -504,6 +504,11 @@ def run_parallel(args,store,stop,observe,*,selection,tournament_provider,season,
                     try:
                         if records:
                             (store.ingest_game_final_matches if kind=='final' else store.ingest_intermediate_matches)(records)
+                            if kind == 'final':
+                                for record in records:
+                                    match = state.matches.get(record['snapshot']['matchId'])
+                                    if match:
+                                        match.capture.state.apply_final_awards(record['snapshot'])
                             observe('history','final' if kind=='final' else None)
                         archive_cursor[key]=(value['archiveId'],value['nextCursor'])
                         if value['records']: due[key]=now

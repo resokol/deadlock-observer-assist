@@ -515,13 +515,14 @@ def _totals(group):
             for k in METRICS if k!='souls_per_minute'}
 
 
-def _rich_rows(store, match_ids):
+def _rich_rows(store, match_ids, *, archives=None):
     """Only previously confirmed exact match/account/side/hero Gold extras."""
     from .history import _account
     allowed=('heroName','accuracy','headshotRate','killParticipation','selfHealing','inventoryGameSeconds','lastSeenInventory',
              'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout', 'nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds')
     merged={}
-    archives = store.final_matches(next(iter(match_ids))) if len(match_ids)==1 else store.final_matches()
+    if archives is None:
+        archives = store.final_matches(next(iter(match_ids))) if len(match_ids)==1 else store.final_matches()
     for archive in archives:
         mid=archive['matchId']
         if mid not in match_ids:
@@ -633,7 +634,11 @@ def compact_final_match_table(store, match_id, view, *, stable=False, result=Non
            'duration_seconds': match.get('duration_seconds'),
            **(result if result is not None else match_result_context(store, match))}
     ctx.update({k:match.get(k) for k in ('first_blood_player','first_blood_side','first_blood_seconds')})
-    rich = dict(_rich_rows(store, {match_id})) if view != 'teams' else {}
+    if view == 'mvp':
+        archives = store.final_matches(match_id)
+        rich = dict(_rich_rows(store, {match_id}, archives=archives))
+    else:
+        rich = dict(_rich_rows(store, {match_id})) if view != 'teams' else {}
     rows = []
     def present(value):
         if type(value) is float:
@@ -672,14 +677,18 @@ def compact_final_match_table(store, match_id, view, *, stable=False, result=Non
     if view=='mvp':
         from .stat_manager import MatchState
         state=MatchState()
+        state.match_id=str(match_id)
         state.winner=match['winning_side']
         state.final=True
         for row in rows:
             side=row['side']
             slots=state.players.setdefault(side,{})
-            slots[len(slots)]={**row,'heroDamage':row['hero_damage'],'objectiveDamage':row['objective_damage']}
+            slots[len(slots)]={**row,'heroDamage':row['hero_damage'],'objectiveDamage':row['objective_damage'],
+                               'heroId':row['hero_id'],'accountId':row['account_id']}
+        for archive in archives:
+            state.apply_final_awards(archive['snapshot'])
         choice=state.mvp() if state.winner else None
-        rows=[choice[1]] if choice else []
+        rows=[{k:v for k,v in choice[1].items() if k not in ('mvpRank','heroId','accountId','statisticsSources')}] if choice else []
     columns = final_columns(view) if stable else tuple(k for k in dict.fromkeys(k for row in rows for k in row)
                     if any(row.get(k) is not None and row.get(k) != '' for row in rows))
     return columns, [[present(row.get(k)) for k in columns] for row in rows]

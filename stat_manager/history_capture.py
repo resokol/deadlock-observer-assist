@@ -103,6 +103,11 @@ class HistoryCapture:
             return self.state.update({'teams': self.teams(slots)}, supplement=True)
         match_id = str(match_id)
         old_id = self.state.match_id
+        # Reject the transient 7+6 cut before roster_slots truncates each side.
+        if match_id in self.state.retired_match_ids and any(
+                len(t['players']) > 6 for t in frame.get('teams') or ()
+                if isinstance(t, dict) and isinstance(t.get('players'), list)):
+            return False
         if match_id != old_id and not slots:
             return False
         if not any((slots, frame.get('final'), frame.get('matchEnded'),frame.get('startedAt'), frame.get('startTime'))):

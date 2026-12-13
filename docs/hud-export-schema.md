@@ -1,6 +1,12 @@
 # HUD Manager data export — schema v1
 
+HUD 0.4.99 and Stat 1.0.92 retain the optional integer `mvpRank` in the final player records inside `hud_game_finals.payload` and `hud_final_matches.payload`. The bound post-game board and coordinator metadata (`match_info.players[].mvp_rank`) can supply the award. Only a single Rank1 selects the official MVP. A missing or ambiguous award keeps the existing estimate until confirmation. Corrections apply to the same match and player. SQLite columns, the MVP dataset and Sheets columns stay unchanged.
+
+For urn delivery, `actor` and `actorSide` identify the confirmed carrier at delivery. An observed pickup can supply `durationSeconds`. Late label corrections retain the event ID and time. The spectator target is independent of the delivery. Events after a verified match end are excluded.
+
 HUD 0.4.98 adds optional fields to existing overlay payloads. Alt+2 teams may include winRate (fraction from confirmed tournament results). Alt+3 player.matchStatus is live, won, lost or unknown. A live result is never a loss. ultimate.sweepDegrees is the measured angle of the ability mask. A cooldown derived from its motion carries estimated=true and source=panoramaSweep. These presentation fields require no SQLite migration.
+
+Alt+2 history.soulsSamples counts measured souls/minute samples alongside shotSamples.accuracy and shotSamples.headshotRate. Missing rates remain null. The Alt+3 live percentage uses (kills + assists) / (kills + deaths + assists) only in the display. Tournament winRate and stored match outcomes retain their original meaning. Stat can resume an unfinished map after a spectator cut when native-lifecycle-v2 proves a newer live frame with advancing game time. No table or binding changes are required.
 
 The versioned export is a point-in-time copy of the data known **locally**
 to HUD Manager; it is not a replay parser or a complete event log. It does

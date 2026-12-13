@@ -68,7 +68,7 @@ def _match_metadata(match_id, *, disable_steam=False):
         return json.loads(response.read(32 * 1024 * 1024))
 
 
-def _final_shot_rates(document, match_id):
+def _final_shot_rates(document, match_id, *, include_economy=False):
     """Game coordinator counters, not an estimate from incomplete replay hits."""
     info = document.get('match_info') if isinstance(document, dict) else None
     if not isinstance(info, dict) or str(info.get('match_id')) != match_id:
@@ -95,8 +95,9 @@ def _final_shot_rates(document, match_id):
         if not isinstance(samples, list) or not samples:
             continue
         # The official final sample for a completed match is stamped duration_s.
-        final = samples[-1]
-        if not isinstance(final, dict) or final.get('time_stamp_s') != duration:
+        final = next((s for s in reversed(samples) if isinstance(s, dict)
+                      and count(s.get('time_stamp_s')) == duration), None)
+        if final is None:
             continue
         hit, missed, bullets, crit = (count(final.get(key)) for key in (
             'shots_hit', 'shots_missed', 'hero_bullets_hit', 'hero_bullets_hit_crit'))
@@ -105,6 +106,14 @@ def _final_shot_rates(document, match_id):
             row['accuracy'] = hit / (hit + missed)
         if bullets and crit is not None and crit <= bullets:
             row['headshotRate'] = crit / bullets
+        if include_economy:
+            # Same terminal counter as Stat's official_final. Never derive
+            # the rate from a rounded label or an earlier relay frame.
+            worth = count(final.get('net_worth'))
+            if worth is None:
+                worth = count(player.get('net_worth'))
+            if worth is not None and worth <= 1_000_000_000:
+                row['soulsPerMinute'] = worth * 60 / duration
         if row:
             rates[key] = row
     return {key: value for key, value in rates.items() if key[0] not in duplicate_accounts}
@@ -132,13 +141,18 @@ class _MatchShotLookup:
         try:
             for ident in identifiers:
                 try:
-                    rates = _final_shot_rates(self._fetch(ident), ident)
+                    rates = _final_shot_rates(self._fetch(ident), ident, include_economy=True)
                 except (OSError, ValueError, TypeError):
-                    rates = {}
+                    rates = None
                 with self._lock:
                     # Missing metadata may be delayed after the match, including
                     # private lobbies that never publish it. Retry sparingly.
-                    self._cache[ident] = rates, float('inf') if rates else monotonic() + 300
+                    if rates is None:
+                        # Keep verified counters through a transient API outage.
+                        rates = self._cache.get(ident, ({},))[0]
+                    complete = len(rates) == 12 and all('accuracy' in r and 'headshotRate' in r and
+                                                        'soulsPerMinute' in r for r in rates.values())
+                    self._cache[ident] = rates, float('inf') if complete else monotonic() + 300
                     while len(self._cache) > 2048:
                         self._cache.pop(next(iter(self._cache)))
         finally:

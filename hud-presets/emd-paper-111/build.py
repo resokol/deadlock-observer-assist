@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.15 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.17 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.15'
+NAME = 'EMD.ONE · Paper 1.1.17'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -27,10 +27,10 @@ def english(data, kind):
 
 def panel_data(data):
     panel = json.loads(data)
-    panel['paperSwitches'] = [key for key in OPTIONAL_SWITCHES if key != 'showBuffs']
+    panel['paperSwitches'] = [key for key in OPTIONAL_SWITCHES if key not in ('showBuffs', 'showUrn')]
     # Reuse the slot of the obsolete, ignored damage meter. One bit per side
     # keeps the ZIP readable by managers with a 64-field panel schema.
-    panel['fields'] = [f for f in panel['fields'] if f['key'] != 'showDamageMeters']
+    panel['fields'] = [f for f in panel['fields'] if f['key'] not in ('showDamageMeters', 'showProtection')]
     panel['fields'].append(dict(key='teamLogoInversion', group='Логотипы команд',
                                 label='Инверсия лого (0 — нет, 1 — слева, 2 — справа, 3 — оба)',
                                 type='number', min=0, max=3, default=0))
@@ -39,8 +39,6 @@ def panel_data(data):
         key = field['key']
         if key in defaults:
             field['default'] = defaults[key]
-        elif key == 'showProtection':
-            field['label'] = 'Щиты героя'
         elif key == 'showPaperMinimap':
             field['label'] = 'Миникарта в окне захвата'
     panel['fields'].append(dict(key='showTeamLogos', label='Логотипы команд', group='Верхняя панель',
@@ -61,7 +59,9 @@ def html_data(data):
         html = replace_once(html, '<div class="match-seal">', '<div class="match-seal">' + badge)
     html = replace_once(html, '<div><dt>Total souls</dt><dd id="total-souls-value">—</dd></div>',
                         '<div><dt>Available</dt><dd id="available-souls">—</dd></div>')
-    html = replace_once(html, '<div id="player-buffs" class="player-buffs" aria-label="Bridge buffs" hidden></div>', '')
+    # Shield amounts, carried-urn timer and buffs stay with the native renderer.
+    start = html.index('<div id="health-effects"')
+    html = html[:start] + html[html.index('<div id="health" hidden>', start):]
     html = replace_once(html, '<div class="utility-dock"></div>',
                         '<div class="utility-dock"></div><div id="ammo" hidden>AMMO <b id="ammo-value"></b></div>')
     return replace_once(html, '<link rel="stylesheet" href="paper.css">',
@@ -135,7 +135,15 @@ def overlay_data(data):
     data = "import { fitPaperNames } from './roster-names.js';\n" + data
     data = replace_once(data, "for (const name of document.querySelectorAll('.roster .name')) fitPlayerName(name, 'roster');",
                         "fitPaperNames();")
-    return english(data, 'application/javascript')
+    data = replace_once(data, "import { renderPlayerEffects } from '/hud-player-effects.js';", '')
+    data = replace_once(data, '        renderPlayerEffects(state);', '')
+    # Keep the feed glyph, not a second carrier icon on either portrait.
+    start = data.index('function paintUrnCarrier(')
+    data = data[:start] + data[data.index('function rosterHealth(', start):]
+    data = replace_once(data, '    paintUrnCarrier(frame, player.carryingUrn, catalog);', '')
+    data = replace_once(data, "        paintUrnCarrier(frame, !node('health-effects') && player.carryingUrn, catalog);", '')
+    data = english(data, 'application/javascript')
+    return replace_once(data, "event.kind==='urnDelivery' && !event.actor && !event.teamName ? label+' · '+'Carrier unknown' : label", "label")
 
 
 def paper_data(data):
@@ -202,7 +210,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.15')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.17')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()
@@ -214,6 +222,8 @@ def build(destination):
                     data = paper_data(data.decode()).encode()
                 elif name == 'battle-report.js':
                     script = replace_once(data.decode(), "'MatchBar', 'TeamNames',", "'MatchBar', 'TeamLogos', 'TeamNames',")
+                    script = replace_once(script, "vitals.append(node('health-effects'), node('health'), node('stamina'));",
+                                          "vitals.append(node('health'), node('stamina'));")
                     script = replace_once(script, "fillFacts(node('protection'), settings.showProtection",
                                           "fillFacts(node('protection'), settings.showStealth")
                     script = replace_once(script, "    node('total-souls-value').textContent = display(observedTotalSouls(state.telemetry, observed));", "")
@@ -228,7 +238,7 @@ def build(destination):
                     data = script.encode()
                 elif name == 'overlay.css':
                     css = replace_once(data.decode(), 'html[data-hide-protection] :is(#shield-status, #protection, #player-stealth),',
-                                       'html[data-hide-protection] #shield-status,')
+                                       '')
                     data = replace_once(css,
                         'html[data-hide-playercard] :is(#player-details, .vitals-dock),',
                         'html[data-hide-playercard] .player-line,').encode()

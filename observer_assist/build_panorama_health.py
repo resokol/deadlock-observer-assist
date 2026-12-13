@@ -175,15 +175,15 @@ def with_hero_reader(script):
         reader = (directory / 'roster_loadout.js').read_bytes().replace(b'\r\n', b'\n').rstrip()
         script = script[:script.index(begin)] + reader[reader.index(begin):] + script[tail:]
     sampler = (directory / 'health_sampler.js').read_bytes().replace(b'\r\n', b'\n')
-    for start, end in ((b'function abilitySlots(', b'function hasAncestorClass('),
+    for start, end in ((b'// The stock reticle contains', b'const maps = new Set([minimap]);'),
+                       (b'function updateNativeFeed(', b'function rosterHealth('),
+                       (b'function abilitySlots(', b'function hasAncestorClass('),
+                       (b'function terminalPlayers(', b'function selectedResources('),
                        (b'function selectedResources(', b'function clockSeconds(')):
         if script.count(start) == script.count(end) == 1 and script.index(start) < script.index(end):
             script = script[:script.index(start)] + sampler[sampler.index(start):sampler.index(end)] + script[script.index(end):]
     # Also upgrade existing full-mode Windows templates.
     end_hook = b"logTelemetry({version: 1, kind: 'match-end', stream: session,"
-    if b'function terminalPlayers(' in script and b'function readQuickBuy(' not in script:
-        start, end = b'function readQuickBuy(', b'function selectedResources('
-        script = script.replace(end, sampler[sampler.index(start):sampler.index(end)] + end)
     if b'function terminalPlayers(' not in script and script.count(end_hook)==1 and b'const observedIdentity =' in script:
         helper = sampler[sampler.index(b'function terminalPlayers('):sampler.index(b'function selectedResources(')]
         script = script.replace(b'function selectedResources(',helper+b'function selectedResources(')

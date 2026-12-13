@@ -222,17 +222,44 @@ const nativeHudOptions = null;
             root.FindChildTraverse('PausedInfo')?.FindChildTraverse('PausedGameContainer') ?? null;
         // The stock reticle contains weapon/hero-specific children. Preserve its branch
         // and let the native view_is_in_eye rules decide when those children appear.
-        const crosshair = wantsMinimapOnly ? root.FindChildTraverse('crosshair') : null;
-        const samePanels = appliedMap === minimap && appliedPause === pause && appliedCrosshair === crosshair;
-        if (samePanels && now < nextHudRefresh) return;
-        nextHudRefresh = now + 200;
         const hud = activeHud(minimap);
-        const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions) : {show: [], hide: []};
+        const crosshair = wantsMinimapOnly ? hud.FindChildTraverse('crosshair') : null;
+        const samePanels = appliedMap === minimap && appliedPause === pause && appliedCrosshair === crosshair;
+        if (samePanels && updateHud.selection === selection && now < nextHudRefresh) return;
+        updateHud.selection = selection;
+        nextHudRefresh = now + 200;
+        // A previous spectator's crosshair may still be attached. Keep the
+        // whole live branch even while its hero-specific children are loading.
+        // Never set opacity/visibility on the game's own sight geometry.
+        const scopes = new Set();
+        if (wantsMinimapOnly || nativeHudOptions?.elements?.showCrosshair === false) {
+            const first = crosshair || hud.FindChildTraverse('crosshair');
+            if (validPanel(first)) scopes.add(first);
+            for (const gameplay of hud.FindChildrenWithClassTraverse?.('gameplay_hud') || []) {
+                const sight = gameplay?.FindChildTraverse('gameplay_hud_alive')?.FindChildTraverse('crosshair');
+                if (validPanel(sight)) scopes.add(sight);
+            }
+            for (const gun of hud.FindChildrenWithClassTraverse?.('ability_element_gun') || []) {
+                if (!validPanel(gun)) continue;
+                let scope = gun;
+                for (let owner = gun.GetParent(); validPanel(owner) && owner !== hud; owner = owner.GetParent()) {
+                    if (owner.id !== 'crosshair' && owner.paneltype !== 'Citadel_AbilityHUDPanels') continue;
+                    scope = owner;
+                    break;
+                }
+                scopes.add(scope);
+            }
+        }
+        const {show, hide} = nativeHudOptions ? doaNativeHudPanels(hud, minimap, nativeHudOptions, scopes)
+            : {show: [], hide: []};
+        if (wantsMinimapOnly) for (const scope of scopes) {
+            if (scope !== crosshair && !show.includes(scope)) show.push(scope);
+        }
         // Opacity suppression preserves progress readings for custom meters.
         // Keep both native branches when the operator disables custom HP.
         const nativeHealth = ['objectives_health_friendly', 'objectives_health_enemy']
             .map(id => hud.FindChildTraverse(id))
-            .filter(panel => validPanel(panel) && panel.paneltype === 'TeamObjectiveHealthPanel');
+            .filter(validPanel);
         // A live renderer may attach under another layout while the previous
         // minimap_persp is still valid. Hiding that renderer's parent makes the
         // entire map disappear, even though its own opacity is untouched.
@@ -759,7 +786,10 @@ const nativeHudOptions = null;
         // Brief HUD/layout gaps are not new events. Leave the old journal
         // at its original TTL; never renew it while the source is missing.
         if (!feed && (hud === nativeFeedHud || !hud)) {
-            if (activeUrnCarrier && urnCarry) urnCarry.timerValid = false;
+            if (activeUrnCarrier && urnCarry) {
+                urnCarry.timerValid = false;
+                urnCarry.confirmed = null;
+            }
             activeUrnCarrier = readUrnCarrier ? readUrnCarrier(minimap, null, null, null, null) : null;
             return;
         }
@@ -782,7 +812,13 @@ const nativeHudOptions = null;
             if (changed) logTelemetry({version: 1, kind: 'world-feed', stream: session, events: []});
         }
         let newPickup = null;
-        let delivered = false;
+        let delivered = false, dropped = false;
+        // A pickup and the marker can be laid out on different ticks. Never
+        // assign a delivery to a previous marker when a different one is up.
+        const heldMarkers = players => players.filter(p => p.BHasClass('PlayerIsHoldingIdol') &&
+            validPanel(p.FindChildTraverse('HeldIdolImage')));
+        const playerMarkers = () => minimap.FindChildrenWithClassTraverse('map_button')
+            .filter(p => validPanel(p) && p.visible !== false && p.BHasClass('player'));
         if (feed?.IsValid()) {
             const currentRows = new Map();
             const send = event => {
@@ -813,7 +849,18 @@ const nativeHudOptions = null;
                     // a second kill or a longer display lifetime.
                     const merged = {...prior.entry};
                     for (const [key, value] of Object.entries(entry)) if (value != null) merged[key] = value;
-                    const event = prior.event ? {...prior.event, ...merged} : null;
+                    const event = prior.event ? {...prior.event} : null;
+                    if (event) for (const [key, value] of Object.entries(merged)) {
+                        if (value != null) event[key] = value;
+                    }
+                    if (event?.actorFromMarker && (merged.actor || merged.actorSide && merged.actorSide !== prior.event.actorSide)) {
+                        if (merged.actor !== prior.event.actor || merged.actorSide && merged.actorSide !== prior.event.actorSide) {
+                            event.actor = merged.actor;
+                            event.actorSide = merged.actorSide;
+                            delete event.durationSeconds;
+                        }
+                        delete event.actorFromMarker;
+                    }
                     currentRows.set(row, {entry: merged, event});
                     if (event && JSON.stringify(event) !== JSON.stringify(prior.event)) {
                         const at = nativeFeedEvents.findIndex(old => old.id === event.id);
@@ -829,20 +876,37 @@ const nativeHudOptions = null;
                     continue;
                 }
                 const event = {...entry, id: session + ':feed:' + ++nativeFeedSequence, at: now, gameClock};
+                // A returned idol can also be emitted by world teardown,
+                // after the actual end screen. It is not a player delivery.
+                if (entry.kind === 'urnDelivery' && matchEnded) continue;
+                if (entry.kind === 'kill' && urnCarry && event.target === urnCarry.name &&
+                        (!event.targetSide || event.targetSide === urnCarry.side)) {
+                    urnCarry = newPickup = null;
+                    dropped = true;
+                }
                 if (entry.kind === 'urnPickup') {
-                    delivered = false;
+                    delivered = dropped = false;
                     newPickup = sameFeed ? {name: entry.actor, side: entry.actorSide} : null;
                     urnCarry = sameFeed && entry.actor && entry.actorSide && seconds !== null
-                        ? {name: entry.actor, side: entry.actorSide, seconds} : null;
+                        ? {name: entry.actor, side: entry.actorSide, seconds, at: now, map: minimap} : null;
                 } else if (entry.kind === 'urnDelivery') {
                     newPickup = null;
                     delivered = true;
-                    // A team-only event can be attributed only when the last
-                    // confirmed held marker and the delivery side agree.
-                    if (!event.actor && event.actorSide && activeUrnCarrier?.side===event.actorSide &&
-                        urnCarry?.name===activeUrnCarrier.name && urnCarry.side===event.actorSide)
-                        event.actor=activeUrnCarrier.name;
-                    if (urnCarry && seconds !== null && seconds >= urnCarry.seconds &&
+                    // The marker usually vanishes one layout tick before
+                    // IdolReturned. Use the last verified holder of THIS pickup,
+                    // independent of who is being spectated.
+                    const held = urnCarry?.confirmed;
+                    const present = held ? heldMarkers(playerMarkers()) : [];
+                    if (held && held.map === minimap && now >= held.at && now-held.at <= 1000 &&
+                            seconds !== null && seconds >= held.seconds && seconds-held.seconds <= 1 &&
+                            (!present.length || present.length === 1 && present[0] === held.marker) &&
+                            (!event.actor || event.actor === urnCarry.name) &&
+                            (!event.actorSide || event.actorSide === urnCarry.side)) {
+                        if (!event.actor) event.actorFromMarker = true;
+                        event.actor = urnCarry.name;
+                        event.actorSide = urnCarry.side;
+                    }
+                    if (Number.isInteger(urnCarry?.seconds) && seconds !== null && seconds >= urnCarry.seconds &&
                             urnCarry.name === event.actor && urnCarry.side === event.actorSide) {
                         event.durationSeconds = seconds - urnCarry.seconds;
                     }
@@ -861,11 +925,9 @@ const nativeHudOptions = null;
             const seek = clock !== null && lastCarrierClock !== null && clock < lastCarrierClock;
             lastCarrierClock = clock;
             const canTrack = sameFeed && validPanel(feed) && !seek && !matchEnded && isSpectating(minimap);
-            const players = canTrack ? minimap.FindChildrenWithClassTraverse('map_button')
-                .filter(p => validPanel(p) && p.visible !== false && p.BHasClass('player')) : [];
-            const holders = players.filter(p => p.BHasClass('PlayerIsHoldingIdol') &&
-                validPanel(p.FindChildTraverse('HeldIdolImage')));
-            const marker = !delivered && holders.length === 1 ? holders[0] : null;
+            const players = canTrack ? playerMarkers() : [];
+            const holders = heldMarkers(players);
+            const marker = !delivered && !dropped && holders.length === 1 ? holders[0] : null;
             const team = marker && minimapMarkerTeam(marker);
             const side = team === 'left' ? 2 : team === 'right' ? 3 : null;
             let selected = null;
@@ -877,7 +939,24 @@ const nativeHudOptions = null;
                     selected = {name, side};
             }
             const previousCarrier=activeUrnCarrier;
+            if (marker && !newPickup && urnCarry?.map === minimap && !urnCarry.sawMarker &&
+                    now >= urnCarry.at && now-urnCarry.at <= 1000 && clock !== null &&
+                    clock >= urnCarry.seconds && clock-urnCarry.seconds <= 1) {
+                newPickup = {name:urnCarry.name, side:urnCarry.side};
+            }
+            if (urnCarry && holders.length) urnCarry.sawMarker = true;
             activeUrnCarrier = readUrnCarrier(minimap, marker, side, newPickup, selected);
+            if (activeUrnCarrier?.name && clock !== null) {
+                // A new holder can be independently verified by the stock
+                // marker and two matching selections even without a pickup.
+                // Keep the name, never borrow another player's pickup time.
+                if (activeUrnCarrier.name !== urnCarry?.name || activeUrnCarrier.side !== urnCarry?.side) {
+                    urnCarry = {...activeUrnCarrier, timerValid:false};
+                }
+                urnCarry.confirmed = {map:minimap, marker, at:now, seconds:clock};
+            } else if (urnCarry && (!canTrack || holders.length)) {
+                urnCarry.confirmed = null;
+            }
             // The marker can vanish before the delivery row arrives. Preserve
             // the pickup timestamp for the feed but stop showing a live timer.
             if (previousCarrier && !activeUrnCarrier && !newPickup && urnCarry) urnCarry.timerValid = false;
@@ -1099,7 +1178,10 @@ const nativeHudOptions = null;
                 doaPlayerVariable(board.GetParent(), '{i:match_id}'));
             const result = [];
             for (const [side,team] of [[2,'TeamFriendly'],[3,'TeamEnemy']]) {
-                const post = board && boardId && boardId === matchIdentity;
+                // When only HUD Manager knows the Match ID, send the board's
+                // own ID for the lifecycle reader to check. Never trust a
+                // name or a simply open history panel as match evidence.
+                const post = board && /^[1-9]\d{7,19}$/.test(boardId) && (!matchIdentity || boardId === matchIdentity);
                 const cards = post ? board.FindChildTraverse('Team'+(side-1))?.FindChildrenWithClassTraverse('PlayerRow')
                     : doaSpectatorCards(top?.FindChildTraverse(team));
                 for (const card of cards || []) {
@@ -1109,7 +1191,14 @@ const nativeHudOptions = null;
                         continue;
                     }
                     const name = doaPanelField(card,'PlayerName') || doaPlayerVariable(card.GetParent(),'{s:player_name}');
-                    const row = {side,name,hero:doaPanelField(card,'HeroName')};
+                    const row = {side,name,hero:doaPanelField(card,'HeroName'),boardMatchId:boardId};
+                    // Valve uses MVP_Rank1 for the trophy. Rank2 and Rank3
+                    // share the honorable-mention image, present on every row.
+                    const owner = card.GetParent();
+                    if (owner?.BHasClass('Player')) {
+                        const ranks = [1,2,3].filter(rank => owner.BHasClass('MVP_Rank'+rank));
+                        if (ranks.length === 1) row.mvpRank = ranks[0];
+                    }
                     const id = doaPlayerVariable(card.GetParent(),'{i:hero_id}');
                     if (/^[1-9]\d{0,6}$/.test(id)) row.heroId=Number(id);
                     for (const [key,label,token] of [['kills','KillsValue','player_kills'],['deaths','DeathsValue','player_deaths'],

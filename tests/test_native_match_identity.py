@@ -140,6 +140,20 @@ def test_repair_wrong_unbound_final_with_known_winner_and_immediate_checkpoint(t
         finally: bridge.close();dsm.close()
 
 
+def test_exact_board_awards_never_come_from_open_history_or_the_wrong_hero():
+    from observer_assist.panorama_health import terminal_counters
+    mid = '153689658'
+    teams = [dict(side=2, players=[dict(name='Dimov', heroId=72), dict(name='ABL', heroId=31)])]
+    mvp = dict(boardMatchId=mid, side=2, name='Dimov', heroId=72, mvpRank=1)
+    svp = dict(boardMatchId=mid, side=2, name='ABL', heroId=31, mvpRank=2)
+    result = terminal_counters(teams, [svp, mvp], mid)
+    assert [p['mvpRank'] for p in result[0]['players']] == [1, 2]
+    assert terminal_counters(teams, [svp, mvp], '153689659') == teams
+    assert terminal_counters(teams, [dict(svp, mvpRank=1), mvp], mid) == teams
+    assert terminal_counters(teams, [dict(mvp, heroId=31)], mid) == teams
+    assert terminal_counters(teams, [dict(mvp, mvpRank=True)], mid) == teams
+
+
 def test_terminal_kda_from_panorama_survives_held_cards_and_delayed_relay(tmp_path):
     from observer_assist.hud_kda import fill_kda
     from observer_assist.hud_match_backup import MatchBackup

@@ -140,6 +140,40 @@ def test_missing_result_keeps_slow_retrying_past_initial_schedule():
         lookup.close()
 
 
+def test_award_can_arrive_after_winner_and_rate_limit_without_reannouncing(monkeypatch):
+    from urllib.error import HTTPError
+    from stat_manager import final_queue
+    from threading import Event
+    calls, winners, panels = [], [], []
+    throttled = Event()
+    def retry(error, now):
+        assert error.code == 429 and error.headers['Retry-After']=='141'
+        throttled.set()
+        return .12
+    monkeypatch.setattr(final_queue, 'retry_delay', retry)
+    def fetch(ident):
+        calls.append((ident,monotonic()))
+        if len(calls)==1:
+            raise HTTPError('https://example.invalid/',429,'Slow down',{'Retry-After':'141'},None)
+        return response(ident,players=[dict(mvp_rank=2 if len(calls)==2 else 1)])
+    def counters(ident, document):
+        panels.append(document['match_info']['players'][0]['mvp_rank'])
+        return panels[-1]==1
+    record=final(matchBinding='native-lifecycle-v2',winningSide=2,
+                 teams=[dict(side=2,players=[dict(heroId=79,_accountId=21)])])
+    lookup=FinalWinnerLookup(fetch,lambda *args:winners.append(args),on_counters=counters,retry_delays=(.01,))
+    try:
+        assert lookup.observe('108575009',record)
+        assert throttled.wait(1)
+        assert not lookup.observe('108575009',record)
+        until(lambda: panels==[2,1])
+        assert winners==[('108575009',2)]
+        assert calls[1][1]-calls[0][1] >= .11
+        assert not lookup.observe('108575009',record)
+    finally:
+        lookup.close()
+
+
 def test_legacy_terminal_with_wrong_known_winner_is_reconciled_only_explicitly():
     calls, repairs, winners = [], [], []
     def fetch(ident):
@@ -256,3 +290,89 @@ def test_delayed_final_is_enriched_by_exact_account_side_hero_and_end_time(tmp_p
             row=dict(zip(cols,rows[0]))
             assert [row[k] for k in ('kills','deaths','assists','hero_damage','objective_damage','healing','souls')]==[11,1,14,16500,11020,2900,26010]
             assert json.loads(row['build_item_ids'])==[4000000000] and row['item_1']==4000000000
+
+
+def test_mvp_rank_beats_formula_and_survives_native_and_stat_restarts(tmp_path):
+    """Match 153689658. The formula preferred Shiv to the official Rem."""
+    from contextlib import closing
+    from copy import deepcopy
+    from observer_assist.hud_match_backup import MatchBackup
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    from stat_manager.history import HistoryStore
+    from stat_manager.stat_manager import MatchState
+    from stat_manager.tournament_exports import compact_final_match_table
+
+    mid = '153689658'
+    players = [
+        dict(name='Dimov', hero='REM', heroId=79, _accountId=21, kills=4, deaths=4, assists=24,
+             heroDamage=38741, objectiveDamage=2405, healing=44687, ownedItemIds=[800, 801], inventoryGameSeconds=2274),
+        dict(name='ABL', hero='SHIV', heroId=19, _accountId=22, kills=9, deaths=3, assists=15,
+             heroDamage=39020, objectiveDamage=16660, healing=4375, ownedItemIds=[921], inventoryGameSeconds=2274),
+        dict(name='player C', heroId=65, _accountId=23, kills=10, deaths=5, assists=20,
+             heroDamage=40667, objectiveDamage=9797, healing=3062),
+    ]
+    other = dict(name='player D', heroId=30, _accountId=24, kills=1, deaths=4, assists=4)
+    native = final(mid, gameClock='37:54', terminalGameClock='37:54', matchBinding='native-lifecycle-v2',
+                   winningSide=2, teams=[dict(side=2, players=players), dict(side=3, players=[other])])
+    state = MatchState()
+    state.update(native)
+    assert state.mvp()[1]['name'] == 'ABL'
+    doc = response(mid, duration_s=2274, players=[
+        dict(account_id=p['_accountId'], hero_id=p['heroId'], team=int(i == 3), player_slot=i, mvp_rank=rank,
+             stats=[dict(time_stamp_s=2274, kills=p['kills'], deaths=p['deaths'], assists=p['assists'])])
+        for i, (p, rank) in enumerate(zip([*players, other], (1, 2, 0, 3)))][::-1])
+    path = tmp_path / 'hud'
+    with MatchBackup(path) as backup, closing(HistoryStore(tmp_path/'stat')) as stat:
+        # The installed HUD had all the counters and a winner but no award.
+        backup.observe(native, mid)
+        backup.flush()
+        stat.ingest_game_final_matches(backup.game_final_page()['records'])
+        def exported(db):
+            cols, rows = compact_final_match_table(db, mid, 'mvp', stable=True)
+            return dict(zip(cols, rows[0]))
+        assert exported(stat)['name'] == 'ABL'
+        with closing(PanoramaTelemetryServer(port=0, match_backup=backup, winner_metadata=lambda _: doc)):
+            def updated():
+                backup.flush()
+                return backup.game_final_record(mid)['records'][0]['snapshot']['teams'][0]['players'][0].get('mvpRank') == 1
+            until(updated)
+        backup.observe(native, mid)
+        backup.flush()
+        records = backup.game_final_page()['records']
+        snapshot = records[0]['snapshot']
+        assert snapshot['teams'][0]['players'][1]['mvpRank'] == 2
+        assert not state.apply_final_awards(dict(snapshot, matchId='153689659'))
+        assert state.mvp()[1]['name'] == 'ABL'
+        assert state.apply_final_awards(snapshot)
+        assert state.mvp()[1]['name'] == 'Dimov'
+        stat.ingest_game_final_matches(records)
+        assert exported(stat)['name'] == 'Dimov'
+        assert len(stat.matches()) == 1
+        # A late native board can complete a verified result even when
+        # only the original roster had account IDs. Never regress counters.
+        from observer_assist.hud_match_backup import _merge, verified_counters
+        from stat_manager.final_queue import official_final
+        saved = deepcopy(native)
+        saved.update(verifiedPlayerTotals=True,matchBinding='official-match-metadata')
+        board = deepcopy(native)
+        first = board['teams'][0]['players'][0]
+        first.pop('_accountId')
+        first.update(mvpRank=1,statisticsSources={'mvpRank':'panorama'},kills=0)
+        merged = _merge(saved,board)
+        winner = merged['teams'][0]['players'][0]
+        assert winner['mvpRank'] == 1 and winner['kills'] == 4 and winner['_accountId']==21
+        assert 'mvpRank' not in saved['teams'][0]['players'][0]
+        conflict = deepcopy(doc)
+        for row in conflict['match_info']['players']:
+            row['mvp_rank'] = {1:2,2:1}.get(row['mvp_rank'],row['mvp_rank'])
+        assert verified_counters(merged,official_final(conflict,mid,awards_only=True),awards_only=True) is None
+        duplicate = deepcopy(snapshot)
+        duplicate['teams'][0]['players'][1]['mvpRank'] = 1
+        state = MatchState()
+        state.update(native)
+        assert not state.apply_final_awards(duplicate)
+        assert state.mvp()[1]['name'] == 'ABL'
+    with closing(HistoryStore(tmp_path/'stat')) as stat:
+        result = exported(stat)
+        assert [result[k] for k in ('name','kills','deaths','assists','item_1','item_2')] == ['Dimov',4,4,24,800,801]
+        assert 'mvpRank' not in result

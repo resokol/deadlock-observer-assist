@@ -25,11 +25,19 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.15'
+    assert pkg.version == '1.1.17'
     values = packages.settings(pkg.id)
-    assert OPTIONAL_SWITCHES.keys() - {'showBuffs'} <= values.keys()
-    assert 'showBuffs' not in values
-    assert native_replacements(pkg,values)['keepModifiers']
+    assert OPTIONAL_SWITCHES.keys() - {'showBuffs', 'showUrn'} <= values.keys()
+    assert not {'showBuffs', 'showUrn', 'showProtection'}.intersection(values)
+    for option in ('keepModifiers', 'keepLeftStatus', 'keepStatuses', 'showProtection'):
+        assert native_replacements(pkg,values)[option]
+    from zipfile import ZipFile
+    with ZipFile(archive) as paper:
+        html = paper.read('index.html')
+        js = paper.read('overlay.js')
+        assert all(key not in html for key in (b'health-effects', b'player-buffs', b'urn-status', b'shield-status'))
+        assert b'renderPlayerEffects' not in js and b'paintUrnCarrier' not in js
+        assert b'Carrier unknown' not in js and b'urnDelivery' in js
     dialog = HudSettingsDialog(pkg, values, None)
     try:
         assert dialog.values() == values

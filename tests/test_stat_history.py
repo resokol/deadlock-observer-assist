@@ -441,3 +441,33 @@ def test_live_full_roster_detaches_only_warmup_placeholders(tmp_path):
     archived = db.unidentified_results('10')
     assert len(archived)==1 and archived[0]['player']['souls']==600
     db.close()
+
+
+def test_capture_resumes_live_map_after_spectator_returns(tmp_path):
+    from stat_manager.history_capture import HistoryCapture
+    db = store(tmp_path / 'history.sqlite3')
+    capture = HistoryCapture(db, season='')
+    def live(mid, clock, stamp):
+        return dict(frame(mid,final=False,winner=None), gameClock=clock, sampledAt=stamp,
+                    matchBinding='native-lifecycle-v2',nativeMatchLive=True,matchEnded=False,status='live')
+    first = live('153689658','11:49',1000)
+    other = live('153688630','13:26',2000)
+    back = live('153689658','16:43',3000)
+    assert capture.observe('match',first)
+    assert capture.observe('match',other)
+    for invalid in (dict(back,sampledAt=1500),dict(back,gameClock='11:48'),dict(back,nativeMatchLive=False),
+                    dict(back,matchBinding=None),dict(back,final=True),dict(back,teams=[])):
+        assert not capture.observe('match',invalid)
+        assert capture.state.match_id==other['matchId']
+    stale = dict(back,teams=[dict(side=2,players=[dict(name='placeholder',heroId=2)])])
+    oversized = dict(back, teams=[dict(side=2, players=back['teams'][0]['players']*7)])
+    for invalid in (stale, oversized):
+        assert not capture.observe('match',invalid)
+        assert capture.state.match_id == other['matchId']
+    assert capture.observe('match',back)
+    assert capture.state.match_id==first['matchId']
+    assert capture.state.clock==1003
+    saved = {r['match_id']: r['duration_seconds'] for r in db.matches(include_incomplete=True)}
+    assert saved == {'153689658':1003, '153688630':806}
+    assert not capture.observe('match',other)
+    db.close()

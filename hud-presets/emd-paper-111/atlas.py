@@ -85,7 +85,8 @@ def build(args):
         if control['key'] == 'showNativeDamageNumbers':
             control['note'] = 'Штатный эффект игры, требует проверки в матче'
         elif control['key'] == 'showCrosshair':
-            control['note'] = 'Штатный прицел игры'
+            control['targets'] = ['crosshair', 'ability_element_gun', 'dot_bits', 'gun_crosshair']
+            control['note'] = 'Прицел активного HUD. Отдельно проверять смену камеры и боезапас.'
     tree = json.loads(args.tree.read_bytes())
     layouts = inventory(args.xml,tree)
     # Legacy releases resolve a second objective panel that is absent from
@@ -117,12 +118,12 @@ def build(args):
     lines = (ROOT / 'SOURCES.md').read_text(encoding='utf-8').splitlines()
     sources = [dict(zip(source_columns, map(str.strip, line.strip('|').split('|')), strict=True))
                for line in lines if line.startswith('| ')][1:]
-    result = dict(mapOptions=map_options, sources=sources, sha=tree['sha'], version='1.1.3', coverage=catalog['coverage'], fingerprint=catalog['fingerprint'],
+    result = dict(mapOptions=map_options, sources=sources, sha=tree['sha'], version=package.version, coverage=catalog['coverage'], fingerprint=catalog['fingerprint'],
                   icons=icons, controls=controls, textures=textures, layouts=layouts, retained=NATIVE_EFFECTS,
                   columns=catalog['columns'], rows=catalog['rows'])
     data = json.dumps(result,ensure_ascii=False,separators=(',',':'))
     args.out.with_suffix('.json').write_text(data,encoding='utf-8')
-    html = (ROOT/'atlas.html').read_text(encoding='utf-8').replace('/*CATALOG*/',data.replace('<',r'\u003c'))
+    html = (ROOT/'atlas.html').read_text(encoding='utf-8').replace('/*VERSION*/',package.version).replace('/*CATALOG*/',data.replace('<',r'\u003c'))
     for tag,path in [('SPRITE',args.icons/catalog['image']),('SAMPLE',args.preview)]:
         html = html.replace('/*'+tag+'*/',base64.b64encode(path.read_bytes()).decode('ascii'))
     args.out.with_suffix('.html').write_text(html,encoding='utf-8')

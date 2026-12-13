@@ -140,14 +140,15 @@ def add_stock_parts(script, elements):
         raise ValueError('Пакет Panorama не поддерживает выбор отдельных элементов HUD.')
     # The helper is installed in managed graphics packs only. Resolve after
     # every native layout change, without retaining panel handles across maps.
-    wrapper = b'''function doaNativeHudPanels(hud, minimap, options) {
+    wrapper = b'''function doaNativeHudPanels(hud, minimap, options, reticleScopes) {
     const {show, hide} = doaBaseHudPanels(hud, minimap, options);
     if (!hud || !options) return {show,hide};
     // The reticle shares its owner with ammo, stamina, status and ability
     // indicators. Hide only the sight geometry, including hero-specific dots.
     if (options.elements?.showCrosshair === false) {
-        const scope = hud.FindChildTraverse('crosshair');
-        if (scope?.IsValid()) {
+        const scopes = reticleScopes || [hud.FindChildTraverse('crosshair')];
+        for (const scope of scopes) {
+            if (!scope?.IsValid()) continue;
             for (const cls of ['dot_bits', 'gun_crosshair']) {
                 for (const part of scope.FindChildrenWithClassTraverse(cls)) {
                     if (part?.IsValid()) hide.push(part);

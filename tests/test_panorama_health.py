@@ -613,6 +613,69 @@ def test_world_feed_delta_upserts_one_event_and_preserves_other_confirmed_rows(t
     assert not reader.telemetry()
 
 
+def test_urn_delivery_uses_recent_held_marker_across_native_retransmits(tmp_path):
+    path = tmp_path / 'console.log'
+    path.touch()
+    reader = PanoramaHealthLog(path)
+
+    def send(kind, **fields):
+        with path.open('a') as log:
+            sample = dict(version=1, kind=kind, stream='game', matchLifecycle=1)
+            log.write('[DOA-TELEMETRY] ' + json.dumps({**sample, **fields}) + '\n')
+        reader.poll()
+        return (reader.telemetry() or {}).get('events', [])
+
+    # The 31:47 broadcast had an unnamed, teamless delivery 196 ms
+    # after the 52 s uninterrupted holder reading. A prior owner died.
+    holder = dict(name='Carrier B', carryingUrn=True, urnCarriedSeconds=52)
+    roster = dict(gameClock='31:47', sampledAt=1797180194982, matchEnded=False,
+                  teams=[dict(side=2, players=[holder])])
+    pickup = dict(kind='urnPickup', id='game:feed:30', at=1797180143001,
+                  gameClock='30:55', actor='Carrier B', actorSide=2)
+    death = dict(kind='kill', id='game:feed:31', at=1797180144100,
+                 gameClock='30:56', target='Carrier A', targetSide=3)
+    delivery = dict(kind='urnDelivery', id='game:feed:32', at=1797180195178, gameClock='31:47')
+    send('world-feed', events=[pickup, death])
+    send('roster', **roster)
+    confirmed = dict(delivery, actor='Carrier B', actorSide=2, durationSeconds=52)
+    assert send('world-feed-delta', events=[delivery])[-1] == confirmed
+    send('roster', teams=[], gameClock='31:48', sampledAt=1797180195732)
+    assert send('world-feed', events=[pickup, death, delivery]) == [pickup, death, confirmed]
+    assert send('world-feed-delta', events=[dict(delivery, souls=800)])[-1] == dict(confirmed, souls=800)
+    # A late explicit actor from the row supersedes inferred details.
+    actual = dict(delivery, actor='Another', actorSide=3, souls=800)
+    assert send('world-feed-delta', events=[actual])[-1] == actual
+    send('world-feed', events=[])
+    for patch in (dict(sampledAt=delivery['at']-2000), dict(gameClock='31:42'),
+                  dict(gameClock='31:48'), dict(matchEnded=True),
+                  dict(teams=[dict(side=2, players=[holder, holder])]),
+                  dict(teams=[dict(side=2, players=[dict(holder, urnCarriedSeconds=None)])])):
+        send('roster', **{**roster, **patch})
+        assert send('world-feed', events=[delivery]) == [delivery]
+        send('world-feed', events=[])
+    send('roster', **roster)
+    for conflict in (dict(delivery, actorSide=3), dict(delivery, actor='Another')):
+        assert send('world-feed', events=[conflict]) == [conflict]
+        send('world-feed', events=[])
+    for conflict in (dict(death, target='Carrier B', targetSide=2), dict(pickup, actor='Another')):
+        assert send('world-feed', events=[dict(conflict, at=delivery['at']-50), delivery])[-1] == delivery
+    assert send('world-feed', events=[delivery]) == [confirmed]
+    assert send('world-feed', stream='another', events=[delivery]) == [delivery]
+
+    # New samplers can resolve the marker between roster ticks. The inferred
+    # name is private to the journal and can be superseded by a late label.
+    inferred = dict(confirmed, actorFromMarker=True)
+    assert send('world-feed-delta', events=[inferred])[-1] == confirmed
+    assert send('world-feed-delta', events=[actual])[-1] == actual
+    assert send('world-feed-delta', events=[inferred])[-1] == actual
+
+    send('match-end', matchEnded=True, sampledAt=delivery['at']+100,
+         finalEvidence='native-visible-match-end')
+    teardown = dict(delivery, id='game:feed:33', at=delivery['at']+2000)
+    assert send('world-feed-delta', events=[teardown]) == [actual]
+    assert send('world-feed', events=[actual,teardown]) == [actual]
+
+
 def test_native_patron_health_follows_current_roster_and_validates_stage(tmp_path, monkeypatch):
     import observer_assist.panorama_health as ph
     path=tmp_path/'console.log'

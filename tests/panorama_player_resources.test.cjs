@@ -395,6 +395,75 @@ test('exports native player resources and roster status without substituting una
     assert.equal(delivery.events.find(event => event.kind === 'urnDelivery').durationSeconds, 8,
         'delivery retains the pickup timestamp after the marker disappears');
 
+    // A handoff before delivery and an unrelated spectator target. The last
+    // held marker, not the current camera or first pickup, owns the delivery.
+    holder.classes.add('PlayerIsHoldingIdol');
+    feed.children.push(urnRow('IdolPickedUp'));
+    tick(200);
+    holder.classes.delete('PlayerIsHoldingIdol');
+    tick(200);
+    const second = panel('', ['map_button', 'player', 'team1', 'PlayerIsHoldingIdol'], [panel('HeldIdolImage')]);
+    second.parent = minimap;
+    minimap.children.push(second);
+    const nextPickup = urnRow('IdolPickedUp');
+    nextPickup.FindChildrenWithClassTraverse('killerInfo')[0].text = 'Courier';
+    top.FindChildTraverse('GameTime').text = '02:30';
+    feed.children.push(nextPickup);
+    tick(150);
+    top.FindChildTraverse('GameTime').text = '02:33';
+    tick(150);
+    second.classes.delete('PlayerIsHoldingIdol');
+    tick(150);
+    feed.children.push(new Panel('', ['IdolReturned', 'noKiller'], [], {paneltype:'CitadelHudInfoFeed'}));
+    const transferred = tick(150)['world-feed-delta'].events[0];
+    assert.deepEqual([transferred.actor, transferred.actorSide, transferred.durationSeconds], ['Courier',2,3]);
+    const journal = tick(1600)['world-feed'];
+    assert.equal(journal.events.find(e=>e.id===transferred.id).actor,'Courier');
+    assert.equal(transferred.actorFromMarker,true);
+    const late = feed.children.at(-1);
+    late.classes.delete('noKiller');
+    late.children.push(panel('KillerContainer', ['team_2'], [label('', 'killerInfo', 'Final courier')]));
+    const corrected = tick(150)['world-feed-delta'].events[0];
+    assert.deepEqual([corrected.id,corrected.at,corrected.actor,corrected.actorSide],
+        [transferred.id,transferred.at,'Final courier',3]);
+    assert.equal(corrected.actorFromMarker,undefined);
+    assert.equal(corrected.durationSeconds,undefined);
+
+    // A spectator can join in the middle of a carry. Two independent
+    // selections on the held marker identify the carrier without a timer.
+    holder.classes.add('PlayerIsHoldingIdol');
+    tick(150);
+    tick(150);
+    name.text='';
+    player.classes.delete('SpectatorTarget');
+    holder.classes.delete('PlayerIsHoldingIdol');
+    feed.children.push(new Panel('', ['IdolReturned', 'noKiller'], [], {paneltype:'CitadelHudInfoFeed'}));
+    const joined = tick(150)['world-feed-delta'].events[0];
+    assert.deepEqual([joined.actor,joined.actorSide,joined.durationSeconds],['Amber',2,undefined]);
+
+    // Stock marker arrives on the tick *after* a pickup. There is no
+    // spectator selection to help with this delivery.
+    feed.children.push(urnRow('IdolPickedUp'));
+    tick(150);
+    holder.classes.add('PlayerIsHoldingIdol');
+    tick(150);
+    holder.classes.delete('PlayerIsHoldingIdol');
+    feed.children.push(new Panel('', ['IdolReturned', 'noKiller'], [], {paneltype:'CitadelHudInfoFeed'}));
+    const delayed = tick(150)['world-feed-delta'].events[0];
+    assert.equal(delayed.actor,'Amber');
+
+    holder.classes.add('PlayerIsHoldingIdol');
+    feed.children.push(urnRow('IdolPickedUp'));
+    tick(150);
+    holder.classes.delete('PlayerIsHoldingIdol');
+    second.classes.add('PlayerIsHoldingIdol');
+    feed.children.push(new Panel('', ['IdolReturned', 'noKiller'], [], {paneltype:'CitadelHudInfoFeed'}));
+    assert.equal(tick(150)['world-feed-delta'].events[0].actor,null,'changed marker invalidates the previous owner');
+    second.classes.delete('PlayerIsHoldingIdol');
+    name.text='Amber';
+    player.classes.add('SpectatorTarget');
+    tick(250);
+    tick(250);
     const twin = new Panel('TopBarPlayer1', ['SpectatorTarget'], [label('', 'PlayerName', 'Amber')],
         {paneltype:'CitadelHudTopBarPlayer'});
     const enemy = panel('TeamEnemy', [], [panel('PlayersContainer', [], [twin])]);
@@ -480,8 +549,9 @@ test('postgame counters require the matching scoreboard, ignore rounded damage a
         label('DeathsValue','','1'),label('AssistsValue','','14'),label('PlayerDmgValue','','16k'),
         label('ObjDmgValue','','11,028'),label('SoulsValue','','26k')
     ]);
+    const player = panel('', ['Player','MVP_Rank1'], [row]);
     const scroll = panel('', ['ScoreboardScrollContainer'], [
-        panel('Team1', [], [panel('TeamPlayers', [], [row])]),panel('Team2', [], [])
+        panel('Team1', [], [panel('TeamPlayers', [], [player])]),panel('Team2', [], [])
     ]);
     const board = new Panel('', [], [scroll], {paneltype:'CitadelPostGameScoreboardNew'});
     const root = panel('Hud', [], [board]);
@@ -494,6 +564,12 @@ test('postgame counters require the matching scoreboard, ignore rounded damage a
     assert.deepEqual([p.kills,p.deaths,p.assists,p.objectiveDamage],[11,1,14,11028]);
     assert.equal(p.heroDamage,undefined);
     assert.equal(p.netWorth,undefined);
+    assert.equal(p.boardMatchId,game);
+    assert.equal(p.mvpRank,1);
+    player.BHasClass = cls=>['Player','MVP_Rank2'].includes(cls);
+    assert.equal(read(null,game)[0].mvpRank,2);
+    player.BHasClass = cls=>['Player','MVP_Rank3','MVP_Rank1'].includes(cls);
+    assert.equal(read(null,game)[0].mvpRank,undefined);
     game='999';
     assert.equal(read(null,'153644200'),undefined);
 });

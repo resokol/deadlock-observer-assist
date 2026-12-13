@@ -2,7 +2,8 @@
 from collections import OrderedDict
 import re
 from threading import Condition, Thread
-from time import monotonic
+from time import monotonic, time
+from urllib.error import HTTPError
 
 
 NATIVE_FINAL_EVIDENCE = 'native-visible-match-end'
@@ -26,6 +27,24 @@ def metadata_winner(document, match_id):
     return result[1] if result is not None else None
 
 
+def needs_award(snapshot):
+    # The game can provide the winner and all twelve counters without the
+    # post-game panel. A confirmed award is a separate piece of evidence.
+    from .match_lifecycle import bound_final
+    if not bound_final(snapshot):
+        return False
+    players = [p for t in snapshot.get('teams', []) if isinstance(t, dict)
+               for p in t.get('players') or [] if isinstance(p, dict)]
+    return (bool(players) and not any(type(p.get('mvpRank')) is int and p['mvpRank'] == 1 for p in players)
+            and all(p.get('heroId') and (p.get('_accountId') or p.get('accountId')) for p in players))
+
+
+def delayed_counters(snapshot):
+    return snapshot.get('matchBinding')=='native-lifecycle-v2' and any(
+        isinstance(p,dict) and type(p.get('sourceTvAgeSeconds')) in (int,float) and p['sourceTvAgeSeconds']>2
+        for t in snapshot.get('teams',[]) for p in t.get('players',[]))
+
+
 class FinalWinnerLookup:
     """Single background worker; no external lookup while a match is running."""
     def __init__(self, fetch, on_winner, *, on_completed_metadata=None, on_counters=None, retry_delays=(5, 15, 30, 60, 120, 300)):
@@ -40,11 +59,14 @@ class FinalWinnerLookup:
         self._pending = {}
         self._done = OrderedDict()
         self._totals = set()
+        self._winner_seen = set()
+        self._retry_after = 0.0
         self._worker = None
         self._closed = False
 
     def _remember(self, ident):
         self._totals.discard(ident)
+        self._winner_seen.discard(ident)
         self._done[ident] = None
         while len(self._done) > 512:
             self._done.popitem(last=False)
@@ -64,9 +86,7 @@ class FinalWinnerLookup:
             if self._closed:
                 return False
             # A native winner can arrive before the last relay segment.
-            needs_totals = self._on_counters and snapshot.get('matchBinding')=='native-lifecycle-v2' and any(
-                isinstance(p,dict) and type(p.get('sourceTvAgeSeconds')) in (int,float) and p['sourceTvAgeSeconds']>2
-                for t in snapshot.get('teams',[]) for p in t.get('players',[]))
+            needs_totals = self._on_counters and (delayed_counters(snapshot) or needs_award(snapshot))
             if needs_totals and ident not in self._done and (ident in self._pending or len(self._pending)<32):
                 self._totals.add(ident)
             if not reconcile and ident not in self._totals and type(snapshot.get('winningSide')) is int and snapshot['winningSide'] in (2, 3):
@@ -97,45 +117,62 @@ class FinalWinnerLookup:
                     continue
                 ident = min(self._pending, key=lambda key: self._pending[key][0])
                 due, attempt, token, reconcile = self._pending[ident]
-                delay = due - monotonic()
+                delay = max(due, self._retry_after) - monotonic()
                 if delay > 0:
                     self._condition.wait(delay)
                     continue
+            retry_after = 0
             try:
                 document = self._fetch(ident)
                 result = metadata_completed_result(document, ident)
+            except HTTPError as exc:
+                if exc.code in (429, 503):
+                    from stat_manager.final_queue import retry_delay
+                    retry_after = retry_delay(exc, time())
+                result = None
             except (OSError, ValueError, TypeError):
                 result = None
             with self._condition:
                 if self._closed:
                     return
+                if retry_after:
+                    # All jobs use the same endpoint. Respect its back-off even
+                    # if a second match finishes during this interval.
+                    self._retry_after = monotonic() + retry_after
                 if self._pending.get(ident, (None, None, None))[2] is not token:
                     continue
-                totals = ident in self._totals
+                totals = ident in self._totals and not reconcile
+                first_result = ident not in self._winner_seen
                 if result is not None:
-                    self._pending.pop(ident, None)
-                    self._remember(ident)
-                    try:
+                    self._winner_seen.add(ident)
+
+            # Do not block the native feed on a durable read or write. The
+            # result can precede both the last counter sample and the trophy.
+            complete = result is not None
+            if complete:
+                try:
+                    if first_result:
                         duration, side = result
                         if reconcile:
                             self._on_completed_metadata(ident, duration, side)
                         else:
                             self._on_winner(ident, side)
-                    except (OSError, ValueError):
-                        # A failed durable observation is retried on restart.
-                        pass
-                elif attempt >= self._max_attempts:
+                    if totals:
+                        complete = self._on_counters(ident, document) is not False
+                except (OSError, ValueError, TypeError):
+                    # A failed durable observation is retried on restart.
+                    pass
+            with self._condition:
+                if self._closed:
+                    return
+                if self._pending.get(ident, (None, None, None))[2] is not token:
+                    continue
+                if complete or attempt >= self._max_attempts:
                     self._pending.pop(ident, None)
                     self._remember(ident)
                 else:
-                    self._pending[ident] = (monotonic() + self._delays[min(attempt, len(self._delays) - 1)], attempt + 1, token, reconcile)
-
-            # Database work must not hold the condition used by the live feed.
-            if result is not None and totals and not reconcile:
-                try:
-                    self._on_counters(ident,document)
-                except (OSError,ValueError,TypeError):
-                    pass
+                    delay = self._delays[min(attempt, len(self._delays) - 1)]
+                    self._pending[ident] = (monotonic() + delay, attempt + 1, token, reconcile)
 
     def close(self):
         with self._condition:

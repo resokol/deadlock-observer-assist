@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QObject, QProcess
 
 from .game_icons import aliases, icon_root
-from .hero_state import with_hero_state
+from .hero_state import _compatible, with_hero_state
 from .match_analytics import exact_souls, number
 from .source_tv_panel import SOURCE_TV, node_executable
 
@@ -126,6 +126,38 @@ def canonical_selected(snapshot, signature_heroes, hero_names, memory=None):
         memory['proof'] = (context, clock)
     return {**snapshot, 'selected': {**selected, 'player': player['name'], 'side': side,
                                      **({'heroId': hero_id} if hero_id else {})}}
+
+
+def verified_camera_timer(snapshot, signature_heroes=None, hero_names=None):
+    """Reject retained signature text before either hero-state merge or timer memory."""
+    selected = snapshot.get('selected') or {}
+    slots = selected.get('abilitySlots')
+    if not isinstance(slots, list):
+        return snapshot  # Older producers may supply only a direct observation.
+    def fourth(slot):
+        return isinstance(slot, dict) and (str(slot.get('key')) == '4' or
+                slot.get('index') == 3 and not slot.get('key'))
+    candidates = [s for s in slots if fourth(s)]
+    if not candidates and not selected.get('ultimate'):
+        return snapshot
+    slot = candidates[0] if len(candidates) == 1 else {}
+    label = _name(slot.get('name'))
+    owner = (signature_heroes or {}).get(aliases(label)) if label else None
+    focus = _name(selected.get('player'))
+    targets = [p for t in snapshot.get('teams', ()) if selected.get('side') in (None, t['side'])
+               for p in t['players'] if focus and _name(p.get('name')) == focus]
+    player = targets[0] if len(targets) == 1 else {}
+    hero = player.get('heroId') or (hero_names or {}).get(aliases(player.get('hero') or ''))
+    if (player and label and (owner is None or owner == hero) and RosterObservations._compatible(selected, player) and
+            not (snapshot.get('cameraSwitching') or selected.get('dead')) and
+            not any(slot.get(k) for k in ('empty','active','channeling','toggled'))):
+        return snapshot
+    # In a spectator cut the keyboard hint, cooling_down and timer can stay
+    # frozen for many seconds after the previous hero's name disappears.
+    clean = dict(selected)
+    clean.pop('ultimate', None)
+    clean['abilitySlots'] = [dict(s, cooldown=None) if fourth(s) else s for s in slots]
+    return {**snapshot, 'selected': clean}
 
 
 def _estimated_investment(items, economy):
@@ -517,6 +549,37 @@ def damage_reading(snapshot, source, replay, native, history, current):
     # A relay can supplement cumulative counters, never a HUD hit popup.
     return reading if 'damage15' in reading or 'dps' in reading else None
 
+def _confirmed_patron_sides(snapshot, source):
+    # The world readings must still belong to the same current teams even
+    # if some player counters are missing. Never infer a team from slot order.
+    result = {}
+    for team in snapshot['teams']:
+        side = team['side']
+        reading = source['patronHealth'].get(str(side))
+        if not reading:
+            continue
+        roster = team['players']
+        relay = [p for p in source['players'] if p.get('team') == side]
+        confirmed = False
+        for player in roster:
+            name = _name(player.get('name'))
+            if not name or sum(_name(p.get('name')) == name for p in roster) != 1:
+                continue
+            peers = [p for p in relay if _name(p.get('name')) == name]
+            if len(peers) != 1:
+                continue
+            peer = peers[0]
+            if not _compatible(player, peer):
+                confirmed = False
+                break
+            if ((player.get('_accountId') or player.get('accountId')) and peer.get('accountId') or
+                    player.get('heroId') and peer.get('heroId')):
+                confirmed = True
+        if confirmed:
+            result[str(side)] = reading
+    return result
+
+
 def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=()):
     # Objective hits already identify the controller and pawn. A missing KDA
     # value or an unrelated unloaded card needn't suppress a verified POV.
@@ -524,6 +587,13 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=(
     if (not match.isascii() or not match.isdecimal() or match != str(source.get('matchId'))
             or snapshot.get('matchEnded') or not 0 <= current - source['gameSeconds'] <= 7):
         return snapshot
+    # A Patron belongs to a team and phase, not the camera player. A
+    # missing KDA field used to drop BOTH health bars in free camera.
+    if (current - source['gameSeconds'] <= 2 and not snapshot.get('frameHeld')
+            and isinstance(source.get('patronHealth'), dict) and source['patronHealth']):
+        patrons = _patron_readings(snapshot, {**source, 'patronHealth':_confirmed_patron_sides(snapshot,source)})
+        if patrons is not None:
+            snapshot = {**snapshot, 'patronHealth': patrons}
     selected = snapshot.get('selected') or {}
     name = _name(selected.get('player'))
     if not name:
@@ -744,7 +814,9 @@ def _cumulative_backfill(snapshot, history, current, item_names=None, item_econo
             result = {**result, '_fightSource': {'gameSeconds':source['gameSeconds'], 'events':kills}}
     return result
 
-def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None, clock_anchor_ms=None, interpolate_clock=True):
+def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memory=None, clock_anchor_ms=None, interpolate_clock=True,
+             signature_heroes=None, hero_names=None):
+    snapshot = verified_camera_timer(snapshot, signature_heroes, hero_names)
     current = _clock(snapshot.get('gameClock'))
     if current is None:
         return _native_feed(snapshot, feed_memory)
@@ -1186,9 +1258,11 @@ class RosterObservations:
                         row[field] = state[field]
                 self._inventory(row, selected if focused else {}, state, clock, names, catalog, economy, key)
                 if focused:
+                    if row.get('ultimate'):
+                        selected = {**selected, 'ultimate': row['ultimate']}
                     selected = {**selected, **{k: row[k] for k in (
                         'estimatedInvestment', 'estimatedInvestmentLowerBound', 'nativeInvestment',
-                        'ownedItemIds', 'loadout', 'ultimate', 'lastSeenInventory', 'visibleItemIds')
+                        'ownedItemIds', 'loadout', 'lastSeenInventory', 'visibleItemIds')
                         if k in row and k not in selected}}
                     if row.get('purchaseHistory'):
                         selected['purchaseHistory'] = row['purchaseHistory']
@@ -1227,7 +1301,10 @@ class RosterObservations:
         native = (selected.get('ultimate') or {}).get('cooldown')
         if native is None and len(slots) == 1:
             native = slots[0].get('cooldown')
-        if type(native) in (float, int) and 0 < native <= 3600:
+        # A camera label must never replace a roster measurement or turn
+        # an already matched relay reading into a new Panorama observation.
+        if ((seconds is None or "observedAt" in ult) and type(native) in (float, int) and 0 < native <= 3600
+                and (selected.get('ultimate') or {}).get('source') not in ('gameClock', 'sourcetv')):
             seconds = native
             row['ultimate'] = ult = {**ult, 'cooldown': seconds, 'source': 'panorama'}
             ult.pop('observedAt', None)
@@ -1525,7 +1602,8 @@ class BroadcastKda(QObject):
             self._feed_clock = clock
         result = fill_kda(snapshot, self.history, self._item_names, self._item_economy,
                         feed_memory=self._feed_memory, clock_anchor_ms=self._clock_anchor_ms,
-                        interpolate_clock=self._clock_boundary_confirmed)
+                        interpolate_clock=self._clock_boundary_confirmed,
+                        signature_heroes=self._signature_heroes, hero_names=self._hero_names)
         result = self._deaths.project(result, clock, native_teams=snapshot['teams'])
         result = self._observations.project(result, clock, self._item_names, self._lookups, self._item_economy)
         self.objective_status = {**objective_status(result, self.history, bool(source)),

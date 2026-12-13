@@ -71,7 +71,7 @@ def final_items(player, duration):
     return owned if len(owned)<=12 else None
 
 
-def official_final(document,ident,*,names=None,decoder_names=None):
+def official_final(document,ident,*,names=None,decoder_names=None,awards_only=False):
     """Exact coordinator result plus official terminal player counters, not EOF."""
     result=metadata_completed_result(document,ident)
     if result is None:
@@ -86,7 +86,7 @@ def official_final(document,ident,*,names=None,decoder_names=None):
     names=names or {}; decoder_names=decoder_names or {}
     def count(n):
         return n if type(n) is int and 0<=n<=0xffffffff else None
-    rates=_final_shot_rates(document,ident)
+    rates={} if awards_only else _final_shot_rates(document,ident)
     kill_samples={}
     for p in players:
         if not isinstance(p,dict):
@@ -95,19 +95,26 @@ def official_final(document,ident,*,names=None,decoder_names=None):
         if not account or not hero or team not in (0,1) or slot is None or account in accounts or (team,slot) in slots:
             return None
         accounts.add(account); slots.add((team,slot))
-        stats=p.get('stats')
-        if not isinstance(stats,list):
-            return None
-        terminal=next((s for s in reversed(stats) if isinstance(s,dict) and s.get('time_stamp_s')==duration),None)
-        # Metadata can precede publication of the terminal player sample.
-        if terminal is None:
-            return None
         side=team+2
         decoded=decoder_names.get((str(account),side,str(hero)))
         name=decoded or names.get(str(account))
         known_name=isinstance(name,str) and bool(name.strip())
         row={'accountId':account,'heroId':hero,'name':name if known_name else f'Steam #{account}',
              'nicknameSource':'decoder' if decoded else 'known-account' if known_name else 'account-id'}
+        rank = count(p.get('mvp_rank'))
+        if rank in (1, 2, 3):
+            row['mvpRank'] = rank
+        # The coordinator can publish awards before the terminal stat sample.
+        # This mode is only for matching against a retained, confirmed roster.
+        if awards_only:
+            groups[side].append((slot,row))
+            continue
+        stats=p.get('stats')
+        if not isinstance(stats,list):
+            return None
+        terminal=next((s for s in reversed(stats) if isinstance(s,dict) and s.get('time_stamp_s')==duration),None)
+        if terminal is None:
+            return None
         for key,fields in {
             'kills':('kills',),'deaths':('deaths',),'assists':('assists',),'souls':('net_worth',),
             'heroDamage':('player_damage',),'objectiveDamage':('boss_damage',),

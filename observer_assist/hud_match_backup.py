@@ -119,9 +119,9 @@ def _retain_slot_accounts(previous, current):
     return result if result is not None else current
 
 
-def verified_counters(prior, official):
+def verified_counters(prior, official, *, awards_only=False):
     """Update delayed measurements only. Names, slots and the native result stay put."""
-    if (prior.get('matchBinding')!=BOUND_END or prior.get('finalEvidence')!=VERIFIED_END
+    if (prior.get('matchBinding') not in ((BOUND_END,OFFICIAL_END) if awards_only else (BOUND_END,)) or prior.get('finalEvidence')!=VERIFIED_END
             or prior.get('matchId')!=official.get('matchId') or prior.get('winningSide')!=official.get('winningSide')):
         return None
     clock=_seconds(prior.get('terminalGameClock') or prior.get('gameClock'))
@@ -130,6 +130,13 @@ def verified_counters(prior, official):
     def key(t,p):
         return t['side'],player_account(p),str(p.get('heroId'))
     exact={key(t,p):p for t in official['teams'] for p in t['players']}
+    winners = [k for k,p in exact.items() if type(p.get('mvpRank')) is int and p['mvpRank'] == 1]
+    native = {key(t,p):p['mvpRank'] for t in prior['teams'] for p in t['players']
+              if p and p.get('statisticsSources',{}).get('mvpRank') == 'panorama' and 'mvpRank' in p}
+    unique_mvp = (len(winners) == 1 and native.get(winners[0],1) == 1
+                  and all(rank != 1 or k == winners[0] for k,rank in native.items()))
+    if awards_only and not unique_mvp:
+        return None
     result=deepcopy(prior)
     seen=set()
     for t in result['teams']:
@@ -142,6 +149,11 @@ def verified_counters(prior, official):
             seen.add(ident)
             sample=exact[ident]
             sources=p.setdefault('statisticsSources',{})
+            if unique_mvp and 'mvpRank' in sample and sources.get('mvpRank') != 'panorama':
+                p['mvpRank'] = sample['mvpRank']
+                sources['mvpRank'] = 'official'
+            if awards_only:
+                continue
             for field in ('kills','deaths','assists','heroDamage','objectiveDamage','heroHealing',
                           'selfHealing','accuracy','headshotRate','souls'):
                 if field not in sample or sources.get(field)=='panorama':
@@ -157,10 +169,12 @@ def verified_counters(prior, official):
                 sources[field]='official'
             if 'ownedItemIds' in sample:
                 p.update(ownedItemIds=sample['ownedItemIds'],inventoryGameSeconds=clock)
-        if all(type(p.get('kills')) is int for p in t['players']):
+        if not awards_only and all(type(p.get('kills')) is int for p in t['players']):
             t['kills']=sum(p['kills'] for p in t['players'])
     if seen!=set(exact) or not seen:
         return None
+    if awards_only:
+        return result
     return {**result,'matchBinding':OFFICIAL_END,'verifiedPlayerTotals':True}
 
 
@@ -173,6 +187,17 @@ def _merge(previous, current):
     if previous is None:
         return current if current['teams'] else None
     if previous.get('verifiedPlayerTotals') and not current.get('verifiedPlayerTotals'):
+        # A late native awards panel can follow the coordinator's last
+        # counter sample. Transfer only the ranks into the verified roster.
+        if (bound_final(current) and current.get('matchId') == previous.get('matchId')
+                and any(p and p.get('mvpRank') == 1 and (p.get('statisticsSources') or {}).get('mvpRank') == 'panorama'
+                        for team in current['teams'] for p in team['players'])):
+            state = MatchState()
+            state.match_id, state.winner, state.final = previous['matchId'], previous.get('winningSide'), True
+            state.players = {team['side']:{i:p for i,p in enumerate(team['players']) if p} for team in previous['teams']}
+            if state.apply_final_awards(current):
+                return {**previous, 'teams':[{**t,'players':[state.players[t['side']].get(i)
+                            for i in range(len(t['players']))]} for t in previous['teams']]}
         return previous
     if previous.get('final') and not previous.get('teams') and current.get('teams'):
         return {**current, 'final': True, 'winningSide': previous.get('winningSide')}
@@ -613,6 +638,24 @@ class MatchBackup:
                        "observed_at=?,payload=? WHERE match_id=?",(time(),raw,ident))
         self._store.record_match(corrected)
         return True
+
+    def pending_game_awards(self):
+        # Recover the latest on-air final on upgrade/restart. Avoid making a
+        # sweep of the tournament or re-querying operator-edited results.
+        from .final_winner import needs_award
+        with closing(sqlite3.connect(self.path,timeout=2)) as db:
+            row=db.execute("SELECT f.match_id,f.payload FROM hud_game_finals f LEFT JOIN matches m USING(match_id) "
+                           "WHERE f.observed_at>? AND COALESCE(m.result_source,'')!='operator' "
+                           "AND json_extract(f.payload,'$.finalEvidence')=? "
+                           "AND json_extract(f.payload,'$.matchBinding') IN (?,?) "
+                           "AND NOT EXISTS(SELECT 1 FROM hud_hidden_matches h WHERE h.match_id=f.match_id) "
+                           "ORDER BY f.observed_at DESC LIMIT 1",
+                           (time()-86400,VERIFIED_END,BOUND_END,OFFICIAL_END)).fetchone()
+        if row:
+            snapshot=json.loads(row[1])
+            if snapshot.get('winningSide') in (2,3) and needs_award(snapshot):
+                return [(row[0],snapshot)]
+        return []
 
     def pending_game_winners(self, limit=16):
         with closing(sqlite3.connect(self.path,timeout=2)) as db:

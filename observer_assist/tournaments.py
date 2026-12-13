@@ -1989,7 +1989,8 @@ class TournamentHistory:
             if not registered.get('accountId'):
                 continue
             for match, row in rows:
-                if not match.get('provisional') and any(row.get(key) is None for key in ('accuracy', 'headshotRate')):
+                if not match.get('provisional') and (exact_souls(row) is None or
+                        any(row.get(key) is None for key in ('accuracy', 'headshotRate'))):
                     identifiers[match['id']] = match.get('recordedAt', '')
         return sorted(identifiers, key=identifiers.get, reverse=True)
 
@@ -2003,7 +2004,12 @@ class TournamentHistory:
             def rate_values(key):
                 result = []
                 for match, row in rows:
-                    value = row.get(key)
+                    if key == 'soulsPerMinute':
+                        worth = exact_souls(row)
+                        seconds = match.get('durationSeconds')
+                        value = worth * 60 / seconds if worth is not None and seconds else None
+                    else:
+                        value = row.get(key)
                     if value is None and registered.get('accountId') and not match.get('provisional'):
                         account = registered['accountId']
                         measured = shot_rates.get(match['id'], {})
@@ -2015,12 +2021,11 @@ class TournamentHistory:
                             candidates = [(k, v) for k, v in measured.items() if k[0] == account]
                             if len(candidates) == 1 and candidates[0][0][2] == row['side']:
                                 value = candidates[0][1].get(key)
-                    if type(value) in (int, float) and 0 <= value <= 1:
+                    if type(value) in (int, float) and 0 <= value and (key == 'soulsPerMinute' or value <= 1):
                         result.append(value)
                 return result
             accuracy, headshots = (rate_values(key) for key in ('accuracy', 'headshotRate'))
-            souls = [p['souls'] * 60 / m['durationSeconds'] for m, p in rows
-                     if p.get('souls') is not None and m.get('durationSeconds')]
+            souls = rate_values('soulsPerMinute')
             # Alt+3 and DSM qualification snapshots must average only
             # confirmed final matches. Alt+2 may still display explicitly
             # marked intermediate samples for its existing checkpoint view.
@@ -2042,6 +2047,7 @@ class TournamentHistory:
                 **({'samples':len(rows),'intermediateSamples':interim} if (interim:=sum(bool(m.get('provisional')) for m,p in rows)) else {}),
                 'winRate': (sum(m['winner']==p['side'] for m,p in rows if not m.get('provisional')) / confirmed if (confirmed:=sum(not m.get('provisional') for m,p in rows)) else None),
                 'avgHeroDamage': avg('heroDamage'), 'soulsPerMinute': mean(souls) if souls else None,
+                'soulsSamples': len(souls),
                 'headshotRate': mean(headshots) if headshots else None, 'accuracy': mean(accuracy) if accuracy else None,
                 'shotSamples': {'accuracy': len(accuracy), 'headshotRate': len(headshots)},
             }

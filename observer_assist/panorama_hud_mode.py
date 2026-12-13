@@ -262,6 +262,8 @@ class PanoramaTelemetryServer:
             try:
                 legacy = match_backup.pending_legacy_metadata() if hasattr(match_backup, 'pending_legacy_metadata') else []
                 pending_winners = match_backup.pending_game_winners()
+                if hasattr(match_backup, 'pending_game_awards'):
+                    pending_winners = [*pending_winners, *match_backup.pending_game_awards()]
             except (OSError, ValueError, SqliteError):
                 legacy, pending_winners = [], []
             legacy_ids = {ident for ident, _ in legacy}
@@ -404,15 +406,24 @@ class PanoramaTelemetryServer:
     def _save_final_counters(self, match_id, document):
         from stat_manager.final_queue import official_final
         from .hud_match_backup import verified_counters
-        official=official_final(document,match_id)
-        if not official:
-            return
+        from .final_winner import delayed_counters, needs_award
         self._match_backup.flush()
         record=self._match_backup.game_final_record(match_id)
-        if record and record.get('records'):
-            updated=verified_counters(record['records'][0]['snapshot'],official)
+        if not record or not record.get('records'):
+            return
+        prior=record['records'][0]['snapshot']
+        official=official_final(document,match_id) if delayed_counters(prior) else None
+        awards_only=official is None
+        if awards_only and needs_award(prior):
+            official=official_final(document,match_id,awards_only=True)
+        if official:
+            updated=verified_counters(prior,official,awards_only=awards_only)
             if updated:
                 self._match_backup.observe(updated,match_id)
+                prior = updated
+        # A published winner without a trophy is common while metadata is
+        # still being filled. Keep the calculated result until Rank1 arrives.
+        return not needs_award(prior) and not delayed_counters(prior)
 
     def _save_completed_metadata(self, match_id, duration, side):
         # Reconcile only an already persisted legacy native result. The store
@@ -647,17 +658,19 @@ class PanoramaTelemetryServer:
         member = members[0] if len(members)==1 else {}
         active = bool(selected.get('player') and not (source or {}).get('matchEnded') and
                       not (source or {}).get('cameraSwitching') and not (source or {}).get('frameHeld'))
-        shields = settings.get('showProtection') is not False and any(
+        paper = context.get('hudPackage') == 'battle-report-stock-8703'
+        effects_dock = not paper or 'showProtection' in settings
+        shields = effects_dock and settings.get('showProtection') is not False and any(
             isinstance(item,dict) and (value := item.get('text')) is not None and
             bool(str(value).strip()) and not re.fullmatch(r'0(?:\.0+)?', str(value).strip())
             for key in ('bulletShield','techShield') for item in selected.get(key) or [])
-        buffs = context.get('hudPackage') != 'battle-report-stock-8703' and any(isinstance(b,dict) and b.get('kind') in ('gun','casting','movement','survival') and
+        buffs = not paper and any(isinstance(b,dict) and b.get('kind') in ('gun','casting','movement','survival') and
                     type(b.get('secondsRemaining')) in (int,float) and b['secondsRemaining'] > 0
                     for b in member.get('bridgeBuffs') or [])
         health_visible = settings.get('showHealth') is not False
         return {**self._hero_statistics.player_card(stats, preview), 'fields': fields, **context,
                 'healthVisible': health_visible,
-                'healthEffectsVisible': bool(active and health_visible and
+                'healthEffectsVisible': bool(effects_dock and active and health_visible and
                     (shields or buffs or member.get('carryingUrn') is True))}
 
     def fight_recap(self, preview=False):

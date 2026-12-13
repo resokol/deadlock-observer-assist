@@ -120,9 +120,21 @@ function doaObjectivePercent(objective) {
 }
 
 function doaPatronName(row) {
-    const name = row.FindChildTraverse('name')?.text?.trim().toLowerCase();
+    const label = row.FindChildTraverse('name')?.text?.trim();
+    const name = (label && !label.startsWith('{') ? label :
+        typeof doaPlayerVariable === 'function' && doaPlayerVariable(row,'{s:objective_name}') || '').toLowerCase();
     if (['#npc_male_patron','hidden king','the hidden king','скрытый король'].includes(name)) return 'king';
-    if (['#npc_female_patron','archmother','the archmother','архиматерь'].includes(name)) return 'archmother';
+    if (['#npc_female_patron','archmother','the archmother','arch mother','the arch mother','архиматерь'].includes(name)) return 'archmother';
+}
+
+function doaObjectiveRoots(hud) {
+    // A spectator layout can expose the XML wrapper as a Panel. Require
+    // the stock ID plus the stock type or a real team/neutral group.
+    return ['objectives_health_friendly','objectives_health_enemy']
+        .map(id => hud?.FindChildTraverse(id))
+        .filter(p => p?.IsValid() && (p.paneltype === 'TeamObjectiveHealthPanel' ||
+            ['team_friendly_container','team_enemy_container','team_neutral_container','team_1_container','team_2_container']
+                .some(id => p.FindChildTraverse(id)?.IsValid())));
 }
 
 function doaPatronHealth(hud) {
@@ -131,15 +143,22 @@ function doaPatronHealth(hud) {
     // the walker, shield generator or neutral boss. Read its active HP bar,
     // not the decorative fakeHealthbars or bullet shield.
     const result = {};
-    const panels = ['objectives_health_friendly','objectives_health_enemy']
-        .map(id => hud?.FindChildTraverse(id))
-        .filter(p => p?.IsValid() && p.paneltype === 'TeamObjectiveHealthPanel');
+    const panels = doaObjectiveRoots(hud);
     for (const [side,relation] of [[2,'friendly'],[3,'enemy']]) {
         const candidates = new Set();
         for (const panel of panels) {
-            const group = panel.FindChildTraverse('team_' + relation + '_container');
-            const base = group?.FindChildTraverse('base_boss_container') || group;
-            for (const p of base?.FindChildrenWithClassTraverse('objective') || []) candidates.add(p);
+            const group = panel.FindChildTraverse('team_' + relation + '_container') ||
+                          panel.FindChildTraverse('team_' + (side-1) + '_container');
+            // The empty base_boss_container exists even when the game
+            // attaches an active row beside it. Search the whole team.
+            for (const p of group?.FindChildrenWithClassTraverse('objective') || []) candidates.add(p);
+            for (const p of group?.FindChildrenWithClassTraverse('is_titan') || []) candidates.add(p);
+            if (!group) {
+                for (const p of panel.FindChildrenWithClassTraverse('objective')) {
+                    const one = p.BHasClass('team1'), two = p.BHasClass('team2');
+                    if (one !== two && (one ? 2 : 3) === side) candidates.add(p);
+                }
+            }
         }
         const patrons = [...candidates].filter(p => {
             if (!p.IsValid() || p.BHasClass('is_shield_generator') || p.BHasClass('is_tier2') ||
@@ -150,8 +169,11 @@ function doaPatronHealth(hud) {
                 p.BHasClass('is_weakened') || p.BHasClass('is_active') || p.BHasClass('on_damaged') || p.BHasClass('is_dead') ||
                 p.BHasClass('is_transforming') || p.BHasClass('ObjectiveInvulnerable');
         });
-        if (patrons?.length !== 1) continue;
-        const patron = patrons[0];
+        // A dead phase can coexist with the new active phase during
+        // replacement. Two still-active bars are ambiguous.
+        const active = patrons.filter(p => p.visible !== false && !p.BHasClass('is_dead'));
+        if (active.length > 1 || !active.length && patrons.length !== 1) continue;
+        const patron = active[0] || patrons[0];
         const phase = patron.BHasClass('is_transforming') ? 2 : patron.BHasClass('is_weakened') ? 1 : 0;
         if (phase === 2 || patron.BHasClass('is_dead') || patron.BHasClass('ObjectiveInvulnerable')) {
             result[side] = {phase, unavailable: true};
@@ -174,9 +196,7 @@ function doaPatronHealth(hud) {
 function doaVisibleObjectiveBars(hud) {
     const result = [];
     const seen = new Set();
-    for (const id of ['objectives_health_friendly','objectives_health_enemy']) {
-        const root = hud?.FindChildTraverse(id);
-        if (!root?.IsValid() || root.paneltype !== 'TeamObjectiveHealthPanel') continue;
+    for (const root of doaObjectiveRoots(hud)) {
         for (const row of root.FindChildrenWithClassTraverse('objective')) {
             if (!row.IsValid() || row.visible === false || (!row.BHasClass('is_active') && !row.BHasClass('on_damaged')) ||
                 row.BHasClass('is_dead') || row.BHasClass('is_transforming') ||
@@ -190,8 +210,8 @@ function doaVisibleObjectiveBars(hud) {
             if (!kind) continue;
             let side = null;
             for (let parent = row; parent && parent !== root; parent = parent.GetParent?.()) {
-                if (parent.BHasClass('team1') || parent.BHasClass('Team1') || parent.id === 'team_friendly_container') { side=2; break; }
-                if (parent.BHasClass('team2') || parent.BHasClass('Team2') || parent.id === 'team_enemy_container') { side=3; break; }
+                if (parent.BHasClass('team1') || parent.BHasClass('Team1') || parent.id === 'team_friendly_container' || parent.id === 'team_1_container') { side=2; break; }
+                if (parent.BHasClass('team2') || parent.BHasClass('Team2') || parent.id === 'team_enemy_container' || parent.id === 'team_2_container') { side=3; break; }
             }
             if (kind !== 'midboss' && side === null) continue;
             const basisPoints = doaObjectiveBasisPoints(row);

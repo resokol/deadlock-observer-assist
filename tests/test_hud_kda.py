@@ -733,7 +733,7 @@ def test_delayed_builds_timers_and_recap_stay_on_the_matching_map():
     players=[p for t in value['teams'] for p in t['players']]
     assert len(players)==12 and all(p['ultimate']['cooldown']==56 and p.get('_accountId')==100+p['heroId']
         and p['lastSeenInventory']==dict(gameSeconds=86,ids=[1234]) and 'ownedItemIds' not in p for p in players)
-    frame['selected']=dict(side=2,player='2-0',abilitySlots=[dict(key='4',cooldown=31)])
+    frame['selected']=dict(side=2,player='2-0',abilitySlots=[dict(key='4',name='Fourth',cooldown=31)])
     assert read(121)['teams'][0]['players'][0]['ultimate']['cooldown']==31
     frame['selected']=dict(side=2,player='2-1')
     assert read(122)['teams'][0]['players'][0]['ultimate']['cooldown']==30
@@ -820,3 +820,51 @@ def test_panorama_sweeps_on_both_teams_without_selecting_any_player():
     assert all('cooldown' not in u for u in read(8,mid='813'))
     for t in range(9,17):
         assert all('cooldown' not in u for u in read(t,mid='813',sweepDegrees=120))
+
+
+def test_spectator_cut_retains_old_label_without_ability_identity():
+    from observer_assist.hud_kda import RosterObservations
+    obs = RosterObservations()
+    players = [dict(name=name, heroId=i, ultimate=dict(ready=False, unlocked=True))
+               for i, name in enumerate(('together', 'balaclava'), 1)]
+    def read(sec, who, label, relay=False):
+        frame = dict(matchId='153689658', gameClock=f'17:{sec:02}', selection=who,
+                     teams=[dict(side=2, players=players)],
+                     selected=dict(player=players[who]['name'], side=2, ultimate=dict(cooldown=24),
+                                   abilitySlots=[dict(key='4', name=label, cooldown=24)]))
+        source = dict(matchId=frame['matchId'], gameSeconds=1020+sec,
+                      players=[dict(name='balaclava', team=2, heroId=2, ultimate=dict(cooldown=100))])
+        merged = fill_kda(frame,[source] if relay else [], signature_heroes={'traveler':1})
+        return obs.project(merged,1020+sec,{}, {}, {})
+    assert read(46,0,'Traveler')['selected']['ultimate']['cooldown'] == 24
+    cut = read(47,1,None,True)
+    assert cut['selected']['ultimate']['source'] == 'sourcetv'
+    assert cut['selected']['ultimate']['cooldown'] == 100
+    assert cut['selected']['abilitySlots'][0]['cooldown'] is None
+    for sec, label in ((48,None),(49,'Traveler'),(50,None)):
+        value = read(sec,1,label)
+        assert [p['ultimate']['cooldown'] for p in value['teams'][0]['players']] == [70-sec,147-sec]
+    players[1]['ultimate']['ready'] = True
+    assert 'cooldown' not in read(51,1,None)['selected']['ultimate']
+
+
+def test_team_patron_health_survives_partial_stats_and_free_camera_with_current_match():
+    players = [dict(name='Alpha', team=2, heroId=5, accountId=123),
+               dict(name='Beta', team=3, heroId=7, accountId=456)]
+    teams = [dict(side=p['team'], players=[dict(name=p['name'], heroId=p['heroId'], _accountId=p['accountId'])])
+             for p in players]
+    native = {'matchId':'153689658','gameClock':'37:10','teams':teams, 'selected':{}}
+    health = {'2':{'phase':0,'current':10250,'maximum':10500},
+              '3':{'phase':1,'current':4200,'maximum':10000}}
+    relay = {'gameSeconds':2229.5,'matchId':'153689658','players':players,'patronHealth':health}
+    assert fill_kda(native,[relay]).get('patronHealth') == health
+    for conflict in (dict(accountId=987),dict(heroId=666),dict(name='someone else'),dict(team=3)):
+        other = dict(relay,players=[dict(players[0],**conflict),players[1]])
+        assert fill_kda(native,[other]).get('patronHealth') == {'3':health['3']}
+    damaged = dict(native, patronHealth={'3':{'phase':1,'percent':22,'patron':'king'}})
+    result = fill_kda(damaged,[relay])
+    assert result['patronHealth']['3']==damaged['patronHealth']['3']
+    assert result['patronHealth']['2']==health['2']
+    for changes in (dict(gameClock='37:13'),dict(gameClock='37:09'),dict(matchId='11111111'),
+                    dict(matchEnded=True),dict(frameHeld=True),dict(matchId=None)):
+        assert 'patronHealth' not in fill_kda({**native,**changes},[relay])

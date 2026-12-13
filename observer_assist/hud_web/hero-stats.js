@@ -92,7 +92,7 @@ function teamTable(team, title) {
             const cell = row.insertCell();
             cell.textContent = format(player.history?.[field], formatter);
             if (player.history?.samples || player.history?.matches) {
-                const samples = player.history.shotSamples?.[field];
+                const samples = field === 'soulsPerMinute' ? player.history.soulsSamples : player.history.shotSamples?.[field];
                 cell.title = Number.isInteger(samples)
                     ? `${document.documentElement.lang === 'en' ? 'Matches with measured data' : 'Матчей с измеренными данными'}: ${samples}/${player.history.samples ?? player.history.matches}`
                     : 'Матчей: ' + number.format(player.history.matches);
