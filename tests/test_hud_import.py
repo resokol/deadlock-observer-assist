@@ -129,7 +129,7 @@ def test_current_only_export_is_incomplete_observation_with_no_tournament(tmp_pa
         match = store.matches(include_incomplete=True)[0]
         assert match['match_id'] == '456' and not match['final'] and match['winning_side'] is None
         assert match['tournament_id'] is None
-        assert match['players'][0]['souls'] == 2000 and match['players'][0]['kills'] == 0
+        assert match['players'][0]['souls'] is None and match['players'][0]['kills'] == 0
         assert apply_hud_import(store, payload)['applied']
         assert len(store.matches(include_incomplete=True)) == 1
     finally:

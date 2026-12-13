@@ -12,14 +12,14 @@ from PySide6.QtCore import QObject, QProcess
 
 from .game_icons import aliases, icon_root
 from .hero_state import with_hero_state
-from .match_analytics import number
+from .match_analytics import exact_souls, number
 from .source_tv_panel import SOURCE_TV, node_executable
 
 
 STATS = ('kills', 'deaths', 'assists')
 PROFILE_STATS = {
     'heroId': 1, 'heroDamage': 0, 'rank': 1, 'lane': 1, 'killStreak': 0, 'bestKillStreakObserved': 0,
-    'heroHealing': 0, 'selfHealing': 0, 'objectiveDamage': 0, 'netWorth': 0,
+    'heroHealing': 0, 'selfHealing': 0, 'objectiveDamage': 0,
 }
 
 
@@ -539,10 +539,8 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=(
         extras.update(ownedItemIds=replay['ownedItems'], inventoryGameSeconds=source['gameSeconds'])
     if isinstance(replay.get('loadout'), list):
         extras['loadout'] = replay['loadout']
-    if type(replay.get('netWorth')) is int and replay['netWorth'] >= 0:
-        extras['netWorth'] = replay['netWorth']
-        if number(native.get('souls')) is None:
-            extras['souls'] = replay['netWorth']
+    _supplement_souls(extras, native, snapshot, source, current - source['gameSeconds'],
+                      replay.get('netWorth'))
     if number(native.get('heroDamage')) is None and type(replay.get('heroDamage')) is int and replay['heroDamage'] >= 0:
         extras['heroDamage']=replay['heroDamage']
     damage=damage_reading(snapshot,source,replay,native,history,current)
@@ -556,6 +554,20 @@ def _partial_roster_combat(snapshot, source, current, clock_anchor_ms, history=(
     if type(replay.get('heroId')) is int and replay['heroId'] > 0:
         selected['heroId'] = replay['heroId']
     return {**snapshot, **(combat or {}), 'teams':teams, 'selected':selected}
+
+
+def _supplement_souls(fields, player, snapshot, source, age, worth):
+    # A compact value like "25k" is usable for display only. Do not lose
+    # m_iGoldNetWorth or let it replace an exact Panorama reading.
+    mid = str(snapshot.get('matchId') or '')
+    if (not mid.isascii() or not mid.isdecimal() or mid == '0' or mid != str(source.get('matchId'))
+            or not 0 <= age <= 2 or type(worth) is not int or not 0 <= worth <= 1_000_000_000):
+        return
+    fields['netWorth'] = worth
+    if exact_souls(player) is None:
+        fields['souls'] = worth
+        fields['statisticsSources'] = {**player.get('statisticsSources', {}),
+                                       **fields.get('statisticsSources', {}), 'souls': 'sourcetv'}
 
 
 def _objective_placeholder(player, replay, snapshot, source):
@@ -627,11 +639,12 @@ def _cumulative_backfill(snapshot, history, current):
                 fields.update(ownedItemIds=items, inventoryGameSeconds=source['gameSeconds'])
             if age <= 2 and not player.get('heroId') and type(replay.get('heroId')) is int and replay['heroId'] > 0:
                 fields['heroId'] = replay['heroId']
+            _supplement_souls(fields, player, snapshot, source, age, replay.get('netWorth'))
             if fields:
                 changed = True
                 players.append({**player, **fields,
                                 'statisticsSources': {**player.get('statisticsSources', {}),
-                                                      **dict.fromkeys(fields, 'sourcetv')},
+                                                      **dict.fromkeys(fields.keys() - {'statisticsSources'}, 'sourcetv')},
                                 'sourceTvAgeSeconds': round(current - source['gameSeconds'], 2)})
             else:
                 players.append(player)
@@ -702,17 +715,13 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             merged = {**player, **stats}
             profile = {key: replay[key] for key, minimum in PROFILE_STATS.items()
                        if type(replay.get(key)) is int and replay[key] >= minimum}
-            # SourceTV net worth is the same player total shown by the native
-            # souls label. Supplement a missing/incomplete label only from the
-            # roster- and clock-validated replay sample above.
             for metric in ('heroDamage', 'heroHealing', 'selfHealing', 'objectiveDamage'):
                 if number(player.get(metric)) is not None and not (metric == 'objectiveDamage' and
                         _objective_placeholder(player,replay,snapshot,source)):
                     profile.pop(metric, None)
             if 'objectiveDamage' in profile:
                 profile['statisticsSources'] = {**player.get('statisticsSources', {}), 'objectiveDamage':'sourcetv'}
-            if number(player.get('souls')) is None and 'netWorth' in profile:
-                profile['souls'] = profile['netWorth']
+            _supplement_souls(profile, player, snapshot, source, age, replay.get('netWorth'))
             if world_fresh and isinstance(replay.get('bridgeBuffs'), list):
                 buffs = [{'kind': buff['kind'], 'secondsRemaining': math.ceil(buff['secondsRemaining'] - age)}
                          for buff in replay['bridgeBuffs'] if isinstance(buff, dict)

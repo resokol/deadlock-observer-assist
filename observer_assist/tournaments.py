@@ -20,6 +20,8 @@ from statistics import mean
 from threading import RLock
 from uuid import uuid4
 
+from .match_analytics import exact_souls
+
 
 MAX_MATCHES = 1000
 MAX_TEAM_HISTORY = 1024
@@ -185,7 +187,7 @@ def confirmed_player_extras(player):
     """Keep only actually observed measurements and ordered purchase events."""
     result = {}
     for key in ('heroHealing', 'selfHealing', 'healing', 'objectiveDamage', 'netWorth', 'killParticipation'):
-        value = _metric(player.get(key))
+        value = exact_souls({'netWorth': player.get(key)}) if key == 'netWorth' else _metric(player.get(key))
         if value is not None:
             result[key] = value
     streak = player.get('bestKillStreakObserved')
@@ -1563,7 +1565,8 @@ class TournamentStore:
                         _remember_account_name(player, observed)
                     entries.append({'playerId': player['id'], 'side': side, 'hero': _hero(observed),
                                     'lane': observed.get('lane') if observed.get('lane') in (1, 4, 6) else None,
-                                    **{k: _metric(observed.get(k)) for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate')},
+                                    **{k: _metric(observed.get(k)) for k in ('heroDamage', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate')},
+                                    'souls': exact_souls(observed),
                                     **confirmed_player_extras(observed)})
                 if not any(row['side'] == side for row in entries):
                     raise ValueError('Нет полного состава двух сторон текущего матча.')
@@ -1965,7 +1968,8 @@ def checkpoint_history(history, snapshots):
                 p=matches[0];seen.add(p['id'])
                 entries.append({'playerId':p['id'],'side':side,'hero':_hero(observed),
                     'lane':observed.get('lane') if observed.get('lane') in (1,4,6) else None,
-                    **{k:_metric(observed.get(k)) for k in ('heroDamage','souls','kills','deaths','assists','accuracy','headshotRate')},
+                    **{k:_metric(observed.get(k)) for k in ('heroDamage','kills','deaths','assists','accuracy','headshotRate')},
+                    'souls': exact_souls(observed),
                     **confirmed_player_extras(observed)})
         if not entries:continue
         used.add(mid)

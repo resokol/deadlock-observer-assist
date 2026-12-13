@@ -48,6 +48,71 @@ def graphics_id(tid, *,section=None, **selection):
     return result
 
 
+SERIES_FIELDS = ('series_team_a', 'series_score_a', 'series_team_b', 'series_score_b',
+                 'best_of', 'series_winner')
+SERIES_DETAILS = ('series_id', 'series_title', 'series_status')
+
+
+def _match_series(store, match):
+    """Use only the calendar entry bound to this map, never the active UI selection."""
+    from observer_assist.broadcast_competition import outcome, resolve_series
+    tid, mid = match.get('tournament_id'), match['match_id']
+    if not tid:
+        return {}
+    tournament = store.hud_tournament_data(tid)
+    if tournament and tournament.get('competition'):
+        plan = tournament['competition']
+        # A recorded map takes precedence over an earlier live binding.
+        binding = next((s['id'] for s in plan['series'] if mid in s['matches']), plan['bindings'].get(mid))
+        for series in resolve_series(tournament):
+            linked = mid in series['matches']
+            if series['id'] != binding:
+                continue
+            if not series['ready'] or series['status'] in ('cancelled', 'bye'):
+                continue
+            names = {t['id']: t['name'] for t in tournament['teams']}
+            a, b = series['teams']
+            score = list(series['total'])
+            best = series['bestOf']
+            status, winner = series['status'], series['winner']
+            # Stat can see a terminal before the next confirmed calendar sync.
+            # Count it once, only for a verified side-to-team mapping.
+            if not linked:
+                mapping = dict(store._db.execute(
+                    'SELECT local_id,source_id FROM hud_gold_teams WHERE tournament_id=?', (tournament['id'],)))
+                sides = {2: mapping.get(match['amber_team_id']), 3: mapping.get(match['sapphire_team_id'])}
+                if series['done'] or set(sides.values()) != {a, b}:
+                    continue
+                if match['winning_side'] in sides:
+                    score[series['teams'].index(sides[match['winning_side']])] += 1
+                    result = outcome(best, score)
+                    status = 'finished' if result is not None else 'live'
+                    winner = series['teams'][result - 1] if result else None
+            return dict(series_id=series['id'], series_title=series['label'] or None,
+                        series_team_a=names[a], series_team_b=names[b], best_of=best,
+                        series_score_a=score[0], series_score_b=score[1],
+                        series_winner=names.get(winner), series_status=status)
+    # Older databases have explicit links in the local series journal.
+    series = next((r for r in store.tournament_series(tid) if mid in r['match_ids']), None)
+    if not series:
+        return {}
+    names = {t['id']: t['name'] for t in store.team_statuses(tid)}
+    return dict(series_id=series['id'], series_title=series['title'] or None,
+                series_team_a=names.get(series['team_a_id']), series_team_b=names.get(series['team_b_id']),
+                best_of=series['best_of'] or None, series_score_a=series['score_a'], series_score_b=series['score_b'],
+                series_winner=names.get(series['winner_team_id']), series_status=series['status'])
+
+
+def match_result_context(store, match):
+    with store._lock:
+        series = _match_series(store, match)
+    return {
+        'winning_side': match['winning_side'],
+        'winner_team': match.get('winner_team') or {2: 'Amber', 3: 'Sapphire'}.get(match['winning_side']),
+        **{key: series.get(key) for key in (*SERIES_FIELDS, *SERIES_DETAILS)},
+    }
+
+
 def graphics_document(store, identifier, sections=DEFAULT_GRAPHICS_SECTIONS, live=None):
     """Calculate on-air graphics from the exact selection encoded in the URL."""
     from .export_profiles import profile_rows
@@ -104,8 +169,9 @@ def graphics_document(store, identifier, sections=DEFAULT_GRAPHICS_SECTIONS, liv
         if selected.intersection(('last_match','mvp','mega_summary')):
             match=(store.latest_completed_match(tid) if not key[2] else
                    max(matches,key=lambda m:((m['played_at'] or 0)+(m['duration_seconds'] or 0),m['match_id']),default=None))
+            result = match_result_context(store, match) if match else {}
             def final_rows(view):
-                value=compact_final_match_table(store,match['match_id'],view,stable=True)
+                value=compact_final_match_table(store,match['match_id'],view,stable=True,result=result)
                 return profile_rows(*value) if value else []
             # MVP is always the actual MVP of the most recent completed match
             # in the selection, not a player arbitrarily declared MVP by a filter.
@@ -123,6 +189,7 @@ def graphics_document(store, identifier, sections=DEFAULT_GRAPHICS_SECTIONS, liv
                     clock = f'{minutes:02d}:{seconds:02d}'
                 last_match = {
                     'match_id': match['match_id'],
+                    **result,
                     'amber_kills': kills.get(2),
                     'sapphire_kills': kills.get(3),
                     'duration_seconds': duration,
@@ -516,16 +583,18 @@ def final_match_table(store, match_id):
 
 
 def live_rates_table(slots, clock, *, graphics=False):
-    from observer_assist.match_analytics import player_rates
+    from observer_assist.match_analytics import exact_souls, player_rates
     columns=('team_name','name','hero','kills','deaths','assists','souls','souls_per_minute',
              'damage_per_minute','healing','objective_damage')
     if graphics:
         columns += ('hero_id', 'hero_damage', 'build_item_ids', 'side', 'account_id')
     rows=[]
     for side,slot,p in sorted(slots,key=lambda r:(r[0],r[1])):
+        souls = exact_souls(p)
         rates=player_rates(p,clock)
+        spm = p.get('soulsPerMinute',rates['soulsPerMinute']) if souls is not None else None
         values=('Amber' if side==2 else 'Sapphire',p.get('name'),p.get('hero') or p.get('heroId'),
-                p.get('kills'),p.get('deaths'),p.get('assists'),p.get('souls'),p.get('soulsPerMinute',rates['soulsPerMinute']),
+                p.get('kills'),p.get('deaths'),p.get('assists'),souls,spm,
                 p.get('damagePerMinute',rates['damagePerMinute']),p.get('healing',p.get('heroHealing')),p.get('objectiveDamage'))
         if graphics:
             hero_id = p.get('heroId')
@@ -540,14 +609,14 @@ def live_rates_table(slots, clock, *, graphics=False):
 def final_columns(view):
     shared = ('match_id','tournament','duration_seconds','winner_team','team_name','side','won')
     blood=('first_blood_player','first_blood_side','first_blood_seconds')
-    series=('series_team_a','series_score_a','series_team_b','series_score_b','best_of','series_winner')
     if view == 'teams':
-        return (*shared,'players',*METRICS,*blood,*series)
+        return (*shared,'players',*METRICS,*blood,*SERIES_FIELDS,*SERIES_DETAILS)
     return (*shared,'name','account_id','hero_id','hero_name',*METRICS,
-            'accuracy_pct','headshot_rate_pct','kill_participation_pct','self_healing','best_kill_streak_observed','build_item_ids',*blood,*series,*(f'item_{i}' for i in range(1,13)),'team_total_souls')
+            'accuracy_pct','headshot_rate_pct','kill_participation_pct','self_healing','best_kill_streak_observed','build_item_ids',*blood,*SERIES_FIELDS,
+            *(f'item_{i}' for i in range(1,13)),'team_total_souls',*SERIES_DETAILS)
 
 
-def compact_final_match_table(store, match_id, view, *, stable=False):
+def compact_final_match_table(store, match_id, view, *, stable=False, result=None):
     """Broadcast-ready rectangular views, without the legacy mixed-row union.
 
     Only confirmed finals are eligible. Unknown values stay empty, and fields
@@ -559,16 +628,8 @@ def compact_final_match_table(store, match_id, view, *, stable=False):
         return None
     ctx = {'match_id': match_id, 'tournament': match.get('tournament'),
            'duration_seconds': match.get('duration_seconds'),
-           'winner_team': match.get('winner_team') or {2:'Amber',3:'Sapphire'}.get(match['winning_side'])}
+           **(result if result is not None else match_result_context(store, match))}
     ctx.update({k:match.get(k) for k in ('first_blood_player','first_blood_side','first_blood_seconds')})
-    if match.get('tournament_id'):
-        tid=match['tournament_id']
-        series=next((r for r in store.tournament_series(tid) if match_id in r['match_ids']),None)
-        if series:
-            names={t['id']:t['name'] for t in store.team_statuses(tid)}
-            ctx.update(series_team_a=names.get(series['team_a_id']),series_team_b=names.get(series['team_b_id']),
-                       series_score_a=series['score_a'],series_score_b=series['score_b'],best_of=series['best_of'],
-                       series_winner=names.get(series['winner_team_id']))
     rich = dict(_rich_rows(store, {match_id})) if view != 'teams' else {}
     rows = []
     def present(value):

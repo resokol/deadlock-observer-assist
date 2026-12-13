@@ -115,8 +115,8 @@ def test_each_player_keeps_equipped_abilities_and_only_complete_investment_estim
     rows[0].update(netWorth=0, ownedItems=[], loadout=[{'slot': 0, 'id': 42}])
     rows[1].update(ownedItems=[100, 999])
     rows[4].update(netWorth=2450, ownedItems=[100, 200], loadout=[{'slot': 2, 'id': 45, 'level': 1}])
-    state = fill_kda({'teams': teams, 'gameClock': '00:12', 'selected': {'player': '3-0'}},
-                     [{'gameSeconds': 12, 'players': rows}], item_economy={
+    state = fill_kda({'matchId': '123', 'teams': teams, 'gameClock': '00:12', 'selected': {'player': '3-0'}},
+                     [{'matchId': '123', 'gameSeconds': 12, 'players': rows}], item_economy={
                          '100': {'category': 'weapon', 'cost': 800}, '200': {'category': 'spirit', 'cost': 1600}})
     first, partial, missing, _ = state['teams'][0]['players']
     assert first['loadout'] == rows[0]['loadout']
@@ -193,8 +193,10 @@ def test_confirmed_replay_net_worth_backfills_missing_native_total_souls():
     players[1]['netWorth'] = 12000
     players[2]['netWorth'] = 0
     players[3]['netWorth'] = -1
-    patched = fill_kda(native, [{'gameSeconds': 1110, 'players': players}])
-    assert [p.get('souls') for p in patched['teams'][0]['players']] == [15150, '12.5k', 0, None]
+    assert fill_kda(native, [{'gameSeconds': 1110, 'players': players}])['teams'][0]['players'][1]['souls'] == '12.5k'
+    native['matchId'] = '123'
+    patched = fill_kda(native, [{'matchId':'123', 'gameSeconds': 1110, 'players': players}])
+    assert [p.get('souls') for p in patched['teams'][0]['players']] == [15150, 12000, 0, None]
     assert 'insecureSouls' not in patched['selected']
     assert fill_kda(native, [{'gameSeconds': 1111, 'players': players}]) is native
 

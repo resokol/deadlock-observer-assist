@@ -58,7 +58,7 @@ from .final_queue import match_ids, FinalMatchQueue, FinalQueueRequests, QueueEd
 from contextlib import nullcontext
 from .stat_manager import MatchState, panorama_endpoints, tournament_sync_endpoint, normalize_hud_source, run
 from .table_layout import DEFAULT_COLUMNS, available_columns
-from .tournament_exports import DEFAULT_GRAPHICS_SECTIONS, GRAPHICS_SECTIONS, graphics_document, graphics_id, graphics_table, tournament_table, export_id, season_export_id
+from .tournament_exports import DEFAULT_GRAPHICS_SECTIONS, GRAPHICS_SECTIONS, graphics_document, graphics_id, graphics_table, match_result_context, tournament_table, export_id, season_export_id
 from .win_probability import win_probability
 
 
@@ -816,6 +816,8 @@ class StatManagerWindow(QWidget):
         summary = QWidget()
         body = QVBoxLayout(summary)
         self.last_result = self.dynamic_label()
+        self.last_result.setWordWrap(True)
+        self.last_result.setTextFormat(Qt.TextFormat.PlainText)
         body.addWidget(self.last_result)
         self.last_players = table_view(self)
         self.last_players.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -825,9 +827,18 @@ class StatManagerWindow(QWidget):
 
     def refresh_last_result(self):
         match = self.history_store.latest_completed_match() if self.history_store else {}
-        winner = match.get('winner_team') or {2: 'Amber', 3: 'Sapphire'}.get(match.get('winning_side'), '—')
-        self.last_result.setText(f"Match ID {match['match_id']}  ·  {self.t('Победитель')} {winner}"
-                                 if match else self.t('Нет завершённых матчей'))
+        parts = []
+        if match:
+            result = match_result_context(self.history_store, match)
+            parts.extend((f"Match ID {match['match_id']}", f"{self.t('Победитель')} {result['winner_team'] or '—'}"))
+            if result['series_id'] is not None:
+                title = result['series_title'] or self.t('Серия')
+                fmt = f" BO{result['best_of']}" if result['best_of'] else ''
+                parts.append(f"{title}{fmt}  {result['series_team_a']} {result['series_score_a']}"
+                             f" : {result['series_score_b']} {result['series_team_b']}")
+                if result['series_winner']:
+                    parts.append(f"{self.t('Победитель серии')} {result['series_winner']}")
+        self.last_result.setText('  ·  '.join(parts) or self.t('Нет завершённых матчей'))
         rows = [(p.get('team_name') or {2:'Amber',3:'Sapphire'}.get(p.get('side'), '—'),
                  p.get('name'), *(p.get(k) for k in ('kills','deaths','assists')))
                 for p in match.get('players', ())]
@@ -990,6 +1001,8 @@ class StatManagerWindow(QWidget):
 
     def gold_data_changed(self):
         self.database_data_changed()
+        if self.sections.currentIndex() == self.page_indexes['analytics']:
+            self.refresh_last_result()
         if self.sections.currentIndex() == self.page_indexes['database']:
             self.database_panel.refresh()
 

@@ -12,7 +12,7 @@ def frame(clock='10:00', sampled=1000, teams=None, **extra):
     if teams is None:
         teams = [
             {'side': 2, 'players': [
-                {'name': 'Игра', '_accountId': 11, 'heroId': 9, 'kills': 4, 'deaths': 3, 'souls': '12k',
+                {'name': 'Игра', '_accountId': 11, 'heroId': 9, 'kills': 4, 'deaths': 3, 'souls': '12k', 'netWorth': 12345,
                  'heroDamage': 3200, 'heroHealing': 200, 'objectiveDamage': 500},
                 {'name': 'Other', '_accountId': 12, 'heroId': 10, 'kills': 2}]},
             {'side': 3, 'players': [
@@ -43,7 +43,7 @@ def test_hud_backup_is_independent_of_live_match_state_and_compatible_with_dsm(t
     try:
         matches = dsm.matches(include_incomplete=True)
         assert matches[0]['match_id'] == '12345'
-        assert matches[0]['players'][0]['souls'] == 12000
+        assert matches[0]['players'][0]['souls'] == 12345
     finally:
         dsm.close()
     fresh = PanoramaTelemetryServer(port=0, match_backup=MatchBackup(path))

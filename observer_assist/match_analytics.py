@@ -20,6 +20,22 @@ def number(value):
     return None
 
 
+def exact_souls(player):
+    """Only whole, measured player totals. A compact HUD label has lost digits."""
+    for field in ('souls', 'netWorth'):
+        value = player.get(field)
+        if isinstance(value, str):
+            text = value.strip()
+            if re.fullmatch(r'[0-9]{1,3}(?:[ ,\u00a0\u202f][0-9]{3}){1,2}', text):
+                text = re.sub(r'[ ,\u00a0\u202f]', '', text)
+            if not re.fullmatch(r'[0-9]{1,10}', text):
+                continue
+            value = int(text)
+        if type(value) in (int, float) and 0 <= value <= 1_000_000_000 and int(value) == value:
+            return int(value)
+    return None
+
+
 def player_rates(player, clock):
     elapsed = clock_seconds(clock)
     souls = number(player.get('netWorth'))

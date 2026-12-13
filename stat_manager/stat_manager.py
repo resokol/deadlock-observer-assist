@@ -268,6 +268,7 @@ def number(value):
     return None
 
 
+from observer_assist.match_analytics import exact_souls
 from observer_assist.match_lifecycle import VERIFIED_END, BOUND_END, OFFICIAL_END, bound_final, resumes_legacy_final
 
 @dataclass
@@ -419,6 +420,12 @@ class MatchState:
                 updates = {key: value for key, value in incoming.items()
                            if value is not None and value != '' and not
                            (key in ('accountId','_accountId') and type(value) in (str,int) and str(value)=='0')}
+                if (total := exact_souls(updates)) is not None:
+                    updates['souls'] = total
+                elif 'souls' in updates:
+                    # Never pair a new abbreviated label with an older relay value.
+                    updates['netWorth'] = None
+                    updates['soulsPerMinute'] = None
                 if 'healing' not in updates and 'heroHealing' in updates:
                     updates['healing'] = updates['heroHealing']
                 if all(number(updates.get(key)) == 0 for key in KDA):

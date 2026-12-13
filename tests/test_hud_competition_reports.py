@@ -48,3 +48,44 @@ def test_planned_hud_stage_and_bound_match_are_available_for_scoped_exports(tmp_
         players=profile_rows(*report_table(store,report_id(tid,'players',season='Swiss · Раунд 1')))
         assert len(players)==2
         assert any(p['account_id']=='11' and p['avg_hero_damage']==900 for p in players)
+
+
+def test_last_match_series_uses_bound_map_even_with_reversed_sides(tmp_path):
+    from test_hud_import import tournament
+    from stat_manager.tournament_exports import graphics_document, graphics_table
+    from stat_manager.export_profiles import profile_rows
+
+    data = tournament()
+    configure_swiss(data,best_of=3,qualify=3,eliminate=3,playoff_format='single',playoff_best_of=3)
+    add_swiss_round(data,[('b-id','a-id')])
+    series = data['competition']['series'][0]
+    series.update(label='Final', score=[1, 1], matches=['123'])
+    with closing(HistoryStore(tmp_path/'series.db')) as store:
+        assert apply_hud_import(store,full_export(None,tournaments=[data]))['applied']
+        tid = store.tournaments()[0]['id']
+        doc = graphics_document(store, f'graphics-{tid}', sections=('last_match',))
+        last = doc['last_match']
+        assert last['series_id'] == series['id'] and last['series_title'] == 'Final'
+        assert last['winner_team'] == 'A' and last['winning_side'] == 2
+        assert (last['series_team_a'], last['series_score_a']) == ('B', 1)
+        assert (last['series_team_b'], last['series_score_b']) == ('A', 2)
+        assert last['series_winner'] == 'A' and last['best_of'] == 3
+        assert last['teams'][0]['series_score_b'] == last['players'][0]['series_score_b'] == 2
+        assert profile_rows(*graphics_table(doc))[0]['series_winner'] == 'A'
+
+
+def test_last_match_binding_before_calendar_confirmation(tmp_path):
+    from test_hud_import import tournament
+    from stat_manager.tournament_exports import graphics_document
+
+    data = tournament()
+    configure_swiss(data,best_of=3,qualify=3,eliminate=3,playoff_format='single',playoff_best_of=3)
+    add_swiss_round(data,[('a-id','b-id')])
+    series = data['competition']['series'][0]
+    data['competition']['bindings']['123'] = series['id']
+    with closing(HistoryStore(tmp_path/'unconfirmed.db')) as store:
+        assert apply_hud_import(store,full_export(None,tournaments=[data]))['applied']
+        tid = store.tournaments()[0]['id']
+        last = graphics_document(store, f'graphics-{tid}')['last_match']
+        assert last['series_winner'] is None and last['winner_team'] == 'A'
+        assert (last['series_score_a'], last['series_score_b']) == (1, 0)

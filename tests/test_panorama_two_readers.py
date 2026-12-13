@@ -128,7 +128,7 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
             native = sampler.telemetry()
             if step == 'live':
                 rows = [dict(team=t['side'], name=p['name'], kills=p['kills'], assists=p['assists'],
-                             deaths=p['deaths'], ultimate={'cooldown': 10 + i},
+                             deaths=p['deaths'], netWorth=25001+i, ultimate={'cooldown': 10 + i},
                              heroResource={'kind':'ink', 'current':0, 'maximum':100},
                              controlEffects=[dict(kind='stun', duration=2, secondsRemaining=1.5)])
                         for t in native['teams'] for i, p in enumerate(t['players'])]
@@ -167,6 +167,7 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
                 for team in frame['teams']:
                     for slot, player in enumerate(team['players']):
                         if step == 'live':
+                            assert player['souls'] == (12345 if slot == 0 else 25001 + slot)
                             assert player['ultimate']['cooldown'] == 10 + slot
                             observed = mode == 'standalone-data' and team['side'] == 2 and slot == 0
                             assert player['heroResource']['current'] == (47 if observed else 0)

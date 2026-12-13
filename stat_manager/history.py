@@ -10,6 +10,7 @@ import sqlite3
 import json
 
 from observer_assist.hud_sync import lan_address
+from observer_assist.match_analytics import exact_souls
 from observer_assist.tournament_result_sync import build_request
 
 from .stat_manager import number
@@ -785,8 +786,11 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     values['objective_damage']=prior_objective['objective_damage']
                 if values['healing'] is None:
                     values['healing'] = _numeric(player.get('heroHealing'))
-                if values['souls'] is None:
-                    values['souls'] = _numeric(player.get('netWorth'))
+                values['souls'] = exact_souls(player)
+                compact = (values['souls'] is None and isinstance(player.get('souls'), str)
+                           and player['souls'].strip().casefold().endswith(('k', 'к', 'm', 'м')))
+                if compact:
+                    values['souls_per_minute'] = None
                 if duration and values['souls'] is not None:
                     values['souls_per_minute'] = 60 * values['souls'] / duration
                 if account and resolved:
@@ -799,7 +803,13 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 if hero_id is None and account and resolved:
                     hero_id = resolved['hero_id']
                 columns = ', '.join(METRICS)
-                updates = ', '.join(f'{key}=COALESCE(excluded.{key}, player_results.{key})' for key in METRICS)
+                # An exact reading at 10:00 is not a final total at 30:00.
+                # Preserve omitted metrics and same-clock terminal enrichments.
+                stale_souls = (compact and existing and duration is not None
+                               and duration != existing['duration_seconds'])
+                updates = ', '.join(
+                    f'{key}=NULL' if stale_souls and key in ('souls', 'souls_per_minute')
+                    else f'{key}=COALESCE(excluded.{key}, player_results.{key})' for key in METRICS)
                 self._db.execute(f'''INSERT INTO player_results
                     (match_id, side, slot, identity, name, hero_id, {columns})
                     VALUES ({', '.join('?' for _ in range(6 + len(METRICS)))})

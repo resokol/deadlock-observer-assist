@@ -7,7 +7,7 @@ from observer_assist.tournaments import TournamentStore, TournamentHistory
 
 def frame(match='101', damage=2000):
     return {'matchId': match, 'gameClock': '20:00', 'teams': [
-        {'side': 2, 'players': [{'name': 'Ada', '_accountId': 1, 'heroId': 11, 'hero': 'Haze', 'souls': '20k', 'heroDamage': damage, 'kills': 2, 'deaths': 1, 'assists': 3}]},
+        {'side': 2, 'players': [{'name': 'Ada', '_accountId': 1, 'heroId': 11, 'hero': 'Haze', 'souls': '20k', 'netWorth': 20137, 'heroDamage': damage, 'kills': 2, 'deaths': 1, 'assists': 3}]},
         {'side': 3, 'players': [{'name': 'Ben', 'heroId': 22, 'hero': 'Seven', 'souls': '15k', 'heroDamage': 1000}]},
     ]}
 
@@ -40,7 +40,7 @@ class TournamentTests(unittest.TestCase):
             self.assertEqual(summary['matches'], 2)
             self.assertEqual(summary['winRate'], .5)
             self.assertEqual(summary['avgHeroDamage'], 3000)
-            self.assertEqual(summary['soulsPerMinute'], 1000)
+            self.assertEqual(summary['soulsPerMinute'], 20137 / 20)
             self.assertIsNone(summary['accuracy'])
 
     def test_unknown_player_or_missing_id_rejected_without_writing(self):

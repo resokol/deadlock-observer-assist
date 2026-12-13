@@ -30,7 +30,7 @@ const teams = ['Friendly', 'Enemy'].map((side, sideIndex) => {
         staleObjective.text='0';
         const card = panel('TopBarPlayer' + slot, 'CitadelHudTopBarPlayer', [], [staleObjective]);
         card.variables = {
-            '{s:player_name}': 'Player ' + (sideIndex * 6 + slot + 1), '{s:hero_name}': 'Ivy', '{s:gold}': '12,345',
+            '{s:player_name}': 'Player ' + (sideIndex * 6 + slot + 1), '{s:hero_name}': 'Ivy', '{s:gold}': slot === 0 ? '12,345' : '25k',
             '{i:kills}': String(3 + slot), '{i:deaths}': '0', '{i:assists}': String(sideIndex + 1),
             '{i:objective_damage}': String(100 * slot),
         };

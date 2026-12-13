@@ -541,3 +541,36 @@ def test_named_exports_keep_independent_sections_filters_and_lan_links(tmp_path,
         assert reopened.named_datasets[second].sections == ('popular_heroes',)
     finally:
         reopened.close()
+
+
+def test_last_match_exact_souls_and_no_stale_totals(tmp_path):
+    from stat_manager.tournament_exports import graphics_document
+    from stat_manager.hud_feed import HudReader
+    from observer_assist.hud_kda import fill_kda
+    teams = roster()
+    for team in teams:
+        for i, p in enumerate(team['players']):
+            p['souls'] = '25k'
+    teams[0]['players'][0]['souls'] = '25 000'
+    frame = {'matchId':'12000001', 'teams':teams, 'gameClock':'30:00', 'status':'live'}
+    replay = {'matchId':frame['matchId'], 'gameSeconds':1800,
+              'players':[{**p, 'team':t['side'], 'netWorth':25170+i}
+                         for t in teams for i,p in enumerate(t['players'])]}
+    for invalid in (dict(matchId='99'), dict(gameSeconds=1790), dict(gameSeconds=1801)):
+        assert fill_kda(frame, [{**replay, **invalid}])['teams'][0]['players'][1]['souls'] == '25k'
+    fresh = fill_kda(frame, [replay])
+    assert fresh['teams'][0]['players'][1]['souls'] == 25171
+    assert fresh['teams'][0]['players'][1]['statisticsSources']['souls'] == 'sourcetv'
+    row = HudReader().read('hud', {'matchId':frame['matchId'], 'match':fresh})
+    with closing(HistoryStore(tmp_path/'exact.db')) as store:
+        tid = store.save_tournament('Cup')
+        store.record_match(row, tournament_id=tid)
+        final = {**row, 'gameClock':'30:05', 'matchEnded':True, 'winningSide':2}
+        final['teams'][1]['players'][1] = {**teams[1]['players'][1], 'souls':'25.4k'}
+        store.record_match(final, tournament_id=tid)
+        last = graphics_document(store, f'graphics-{tid}')['last_match']
+        assert last['series_score_a'] is last['series_winner'] is None
+        assert last['winner_team'] == 'Amber'
+        assert [p['souls'] for p in last['players'][:6]] == [25000,25171,25172,25173,25174,25175]
+        assert last['teams'][0]['souls'] == 25000 + sum(range(25171,25176))
+        assert not last['players'][7]['souls'] and not last['teams'][1]['souls']

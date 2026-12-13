@@ -1,7 +1,7 @@
 """Decode one HUD connection. Only rows of the bound, live game may supply player statistics."""
 import re
 
-from observer_assist.match_analytics import clock_seconds, number
+from observer_assist.match_analytics import clock_seconds, exact_souls, number
 
 
 KDA_FIELDS = ('kills', 'deaths', 'assists')
@@ -147,8 +147,8 @@ def player_values(player):
         row[field] = int(numeric)
         if field == 'healing':
             row['heroHealing'] = row[field]
-    if number(row.get('souls')) is None and number(row.get('netWorth')) is not None:
-        row['souls'] = row['netWorth']
+    if (total := exact_souls(row)) is not None:
+        row['souls'] = total
     items = row.get('ownedItemIds')
     if items is None:
         items = row.get('ownedItems')
@@ -166,6 +166,8 @@ def merge_player_fields(row, extra, *, same_tick):
     if row.get('healing') is not None:
         row['heroHealing'] = row['healing']
     if same_tick:
+        if exact_souls(row) is None and (total := exact_souls(extra)) is not None:
+            row['souls'] = total
         for key in ('souls', 'netWorth', 'ownedItemIds', 'hero', 'heroId', 'accountId', 'displayName'):
             if row.get(key) is None and extra.get(key) is not None:
                 row[key] = extra[key]

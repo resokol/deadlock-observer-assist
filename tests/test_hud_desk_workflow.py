@@ -368,3 +368,33 @@ def test_manager_boolean_settings_use_switches(manager):
     settings = [w for w in manager.findChildren(QCheckBox) if w.text()]
     assert manager.panorama_enabled in settings
     assert all(isinstance(w, HudElementSwitch) for w in settings)
+
+
+def test_header_shows_selected_teams_without_clipping_modes(manager, app):
+    cup = manager.tournament_store.create('1win tourney deadlock 06')
+    a, b = [manager.tournament_store.add_team(cup, name) for name in ('EVIL CORP TEAM', 'TEAM MOIRAI')]
+    manager.desk.set_tournament(cup, a, b)
+    manager._set_observed_match_id('152452425')
+    manager.show()
+    for width in (1920, 1180, 1050, 760, 600):
+        manager.resize(width, 720)
+        app.processEvents()
+        assert manager.width() == width
+        assert manager.header_tournament.text() == 'Турнир: 1win tourney deadlock 06'
+        assert manager.header_matchup.text() == 'Матч: EVIL CORP TEAM — TEAM MOIRAI'
+        assert '152452425' in manager.header_match_id.text()
+        for button in (manager.hud_mode, manager.json_mode, manager.launch_button):
+            assert button.width() >= button.sizeHint().width()
+        for label in (manager.header_matchup, manager.header_tournament):
+            assert label.height() >= label.heightForWidth(label.width())
+    manager.desk.set_tournament(cup, b, a)
+    assert manager.header_matchup.text() == 'Матч: TEAM MOIRAI — EVIL CORP TEAM'
+    from PySide6.QtTest import QTest
+    manager.tournament_store.rename_team(cup, a, 'W' * 70)
+    manager.desk.set_tournament(cup, a, b)
+    QTest.qWait(60)
+    assert manager.width() == 600
+    assert manager.header_matchup.height() >= manager.header_matchup.heightForWidth(manager.header_matchup.width())
+    assert manager.header_matchup.height() > 2 * manager.header_matchup.fontMetrics().height()
+    manager.desk.set_tournament(cup)
+    assert manager.header_matchup.text() == 'Матч: —'

@@ -2697,6 +2697,8 @@ _DESK_TEXT = {
     'URL без ключа доступен только для локального IPv4.':'A token-free URL requires a local IPv4 address.',
     'В ссылке пустой ключ доступа.':'The URL contains an empty access key.',
     'Турнир: {name}':'Tournament: {name}',
+    'Матч: {name}':'Match: {name}',
+    'Победитель серии':'Series winner',
     'Удалить турнир…':'Delete tournament…','Удалить турнир':'Delete tournament',
     'Турнир удалён':'Tournament deleted','Резервная копия базы: {path}':'Database backup: {path}',
     'Удалить турнир «{name}»? Его расписание и результаты исчезнут из HUD Manager. Команды и игроки в общем каталоге останутся. Перед удалением будет создана резервная копия базы.':

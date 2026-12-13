@@ -16,6 +16,7 @@ import sqlite3
 from time import time
 
 from observer_assist.hud_export import SCHEMA, VERSION
+from observer_assist.match_analytics import exact_souls
 from observer_assist.tournaments import player_team_chain, validate_tournament
 from .history import METRICS, PLAYER_FIELDS, _numeric, _duration
 from .history import _account as _source_account
@@ -217,8 +218,9 @@ def _current_record(current, known_ids):
             if hero is None:
                 hero = player.get('hero')
             metrics = {field: _numeric(player.get(PLAYER_FIELDS.get(field, field))) for field in METRICS}
-            if metrics['souls'] is None:
-                metrics['souls'] = _numeric(player.get('netWorth'))
+            metrics['souls'] = exact_souls(player)
+            if metrics['souls'] is None and player.get('souls') is not None:
+                metrics['souls_per_minute'] = None
             if metrics['healing'] is None:
                 metrics['healing'] = _numeric(player.get('heroHealing'))
             if metrics['souls_per_minute'] is None and duration and metrics['souls'] is not None:
@@ -818,8 +820,7 @@ def _import_tournament(db, tournament):
             metrics = {field: player.get(PLAYER_FIELDS.get(field, field)) for field in METRICS}
             if metrics['healing'] is None:
                 metrics['healing'] = player.get('heroHealing')
-            if metrics['souls'] is None:
-                metrics['souls'] = player.get('netWorth')
+            metrics['souls'] = exact_souls(player)
             if metrics['souls_per_minute'] is None and metrics['souls'] is not None and match.get('durationSeconds'):
                 metrics['souls_per_minute'] = 60 * metrics['souls'] / match['durationSeconds']
             source = linked.get(identity)

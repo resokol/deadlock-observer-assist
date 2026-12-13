@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 from .hud_switch import HudElementSwitch
-from PySide6.QtCore import QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QPointF, QSettings, QSignalBlocker, QSize, QStandardPaths, QTimer, Qt
+from PySide6.QtGui import QIcon, QPainter, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
     QLabel, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
@@ -48,28 +48,38 @@ from .win32 import set_dpi_awareness
 APP_ICON = Path(__file__).with_name('assets') / 'dhm.ico'
 
 
-class HeaderTournamentLabel(QLabel):
-    """A compact, readable tournament name; long names remain in the tooltip."""
-    def __init__(self):
-        super().__init__()
-        self._full=''
-        self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setMinimumWidth(60)
-        self.setMaximumWidth(300)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+class HeaderContextLabel(QLabel):
+    """Prefer one line at natural width, but let Qt wrap at narrow widths."""
+    def sizeHint(self):
+        metrics = self.fontMetrics()
+        return QSize(metrics.horizontalAdvance(self.text()) + 6, metrics.height())
 
-    def set_full_text(self,text):
-        self._full=text
-        self.setToolTip(text)
-        self._fit_text()
+    def minimumSizeHint(self):
+        return QSize(90, self.fontMetrics().height())
 
-    def _fit_text(self):
-        self.setText(self.fontMetrics().elidedText(self._full,Qt.TextElideMode.ElideRight,
-                                                   max(1,self.contentsRect().width()-2)))
+    def _layout(self, width):
+        text = QTextLayout(self.text(), self.font())
+        options = QTextOption()
+        options.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        text.setTextOption(options)
+        text.beginLayout()
+        y = 0
+        while (line := text.createLine()).isValid():
+            line.setLineWidth(max(1, width - 2))
+            line.setPosition(QPointF(0, y))
+            y += line.height()
+        text.endLayout()
+        return text, int(y)
 
-    def resizeEvent(self,event):
-        super().resizeEvent(event)
-        self._fit_text()
+    def heightForWidth(self, width):
+        return self._layout(width)[1]
+
+    def paintEvent(self, event):
+        # QLabel's word wrap clips long tags with no spaces.
+        text, height = self._layout(self.width())
+        with QPainter(self) as painter:
+            painter.setPen(self.palette().windowText().color())
+            text.draw(painter, QPointF(0, (self.height() - height) / 2))
 
 
 class HudManager(QWidget):
@@ -445,6 +455,8 @@ class HudManager(QWidget):
 
     def _set_language(self, language):
         self._refresh_tournament_header()
+        self._set_observed_match_id(self._observed_match_id)
+        self._arrange_workspace(self.width())
         if self._telemetry:
             self._telemetry.set_language(language)
         if self._help_dialog is not None:
@@ -455,11 +467,12 @@ class HudManager(QWidget):
     def _build_header(self, current, release):
         header = QWidget()
         header.setObjectName('header')
-        self._header_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, header)
-        self._header_layout.setContentsMargins(12, 8, 12, 8)
-        self._header_layout.setSpacing(12)
-
-        left = QHBoxLayout()
+        layout = QVBoxLayout(header)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(6)
+        self._header_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        layout.addLayout(self._header_layout)
+        left = self._header_identity = QHBoxLayout()
         self.hud_mode = QPushButton('HUD и JSON')
         self.json_mode = QPushButton('Только JSON')
         left.addWidget(self._header_switch('modeSwitch', 'modeChoice', 'Режим работы HUD Manager',
@@ -476,14 +489,6 @@ class HudManager(QWidget):
             release_version = QLabel(current)
             release_version.setObjectName('appVersion')
             left.addWidget(release_version)
-        self.header_match_id=QLabel('ID матча —')
-        self.header_match_id.setObjectName('headerMatchId')
-        self.header_match_id.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        left.addWidget(self.header_match_id)
-        self.header_tournament=HeaderTournamentLabel()
-        self.header_tournament.setObjectName('headerMatchId')
-        self.header_tournament.set_full_text('Турнир: —')
-        left.addWidget(self.header_tournament,1)
         left.addStretch()
         self._header_layout.addLayout(left, 1)
 
@@ -516,6 +521,26 @@ class HudManager(QWidget):
         self.launch_button.clicked.connect(self._launch)
         right.addWidget(self.launch_button)
         self._header_layout.addLayout(right)
+
+        # Match context gets its own line. Long names wrap independently
+        # without taking width from the mode buttons or the launch controls.
+        context = QHBoxLayout()
+        context.setSpacing(22)
+        layout.addLayout(context)
+        self.header_match_id = QLabel('ID матча —')
+        self.header_tournament = HeaderContextLabel()
+        self.header_matchup = HeaderContextLabel()
+        for label in (self.header_match_id, self.header_tournament, self.header_matchup):
+            label.setObjectName('headerMatchId')
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            if label is self.header_match_id:
+                label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            label.setProperty('i18nUserData', True)
+            if label is not self.header_match_id:
+                label.setWordWrap(True)
+                label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            context.addWidget(label)
+        context.addStretch()
         return header
 
     def _open_help(self):
@@ -749,8 +774,15 @@ class HudManager(QWidget):
         return (data['id'],left,right) if data and left and right and left!=right else None
 
     def _refresh_tournament_header(self):
-        data=self.tournaments.history.data
-        self.header_tournament.set_full_text(ui_text(self,'Турнир: {name}',name=data['name'] if data else '—'))
+        history = self.tournaments.history
+        left, right = history.team_name(2), history.team_name(3)
+        pair = f'{left} — {right}' if left and right and self._selected_series_pair() else '—'
+        for label, text in (
+            (self.header_tournament, ui_text(self, 'Турнир: {name}', name=history.name or '—')),
+            (self.header_matchup, ui_text(self, 'Матч: {name}', name=pair)),
+        ):
+            label.setText(text)
+            label.setToolTip(text)
 
     def _tournament_changed(self):
         self._refresh_tournament_header()
@@ -944,7 +976,9 @@ class HudManager(QWidget):
                 page.set_workspace_width(content_width)
         if hasattr(self,'live_stats'):self.live_stats.set_workspace_width(content_width if width<1300 else (content_width*3)//5,content_width)
 
-        self._header_layout.setDirection(QBoxLayout.Direction.LeftToRight if width >= 1090
+        required = (self._header_identity.sizeHint().width() + self._header_actions.sizeHint().width()
+                    + self._header_layout.spacing() + 56)
+        self._header_layout.setDirection(QBoxLayout.Direction.LeftToRight if width >= required
                                          else QBoxLayout.Direction.TopToBottom)
         self._workspace.setDirection(QBoxLayout.Direction.LeftToRight if wide
                                      else QBoxLayout.Direction.TopToBottom)
