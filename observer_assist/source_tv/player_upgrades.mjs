@@ -40,8 +40,23 @@ export function readLoadout(demo, hero, controller) {
 }
 
 export function readAbilities(demo, hero, controller, now) {
+    // PlayerDataGlobal is replicated for every player even when SourceTV
+    // omits the pawn's signature entities outside the spectator's view.
+    const global = key => controller.getField('m_PlayerDataGlobal.' + key);
+    const trained = global('m_bUltimateTrained');
+    let timer;
+    if (trained === true) {
+        const stopped = global('m_flUltimateStoppedCooldownRemaining');
+        const start = global('m_flUltimateCooldownStart');
+        const end = global('m_flUltimateCooldownEnd');
+        if (Number.isFinite(stopped) && stopped > 0 && stopped <= 3600)
+            timer = {cooldown: stopped, stopped: true};
+        else if (Number.isFinite(now) && Number.isFinite(end) && end > now &&
+                end - now <= 3600 && !(start > now))
+            timer = {cooldown: end - now};
+    }
     const handles = hero?.getField('m_CCitadelAbilityComponent.m_vecAbilities');
-    if (!Array.isArray(handles) || hero.active === false) return {loadout:null};
+    if (!Array.isArray(handles) || hero.active === false) return {loadout:null, ultimate:timer};
     const ultimates = [];
     const upgrades = controller.getField('m_PlayerDataGlobal.m_vecAbilityUpgradeState');
     const levels = new Map();
@@ -66,6 +81,6 @@ export function readAbilities(demo, hero, controller, now) {
         if (slot === 3) ultimates.push(ability);
         return [row];
     });
-    const ultimate = ultimates.length === 1 ? ultimateTimer(ultimates[0], now) : undefined;
+    const ultimate = timer ?? (trained !== false && ultimates.length === 1 ? ultimateTimer(ultimates[0], now) : undefined);
     return {loadout, ultimate};
 }

@@ -3,27 +3,46 @@
 function doaCardLoadout(card, ultimate) {
     const result = {};
     try {
+        // The small UltimateStatus can retain a bound label even while
+        // read-only AbilityButton4 is collapsed. Never unhide the stock HUD.
+        const timer = icon => {
+            if (!icon?.IsValid() || ['active','toggled_on','channeling','not_trained'].some(c=>icon.BHasClass?.(c))) return;
+            const bound = typeof doaPlayerVariable === 'function' && doaPlayerVariable(icon,'{s:cooldown_sec}');
+            const values = [bound];
+            for (const cls of ['cooldown_timer','cooldownSeconds']) {
+                const labels = icon.FindChildrenWithClassTraverse?.(cls);
+                if (labels?.length === 1) values.push(labels[0].text?.trim());
+            }
+            const value = values.find(v=>typeof v==='string' && /^\d{1,3}(?:[.,]\d{1,2})?$/.test(v) && Number(v.replace(',', '.'))>0);
+            if (value) result.ultimate = {...ultimate, cooldown: Number(value.replace(',', '.'))};
+        };
+        if (ultimate?.unlocked && ultimate.ready === false) {
+            const status = card.FindChildTraverse('UltimateStatus');
+            timer(status?.FindChildTraverse?.('UltimateAbilityIconMini'));
+            if (!result.ultimate) timer(status);
+        }
         const ranks = [];
+        const trained = [];
         for (let i=0; i<4; i++) {
             const icon = card.FindChildTraverse('AbilityButton' + (i+1));
             if (!icon?.IsValid() || icon.BHasClass?.('NoAbility')) continue;
+            if (icon.BHasClass?.('not_trained') ||
+                (icon.paneltype === 'CitadelHudAbilityButton' || icon.BHasClass?.('canUnlock')) && !icon.BHasClass?.('isUnlocked'))
+                trained[i] = false;
+            else if (icon.BHasClass?.('trained') || icon.BHasClass?.('isUnlocked')) trained[i] = true;
             const tiers = [0,1,2,3].filter(n => icon.BHasClass?.('Tier'+n));
             const pips = icon.FindChildTraverse?.('ReadOnlyPipsContainer')?.FindChildrenWithClassTraverse?.('readOnlyPip');
             if (tiers.length === 1) ranks[i] = tiers[0];
             else if (!tiers.length && pips?.length === 3 && pips.every(p=>p.IsValid()))
                 ranks[i] = pips.filter(p=>p.BHasClass('upgraded')).length;
             if (i !== 3 || ultimate?.unlocked === false || ultimate?.ready ||
-                    !(icon.BHasClass?.('cooling_down') || ultimate?.unlocked && ultimate.ready === false) ||
+                    !(icon.BHasClass?.('cooling_down') || icon.BHasClass?.('inCooldown') ||
+                      ultimate?.unlocked && ultimate.ready === false) ||
                     ['active','toggled_on','channeling'].some(c=>icon.BHasClass(c))) continue;
-            const labels = icon.FindChildrenWithClassTraverse?.('cooldown_timer');
-            const bound = typeof doaPlayerVariable === 'function' && doaPlayerVariable(icon,'{s:cooldown_sec}');
-            const value = bound || (icon.BHasClass?.('cooling_down') && labels?.length === 1 ? labels[0].text?.trim() : '');
-            if (/^\d{1,3}(?:[.,]\d{1,2})?$/.test(value)) {
-                const cooldown = Number(value.replace(',', '.'));
-                if (cooldown > 0) result.ultimate = {...ultimate, cooldown};
-            }
+            if (!result.ultimate) timer(icon);
         }
         if (ranks.length) result.cardRanks = ranks;
+        if (trained.length) result.cardTrained = trained;
         const mods = card.FindChildTraverse('mod_universal')?.FindChildTraverse?.('ModIconsContainer');
         const cells = mods?.FindChildrenWithClassTraverse?.('mod_icon_single_container');
         if (cells?.length && cells.length <= 12) {
@@ -52,7 +71,7 @@ function doaCardLoadout(card, ultimate) {
 function doaRosterPacket(encode, limit, value) {
     let payload = encode(value);
     if (payload.length <= limit || !value.teams) return payload;
-    for (const key of ['cardRanks','cardItems']) {
+    for (const key of ['cardTrained','cardRanks','cardItems']) {
         const teams = value.teams.map(t=>({...t, players:t.players.map(p=>{
             const copy = {...p};
             delete copy[key];

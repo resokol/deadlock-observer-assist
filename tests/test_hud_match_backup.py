@@ -501,3 +501,39 @@ def test_clear_archive_keeps_live_and_new_matches_and_source_backup(tmp_path):
         assert [r['matchId'] for r in (v['snapshot'] for v in backup.game_final_page()['records'])] == ['125']
         with connect(result['backupPath']) as db:
             assert db.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 2
+
+
+def test_delayed_souls_are_timestamped_in_both_stores_and_never_promoted_to_final(tmp_path):
+    from stat_manager.hud_feed import HudReader
+    from stat_manager.history_capture import HistoryCapture
+    from observer_assist.hud_kda import fill_kda
+    mid = '153624543'
+    teams = [dict(side=s,players=[dict(name=f'{s}-{i}',accountId=s*100+i,heroId=s*10+i,
+             souls='4.2k',kills=0,deaths=0,assists=0) for i in range(6)]) for s in (2,3)]
+    live = frame('6:36',teams=teams,matchId=mid,status='live')
+    kill = dict(id='session:feed:1',kind='kill',gameClock='6:32',actor='2-0',actorSide=2,target='3-0',targetSide=3)
+    live['events'] = [kill,kill]
+    relay = dict(matchId=mid,gameSeconds=364.3125,players=[
+        dict(**p,team=t['side'],netWorth=4217+i) for t in teams for i,p in enumerate(t['players'])])
+    result = fill_kda(live,[relay])
+    assert result['teams'][0]['kills'] == 1
+    assert result['teams'][1]['players'][0]['deaths'] == 1
+    assert result['teams'][0]['players'][0]['souls'] == '4.2k'
+    assert 'lastSeenSouls' not in fill_kda(live,[dict(relay,matchId='999')])['teams'][0]['players'][0]
+    with MatchBackup(tmp_path/'hud.db') as backup:
+        server = PanoramaTelemetryServer(port=0, match_backup=backup)
+        try:
+            server.publish(result, match_id=mid)
+            packet = json.load(urlopen(server.url+'/api/v1/stats/all'))
+        finally:
+            server.close()
+    from contextlib import closing
+    with closing(HistoryStore(tmp_path/'stat.db')) as store:
+        feed = HudReader().read('hud',packet)
+        assert HistoryCapture(store,season='').observe('match',feed)
+        for file in ('hud.db','stat.db'):
+            with connect(tmp_path/file) as db:
+                rows = db.execute('select souls,souls_game_seconds from player_results order by identity').fetchall()
+                assert rows == [(4217+i,364.3125) for i in range(6)] * 2
+        store.record_match(dict(feed,final=True,matchEnded=True))
+        assert not store._db.execute('select count(souls) from player_results').fetchone()[0]

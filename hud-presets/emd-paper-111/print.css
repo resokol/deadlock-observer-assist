@@ -1,4 +1,4 @@
-/* Paper 1.1.11. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.12. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top:16px; height:139px; --tower-offset:48px; }
 #hud.emd-paper .match-seal:not(:has(.hud-outlook:not([hidden]))) {
     height:100px; background-image:var(--paper-seal-compact); --tower-offset:9px;

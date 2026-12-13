@@ -190,3 +190,17 @@ test('both damaged base Patrons support a named spectator bar with no titan clas
     names[0].text='Walker';
     assert.equal(read(hud)[2],undefined);
 });
+
+test('untrained is distinct from an unlocked zero-tier skill and the mini timer needs no camera', () => {
+    const source=fs.readFileSync(path.join(__dirname,'../observer_assist/panorama/roster_loadout.js'),'utf8');
+    const read=vm.runInNewContext(source+'\ndoaCardLoadout');
+    const status=panel('Panel',[],[panel('Label',['cooldown_timer'],[],{text:'53,5'})],{id:'UltimateStatus'});
+    const card=panel('Panel',[],[status,...['trained','not_trained'].map((cls,i)=>
+        panel('CitadelAbilityIcon',['Tier0',cls],[],{id:'AbilityButton'+(i+1)}))]);
+    const data=read(card,{unlocked:true,ready:false});
+    assert.deepEqual([...data.cardTrained],[true,false]);
+    assert.deepEqual([...data.cardRanks],[0,0]);
+    assert.equal(data.ultimate.cooldown,53.5);
+    assert.equal(read(card,{unlocked:true,ready:true}).ultimate,undefined);
+    assert.equal(read(card,{unlocked:false,ready:false}).ultimate,undefined);
+});

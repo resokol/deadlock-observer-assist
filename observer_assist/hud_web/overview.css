@@ -87,6 +87,7 @@ h1 { font: 800 1.35rem/1.05 var(--face); letter-spacing: -.02em; white-space: no
 .unknown { grid-column: 1/-1; color: var(--muted); font-size: .8rem; text-align: center; }
 .item-slot, .ability-slot { position: relative; min-width: 0; width: 100%; max-width: 3rem; aspect-ratio: 1; max-height: 90cqh; border: 1px solid var(--rule); border-radius: 2px; overflow: hidden; }
 .item-slot .icon, .ability-slot .icon { width: 100%; font-size: .6rem; font-weight: 800; color: var(--muted); }
+.ability-slot[data-untrained] .icon { filter: grayscale(1) brightness(.42); }
 .item-slot[data-tier="1"] { --tier-color: #b9c5cf; --tier-bg: #384553; }
 .item-slot[data-tier="2"] { --tier-color: #a0df91; --tier-bg: #315337; }
 .item-slot[data-tier="3"] { --tier-color: #8fd4ff; --tier-bg: #274e72; }

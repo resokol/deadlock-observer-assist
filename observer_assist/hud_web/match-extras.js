@@ -365,9 +365,10 @@ function paintObjectiveMeters(state, now) {
         if (t.objectiveSelection == null || t.objectiveSelection === t.selection) {
             for (const side of [2,3]) {
                 const native=t.patronHealth?.[side];
-                if (!native?.unavailable && [0,1].includes(native?.phase) && Number.isFinite(native.percent) &&
-                        native.percent > 0 && native.percent < 100 && !records.some(r=>r.kind==='patron' && r.side===side))
-                    supplement('patron',side,native.phase,native,native.percent);
+                const percent = native?.percent ?? (exact(native) ? 100*native.current/native.maximum : null);
+                if (!native?.unavailable && [0,1].includes(native?.phase) && Number.isFinite(percent) &&
+                        percent > 0 && percent < 100 && !records.some(r=>r.kind==='patron' && r.side===side))
+                    supplement('patron',side,native.phase,native,percent);
             }
         }
         const structure=t.structureEngagement, health=t.structureHealth;

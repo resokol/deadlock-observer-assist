@@ -73,10 +73,10 @@ function itemList(player, observed) {
     const visible = [...(observed?.itemSlots ?? player.itemSlots ?? []), ...(observed?.passiveItemSlots ?? player.passiveItemSlots ?? [])];
     const previous = player.lastSeenInventory;
     const current = [player.ownedItemIds, observed?.ownedItemIds, player.ownedItems]
-        .find(list => Array.isArray(list) && list.length);
+        .find(Array.isArray);
     const known = [...(player.visibleItemIds ?? []), ...(previous?.ids ?? [])];
     const ownership = current ?? (known.length ? known : undefined);
-    if (!visible.some(s => s && !s.empty) && previous?.slots) visible.push(...previous.slots);
+    if (!current && !visible.some(s => s && !s.empty) && previous?.slots) visible.push(...previous.slots);
     const ids = Array.isArray(ownership) ? new Set(ownership.map(String)) : itemIds;
     const replay = (observed?.loadout ?? player.loadout ?? []).filter(item => ids.has(String(idOf(item))));
     if (Array.isArray(ownership)) replay.push(...ownership.map(id => ({id})));
@@ -134,7 +134,11 @@ function abilityList(player, observed) {
         const previous = slots.get(index);
         if (!previous || !identity(idOf(previous))) slots.set(index, {...previous, id, catalogOnly: !previous});
     }
-    return [...slots.entries()].sort(([a], [b]) => a - b).map(([, slot]) => slot);
+    return [...slots.entries()].sort(([a], [b]) => a - b).map(([index, slot]) => {
+        const rank = player.abilitySlots?.find(s => s?.index === index);
+        const unlocked = (index === 3 ? player.ultimate?.unlocked : undefined) ?? slot.unlocked ?? rank?.unlocked;
+        return {...slot, unlocked};
+    });
 }
 
 function itemSlot(item) {
@@ -154,6 +158,7 @@ function itemSlot(item) {
 function abilitySlot(ability) {
     const slot = element('div', 'ability-slot');
     slot.append(slotArtwork(ability, 'ability'));
+    slot.toggleAttribute('data-untrained', ability.unlocked === false);
     if (ability.catalogOnly) slot.dataset.catalogOnly = '1';
     const verified = Number.isInteger(ability.level) && ability.level >= 0 && ability.level <= 3;
     const upgrade = element('span', 'upgrade', verified ? null : '—');

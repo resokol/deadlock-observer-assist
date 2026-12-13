@@ -73,11 +73,28 @@ def add_stock_parts(script, elements):
                 # The sampler already retains the entire crosshair branch.
                 # Keeping individual descendants would hide their siblings.
                 if elements.get(option) is True and path[0] != 'crosshair']
-    # Damage particles can follow the victim's native healthbar position.
-    # Preserve the anchor chain only in the selective graphics package.
+    # hud_event_indicator.xml owns the floating Value labels. Match every
+    # damage type regardless of crit, distance, batching or selected weapon.
+    hook = b'const desired = new Set(hide);'
+    if 'showNativeDamageNumbers' in elements and script.count(hook) == 1:
+        script = script.replace(hook, b'''
+        const indicators = hud.FindChildTraverse('HudEventIndicatorsPanel');
+        if (validPanel(indicators)) {
+            const enabled = nativeHudOptions?.elements?.showNativeDamageNumbers === true;
+            // Leave the empty host ready for the first hit between sampler ticks.
+            if (enabled && wantsMinimapOnly) show.push(indicators);
+            for (const box of indicators.FindChildrenWithClassTraverse?.('HudIndicatorContainer') || []) {
+                if (!validPanel(box)) continue;
+                const row = box.GetParent();
+                if (!validPanel(row) || row === indicators || !validPanel(box.FindChildTraverse('Value'))) continue;
+                const damage = !['healing','heal','gold','gold_small','deny','modifier','xp'].some(cls => row.BHasClass(cls))
+                    && ['damage','bullet_damage_new','ability_damage_new','melee_damage_new','pure_damage_new',
+                        'crit','luckyshot','cumulative','cumulative_final'].some(cls => row.BHasClass(cls));
+                if (damage ? !enabled : wantsMinimapOnly && enabled) hide.push(row);
+            }
+        }
+        ''' + hook, 1)
     if elements.get('showNativeDamageNumbers') is True and b'const wantsMinimapOnly = true;' in script:
-        # The stock critical-only mask also hides ordinary damage instances.
-        # Leave impact text at its native position, excluding stock badges.
         begin = b'if (wantsMinimapOnly && validPanel(damageImpact)'
         end = b'const nativeObjectives = updateNativeObjectives('
         if script.count(begin) == script.count(end) == 1 and script.index(begin) < script.index(end):
@@ -95,7 +112,6 @@ def add_stock_parts(script, elements):
             }
         }
         ''' + script[script.index(end):]
-        hook = b'const desired = new Set(hide);'
         if script.count(hook) == 1:
             script = script.replace(hook, b'''
         if (wantsMinimapOnly) {

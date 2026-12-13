@@ -268,6 +268,8 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 self._db.execute('ALTER TABLE player_results ADD COLUMN build_details TEXT')
             if 'hero_name' not in {row[1] for row in self._db.execute('PRAGMA table_info(player_results)')}:
                 self._db.execute('ALTER TABLE player_results ADD COLUMN hero_name TEXT')
+            if 'souls_game_seconds' not in {row[1] for row in self._db.execute('PRAGMA table_info(player_results)')}:
+                self._db.execute('ALTER TABLE player_results ADD COLUMN souls_game_seconds REAL')
             unresolved = self._db.execute("""SELECT DISTINCT hero_name FROM player_results
                 WHERE hero_id IS NULL AND hero_name IS NOT NULL AND match_id NOT IN (SELECT match_id FROM history_local_changes)""").fetchall()
             for (name,) in unresolved:
@@ -792,12 +794,21 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 if values['healing'] is None:
                     values['healing'] = _numeric(player.get('heroHealing'))
                 values['souls'] = exact_souls(player)
+                measured_at = duration
+                observation = player.get('lastSeenSouls')
+                if values['souls'] is None and not final and duration is not None and isinstance(observation, dict):
+                    at, total = observation.get('gameSeconds'), observation.get('value')
+                    if (type(at) in (float, int) and 0 < at <= duration and duration-at <= 60 and
+                            type(total) is int and 0 <= total <= 1_000_000_000 and
+                            (not existing_player or existing_player['souls_game_seconds'] is None or
+                             at >= existing_player['souls_game_seconds'])):
+                        values['souls'], measured_at = total, at
                 compact = (values['souls'] is None and isinstance(player.get('souls'), str)
                            and player['souls'].strip().casefold().endswith(('k', 'к', 'm', 'м')))
                 if compact:
                     values['souls_per_minute'] = None
-                if duration and values['souls'] is not None:
-                    values['souls_per_minute'] = 60 * values['souls'] / duration
+                if measured_at and values['souls'] is not None:
+                    values['souls_per_minute'] = 60 * values['souls'] / measured_at
                 if account and resolved:
                     for key in METRICS:
                         if values[key] is None and (existing_player is None or existing_player[key] is None):
@@ -810,8 +821,11 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 columns = ', '.join(METRICS)
                 # An exact reading at 10:00 is not a final total at 30:00.
                 # Preserve omitted metrics and same-clock terminal enrichments.
-                stale_souls = (compact and existing and duration is not None
-                               and duration != existing['duration_seconds'])
+                stale_souls = (values['souls'] is None and existing_player and (
+                    compact and existing and duration is not None and duration != existing['duration_seconds']
+                    or final and existing_player['souls_game_seconds'] is not None and
+                    existing and existing['duration_seconds'] is not None and
+                    existing_player['souls_game_seconds'] < existing['duration_seconds']))
                 updates = ', '.join(
                     f'{key}=NULL' if stale_souls and key in ('souls', 'souls_per_minute')
                     else f'{key}=COALESCE(excluded.{key}, player_results.{key})' for key in METRICS)
@@ -824,6 +838,9 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 ''', (match_id, side, slot, identity, name,
                       hero_id,
                       *values.values()))
+                if stale_souls or values['souls'] is not None:
+                    self._db.execute('UPDATE player_results SET souls_game_seconds=? WHERE match_id=? AND identity=?',
+                                     (None if stale_souls else measured_at, match_id, identity))
                 hero_name=player.get('heroName') or player.get('hero')
                 if isinstance(hero_name,str) and hero_name.strip():
                     self._db.execute('''UPDATE player_results SET hero_name=?, hero_id=COALESCE(hero_id, ?)
@@ -838,10 +855,37 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     self._db.execute("""UPDATE player_results SET build_details=json_patch(
                         COALESCE(build_details,'{}'), ?) WHERE match_id=? AND identity=?""",
                         (json.dumps(details),match_id,identity))
+            if not final and len(records) == 12:
+                self._archive_warmup_rows(match_id)
             self._detect_match_teams(match_id)
             if _on_record is not None:
                 _on_record(self._db)
         return len(records) or int(bool(final and existing and not existing['final']))
+
+    def _archive_warmup_rows(self, match_id):
+        """A draft card can move slot and change hero before accounts resolve."""
+        for side in (2, 3):
+            rows = self._db.execute('''SELECT * FROM player_results WHERE match_id=? AND side=?''',
+                                    (match_id, side)).fetchall()
+            confirmed = [r for r in rows if r['identity'].startswith('account:')]
+            if len(confirmed) != 6 or {r['slot'] for r in confirmed} != set(range(6)):
+                continue
+            for row in rows:
+                if (not row['identity'].startswith('unknown:') or row['souls'] not in (0, 600) or
+                        row['broadcast_build'] or any(row[k] for k in ('kills','deaths','assists',
+                        'hero_damage','objective_damage','healing'))):
+                    continue
+                matches = [r for r in confirmed if r['name'] == row['name']]
+                if len(matches) != 1:
+                    continue
+                # Preserve the original independently. Never transfer provisional
+                # hero, items or stats onto the post-draft character.
+                archived = self._db.execute('''INSERT OR IGNORE INTO hud_unidentified_results
+                    (match_id,identity,payload,confirmed_identity) VALUES(?,?,?,?)''',
+                    (match_id,row['identity'],json.dumps(dict(row)),matches[0]['identity']))
+                if archived.rowcount:
+                    self._db.execute('DELETE FROM player_results WHERE match_id=? AND identity=?',
+                                     (match_id, row['identity']))
 
     def unidentified_results(self, match_id=None):
         """Detached original unidentified observations superseded by Gold."""

@@ -70,3 +70,15 @@ test('native hero panels preserve localized decimals, empty slots, zero and bloo
     slots.shift();active=false;text='{d:ability_resource_int}';
     assert.deepEqual(value(),{});
 });
+
+test('controller timer survives missing ability entities in spectator broadcasts', () => {
+    const read = fields => readAbilities({getEntityByHandle:()=>null}, entity({[prefix+'m_vecAbilities']:[33]}),
+        {getField:k=>fields[k.replace('m_PlayerDataGlobal.','')]}, 708.3125).ultimate;
+    const globals = {m_bUltimateTrained:true,m_flUltimateCooldownStart:690.296875,
+        m_flUltimateCooldownEnd:860.296875,m_flUltimateStoppedCooldownRemaining:0};
+    assert.deepEqual(read(globals),{cooldown:151.984375});
+    assert.equal(read({...globals,m_bUltimateTrained:false}),undefined);
+    assert.equal(read({...globals,m_flUltimateCooldownEnd:701}),undefined);
+    assert.equal(read({...globals,m_flUltimateCooldownStart:709}),undefined);
+    assert.deepEqual(read({...globals,m_flUltimateStoppedCooldownRemaining:17}),{cooldown:17,stopped:true});
+});

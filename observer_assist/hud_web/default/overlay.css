@@ -386,6 +386,7 @@ html[data-hide-teamnames] [data-team-plates] .team > b { display: none !importan
 .slots .binding { left: 1px; bottom: 1px; min-width: 9px; }
 .slot-level { right: 1px; bottom: 1px; min-width: 10px; border-block-end: 1px solid #c7aa76; }
 .slots .recharging .art { filter: brightness(.52); }
+#hud #ability-slots > li[data-untrained] .art { filter: grayscale(1) brightness(.42) !important; }
 .slots .cooldown { top: 1px; right: 1px; min-width: 12px; color: #ffe0a6; font-size: 11px; }
 .slot-count {
     position: absolute;

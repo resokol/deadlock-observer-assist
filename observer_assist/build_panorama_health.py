@@ -168,6 +168,16 @@ def with_hero_reader(script):
         if script.count(bars) == script.count(last) == 1 and script.index(bars) < script.index(last):
             tail = script.index(b'\n}', script.index(last)) + 2
             script = script[:script.index(bars)] + native[native.index(bars):] + script[tail:]
+    # Upgrade installed templates as well as clean builds.
+    begin, end = b'function doaCardLoadout(', b'function doaRosterPacket('
+    if script.count(begin) == script.count(end) == 1 and script.index(begin) < script.index(end):
+        tail = script.index(b'\n}', script.index(end)) + 2
+        reader = (directory / 'roster_loadout.js').read_bytes().replace(b'\r\n', b'\n').rstrip()
+        script = script[:script.index(begin)] + reader[reader.index(begin):] + script[tail:]
+    start, end = b'function abilitySlots(', b'function hasAncestorClass('
+    if script.count(start) == script.count(end) == 1 and script.index(start) < script.index(end):
+        sampler = (directory / 'health_sampler.js').read_bytes().replace(b'\r\n', b'\n')
+        script = script[:script.index(start)] + sampler[sampler.index(start):sampler.index(end)] + script[script.index(end):]
     hook = b'                ultimate,'
     if script.count(hook) == 1 and b'function doaCardLoadout(' not in script and b'function playerRows(' in script:
         reader = (directory / 'roster_loadout.js').read_bytes().replace(b'\r\n', b'\n')

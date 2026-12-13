@@ -25,7 +25,7 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.11'
+    assert pkg.version == '1.1.12'
     values = packages.settings(pkg.id)
     assert OPTIONAL_SWITCHES.keys() <= values.keys()
     dialog = HudSettingsDialog(pkg, values, None)
@@ -251,15 +251,32 @@ const impact=panel('damage_impact',[panel('damageImpactInfo',[row])]);
 impact.paneltype='CitadelDamageImpact';
 impact.FindChildrenWithClassTraverse=()=>[row];
 row.BHasClass=()=>false;
-const other=panel('Other'),world=panel('World',[status,other,impact]);
+const classes = ['bullet_damage_new','ability_damage_new','melee_damage_new','pure_damage_new','cumulative',
+                 'damage','crit','luckyshot','cumulative_final','gold','healing'];
+const boxes = classes.map(()=>panel('box',[panel('Value')]));
+const rows = boxes.map((box,i)=>{
+    const r=panel(classes[i],[box]);
+    r.BHasClass=cls=>cls===classes[i] || classes[i]==='healing' && cls==='cumulative';
+    return r;
+});
+const events=panel('HudEventIndicatorsPanel');
+const other=panel('Other'),world=panel('World',[status,other,impact,events]);
 mainSibling.GetParent().replace(mainSibling,world);
+tick();
+for (const r of rows) events.add(r);
+events.FindChildrenWithClassTraverse=cls=>cls==='HudIndicatorContainer'?boxes:[];
+// The first hit must be visible even before the next 200 ms HUD refresh.
+if (enabled) for (const n of [world,events,rows[0]]) assert.equal(n.style.opacity,'',n.id);
 tick();
 if (selective && enabled) {
     for(const n of [world,status,container,bar,impact,row,digit]) assert.equal(n.style.opacity,'',n.id);
     for(const n of [inner,lines,shield,other,badge]) assert.equal(n.style.opacity,'0.0',n.id);
+    for (const r of rows.slice(-2)) assert.equal(r.style.opacity,'0.0',r.id);
+    assert.equal(events.style.opacity,'');
 } else {
     assert.equal(world.style.opacity,selective?'0.0':'');
     assert.equal(bar.style.opacity,'');
 }
+for (const r of rows.slice(0,-2)) assert.equal(r.style.opacity,enabled?'':'0.0',r.id);
 """,encoding='utf-8')
             subprocess.run([node,run],check=True)

@@ -1044,7 +1044,9 @@ const nativeHudOptions = null;
                 const stacks = stackCount ? Number(stackCount[1]) : undefined;
                 const charges = signature && slot.BHasClass('uses_charges')
                     ? readNumber(slot.FindChildTraverse('charges')) ?? undefined : undefined;
-                result.push({ ...position, name, key: keyboard, cooldown: seconds, image, level, stacks, charges });
+                const unlocked = !signature ? undefined : slot.BHasClass('not_trained') ? false :
+                    slot.BHasClass('trained') ? true : undefined;
+                result.push({ ...position, name, key: keyboard, cooldown: seconds, image, level, stacks, charges, unlocked });
             }
         }
         return result;

@@ -170,7 +170,7 @@ def merge_player_fields(row, extra, *, same_tick):
             row['souls'] = total
         for key in ('souls', 'netWorth', 'ownedItemIds', 'hero', 'heroId', 'accountId', 'displayName',
                     'purchaseHistory', 'loadout', 'nativeInvestment', 'estimatedInvestment',
-                    'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds'):
+                    'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds', 'lastSeenInventory', 'lastSeenSouls'):
             if row.get(key) is None and extra.get(key) is not None:
                 row[key] = extra[key]
 

@@ -560,6 +560,10 @@ function renderSlots(list, slots, kind, elapsed, player, catalog, bindings = [])
             cell.append(element('span', 'cooldown'));
         }
         if (kind === 'ability') {
+            const rank = player?.abilitySlots?.find(s => s?.index === slotIndex);
+            const learned = (slotIndex === 3 ? player?.ultimate?.unlocked : undefined) ??
+                slot.unlocked ?? rank?.unlocked;
+            cell.toggleAttribute('data-untrained', learned === false);
             const level = cell.querySelector('.slot-level');
             level.hidden = !Number.isInteger(slot.level) || slot.level < 0;
             if (!level.hidden) {
@@ -631,12 +635,22 @@ function renderLoadout(selected, preview, player, catalog) {
     renderSlots(node('ability-slots'), abilities, 'ability', elapsed, player, catalog);
     const options = {context: displayedSelection, seconds: purchaseClock,
         aliases: battleAssets?.itemAliases, itemNames: battleAssets?.itemNames,
-        ownedIds: selected.ownedItemIds ?? player?.ownedItemIds,
+        ownedIds: selected.ownedItemIds ?? player?.ownedItemIds ?? player?.ownedItems,
         sourceSeconds: selected.inventoryGameSeconds ?? player?.inventoryGameSeconds};
     const activeItems = (selected.itemSlots ?? []).map((item, index, rows) =>
         item && rows.length === 4 && item.index == null && !item.key ? {...item,index} : item);
     const nativeItems = [...activeItems, ...(selected.passiveItemSlots ?? []).filter(item => !item.empty && !item.key)
         .map(item => ({...item,index:-1}))];
+    // Older managers serve their own inventory.js. Supply only unbound
+    // identities for the bag, never historical cooldowns or key bindings.
+    if (!preview && options.ownedIds == null) {
+        const last = player?.lastSeenInventory ?? selected.lastSeenInventory;
+        const age = purchaseClock - last?.gameSeconds;
+        const ids = new Set(player?.visibleItemIds ?? selected.visibleItemIds ?? []);
+        if (Number.isFinite(purchaseClock) && age >= 0 && age <= 60)
+            for (const id of last?.ids ?? []) ids.add(id);
+        for (const id of ids) nativeItems.push({id,index:-1});
+    }
     const items = preview ? inventory(nativeItems, null, catalog, options) :
         trackInventory(nativeItems, selected.loadout ?? player?.loadout, catalog, options);
     const { active, passive } = splitInventory(items);

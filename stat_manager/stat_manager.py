@@ -422,10 +422,14 @@ class MatchState:
                            (key in ('accountId','_accountId') and type(value) in (str,int) and str(value)=='0')}
                 if (total := exact_souls(updates)) is not None:
                     updates['souls'] = total
+                    updates.pop('lastSeenSouls', None)
+                    current.pop('lastSeenSouls', None)
                 elif 'souls' in updates:
                     # Never pair a new abbreviated label with an older relay value.
                     updates['netWorth'] = None
                     updates['soulsPerMinute'] = None
+                    if 'lastSeenSouls' not in updates:
+                        current.pop('lastSeenSouls', None)
                 if 'healing' not in updates and 'heroHealing' in updates:
                     updates['healing'] = updates['heroHealing']
                 if all(number(updates.get(key)) == 0 for key in KDA):

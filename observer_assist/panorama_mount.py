@@ -16,10 +16,12 @@ from .native_hud_config import EMPTY_PARTICLE, normalize_native_hud_options, rew
 from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
 
 
-STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r10.vpk'
+STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r11.vpk'
 # Exact public previous package, for existing DMM profiles and abandoned
 # manager-owned mounts even after a clean application installation.
-LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r9.vpk':
+LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r10.vpk':
+    (32643, 'f31b994b0acfaaa0f69c2253345f9221e72b638af3b30226ec18ed95c449f704'),
+    'HUD-Player-Positions-and-Stats-r9.vpk':
     (31907, '20e0c6b6fc988806e9d7e0253a1be42c82e8f6a7882485e3b9f60d2be8d58923'),
     'HUD-Player-Positions-and-Stats-r8.vpk':
     (26339, 'f2759c842ee3ad192bacdd3d721de7da5c7c3c143543abb15d8e568d48de71b7'),
@@ -47,6 +49,9 @@ def _paper_source_assets():
 
 def standalone_pack():
     root = _paper_source_assets()
+    local = Path(__file__).resolve().parents[1] / 'ModManager' / STANDALONE_NAME
+    if root and local.is_file():
+        return local
     if root and (root / 'ModManager' / STANDALONE_NAME).is_file():
         return root / 'ModManager' / STANDALONE_NAME
     if getattr(sys, 'frozen', False):
@@ -77,7 +82,7 @@ def _release_directory():
 def packs():
     source = _paper_source_assets()
     if source:
-        for version in ('0.4.95', '0.4.94', '0.4.93', '0.4.92', '0.4.91'):
+        for version in ('0.4.96', '0.4.95', '0.4.94', '0.4.93', '0.4.92', '0.4.91'):
             directory = source / 'Panorama' / version
             if (directory / 'normal.vpk').is_file() and (directory / 'minimap.vpk').is_file():
                 return directory / 'normal.vpk', directory / 'minimap.vpk'
@@ -181,7 +186,7 @@ def _configure_pack(selected, options, stock_index):
 
     if options is None:
         raw = selected.read_bytes()
-        needs_card_reader = b'function playerRows(' in raw and b'function doaCardLoadout(' not in raw
+        needs_card_reader = b'function playerRows(' in raw and b'cardTrained' not in raw
         if not needs_card_reader and (HERO_READER_HOOK not in raw or b'function doaHeroReadings(' in raw):
             return selected
         options = {}
@@ -203,7 +208,7 @@ def _configure_pack(selected, options, stock_index):
             outline = recolor_spectator_outlines(resource, colors)
         except (IndexError, OSError, ValueError) as exc:
             logging.getLogger(__name__).warning('Could not apply Deadlock observer outline colors: %s', exc)
-    config = b'hero-state-v3' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
+    config = b'hero-state-v4' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
     fingerprint = sha256(config + (outline or b'') + (empty_particle or b'')).hexdigest()
     target = _configured_directory() / fingerprint / selected.name
     return rewrite_native_hud_pack(selected, target, options, outline=outline, empty_particle=empty_particle, upgrade_reader=True)

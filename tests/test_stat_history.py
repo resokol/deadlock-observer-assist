@@ -429,3 +429,15 @@ def test_investment_and_build_details_survive_restart_and_partial_updates(tmp_pa
         for key in ('nativeInvestment','estimatedInvestment','abilitySlots','purchaseHistory','loadout'):
             assert recorded[key]==expected[key]
             assert db.matches(include_incomplete=True)[0]['players'][0][key]==expected[key]
+
+
+def test_live_full_roster_detaches_only_warmup_placeholders(tmp_path):
+    db = store(tmp_path/'history.db')
+    db.record_match(frame(final=False, players=[dict(name='last',heroId=20,kills=0,souls=600)]))
+    rows = [dict(side=s,players=[dict(name='last' if i==5 and s==2 else f'p{s}-{i}',
+            heroId=s*10+i+1,accountId=s*100+i,souls='2k') for i in range(6)]) for s in (2,3)]
+    db.record_match(dict(frame(final=False),teams=rows))
+    assert db._db.execute('select count(*) from player_results').fetchone()[0]==12
+    archived = db.unidentified_results('10')
+    assert len(archived)==1 and archived[0]['player']['souls']==600
+    db.close()

@@ -124,18 +124,24 @@ function doaPatronHealth(hud) {
     // and Enemy to team2. The is_titan marker identifies the Patron, never
     // the walker, shield generator or neutral boss. Read its active HP bar,
     // not the decorative fakeHealthbars or bullet shield.
-    const panel = hud?.FindChildTraverse('objectives_health_friendly');
     const result = {};
-    if (!panel?.IsValid() || panel.paneltype !== 'TeamObjectiveHealthPanel') return result;
+    const panels = ['objectives_health_friendly','objectives_health_enemy']
+        .map(id => hud?.FindChildTraverse(id))
+        .filter(p => p?.IsValid() && p.paneltype === 'TeamObjectiveHealthPanel');
     for (const [side,relation] of [[2,'friendly'],[3,'enemy']]) {
-        const group = panel.FindChildTraverse('team_' + relation + '_container')?.FindChildTraverse('base_boss_container');
-        const patrons = group?.FindChildrenWithClassTraverse('objective').filter(p => {
+        const candidates = new Set();
+        for (const panel of panels) {
+            const group = panel.FindChildTraverse('team_' + relation + '_container');
+            const base = group?.FindChildTraverse('base_boss_container') || group;
+            for (const p of base?.FindChildrenWithClassTraverse('objective') || []) candidates.add(p);
+        }
+        const patrons = [...candidates].filter(p => {
             if (!p.IsValid() || p.BHasClass('is_shield_generator') || p.BHasClass('is_tier2') ||
                     p.BHasClass('is_tier1')) return false;
             if (!p.BHasClass('is_titan')) {
                 const label = p.FindChildTraverse('name')?.text?.trim().toLowerCase();
-                const names = side === 2 ? ['#npc_male_patron','hidden king','the hidden king','скрытый король']
-                                         : ['#npc_female_patron','archmother','the archmother','архиматерь'];
+                const names = ['#npc_male_patron','hidden king','the hidden king','скрытый король',
+                               '#npc_female_patron','archmother','the archmother','архиматерь'];
                 if (!names.includes(label)) return false;
             }
             return p.BHasClass('is_active') || p.BHasClass('on_damaged') || p.BHasClass('is_dead') ||

@@ -344,7 +344,9 @@ def _patron_readings(snapshot, source, combat_side=None):
                 # Native current-phase bar is more timely than a replay
                 # snapshot; display its real percent instead of stale HP.
                 continue
-        elif phase == 0 and team['side'] != combat_side:
+        elif phase == 0 and team['side'] != combat_side and (
+                hp == maximum or not snapshot.get('matchId') or
+                str(snapshot['matchId']) != str(source.get('matchId'))):
             # Normal Patron can exist shielded at full HP from match start.
             # A native active reading or direct participant damage corroborates this phase.
             continue
@@ -566,7 +568,13 @@ def _supplement_souls(fields, player, snapshot, source, age, worth):
     # m_iGoldNetWorth or let it replace an exact Panorama reading.
     mid = str(snapshot.get('matchId') or '')
     if (not mid.isascii() or not mid.isdecimal() or mid == '0' or mid != str(source.get('matchId'))
-            or not 0 <= age <= 2 or type(worth) is not int or not 0 <= worth <= 1_000_000_000):
+            or not 0 <= age <= 60 or type(worth) is not int or not 0 <= worth <= 1_000_000_000):
+        return
+    if age > 2:
+        # Preserve the actual measurement and its game clock separately.
+        # A delayed value must never replace a current label or a final.
+        if not (snapshot.get('matchEnded') or snapshot.get('final')) and exact_souls(player) is None:
+            fields['lastSeenSouls'] = dict(value=worth, gameSeconds=source['gameSeconds'])
         return
     fields['netWorth'] = worth
     if exact_souls(player) is None:
@@ -579,6 +587,38 @@ def _objective_placeholder(player, replay, snapshot, source):
     return (number(player.get('objectiveDamage')) == 0
             and type(replay.get('objectiveDamage')) is int and replay['objectiveDamage'] > 0
             and bool(snapshot.get('matchId')) and str(snapshot['matchId']) == str(source.get('matchId')))
+
+
+def _delayed_timer(fields, player, replay, snapshot, source, age):
+    timer, ult = replay.get('ultimate') or {}, player.get('ultimate') or {}
+    remaining = timer.get('cooldown')
+    if (2 < age <= 60 and snapshot.get('matchId') and str(source.get('matchId')) == str(snapshot['matchId'])
+            and not any(snapshot.get(k) for k in ('paused','frameHeld','matchEnded','final'))
+            and ult.get('unlocked') and ult.get('ready') is False and ult.get('cooldown') is None
+            and not timer.get('stopped') and type(remaining) in (float, int) and age < remaining <= 3600):
+        fields['ultimate'] = {**ult, 'cooldown': remaining - age, 'source': 'gameClock',
+                              'observedAt': source['gameSeconds']}
+
+
+def _native_kill_counts(snapshot, current):
+    """Lower bounds from uniquely identified native deaths, never added to relay totals."""
+    counts, seen = {}, set()
+    for event in snapshot.get('events') or ():
+        if not isinstance(event, dict) or event.get('kind') != 'kill':
+            continue
+        ident = event.get('id')
+        at = _clock(event.get('gameClock'))
+        side = event.get('actorSide')
+        if (not isinstance(ident, str) or ':feed:' not in ident or ident in seen or
+                at is None or at > current or side not in (2, 3) or event.get('targetSide') != 5-side):
+            continue
+        actor, target = _name(event.get('actor')), _name(event.get('target'))
+        if not actor or not target:
+            continue
+        seen.add(ident)
+        for key in ((side,actor,'kills'), (5-side,target,'deaths')):
+            counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def _cumulative_backfill(snapshot, history, current, item_names=None, item_economy=None):
@@ -596,6 +636,7 @@ def _cumulative_backfill(snapshot, history, current, item_names=None, item_econo
     if source is None:
         return snapshot
     age = current - source['gameSeconds']
+    native_counts = _native_kill_counts(snapshot, current) if age > 2 and not snapshot.get('matchEnded') else {}
     teams, changed = [], False
     for team in snapshot['teams']:
         players = []
@@ -636,6 +677,12 @@ def _cumulative_backfill(snapshot, history, current, item_names=None, item_econo
                         field in STATS and reset and value > 0 or
                         field == 'objectiveDamage' and _objective_placeholder(player,replay,snapshot,source)):
                     fields[field] = value
+            if native_counts and sum(_name(p.get('name')) == name for p in team['players']) == 1:
+                for field in ('kills', 'deaths'):
+                    count = native_counts.get((team['side'], name, field), 0)
+                    if (reset or player.get(field) is None) and count > fields.get(field, 0):
+                        fields[field] = count
+                        fields.setdefault('statisticsSources', {})[field] = 'panorama'
             # A build can change in either direction. A delayed fragment is
             # evidence of earlier totals only, never of the current inventory.
             items = replay.get('ownedItems')
@@ -643,19 +690,12 @@ def _cumulative_backfill(snapshot, history, current, item_names=None, item_econo
                     and isinstance(items,list) and len(items)<=128 and all(type(v) is int and v>0 for v in items)):
                 fields.update(ownedItemIds=items, inventoryGameSeconds=source['gameSeconds'])
             if not snapshot.get('matchEnded'):
-                # Historical readings belong to Alt+6 only. Never publish an
+                # Both views may display recent observations. Never publish an
                 # old ownership vector as current or turn it into a new sale.
                 if (age > 2 and isinstance(items, list) and 0 < len(items) <= 128 and
                         all(type(i) is int and 0 < i <= 0xffffffff for i in items)):
                     fields['lastSeenInventory'] = dict(gameSeconds=source['gameSeconds'], ids=items)
-                timer = replay.get('ultimate') or {}
-                ult = player.get('ultimate') or {}
-                remaining = timer.get('cooldown')
-                if (age > 2 and ult.get('unlocked') and ult.get('ready') is False and
-                        ult.get('cooldown') is None and not timer.get('stopped') and not snapshot.get('paused')
-                        and type(remaining) in (float, int) and age < remaining <= 3600):
-                    fields['ultimate'] = {**ult, 'cooldown': remaining - age, 'source': 'gameClock',
-                                          'observedAt': source['gameSeconds']}
+                _delayed_timer(fields, player, replay, snapshot, source, age)
                 if age <= 2 and isinstance(replay.get('loadout'), list) and not player.get('loadout'):
                     fields['loadout'] = replay['loadout']
                 if age <= 2 and 'estimatedInvestment' not in player:
@@ -680,7 +720,8 @@ def _cumulative_backfill(snapshot, history, current, item_names=None, item_econo
                 changed = True
                 players.append({**player, **fields,
                                 'statisticsSources': {**player.get('statisticsSources', {}),
-                                                      **dict.fromkeys(fields.keys() - {'statisticsSources','_accountId'}, 'sourcetv')},
+                                                      **dict.fromkeys(fields.keys() - {'statisticsSources','_accountId'}, 'sourcetv'),
+                                                      **fields.get('statisticsSources', {})},
                                 'sourceTvAgeSeconds': round(current - source['gameSeconds'], 2)})
             else:
                 players.append(player)
@@ -780,6 +821,7 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             if 'objectiveDamage' in profile:
                 profile['statisticsSources'] = {**player.get('statisticsSources', {}), 'objectiveDamage':'sourcetv'}
             _supplement_souls(profile, player, snapshot, source, age, replay.get('netWorth'))
+            _delayed_timer(profile, player, replay, snapshot, source, age)
             if world_fresh and isinstance(replay.get('bridgeBuffs'), list):
                 buffs = [{'kind': buff['kind'], 'secondsRemaining': math.ceil(buff['secondsRemaining'] - age)}
                          for buff in replay['bridgeBuffs'] if isinstance(buff, dict)
@@ -1102,9 +1144,17 @@ class RosterObservations:
                 state.update({k: row[k] for k in ('heroId','hero','_accountId','accountId') if row.get(k)})
                 self._timer(row, state, clock, selected if focused and not selected.get('dead') else {})
                 ranks = row.pop('cardRanks', None)
+                trained = row.pop('cardTrained', None)
                 if isinstance(ranks, list):
                     row['abilitySlots'] = [{'index': i, 'level': level} for i, level in enumerate(ranks[:4])
                                            if type(level) is int and 0 <= level <= 3]
+                if isinstance(trained, list):
+                    by_index = {slot['index']: dict(slot) for slot in row.get('abilitySlots', [])
+                                if isinstance(slot, dict) and 'index' in slot}
+                    for i, learned in enumerate(trained[:4]):
+                        if type(learned) is bool:
+                            by_index.setdefault(i, {'index': i})['unlocked'] = learned
+                    row['abilitySlots'] = [by_index[i] for i in sorted(by_index)]
                 if focused and selected.get('abilitySlots') and not row.get('abilitySlots'):
                     row['abilitySlots'] = selected['abilitySlots']
                 if focused and selected.get('nativeInvestment'):
@@ -1118,7 +1168,8 @@ class RosterObservations:
                 if focused:
                     selected = {**selected, **{k: row[k] for k in (
                         'estimatedInvestment', 'estimatedInvestmentLowerBound', 'nativeInvestment',
-                        'ownedItemIds', 'loadout', 'ultimate') if k in row and k not in selected}}
+                        'ownedItemIds', 'loadout', 'ultimate', 'lastSeenInventory', 'visibleItemIds')
+                        if k in row and k not in selected}}
                     if row.get('purchaseHistory'):
                         selected['purchaseHistory'] = row['purchaseHistory']
                         explicit = selected.get('itemPurchase') or {}
