@@ -20,12 +20,21 @@ from .database_editor import DatabaseEditor
 from .series_journal import SeriesJournal,SERIES_SCHEMA
 
 
-BUILD_FIELDS = ('purchaseHistory', 'loadout', 'nativeInvestment', 'estimatedInvestment',
+BUILD_FIELDS = ('purchaseHistory', 'loadout', 'inventoryGameSeconds', 'nativeInvestment', 'estimatedInvestment',
                 'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds', 'lastSeenInventory')
 METRICS = ('kills', 'deaths', 'assists', 'souls', 'hero_damage', 'objective_damage',
            'healing', 'souls_per_minute')
 PLAYER_FIELDS = {'hero_damage': 'heroDamage', 'objective_damage': 'objectiveDamage',
                  'souls_per_minute': 'soulsPerMinute'}
+
+
+def report_inventory(row, extra):
+    """Keep the original inventory and the timestamped fallback separate."""
+    data = {key:row.get(key, extra.get(key)) for key in
+            ('ownedItems', 'inventoryGameSeconds', 'lastSeenInventory') if key in row or key in extra}
+    if row.get('broadcast_build'):
+        data['ownedItems'] = json.loads(row['broadcast_build'])
+    return data
 
 
 def _numeric(value):
@@ -1018,7 +1027,8 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
             hero=p['hero_id']
             fields={PLAYER_FIELDS.get(k,k):p[k] for k in METRICS}
             fields['heroHealing']=p['healing']
-            players.append({**extras.get((account,p['side'],str(hero)),{}),
+            extra = extras.get((account,p['side'],str(hero)),{})
+            players.append({**extra, **report_inventory(p, extra),
                             'playerId':player_id,'side':p['side'],'localName':p['name'],
                             'hero':int(hero) if hero and hero.isdecimal() else hero,**fields})
         return {'id':match['match_id'],'left':teams[left]['id'],'right':teams[right]['id'],

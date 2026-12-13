@@ -518,7 +518,7 @@ def _totals(group):
 def _rich_rows(store, match_ids):
     """Only previously confirmed exact match/account/side/hero Gold extras."""
     from .history import _account
-    allowed=('heroName','accuracy','headshotRate','killParticipation','selfHealing',
+    allowed=('heroName','accuracy','headshotRate','killParticipation','selfHealing','inventoryGameSeconds','lastSeenInventory',
              'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout', 'nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds')
     merged={}
     archives = store.final_matches(next(iter(match_ids))) if len(match_ids)==1 else store.final_matches()
@@ -624,6 +624,8 @@ def compact_final_match_table(store, match_id, view, *, stable=False, result=Non
     absent for every row are omitted. IDs remain strings for exact precision.
     """
     from math import isfinite
+    from .history import report_inventory
+    from observer_assist.tournaments import observed_build
     match = next(iter(store.matches(match_id=match_id)), None)
     if match is None:
         return None
@@ -656,7 +658,7 @@ def compact_final_match_table(store, match_id, view, *, stable=False, result=Non
         else:
             for p in group:
                 extra = rich.get((match_id,str(p['account_id']),side,str(p['hero_id'])),{})
-                items=json.loads(p['broadcast_build']) if p.get('broadcast_build') else extra.get('ownedItems')
+                items=observed_build(report_inventory(p, extra), match.get('duration_seconds'))
                 rows.append({**ctx, **team, 'name': p['name'], 'account_id': p['account_id'],
                              'hero_id': p['hero_id'], 'hero_name': extra.get('heroName') or p.get('hero_name'),
                              'build_item_ids':json.dumps(items) if isinstance(items,list) else None,

@@ -45,6 +45,34 @@ def test_broadcast_graphics_restart_and_first_blood(tmp_path):
         assert db.matches(match_id='12000002',include_incomplete=True)[0]['first_blood_player'] is None
 
 
+def test_mvp_and_player_exports_prefer_recent_full_inventory_over_opening_snapshot(tmp_path):
+    import json
+    teams=roster()
+    for team in teams:
+        for i,p in enumerate(team['players']):
+            p.update(ownedItems=[], inventoryGameSeconds=37.6,
+                     lastSeenInventory={'gameSeconds':1624.375, 'ids':[4000000000, 700+i]})
+    players=teams[1]['players']
+    players[0]['kills']=9
+    players[1]['inventoryGameSeconds']=1655
+    players[2]['lastSeenInventory']['partial']=True
+    players[3]['lastSeenInventory']['gameSeconds']=100
+    players[4]['lastSeenInventory']['gameSeconds']=1657
+    players[5].update(ownedItems=[99],inventoryGameSeconds=1655)
+    with closing(HistoryStore(tmp_path/'db')) as db:
+        db.record_match(dict(matchId='12345',teams=teams,gameClock='27:36',matchEnded=True,winningSide=3))
+        def exported(view):
+            return profile_rows(*tournament_table(db,'match-latest-final-'+view))
+        rows={r['name']:json.loads(r['build_item_ids']) for r in exported('players')}
+        assert [rows['3-'+str(i)] for i in range(6)]==[[4000000000,700],[],[],[],[],[99]]
+        # Existing DB rows don't have the timestamp for their empty opening list.
+        with db._db:
+            db._db.execute("UPDATE player_results SET build_details=json_remove(build_details,'$.inventoryGameSeconds') WHERE identity='account:30'")
+        mvp,=exported('mvp')
+        assert mvp['name']=='3-0' and (mvp['item_1'],mvp['item_2'])==(4000000000,700)
+        assert json.loads(mvp['build_item_ids'])==[4000000000,700]
+
+
 def test_official_event_on_source_tv_and_live_rates():
     event={'name':'First','side':3,'gameSeconds':92}
     packet={'matchId':'123','firstBlood':event,'players':[]}

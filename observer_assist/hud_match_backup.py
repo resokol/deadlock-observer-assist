@@ -440,6 +440,23 @@ class MatchBackup:
             return bool(db.execute('INSERT OR IGNORE INTO hud_checkpoints(match_id,digest,observed_at,payload) VALUES(?,?,?,?)',
                                    (ident,digest,time(),payload)).rowcount)
 
+    def overlay_finals(self, ids, latest=None):
+        """Only finals already credited in the selected calendar, excluding hidden games."""
+        if not ids:
+            return {}
+        with closing(sqlite3.connect(self.path,timeout=2)) as db:
+            rows = db.execute("""SELECT requested.value, f.payload FROM json_each(?) requested
+                LEFT JOIN hud_game_finals f ON f.match_id = requested.value
+                WHERE requested.value NOT IN (SELECT match_id FROM hud_hidden_matches)""",
+                (json.dumps(list(ids)),))
+            result = {}
+            for mid, raw in rows:
+                # The UI can credit the map before the background writer commits it.
+                snapshot = json.loads(raw) if raw else latest
+                if snapshot and str(snapshot.get('matchId')) == mid and bound_final(snapshot):
+                    result[mid] = snapshot
+            return result
+
     def overlay_checkpoints(self, tournament_id):
         """Recover latest display checkpoint per match, prefer durable real final measurements."""
         with closing(sqlite3.connect(self.path,timeout=2)) as db:

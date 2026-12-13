@@ -168,6 +168,7 @@ class PanoramaTelemetryServer:
         self._pov_match_id = None
         self._hero_statistics = HeroStatistics()
         self._tournament_history = None
+        self._series_history = None
         self._overlay_checkpoints = {}
         self._tournament_match = None
         self._last_tournament_observation = None
@@ -487,9 +488,11 @@ class PanoramaTelemetryServer:
         return WEB_POLICY
 
     def set_tournament_history(self, history):
+        from .tournaments import series_final_history
         with self._updates:
             self._tournament_history = history
             data=getattr(history,'data',None)
+            self._series_history = series_final_history(history, self._match_backup, self._last_tournament_observation)
             checkpoints=self._match_backup.overlay_checkpoints(data['id']) if self._match_backup is not None and data else []
             self._overlay_checkpoints={str(s['matchId']):s for s in checkpoints}
             self._refresh_overlay_history()
@@ -512,7 +515,7 @@ class PanoramaTelemetryServer:
         from .dsm_overlay_history import reporting_history
         projected=reporting_history(self._dsm_overlay_data,self._tournament_history)
         if projected is None:
-            projected=checkpoint_history(self._tournament_history,self._overlay_checkpoints.values())
+            projected=checkpoint_history(self._series_history,self._overlay_checkpoints.values())
         self._analytics=build_tournament_analytics(getattr(projected,'data',None))
         self._hero_statistics.set_tournament_history(projected)
 

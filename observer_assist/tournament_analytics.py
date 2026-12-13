@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from math import isfinite
 from statistics import mean
 
-from .tournaments import validate_team_logo
+from .tournaments import observed_build, validate_team_logo
 
 
 _METRICS = ('soulsPerMinute', 'heroDamage', 'heroHealing', 'killParticipation',
@@ -181,7 +181,7 @@ def tournament_analytics(data):
             # Inventory snapshots may be ordered by slot, not by purchase sequence.
             # Group only exact observed nonempty sets; never infer item ownership
             # from ability loadout or a partial purchase history.
-            items = p.get('ownedItems')
+            items = observed_build(p, duration)
             if isinstance(items, list) and all(_identity(i) for i in items):
                 build_samples[hero] += 1
                 if items:

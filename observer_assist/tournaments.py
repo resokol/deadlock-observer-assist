@@ -183,6 +183,26 @@ def _metric(value):
     return None
 
 
+def observed_build(player, duration):
+    """Choose a full inventory for reports, never a camera subset or purchase log."""
+    items = player.get('ownedItemIds', player.get('ownedItems'))
+    prior = player.get('lastSeenInventory')
+    if not isinstance(prior, dict) or prior.get('partial'):
+        return items
+    stamp, ids = prior.get('gameSeconds'), prior.get('ids')
+    if (type(duration) not in (int,float) or type(stamp) not in (int,float)
+            or not 0 <= stamp <= duration or duration - stamp > 60
+            or not isinstance(ids, list) or not 0 < len(ids) <= 128
+            or not all(type(i) is int and 0 < i < 2**32 for i in ids)):
+        return items
+    # Older databases retained the opening [] without its observation time.
+    # A newer explicit empty inventory, including a sale, still wins.
+    at = player.get('inventoryGameSeconds')
+    if (type(at) in (int,float) and at >= stamp) or (at is None and items):
+        return items
+    return list(dict.fromkeys(ids))
+
+
 def confirmed_player_extras(player):
     """Keep only actually observed measurements and ordered purchase events."""
     result = {}
@@ -201,6 +221,9 @@ def confirmed_player_extras(player):
     items = player.get('ownedItems', player.get('ownedItemIds'))
     if isinstance(items, list):
         result['ownedItems'] = list(dict.fromkeys(i for x in items[:64] if (i := item_id(x)) is not None))
+        at = player.get('inventoryGameSeconds')
+        if type(at) in (int,float) and 0 <= at <= 86400:
+            result['inventoryGameSeconds'] = at
     for field in ('nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound'):
         values = player.get(field)
         if isinstance(values, dict):
@@ -229,6 +252,8 @@ def confirmed_player_extras(player):
         if (at is not None and 0 <= at <= 86400 and isinstance(ids, list)
                 and 0 < len(ids) <= 128 and all(item_id(i) for i in ids)):
             result['lastSeenInventory'] = dict(gameSeconds=at, ids=list(dict.fromkeys(ids)))
+            if prior.get('partial'):
+                result['lastSeenInventory']['partial'] = True
     visible = player.get('visibleItemIds')
     if isinstance(visible, list) and 0 < len(visible) <= 12 and all(item_id(v) for v in visible):
         result['visibleItemIds'] = visible
@@ -1600,11 +1625,7 @@ class TournamentStore:
                     seen.add(player['id'])
                     if historic is None:
                         _remember_account_name(player, observed)
-                    entries.append({'playerId': player['id'], 'side': side, 'hero': _hero(observed),
-                                    'lane': observed.get('lane') if observed.get('lane') in (1, 4, 6) else None,
-                                    **{k: _metric(observed.get(k)) for k in ('heroDamage', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate')},
-                                    'souls': exact_souls(observed),
-                                    **confirmed_player_extras(observed)})
+                    entries.append(_history_entry(player['id'], side, observed))
                 if not any(row['side'] == side for row in entries):
                     raise ValueError('Нет полного состава двух сторон текущего матча.')
             match = {'id': match_id, 'left': left, 'right': right, 'winner': winner,
@@ -2041,6 +2062,81 @@ class TournamentHistory:
         return result
 
 
+def series_final_history(history, backup, latest=None):
+    """Report confirmed calendar wins whose complete roster is still pending.
+
+    Never modify registrations, scores or canonical Gold. Use the actual winner
+    and game side, not the current camera or the calendar's team order.
+    """
+    from .broadcast_competition import resolve_series
+    from .match_lifecycle import bound_final
+    if not backup or not history or not history.data:
+        return history
+    source = history.data
+    plan = source.get('competition') or {}
+    recorded = {m['id'] for m in source['matches']}
+    credits = {}
+    for series in resolve_series(source):
+        for mid, winner in series.get('mapWinners', {}).items():
+            if (mid not in recorded and mid in series['matches'] and series['ready']
+                    and plan['bindings'].get(mid) == series['id'] and winner in series['teams']):
+                other = next(team for team in series['teams'] if team != winner)
+                credits[mid] = winner, other
+    if not credits:
+        return history
+    finals = backup.overlay_finals(credits, latest)
+    data = deepcopy(source)
+    teams = {t['id']:t for t in data['teams']}
+    for mid, (winner, other) in credits.items():
+        snap = finals.get(mid)
+        if (not snap or str(snap.get('matchId')) != mid or not bound_final(snap)
+                or snap.get('matchEnded') is not True or snap.get('winningSide') not in (2,3)):
+            continue
+        side = snap['winningSide']
+        sides = {side:winner, 5-side:other}
+        roster = TournamentHistory({**source, 'matches':[]}, sides[2], sides[3])
+        labels = roster.presentation_members(snap)
+        entries, seen = [], set()
+        for group in snap.get('teams', []):
+            slot = group.get('side')
+            if slot not in sides:
+                continue
+            team = teams[sides[slot]]
+            for observed in group.get('players', [])[:6]:
+                if not isinstance(observed, dict):
+                    continue
+                try:
+                    account = _observed_account(observed, strict=True)
+                except ValueError:
+                    continue
+                member = labels.get((slot, observed.get('name')))
+                matches = [member] if member else _matches(team['players'], observed, include_archived=True)
+                if not matches and account:
+                    # A substitute belongs to this display projection only.
+                    # Never share stats with a same-name registered account.
+                    person = dict(id=f"observed:{team['id']}:{account}", name=observed['name'],
+                                  accountOnly=True, accountId=account)
+                    team['players'].append(person)
+                    matches = [person]
+                if len(matches) != 1 or matches[0]['id'] in seen:
+                    continue
+                pid = matches[0]['id']
+                seen.add(pid)
+                entries.append(_history_entry(pid, slot, observed))
+        metrics = {str(t['side']):confirmed_team_extras(t) for t in snap.get('teams', [])}
+        data['matches'].append(dict(id=mid, left=sides[2], right=sides[3], winner=side,
+                                    durationSeconds=_seconds(snap.get('gameClock')), players=entries,
+                                    teamMetrics=metrics))
+    return TournamentHistory(data, history.left, history.right)
+
+
+def _history_entry(pid, side, observed):
+    return {'playerId':pid,'side':side,'hero':_hero(observed),
+            'lane':observed.get('lane') if observed.get('lane') in (1,4,6) else None,
+            **{k:_metric(observed.get(k)) for k in ('heroDamage','kills','deaths','assists','accuracy','headshotRate')},
+            'souls':exact_souls(observed), **confirmed_player_extras(observed)}
+
+
 def checkpoint_history(history, snapshots):
     """Display-only projection: exact tournament roster + checkpoints; never mutate Gold."""
     from copy import deepcopy
@@ -2068,11 +2164,7 @@ def checkpoint_history(history, snapshots):
                 matches=_matches(team['players'],observed,include_archived=True)
                 if len(matches)!=1 or matches[0]['id'] in seen:continue
                 p=matches[0];seen.add(p['id'])
-                entries.append({'playerId':p['id'],'side':side,'hero':_hero(observed),
-                    'lane':observed.get('lane') if observed.get('lane') in (1,4,6) else None,
-                    **{k:_metric(observed.get(k)) for k in ('heroDamage','kills','deaths','assists','accuracy','headshotRate')},
-                    'souls': exact_souls(observed),
-                    **confirmed_player_extras(observed)})
+                entries.append(_history_entry(p['id'], side, observed))
         if not entries:continue
         used.add(mid)
         data['matches'].append({'id':mid,'left':left,'right':right,'winner':None,

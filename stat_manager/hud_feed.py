@@ -168,7 +168,11 @@ def merge_player_fields(row, extra, *, same_tick):
     if same_tick:
         if exact_souls(row) is None and (total := exact_souls(extra)) is not None:
             row['souls'] = total
-        for key in ('souls', 'netWorth', 'ownedItemIds', 'hero', 'heroId', 'accountId', 'displayName',
+        if row.get('ownedItemIds') is None and extra.get('ownedItemIds') is not None:
+            row['ownedItemIds'] = extra['ownedItemIds']
+            if extra.get('inventoryGameSeconds') is not None:
+                row['inventoryGameSeconds'] = extra['inventoryGameSeconds']
+        for key in ('souls', 'netWorth', 'hero', 'heroId', 'accountId', 'displayName',
                     'purchaseHistory', 'loadout', 'nativeInvestment', 'estimatedInvestment',
                     'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds', 'lastSeenInventory', 'lastSeenSouls'):
             if row.get(key) is None and extra.get(key) is not None:

@@ -467,6 +467,56 @@ def test_intermediate_updates_alt2_alt7_without_final_or_duplicate_and_survives_
         finally:bridge.close();backup.close()
 
 
+def test_alt2_alt7_use_credited_series_final_without_changing_registration_or_score(tmp_path):
+    from observer_assist.tournaments import TournamentStore,TournamentHistory
+    from observer_assist.broadcast_competition import CompetitionCalendar,resolve_series
+    path=tmp_path/'history.sqlite'
+    with TournamentStore(tmp_path/'cup.sqlite') as store, MatchBackup(path) as backup:
+        tid=store.create('Cup')
+        a,b=[store.add_team(tid,n) for n in ('A','B')]
+        for team,account in ((a,21),(b,11)):
+            store.add_player_by_account(tid,team,account)
+        cal=CompetitionCalendar(store)
+        series=cal.add_series(tid,a,b,3,label='P1')
+        cal.activate(tid,series)
+        mid='180022'
+        cal.observe(tid,mid,b,a)
+        snap=frame(matchId=mid,matchEnded=True,final=True,winningSide=3,
+                   finalEvidence='native-visible-match-end',matchBinding='native-lifecycle-v2')
+        snap['teams'][1]['players'][0].update(heroDamage=4000,ownedItemIds=[],inventoryGameSeconds=11,
+            lastSeenInventory={'gameSeconds':569,'ids':[300,401]})
+        backup.observe(snap,mid)
+        backup.flush()
+        bridge=PanoramaTelemetryServer(port=0,match_backup=backup)
+        try:
+            bridge.set_tournament_history(TournamentHistory(store.get(tid),b,a))
+            assert bridge.tournament_analytics()['matches']==0
+            assert cal.record_team_result(tid,b,a,snap)
+            saved=store.get(tid)
+            for _ in range(2):
+                bridge.set_tournament_history(TournamentHistory(saved,b,a))
+                report=bridge.tournament_analytics()
+                assert report['matches']==1 and report['playerSamples']==3
+                assert {r['name']:r['wins'] for r in report['teams']}=={'A':1,'B':0}
+                assert report['buildSamples']==1
+            bridge.set_hero_history_enabled(True)
+            bridge.publish(frame(),match_id='180023')
+            stats=bridge.hero_stats()['teams']
+            assert stats[0]['players'][1]['history']['winRate']==0
+            assert stats[1]['players'][0]['history']['avgHeroDamage']==4000
+            assert stats[1]['players'][0]['history']['winRate']==1
+            assert saved==store.get(tid) and saved['matches']==[]
+            assert resolve_series(saved)[0]['total']==[1,0]
+            store.add_player_by_account(tid,b,12)
+            store.record(tid,b,a,3,snap)
+            cal.merge_results(tid)
+            bridge.set_tournament_history(TournamentHistory(store.get(tid),b,a))
+            assert bridge.tournament_analytics()['matches']==1
+            assert resolve_series(store.get(tid))[0]['total']==[1,0]
+        finally:
+            bridge.close()
+
+
 def test_overlay_checkpoint_query_keeps_latest_per_match_even_after_many_checkpoints(tmp_path):
     path=tmp_path/'checkpoints.sqlite3'
     with MatchBackup(path) as backup:

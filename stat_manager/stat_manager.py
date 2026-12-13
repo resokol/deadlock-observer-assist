@@ -459,6 +459,8 @@ class MatchState:
                                   'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds', 'lastSeenInventory')
                                    if k in saved and (current.get(k) is None or k in KDA and reset or
                                        k == 'objectiveDamage' and number(current.get(k)) == 0 and (number(saved[k]) or 0) > 0)}
+                        if 'ownedItemIds' in missing and 'inventoryGameSeconds' in saved:
+                            missing['inventoryGameSeconds'] = saved['inventoryGameSeconds']
                         if 'healing' in missing:
                             missing['heroHealing'] = missing['healing']
                         if missing:
