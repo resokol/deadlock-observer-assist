@@ -518,7 +518,7 @@ def _rich_rows(store, match_ids):
     """Only previously confirmed exact match/account/side/hero Gold extras."""
     from .history import _account
     allowed=('heroName','accuracy','headshotRate','killParticipation','selfHealing',
-             'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout')
+             'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout', 'nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds')
     merged={}
     archives = store.final_matches(next(iter(match_ids))) if len(match_ids)==1 else store.final_matches()
     for archive in archives:

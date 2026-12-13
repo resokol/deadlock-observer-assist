@@ -406,3 +406,26 @@ def test_objective_damage_survives_automatic_zero_and_new_match_starts_at_zero(t
         assert result['152367900']['players'][0]['objective_damage']==1947
         assert result['152367901']['players'][0]['objective_damage']==0
     finally:db.close()
+
+
+def test_investment_and_build_details_survive_restart_and_partial_updates(tmp_path):
+    from contextlib import closing
+    from observer_assist.tournaments import confirmed_player_extras
+    path = tmp_path/'stat.db'
+    data = frame(final=False,winner=None)
+    row = data['teams'][0]['players'][0]
+    row.update(ownedItemIds=[14,27],nativeInvestment=dict(weapon=10000,vitality=0,spirit=3300),
+               estimatedInvestment=dict(weapon=6400,vitality=0,spirit=1600),
+               abilitySlots=[dict(index=3,level=2)],purchaseHistory=[dict(id='buy',itemId=27,gameSeconds=1199)],
+               loadout=[dict(id=14,slot=4)])
+    expected = confirmed_player_extras(row)
+    with closing(store(path)) as db:
+        db.record_match(data)
+        db.record_match(frame(final=False,winner=None))
+    with closing(store(path)) as db:
+        _, teams = db.saved_live_players('10')
+        recorded = teams[2][0]
+        assert recorded['ownedItemIds']==[14,27]
+        for key in ('nativeInvestment','estimatedInvestment','abilitySlots','purchaseHistory','loadout'):
+            assert recorded[key]==expected[key]
+            assert db.matches(include_incomplete=True)[0]['players'][0][key]==expected[key]

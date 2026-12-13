@@ -652,3 +652,64 @@ def test_exact_match_relay_recovers_objective_placeholder_without_overwriting_na
     for invalid in ({**relay,'matchId':'152367901'},{**relay,'gameSeconds':947},
                     {**relay,'players':[{**rows[1],'heroId':99}]}):
         assert fill_kda(native,[invalid])['teams'][0]['players'][1]['objectiveDamage']==0
+
+
+def test_partial_relay_keeps_individual_builds_kills_purchases_and_timers_after_switch():
+    from observer_assist.hud_kda import RosterObservations
+    obs = RosterObservations()
+    names = {11:'First', 12:'Second'}
+    economy = {'11':dict(category='weapon',cost=800),'12':dict(category='spirit',cost=1600)}
+    frame = {'matchId':'152367900','gameClock':'10:00','sampledAt':100000,'selected':{'player':'2-0','side':2},
+             'teams':[{'side':side,'players':[dict(name=f'{side}-{i}', heroId=i+1,
+                     ultimate=dict(unlocked=True, ready=False)) for i in range(6)]} for side in (2,3)]}
+    players = [dict(team=t['side'], name=p['name'], heroId=p['heroId'], ownedItems=[11],
+                    loadout=[dict(id=13,slot=1,level=2)], ultimate=dict(cooldown=65))
+               for t in frame['teams'] for p in t['players']]
+    kill = dict(kind='kill', id='kill1', gameSeconds=600,
+                killer=dict(name='2-0',team=2), victim=dict(name='3-0',team=3))
+    players[0]['purchaseHistory'] = [dict(id='sale1',gameSeconds=599,itemId=11)]
+    source = {'matchId':frame['matchId'],'players':players,'gameSeconds':600,'events':[kill]}
+    merged = fill_kda(frame,[source],names,economy)
+    result = obs.project(merged,600,names,{},economy)
+    assert result['events'][0]['target']=='3-0'
+    from observer_assist.fight_recap import FightRecap
+    fights = FightRecap()
+    fights.observe(result, frame['matchId'])
+    assert fights.state()['recap']['events'][0]['target']['name'] == '3-0'
+    assert result['selected']['purchaseHistory'][0]['name']=='First'
+    for team in result['teams']:
+        for p in team['players']:
+            assert p['estimatedInvestment']==dict(weapon=800,vitality=0,spirit=0)
+            assert p['loadout'][0]['level']==2 and p['ultimate']['cooldown']==65
+    frame['selected']={'player':'3-3','side':3}
+    after = obs.project(frame,603,names,{},economy)
+    assert all(p['ultimate']['cooldown']==62 for t in after['teams'] for p in t['players'])
+    assert 'purchaseHistory' not in after['selected']
+    after = obs.project(dict(frame,paused=True),603,names,{},economy)
+    assert after['teams'][0]['players'][0]['ultimate']['cooldown']==62
+    frame['teams'][1]['players'][1]['ultimate']['ready']=True
+    frame['teams'][0]['players'][2]['heroId']=100
+    after = obs.project(frame,604,names,{},economy)
+    assert 'cooldown' not in after['teams'][1]['players'][1]['ultimate']
+    assert 'cooldown' not in after['teams'][0]['players'][2]['ultimate']
+    after = obs.project(dict(frame,matchId='152367901'),605,names,{},economy)
+    assert all('cooldown' not in p['ultimate'] and 'purchaseHistory' not in p for t in after['teams'] for p in t['players'])
+
+
+def test_card_inventory_delta_never_replays_first_frame_or_delayed_confirmation():
+    from observer_assist.hud_kda import RosterObservations
+    obs=RosterObservations()
+    def read(clock, keys, **extras):
+        row = dict(name='a',cardRanks=[0,1,2,3],cardItems=keys,**extras)
+        data = dict(matchId='123',selected=dict(side=2,player='a'),teams=[dict(side=2, players=[row])])
+        return obs.project(data,clock,{1:'One',2:'Two'}, {('abilityImages','a'):1,('abilityImages','b'):2},{})
+    first=read(6,['a'])
+    assert first['teams'][0]['players'][0]['abilitySlots'][-1]=={'index':3,'level':3}
+    assert 'purchaseHistory' not in first['selected']
+    second=read(7,['a','b'])['selected']['purchaseHistory']
+    assert len(second)==1 and second[0]['itemId']==2 and second[0]['source']=='inventory'
+    confirmation=[dict(id='proof',gameSeconds=6.9,itemId=2)]
+    for clock in (8,9):
+        final=read(clock,['a','b'],purchaseHistory=confirmation)['selected']['purchaseHistory']
+        assert len(final)==1 and final[0]['id']==second[0]['id'] and final[0]['gameSeconds']==6.9
+    assert 'purchaseHistory' not in read(4,['a','b'])['selected']

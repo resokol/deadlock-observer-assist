@@ -95,6 +95,9 @@ def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_part
         if not empty_particle:
             raise ValueError('Не найден пустой эффект Deadlock для скрытия цифр урона.')
         resources[DAMAGE_NUMBER_EFFECT] = empty_particle
+    elif normalized and normalized['elements'].get('showNativeDamageNumbers') is True:
+        # Never inherit a suppression resource from an older graphics template.
+        resources.pop(DAMAGE_NUMBER_EFFECT, None)
     if outline is not None:
         resources[OUTLINE_RESOURCE] = outline
 

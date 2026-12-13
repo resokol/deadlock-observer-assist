@@ -1011,6 +1011,7 @@ class BroadcastDesk:
         self.teams.changed.connect(self.catalog_changed);self.players.changed.connect(self.catalog_changed)
         self._refreshing=False
     def catalog_changed(self):
+        self.manager._sync_directory_names()
         if self.can_edit():self.manager.tournaments._refresh_local()
         self.refresh()
     def can_edit(self):

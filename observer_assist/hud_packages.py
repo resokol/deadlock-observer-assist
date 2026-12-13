@@ -471,6 +471,7 @@ class HudPackages:
         self._active = built_in.id
         self._opacity = 100
         self._settings = {}
+        self._layouts = {}
         self._preview_settings = {}
         self._variants = {}
         self.unreadable = []
@@ -626,6 +627,7 @@ class HudPackages:
             del self._packages[package_id]
             self._revisions.pop(package_id)
             self._settings.pop(package_id, None)
+            self._layouts.pop(package_id, None)
             self._variants.pop(package_id, None)
             if self._active == package_id:
                 self._active = DEFAULT_ID
@@ -660,11 +662,30 @@ class HudPackages:
             if package_id not in self._revisions:
                 return None
             state = {'id': package_id, 'revision': self._revisions[package_id], 'opacity': self._opacity}
+            if self._layouts.get(package_id):
+                state['layout'] = self._layouts[package_id].copy()
             if package_id in self._variants:
                 state['variant'] = self._variants[package_id]
             if 'studio.json' in self._packages[package_id].files:
                 state['studio'] = True
             return state
+
+    def set_layout(self, package_id, layout):
+        """Keep rendering metadata separate from package fields and telemetry."""
+        clean = {}
+        if isinstance(layout, dict):
+            for key, pos in layout.items():
+                if (isinstance(key, str) and SLUG.fullmatch(key)
+                        and isinstance(pos, (list, tuple)) and len(pos) == 3
+                        and all(type(v) is int for v in pos)
+                        and abs(pos[0]) <= 3840 and abs(pos[1]) <= 2160 and 10 <= pos[2] <= 400
+                        and tuple(pos) != (0, 0, 100)):
+                    clean[key] = tuple(pos)
+                    if len(clean) >= 256:
+                        break
+        with self._lock:
+            if package_id in self._packages:
+                self._layouts[package_id] = clean
 
     def set_settings(self, package_id, values):
         with self._lock:

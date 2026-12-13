@@ -134,3 +134,30 @@ test('native objective progress retains subpercent movement before the next rost
     bar.value=12807;
     assert.equal(read(objective),9852);
 });
+
+test('spectator feed can read a kill from populated dialog variables before persona labels render', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../observer_assist/panorama/native_objectives.js'), 'utf8');
+    const row = feedRow(['enemyDied'],{actor:{name:'{s:killer_name}',classes:['team_1']},
+                                      target:{name:'{s:victim_name}',classes:['team_2']}});
+    const names = {'{s:killer_name}':'Alice','{s:victim_name}':'Bob'};
+    const event=vm.runInNewContext(source+'\ndoaReadNativeObjectiveRow(row)',{row,$:{Localize:key=>names[key]}});
+    assert.equal(event.actor,'Alice');
+    assert.equal(event.target,'Bob');
+});
+
+test('read-only spectator skills and item images remain independent of selected player', () => {
+    const source=fs.readFileSync(path.join(__dirname,'../observer_assist/panorama/roster_loadout.js'),'utf8');
+    const skills=[0,1,2,3].map(i=>panel('CitadelAbilityIcon',['Tier'+i,'cooling_down'],
+        [panel('Label',['cooldown_timer'],[],{text:'53'})],{id:'AbilityButton'+(i+1)}));
+    const mods=panel('Panel',[],[panel('Panel',[],[panel('Panel',['mod_icon_single_container'],[
+        panel('Image',[],[],{id:'ModIconImage',src:'s2r://panorama/images/shop/test_item_png.vtex'})])],
+        {id:'ModIconsContainer'})],{id:'mod_universal'});
+    const card=panel('Panel',[],[mods,...skills]);
+    const read=vm.runInNewContext(source+'\ndoaCardLoadout');
+    const value=read(card,{unlocked:true,ready:false});
+    assert.equal(value.ultimate.cooldown,53);
+    assert.deepEqual([...value.cardRanks],[0,1,2,3]);
+    assert.deepEqual([...value.cardItems],['test_item']);
+    assert.equal(read(card,{unlocked:false}).ultimate,undefined);
+    assert.equal(read(card,{ready:true}).ultimate,undefined);
+});

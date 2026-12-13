@@ -733,6 +733,7 @@ class HudManager(QWidget):
             self._telemetry.set_tournament_analytics_interval(analytics_interval(self.settings))
             self._telemetry.set_observer_fade_ms(observer_fade_ms(self.settings))
             self._telemetry.set_series(*self._series)
+            self._sync_directory_names()
             self._telemetry.set_tournament_history(self.tournaments.history)
             self._telemetry.set_dsm_overlay_history(self.tournaments.dsm_history)
             if not self.settings.contains('heroHistoryEnabled'):
@@ -784,6 +785,11 @@ class HudManager(QWidget):
             label.setText(text)
             label.setToolTip(text)
 
+    def _sync_directory_names(self):
+        if self._telemetry and hasattr(self, 'desk'):
+            players = () if self._sync_role == 'slave' else self.desk.directory.players()
+            self._telemetry.set_directory_names(players)
+
     def _tournament_changed(self):
         self._refresh_tournament_header()
         if self._sync_role!='slave':
@@ -800,6 +806,7 @@ class HudManager(QWidget):
                 self._series_pair=pair
         if hasattr(self,'desk'):self.desk.process_match()
         if self._telemetry:
+            self._sync_directory_names()
             self._telemetry.set_tournament_history(self.tournaments.history)
 
     def _shared_hud_state(self):

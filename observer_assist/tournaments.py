@@ -201,6 +201,30 @@ def confirmed_player_extras(player):
     items = player.get('ownedItems', player.get('ownedItemIds'))
     if isinstance(items, list):
         result['ownedItems'] = list(dict.fromkeys(i for x in items[:64] if (i := item_id(x)) is not None))
+    for field in ('nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound'):
+        values = player.get(field)
+        if isinstance(values, dict):
+            limit = 10000 if field == 'nativeInvestment' else 1_000_000_000
+            metrics = {k: v for k, v in values.items() if k in ('weapon', 'vitality', 'spirit')
+                       and type(v) is int and 0 <= v <= limit}
+            if metrics:
+                result[field] = metrics
+    slots = player.get('abilitySlots')
+    if isinstance(slots, list):
+        ranks = []
+        for pos, slot in enumerate(slots[:4]):
+            if not isinstance(slot, dict):
+                continue
+            index = slot.get('index', pos)
+            if str(slot.get('key')) in ('1','2','3','4'):
+                index = int(slot['key']) - 1
+            if type(index) is int and 0 <= index < 4 and type(slot.get('level')) is int and 0 <= slot['level'] <= 3:
+                ranks.append({'index': index, 'level': slot['level']})
+        if ranks:
+            result['abilitySlots'] = ranks
+    visible = player.get('visibleItemIds')
+    if isinstance(visible, list) and 0 < len(visible) <= 12 and all(item_id(v) for v in visible):
+        result['visibleItemIds'] = visible
     purchases = player.get('purchaseHistory')
     if isinstance(purchases, list):
         rows = []
@@ -218,6 +242,8 @@ def confirmed_player_extras(player):
                 row['gameSeconds'] = t
             if type(event.get('tier')) is int and 1 <= event['tier'] <= 4:
                 row['tier'] = event['tier']
+            if event.get('source') == 'inventory':
+                row['source'] = 'inventory'
             rows.append(row)
         result['purchaseHistory'] = rows
     loadout = player.get('loadout')
@@ -1732,7 +1758,8 @@ def validate_tournament(data):
             match_players.add(p['playerId'])
             extras = confirmed_player_extras(p)
             for key in ('heroName', 'heroHealing', 'selfHealing', 'healing', 'objectiveDamage', 'netWorth',
-                        'killParticipation', 'ownedItems', 'purchaseHistory', 'loadout', 'bestKillStreakObserved'):
+                        'killParticipation', 'ownedItems', 'purchaseHistory', 'loadout', 'bestKillStreakObserved',
+                        'nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds'):
                 if key in p and (key not in extras or extras[key] != p[key]):
                     raise _match_metric_error(match, f'players[{row_number}].{key}')
             for k in ('heroDamage', 'souls', 'kills', 'deaths', 'assists', 'accuracy', 'headshotRate'):

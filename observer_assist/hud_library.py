@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from .hud_switch import HudElementSwitch
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal, QSize
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
@@ -500,6 +500,11 @@ class HudLibrary(QGroupBox):
             for field in package.fields
         }
         self.packages.set_settings(package.id, values)
+        try:
+            layout = json.loads(self.settings.value(f'hudLayouts/{package.id}', '{}', type=str))
+        except ValueError:
+            layout = {}
+        self.packages.set_layout(package.id, layout)
 
     def _select_zip(self):
         filename, _ = QFileDialog.getOpenFileName(self, ui_text(self, 'Импорт HUD'), '', ui_text(self, 'Пакеты HUD (*.zip)'))
@@ -724,6 +729,8 @@ class HudLibrary(QGroupBox):
         # a synthetic map to isolated scoreboard/player/telemetry outputs.
         variant = self.variants.currentData() or ''
         query = {'package':package.id,'preview':1,'fit':1,'variant':variant}
+        if package.id == DEFAULT_ID or is_battle_report_id(package.id):
+            query['layoutEditor'] = 1
         if variant in ('','default-hud','center-vitals'):
             query['editorMinimap'] = 1
         url=self._open_url('/hud/?'+urlencode(query))
@@ -732,6 +739,7 @@ class HudLibrary(QGroupBox):
             self.text_preview_changed.emit()
 
         form = HudSettingsDialog(package, values, self, preview_url=url, preview_changed=stage,
+                                 saved_layout=self.packages.active(package.id).get('layout', {}),
                                  native_options=self.native_options(package.id),
                                  nickname_scale_action=self.nickname_scale_action)
         try:
@@ -739,6 +747,10 @@ class HudLibrary(QGroupBox):
                 return
             values = form.values()
             self.packages.set_settings(package.id, values)
+            if form.layout_editor and form.layout_editor.ready:
+                self.packages.set_layout(package.id, form.layout_editor.draft)
+                saved = self.packages.active(package.id).get('layout', {})
+                self.settings.setValue(f'hudLayouts/{package.id}', json.dumps(saved))
         finally:
             stage(None)
         self.settings.setValue(f'customHud/{package.id}/nativeReplacement',True)
@@ -829,6 +841,7 @@ class HudSettingsDialog(QDialog):
         **dict.fromkeys(('showRoster','showRespawn','showStreaks','showRosterNames','showRosterHealth','showRosterKda','showRosterSouls',
                         'showRosterUltimates','showRejuvenators'), ('Составы команд','')),
         'showPlayer': ('Нижняя панель','Вся нижняя панель'),
+        'showTournament': ('Нижняя панель','Вся нижняя панель'),
         **dict.fromkeys(('showPlayerCard','showPlayerPortrait','showPlayerName','showPlayerHero'),
                         ('Нижняя панель','Карточка героя')),
         **dict.fromkeys(('showHealth','showBuffs','showUrn','showStealth','showRegen','showStamina','showProtection'),
@@ -842,28 +855,37 @@ class HudSettingsDialog(QDialog):
         **dict.fromkeys(('showNativeDamageNumbers','showCrosshair'), ('Центр экрана','')),
         **dict.fromkeys(('showEventFeed','showItemPurchases','showPurchaseHistory'),
                         ('События и покупки','')),
-        **dict.fromkeys(('showTournament','showFieldOne','labelOne','fieldOne','showFieldTwo','labelTwo','fieldTwo'),
+        **dict.fromkeys(('showFieldOne','labelOne','fieldOne','showFieldTwo','labelTwo','fieldTwo'),
                         ('Настраиваемые плашки','')),
     }
     APPEARANCE_SECTIONS = {
         **dict.fromkeys(('leftName','rightName','leftColor','rightColor'), 'Команды'),
         **dict.fromkeys(('rosterNameScale','selectedNameScale','teamNameScale'), 'Размеры текста'),
-        'teamLogoScale': 'Логотипы команд',
+        'teamLogoScale': 'Логотипы команд', 'teamLogoInversion': 'Логотипы команд',
         **dict.fromkeys(('healthSegments','healthGradient'), 'Полоса HP героя'),
         **dict.fromkeys(('objectiveSegments','objectiveGradient'), 'Полосы HP объектов'),
     }
 
     def __init__(self, package, values, parent, *, preview_url=None, preview_changed=None,
-                 native_backdrop=False, native_options=None, nickname_scale_action=None):
+                 native_backdrop=False, native_options=None, nickname_scale_action=None, saved_layout=None):
         super().__init__(parent)
         from .hud_replacements import replacement_groups
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.setWindowTitle(f'Настройки · {package.name}')
+        self.layout_editor = None
         self.setMinimumWidth(440)
         self._values = {}
         self._editors = {}
         self._draft = preview_changed
         layout = QVBoxLayout(self)
-        title=QLabel(package.name);title.setObjectName('workspaceHeading');layout.addWidget(title)
+        heading = QHBoxLayout()
+        title=QLabel(package.name);title.setObjectName('workspaceHeading');heading.addWidget(title, 1)
+        self.fullscreen = QPushButton('На весь экран · F11')
+        self.fullscreen.setAutoDefault(False)
+        self.fullscreen.clicked.connect(self._toggle_fullscreen)
+        QShortcut('F11', self, activated=self._toggle_fullscreen)
+        heading.addWidget(self.fullscreen)
+        layout.addLayout(heading)
         hint=QLabel('Включено — элемент HUD. Выключено — элемент игры после перезапуска Deadlock. У строк без отметки HUD или Игра нет штатной замены.')
         hint.setObjectName('subtle');hint.setWordWrap(True);layout.addWidget(hint)
         body=QHBoxLayout()
@@ -904,6 +926,18 @@ class HudSettingsDialog(QDialog):
 
         def field_editor(field, form):
             value=field.normalize(values.get(field.key))
+            if field.key == 'teamLogoInversion' and field.kind == 'number' and 'paper.js' in package.files:
+                self.invert_logos = []
+                for bit, label in ((1, 'Инвертировать левый логотип'), (2, 'Инвертировать правый логотип')):
+                    switch = HudElementSwitch(label)
+                    switch.setChecked(bool(value & bit))
+                    switch.toggled.connect(self._change_preview)
+                    form.addWidget(switch)
+                    self.invert_logos.append(switch)
+                self._values[field.key] = lambda: sum(1 << i for i, switch in enumerate(self.invert_logos)
+                                                       if switch.isChecked())
+                self._editors[field.key] = self.invert_logos[0]
+                return
             if field.kind=='toggle':
                 text='Круговой индикатор башен' if field.key=='showStructures' else field.label
                 editor=HudElementSwitch(text, stock=field.key in STOCK_PARTS);editor.setChecked(value)
@@ -1043,14 +1077,21 @@ class HudSettingsDialog(QDialog):
             from .hud_desktop import HudMonitor, HudPage
             preview_panel=QGroupBox('Предпросмотр · тестовые данные')
             preview_layout=QVBoxLayout(preview_panel)
+            tabs.setMaximumWidth(478)
             self.preview=HudMonitor(preview_panel)
+            self.preview.setMaximumHeight(16777215)
+            if 'layoutEditor=1' in preview_url:
+                from .hud_layout import HudLayoutEditor
+                self.layout_editor = HudLayoutEditor(self.preview, package, saved_layout or {})
+                self.finished.connect(self.layout_editor.poll.stop)
+                tabs.addTab(self.layout_editor, 'Расположение')
+                tabs.currentChanged.connect(lambda _: self.layout_editor.activate(tabs.currentWidget() is self.layout_editor))
             self.preview.setPage(HudPage(preview_url,self.preview,operator_preview=True))
             self.preview.page().setBackgroundColor(QColor('#141713'))
             # The draft is sent only to this editor page after it loads.
             self.preview.loadFinished.connect(lambda ok: self._update_minimap_preview() if ok else None)
             self.preview.setUrl(QUrl(preview_url))
             preview_layout.addWidget(self.preview,1)
-            preview_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
             body.addWidget(preview_panel,3)
         elif fallback.exists():
             preview_panel=QGroupBox('Статический предпросмотр · сервер недоступен')
@@ -1071,6 +1112,27 @@ class HudSettingsDialog(QDialog):
             signal.connect(self._change_preview)
         self._change_preview()
         self.resize(1160 if preview_url or fallback.exists() else 520, min(760,180+26*len(package.fields)))
+
+    def _toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.setWindowState(self._prior_state)
+            self.fullscreen.setText(ui_text(self, 'На весь экран · F11'))
+        else:
+            self._prior_state = self.windowState()
+            self.showFullScreen()
+            self.fullscreen.setText(ui_text(self, 'Выйти из полного экрана · F11'))
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+            self._toggle_fullscreen()
+        else:
+            super().keyPressEvent(event)
+
+    def accept(self):
+        if self.layout_editor and self.layout_editor.ready:
+            self.layout_editor.finish(super().accept)
+        else:
+            super().accept()
 
     def _change_preview(self,*_):
         if not hasattr(self,'package'):return

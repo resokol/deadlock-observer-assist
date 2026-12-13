@@ -32,7 +32,7 @@ def _clock(text):
     return int(minutes) * 60 + int(seconds)
 
 
-def _item_catalog():
+def _item_catalog(lookups=None):
     try:
         fallback = Path(__file__).with_name('hud_web') / 'item-economy.json'
         economy = json.loads(fallback.read_text(encoding='utf-8'))['itemEconomy']
@@ -59,6 +59,11 @@ def _item_catalog():
         catalog = json.loads((icon_root() / 'catalog.json').read_text(encoding='utf-8'))
         names = {int(item): None for item in catalog['items']}
         economy = {**economy, **catalog.get('itemEconomy', {})}
+        if lookups is not None:
+            for field in ('abilityNames', 'abilityImages'):
+                for label, identity in catalog.get(field, {}).items():
+                    if str(identity).isdigit() and int(identity) in names:
+                        lookups[field, label] = int(identity)
         owners = {}
         for hero, slots in catalog.get('heroSlots', {}).items():
             for ability in slots.values():
@@ -576,7 +581,7 @@ def _objective_placeholder(player, replay, snapshot, source):
             and bool(snapshot.get('matchId')) and str(snapshot['matchId']) == str(source.get('matchId')))
 
 
-def _cumulative_backfill(snapshot, history, current):
+def _cumulative_backfill(snapshot, history, current, item_names=None, item_economy=None):
     """Independently fill missing counters from an identified earlier relay frame.
 
     Do not use delayed relay health, positions, events or other transient state.
@@ -637,6 +642,13 @@ def _cumulative_backfill(snapshot, history, current):
             if (age <= 2 and player.get('ownedItemIds') is None and player.get('ownedItems') is None
                     and isinstance(items,list) and len(items)<=128 and all(type(v) is int and v>0 for v in items)):
                 fields.update(ownedItemIds=items, inventoryGameSeconds=source['gameSeconds'])
+            if not snapshot.get('matchEnded'):
+                if age <= 2 and isinstance(replay.get('loadout'), list) and not player.get('loadout'):
+                    fields['loadout'] = replay['loadout']
+                if age <= 2 and 'estimatedInvestment' not in player:
+                    fields.update(_estimated_investment(fields.get('ownedItemIds', player.get('ownedItemIds')), item_economy) or {})
+                if not player.get('purchaseHistory') and (buys := _purchases(replay, current, item_names or {})):
+                    fields['purchaseHistory'] = buys
             if age <= 2 and not player.get('heroId') and type(replay.get('heroId')) is int and replay['heroId'] > 0:
                 fields['heroId'] = replay['heroId']
             _supplement_souls(fields, player, snapshot, source, age, replay.get('netWorth'))
@@ -675,12 +687,25 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
         snapshot = {**snapshot, 'firstBlood':source['firstBlood'], 'firstBloodMatchId':str(source['matchId'])}
     if clock_anchor_ms is None:
         clock_anchor_ms = history[-1].get('_receivedMs')
+    def partial():
+        frame = _cumulative_backfill(snapshot, history, current, item_names, item_economy)
+        frame = _partial_roster_combat(frame, source, current, clock_anchor_ms, history)
+        # A missing K/D/A label on one card must not suppress all kill events.
+        if snapshot.get('matchId') and not snapshot.get('matchEnded'):
+            if source.get('events') or any('heroDamage' in p for p in source['players']):
+                frame = {**frame, '_fightSource': {'gameSeconds':source['gameSeconds'], 'events':source.get('events') or []}}
+            events = _merge_feed(snapshot.get('events'), _relay_kills(source, current, snapshot),
+                                 feed_memory, snapshot.get('sampledAt'))
+            if events:
+                frame = {**frame, 'events': events}
+        return frame
+
     identities = {}
     for player in source['players']:
         name = _name(player.get('name'))
         key = player.get('team'), name
         if not name or key in identities or any(type(player.get(field)) is not int for field in STATS):
-            return _partial_roster_combat(_native_feed(_cumulative_backfill(snapshot, history, current), feed_memory), source, current, clock_anchor_ms, history)
+            return partial()
         identities[key] = player
     native = [(team['side'], _name(player.get('name'))) for team in snapshot['teams'] for player in team['players']]
     def conflicted(team, player):
@@ -691,7 +716,7 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
 
     if (len(native) not in (8, 12) or len(set(native)) != len(native) or set(native) != set(identities)
             or any(conflicted(team, p) for team in snapshot['teams'] for p in team['players'])):
-        return _partial_roster_combat(_native_feed(_cumulative_backfill(snapshot, history, current), feed_memory), source, current, clock_anchor_ms, history)
+        return partial()
 
     age = current - source['gameSeconds']
     world_fresh = age <= 2 and snapshot.get('matchEnded') is not True
@@ -917,6 +942,176 @@ class StructureMemory:
             teams.append({**team, 'structures': updated})
         return {**snapshot, 'teams': teams}
 
+class RosterObservations:
+    """Track confirmed timers and purchases by player, independently of camera selection."""
+
+    def __init__(self):
+        self.match = self.clock = None
+        self.players = {}
+
+    def project(self, frame, clock, names, catalog, economy):
+        mid = str(frame.get('matchId') or '')
+        if mid != self.match or (clock is not None and self.clock is not None and clock < self.clock):
+            self.players.clear()
+            self.clock = None
+        self.match = mid
+        if frame.get('matchEnded') or frame.get('final'):
+            self.players.clear()
+            return frame
+        if clock is None or frame.get('frameHeld'):
+            return frame
+        self.clock = clock
+        selected = frame.get('selected') or {}
+        focus = _name(selected.get('player')) if not frame.get('cameraSwitching') else ''
+        targets = [p for t in frame.get('teams', []) if selected.get('side', selected.get('team')) in (None, t['side'])
+                   for p in t['players'] if _name(p.get('name')) == focus and focus]
+        teams = []
+        for team in frame.get('teams', []):
+            rows = []
+            team_names = [_name(p.get('name')) for p in team['players']]
+            for original, name in zip(team['players'], team_names):
+                row = dict(original)
+                rows.append(row)
+                key = (team['side'], name)
+                if not name or team_names.count(name) != 1:
+                    self.players.pop(key, None)
+                    continue
+                focused = len(targets) == 1 and original is targets[0] and self._compatible(selected, row)
+                state = self.players.setdefault(key, {}) if mid.isdecimal() and int(mid) else {}
+                if not self._compatible(state, row):
+                    state.clear()
+                state.update({k: row[k] for k in ('heroId','hero','_accountId','accountId') if row.get(k)})
+                self._timer(row, state, clock)
+                ranks = row.pop('cardRanks', None)
+                if isinstance(ranks, list):
+                    row['abilitySlots'] = [{'index': i, 'level': level} for i, level in enumerate(ranks[:4])
+                                           if type(level) is int and 0 <= level <= 3]
+                if focused and selected.get('abilitySlots') and not row.get('abilitySlots'):
+                    row['abilitySlots'] = selected['abilitySlots']
+                if focused and selected.get('nativeInvestment'):
+                    row['nativeInvestment'] = {**row.get('nativeInvestment', {}), **selected['nativeInvestment']}
+                for field in ('abilitySlots', 'nativeInvestment'):
+                    if row.get(field):
+                        state[field] = row[field]
+                    elif field in state:
+                        row[field] = state[field]
+                self._inventory(row, selected if focused else {}, state, clock, names, catalog, economy, key)
+                if focused:
+                    selected = {**selected, **{k: row[k] for k in (
+                        'estimatedInvestment', 'estimatedInvestmentLowerBound', 'nativeInvestment',
+                        'ownedItemIds', 'loadout', 'ultimate') if k in row and k not in selected}}
+                    if row.get('purchaseHistory'):
+                        selected['purchaseHistory'] = row['purchaseHistory']
+                        explicit = selected.get('itemPurchase') or {}
+                        if explicit.get('id'):
+                            for event in row['purchaseHistory']:
+                                if event.get('confirmedId') == explicit['id']:
+                                    selected['itemPurchase'] = {**explicit, 'id':event['id']}
+                                    break
+            teams.append({**team, 'players': rows})
+        return {**frame, 'teams': teams, **({'selected': selected} if selected else {})}
+
+    @staticmethod
+    def _compatible(a, b):
+        for k in ('heroId', 'hero', 'accountId'):
+            left, right = a.get(k) or a.get('_'+k), b.get(k) or b.get('_'+k)
+            if left and right and str(left) != str(right):
+                return False
+        return True
+
+    @staticmethod
+    def _timer(row, state, clock):
+        ult = row.get('ultimate') or {}
+        seconds = ult.get('cooldown')
+        if ult.get('ready') or ult.get('unlocked') is False or ult.get('level') == 0 or seconds == 0:
+            state.pop('timer', None)
+        elif type(seconds) in (float, int) and 0 < seconds <= 3600:
+            if ult.get('stopped'):
+                state.pop('timer', None)
+            else:
+                state['timer'] = clock + seconds
+        elif state.get('timer', 0) > clock:
+            row['ultimate'] = {**ult, 'cooldown': state['timer'] - clock, 'source': 'gameClock'}
+        else:
+            state.pop('timer', None)
+
+    @staticmethod
+    def _inventory(row, selected, state, clock, names, catalog, economy, key):
+        icons = row.pop('cardItems', None)
+        items = row.get('ownedItemIds', row.get('ownedItems'))
+        origin = 'ownership'
+        if items is None and isinstance(icons, list) and icons:
+            ids = [catalog.get(('abilityImages', icon)) for icon in icons if isinstance(icon, str)]
+            if len(ids) == len(icons) and all(ids) and len(ids) == len(set(ids)):
+                items = ids
+                origin = 'card'
+                row['ownedItemIds'] = items
+                row['inventoryGameSeconds'] = clock
+        if items is None and selected:
+            for field in ('itemSlots', 'passiveItemSlots'):
+                if selected.get(field):
+                    row[field] = selected[field]
+            slots = [slot for field in ('itemSlots','passiveItemSlots') for slot in selected.get(field) or []
+                     if isinstance(slot, dict) and not slot.get('empty')]
+            ids = []
+            for slot in slots:
+                label = slot.get('name')
+                image = slot.get('image')
+                name = aliases(label) if isinstance(label, str) else ''
+                stem = image.split('/')[-1].split('.')[0].lower() if isinstance(image, str) else ''
+                ids.append(slot.get('id') or slot.get('itemId') or catalog.get(('abilityNames', name))
+                           or catalog.get(('abilityImages', stem)))
+            if ids and all(type(i) is int and i in names for i in ids):
+                items = list(dict.fromkeys(ids))
+                origin = 'visible'
+                row['visibleItemIds'] = items
+        if isinstance(items, list) and len(items) <= 128 and all(type(i) is int and i > 0 for i in items):
+            estimate = _estimated_investment(items, economy) or {}
+            if origin == 'visible':
+                lower = estimate.get('estimatedInvestment', estimate.get('estimatedInvestmentLowerBound'))
+                if lower:
+                    row['estimatedInvestmentLowerBound'] = {k:v for k,v in lower.items() if v}
+            else:
+                row.update(estimate)
+        else:
+            items = None
+        history = state.setdefault('history', {})
+        for event in row.get('purchaseHistory') or selected.get('purchaseHistory') or ():
+            if not isinstance(event, dict) or not event.get('id') or type(event.get('gameSeconds')) not in (int,float):
+                continue
+            # A delayed purchase confirms the already announced inventory change.
+            match = next((e for e in history.values() if e.get('source') == 'inventory' and
+                          e.get('itemId') == event.get('itemId') and abs(e['gameSeconds'] - event['gameSeconds']) <= 7), None)
+            if match:
+                event = {**event, 'id': match['id'], 'confirmedId': event['id']}
+            if not any(e.get('confirmedId') == event['id'] for e in history.values()):
+                history[event['id']] = event
+        previous = state.get('inventory')
+        if items is not None:
+            stamp = row.get('inventoryGameSeconds', clock)
+            if (previous and previous[0] == origin and 0 <= stamp - previous[1] <= 2
+                    and not any(i in state.get('removed', {}) for i in set(items) - previous[2])):
+                added = set(items) - previous[2]
+                if len(added) == 1 and (origin != 'visible' or previous[2].issubset(items)):
+                    item = added.pop()
+                    if item in names and not any(e.get('itemId') == item and abs(stamp-e['gameSeconds']) <= 7
+                                                 for e in history.values()):
+                        identity = f'inventory:{key[0]}:{row.get("cameraSlot") or key[1][:48]}:{stamp}:{item}'
+                        history[identity] = dict(id=identity, itemId=item, gameSeconds=stamp, source='inventory',
+                                                 **({'name': names[item]} if names[item] else {}))
+            removed = {i: when for i, when in state.get('removed', {}).items() if stamp - when <= 3}
+            if previous:
+                removed.update(dict.fromkeys(previous[2] - set(items), stamp))
+            state['removed'] = removed
+            state['inventory'] = origin, stamp, set(items)
+        else:
+            state.pop('inventory', None)
+        if history:
+            rows = sorted(history.values(), key=lambda event: event['gameSeconds'])[-100:]
+            state['history'] = {e['id']: e for e in rows}
+            row['purchaseHistory'] = rows
+
+
 class BroadcastKda(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -937,6 +1132,8 @@ class BroadcastKda(QObject):
         self._item_economy = {}
         self._item_catalog_stamp = None
         self._item_catalog_check = 0
+        self._lookups = {}
+        self._observations = RosterObservations()
         self._selection_proof = {}
         self._feed_memory = {}
         self._feed_clock = None
@@ -954,9 +1151,10 @@ class BroadcastKda(QObject):
             stamp = (stat.st_mtime_ns, stat.st_size)
         except OSError:
             stamp = None
-        if force or stamp != self._item_catalog_stamp:
+        if force or stamp != self._item_catalog_stamp or not getattr(self, "_item_economy", None):
             self._item_catalog_stamp = stamp
-            self._item_names, self._item_economy, self._signature_heroes, self._hero_names = _item_catalog()
+            self._lookups = {}
+            self._item_names, self._item_economy, self._signature_heroes, self._hero_names = _item_catalog(self._lookups)
 
     def update(self, source, snapshot):
         if source != self.source:
@@ -1011,6 +1209,7 @@ class BroadcastKda(QObject):
         result = fill_kda(snapshot, self.history, self._item_names, self._item_economy,
                         feed_memory=self._feed_memory, clock_anchor_ms=self._clock_anchor_ms,
                         interpolate_clock=self._clock_boundary_confirmed)
+        result = self._observations.project(result, clock, self._item_names, self._lookups, self._item_economy)
         self.objective_status = {**objective_status(result, self.history, bool(source)),
                                  'decoder': self._relay_status}
         return result

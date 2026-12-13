@@ -64,7 +64,7 @@ function startObserver() {
     observer.hidden = false;
 }
 const endpoint = '/api/v1/huds/active' + (packageId ? '?package=' + encodeURIComponent(packageId) : '');
-let activeUrl;
+let activeUrl, savedLayout;
 let failedSince = null;
 const failureGraceMs = 4000;
 const hudFrameLifetimeMs = 8000;
@@ -130,6 +130,7 @@ function showFrame(candidate) {
     // Chromium paints an opaque canvas on frames with a different color scheme.
     const scheme = child.defaultView.getComputedStyle(child.documentElement).colorScheme;
     if (candidate.style.colorScheme !== scheme) candidate.style.colorScheme = scheme;
+    window.dhmLayout?.apply(candidate, savedLayout);
     candidate.hidden = false;
     // The essential HUD must have loaded its modules before the optional
     // graphics fan out into several prepared documents. Otherwise opening
@@ -159,6 +160,7 @@ async function update() {
         if (selectedVariant) query.set('variant', selectedVariant);
         const path = active.studio ? '/hud-editor/overlay.html' : '/hud/packages/' + encodeURIComponent(active.id) + '/';
         const url = path + '?' + query;
+        savedLayout = active.layout;
         if (url !== activeUrl) {
             hideTerminalMap();
             const next = document.createElement('iframe');

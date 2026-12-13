@@ -36,6 +36,8 @@ def _native_time(event, snapshot, current):
     seconds = _seconds(event.get('gameClock'))
     if seconds is not None:
         return seconds
+    if _number(event.get('gameSeconds')):
+        return event['gameSeconds']
     at, sampled = event.get('at'), snapshot.get('sampledAt')
     if type(at) is int and type(sampled) is int and 0 <= sampled - at <= 30_000:
         return round(current - (sampled - at) / 1000)

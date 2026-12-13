@@ -281,6 +281,7 @@ JS_COPY = {
     "'Урон по героям'": "'Hero damage'",
     "'Урон сейчас'": "'Damage now'",
     "'Урон'": "'Damage'",
+    "'Пока нет данных о драке'": "'No fight data yet'",
     "'Урон/мин'": "'Damage/min'",
     "'Участники'": "'Participants'",
     "'Учитывает'": "'Includes'",

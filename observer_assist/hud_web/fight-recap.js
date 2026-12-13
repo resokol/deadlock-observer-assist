@@ -158,8 +158,15 @@ function render(snapshot) {
     window.DeadlockPalette.apply(snapshot);
     latest = snapshot;
     const fight = snapshot?.recap;
-    node('board').hidden = !fight;
-    if (!fight) return;
+    const waiting = !fight && snapshot?.status === 'live' && query.get('managed') === '1';
+    node('board').hidden = !fight && !waiting;
+    node('teams').hidden = !fight;
+    document.querySelector('.timeline').hidden = !fight;
+    if (!fight) {
+        node('interval').textContent = '';
+        node('outcome').textContent = 'Пока нет данных о драке';
+        return;
+    }
     const leader = fight.teams.find(team => team.side === fight.winnerSide);
     const name = leader && window.DeadlockPalette.name(leader.side, leader.name);
     node('outcome').textContent = fight.phase === 'provisional'

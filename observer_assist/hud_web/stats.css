@@ -76,6 +76,7 @@ main {
 .kda { width: 5%; }
 .souls { width: 11%; }
 .status { width: 9%; }
+.player-damage { width: 11%; }
 .healing { width: 12%; }
 .objective { width: 14%; }
 footer { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }

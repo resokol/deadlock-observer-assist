@@ -10,6 +10,7 @@ import sqlite3
 import json
 
 from observer_assist.hud_sync import lan_address
+from observer_assist.tournaments import confirmed_player_extras
 from observer_assist.match_analytics import exact_souls
 from observer_assist.tournament_result_sync import build_request
 
@@ -19,6 +20,8 @@ from .database_editor import DatabaseEditor
 from .series_journal import SeriesJournal,SERIES_SCHEMA
 
 
+BUILD_FIELDS = ('purchaseHistory', 'loadout', 'nativeInvestment', 'estimatedInvestment',
+                'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds')
 METRICS = ('kills', 'deaths', 'assists', 'souls', 'hero_damage', 'objective_damage',
            'healing', 'souls_per_minute')
 PLAYER_FIELDS = {'hero_damage': 'heroDamage', 'objective_damage': 'objectiveDamage',
@@ -261,6 +264,8 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     self._db.execute(f'ALTER TABLE matches ADD COLUMN {column} {kind}')
             if 'broadcast_build' not in {row[1] for row in self._db.execute('PRAGMA table_info(player_results)')}:
                 self._db.execute('ALTER TABLE player_results ADD COLUMN broadcast_build TEXT')
+            if 'build_details' not in {row[1] for row in self._db.execute('PRAGMA table_info(player_results)')}:
+                self._db.execute('ALTER TABLE player_results ADD COLUMN build_details TEXT')
             if 'hero_name' not in {row[1] for row in self._db.execute('PRAGMA table_info(player_results)')}:
                 self._db.execute('ALTER TABLE player_results ADD COLUMN hero_name TEXT')
             unresolved = self._db.execute("""SELECT DISTINCT hero_name FROM player_results
@@ -828,6 +833,11 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 if isinstance(items,list) and len(items)<=128 and all(type(i) is int and i>0 for i in items):
                     self._db.execute('UPDATE player_results SET broadcast_build=? WHERE match_id=? AND identity=?',
                                      (json.dumps(items),match_id,identity))
+                details = {k:v for k,v in confirmed_player_extras(player).items() if k in BUILD_FIELDS}
+                if details:
+                    self._db.execute("""UPDATE player_results SET build_details=json_patch(
+                        COALESCE(build_details,'{}'), ?) WHERE match_id=? AND identity=?""",
+                        (json.dumps(details),match_id,identity))
             self._detect_match_teams(match_id)
             if _on_record is not None:
                 _on_record(self._db)
@@ -949,7 +959,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                         continue
                     key=(_account(p),team.get('side'),str(p['heroId']))
                     extras[key]={k:p[k] for k in ('heroName','accuracy','headshotRate','selfHealing',
-                        'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout') if p.get(k) is not None}
+                        'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout', 'nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds') if p.get(k) is not None}
         players=[]
         for p in match['players']:
             team=teams[left if p['side']==2 else right]
@@ -1476,6 +1486,8 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                                   ('healing','healing'), ('souls','souls')):
                 if row[column] is not None:
                     counters[field] = row[column]
+            if row['build_details']:
+                counters.update(json.loads(row['build_details']))
             if row['broadcast_build']:
                 counters['ownedItemIds'] = json.loads(row['broadcast_build'])
             teams.setdefault(row['side'], []).append({
@@ -1510,6 +1522,8 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                                               'winner_team','first_blood_player','first_blood_side','first_blood_seconds')})
                 match.setdefault('players', []).append({key: row[key] for key in (
                     'identity', 'account_id', 'name', 'hero_id', 'side', 'slot', 'team_name', 'broadcast_build','hero_name', *METRICS)})
+                if row['build_details']:
+                    match['players'][-1].update(json.loads(row['build_details']))
             return list(matches.values())
 
     def summary(self, **filters):

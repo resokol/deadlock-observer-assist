@@ -18,10 +18,20 @@ const noticeLabels = new Map([
 ]);
 
 function localizeNotices() {
+    // All objective messages follow the score, including when it is moved.
+    const seal = document.querySelector('.match-seal');
+    const stack = document.createElement('div');
+    stack.className = 'paper-objectives';
+    for (const selector of ['#objectives', '#rift-warning', '.hud-objective-meters', '.hud-spawn-notice']) {
+        const part = document.querySelector(selector);
+        if (part) stack.append(part);
+    }
+    seal.append(stack);
     const observer = new MutationObserver(records => {
         for (const {addedNodes} of records) {
             for (const notice of addedNodes) {
                 if (!notice.matches?.('.hud-rift-floating, .hud-midboss-floating')) continue;
+                stack.append(notice);
                 const update = () => {
                     for (const label of notice.querySelectorAll('strong, small')) {
                         const original = label.textContent;
@@ -40,7 +50,44 @@ function localizeNotices() {
     observer.observe(document.body, {childList:true});
 }
 
+// A single deterministic cut shared by labels and the newsprint masks.
+// Broad curves carry the tear. Small fibres stay below one pixel at 1080p.
+function installParchment(hud) {
+    const sheet = new Image();
+    sheet.onload = () => {
+        const canvas = document.createElement('canvas');
+        const w = canvas.width = 864, h = canvas.height = 168;
+        const ctx = canvas.getContext('2d');
+        let seed = 193;
+        function offset() {
+            seed = (seed * 16807) % 2147483647;
+            return seed / 2147483647 - 0.5;
+        }
+        function edge(length, x, y, dx, dy) {
+            for (let i = 0; i < length; i += 2) {
+                const d = 3.2 * Math.sin(i / 42 + x) + 1.8 * Math.cos(i / 16 + y)
+                    + 0.9 * Math.sin(i / 6) + 2.4 * offset();
+                ctx.lineTo(x + dx * i - dy * d, y + dy * i + dx * d);
+            }
+        }
+        ctx.beginPath();
+        edge(w - 16, 8, 8, 1, 0);
+        edge(h - 16, w - 8, 8, 0, 1);
+        edge(w - 16, w - 8, h - 8, -1, 0);
+        edge(h - 16, 8, h - 8, 0, -1);
+        ctx.closePath();
+        ctx.clip();
+        ctx.drawImage(sheet, 28, 26, w - 56, h - 52, 0, 0, w, h);
+        ctx.strokeStyle = '#ad886b45';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        hud.style.setProperty('--paper-texture', 'url("' + canvas.toDataURL() + '")');
+    };
+    sheet.src = './parchment.png';
+}
+
 export function installMatchSurface(hud, map) {
+    installParchment(hud);
     localizeNotices();
     if (!map) return;
     mapPanel = map;
@@ -91,6 +138,10 @@ export function paintMatchSurface(state) {
                        'Stealth','Respawn','ItemTiers','Player']) {
         root.toggleAttribute('data-off-' + key.toLowerCase(), state.settings?.['show' + key] === false);
     }
+    root.toggleAttribute('data-recap', state.settings?.reserveFightRecap === true);
+    const inversion = state.settings?.teamLogoInversion ?? 0;
+    root.toggleAttribute('data-invert-left', !!(inversion & 1));
+    root.toggleAttribute('data-invert-right', !!(inversion & 2));
     root.toggleAttribute('data-ticks', state.settings?.healthSegments !== false);
     root.toggleAttribute('data-gradient', state.settings?.healthGradient !== false);
     if (!mapPanel) return;

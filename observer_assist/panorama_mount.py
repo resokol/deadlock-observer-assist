@@ -16,10 +16,12 @@ from .native_hud_config import EMPTY_PARTICLE, normalize_native_hud_options, rew
 from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
 
 
-STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r8.vpk'
+STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r9.vpk'
 # Exact public previous package, for existing DMM profiles and abandoned
 # manager-owned mounts even after a clean application installation.
-LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r7.vpk':
+LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r8.vpk':
+    (26339, 'f2759c842ee3ad192bacdd3d721de7da5c7c3c143543abb15d8e568d48de71b7'),
+    'HUD-Player-Positions-and-Stats-r7.vpk':
     (22803, 'a2c8a429dbf14123444cfa850b811927250d4398fb74485fead897b3ce4c5556'),
     'HUD-Player-Positions-and-Stats-r6.vpk':
     (22259, '4d197f8922f149baf1d893f5fee98677e58e43f86d4c2f082a67ebf9b2b8aa3f')}
@@ -73,9 +75,10 @@ def _release_directory():
 def packs():
     source = _paper_source_assets()
     if source:
-        directory = source / 'Panorama' / '0.4.91'
-        if (directory / 'normal.vpk').is_file() and (directory / 'minimap.vpk').is_file():
-            return directory / 'normal.vpk', directory / 'minimap.vpk'
+        for version in ('0.4.94', '0.4.93', '0.4.92', '0.4.91'):
+            directory = source / 'Panorama' / version
+            if (directory / 'normal.vpk').is_file() and (directory / 'minimap.vpk').is_file():
+                return directory / 'normal.vpk', directory / 'minimap.vpk'
     root = _release_directory()
     if root is not None:
         from ._release_keys import RELEASE
@@ -176,7 +179,8 @@ def _configure_pack(selected, options, stock_index):
 
     if options is None:
         raw = selected.read_bytes()
-        if HERO_READER_HOOK not in raw or b'function doaHeroReadings(' in raw:
+        needs_card_reader = b'function playerRows(' in raw and b'function doaCardLoadout(' not in raw
+        if not needs_card_reader and (HERO_READER_HOOK not in raw or b'function doaHeroReadings(' in raw):
             return selected
         options = {}
 
@@ -197,7 +201,7 @@ def _configure_pack(selected, options, stock_index):
             outline = recolor_spectator_outlines(resource, colors)
         except (IndexError, OSError, ValueError) as exc:
             logging.getLogger(__name__).warning('Could not apply Deadlock observer outline colors: %s', exc)
-    config = b'hero-state-v1' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
+    config = b'hero-state-v2' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
     fingerprint = sha256(config + (outline or b'') + (empty_particle or b'')).hexdigest()
     target = _configured_directory() / fingerprint / selected.name
     return rewrite_native_hud_pack(selected, target, options, outline=outline, empty_particle=empty_particle, upgrade_reader=True)

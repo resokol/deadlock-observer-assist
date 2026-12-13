@@ -2238,7 +2238,7 @@ def test_paper_ready_ultimate_has_a_minimal_eye_and_keeps_cooldowns(hud, tmp_pat
     wait_for(lambda: js(page, """!!document.querySelector('#hud.emd-paper .roster-ultimate[data-state="ready"]')"""))
     assert js(page, """(() => {
         const markers = [...document.querySelectorAll('.roster-ultimate')];
-        return markers.length === 12 && markers.some(e => e.textContent === 'LOCK')
+        return markers.length === 11 && !document.querySelector('#right-roster li:nth-child(2) .roster-ultimate')
             && markers.some(e => e.textContent === '28s') && markers.every(e => {
                 const ready = e.dataset.state === 'ready';
                 const eye = getComputedStyle(e, '::after');

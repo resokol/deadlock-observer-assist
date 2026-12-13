@@ -14,7 +14,7 @@ const schema = [
     ['A', 'assists', 'kda'],
     ['Души', 'souls', 'souls'],
     ['Душ/мин', 'soulsPerMinute', 'status'],
-    ['Урон/мин', 'damagePerMinute', 'status'],
+    ['Player DMG', 'heroDamage', 'player-damage'],
     ['Отхил', 'heroHealing', 'healing'],
     ['Урон объектам', 'objectiveDamage', 'objective'],
 ];
@@ -77,7 +77,7 @@ function render(snapshot) {
     const observed = node('observed');
     observed.hidden = typeof snapshot.selected?.hp !== 'number';
     if (!observed.hidden) {
-        text(observed, selected + ' · HP ' + number.format(snapshot.selected.hp) +
+        text(observed, (snapshot.selected.displayName || selected) + ' · HP ' + number.format(snapshot.selected.hp) +
                        ' / ' + number.format(snapshot.selected.maxHp));
     }
     for (const table of tables) {

@@ -450,7 +450,9 @@ class MatchState:
                     slots = self.players.get(side, {})
                     for slot, saved, current in roster_assignments(slots, roster, supplement=True):
                         reset = all(number(current.get(k)) == 0 for k in KDA)
-                        missing = {k: saved[k] for k in (*KDA, *DAMAGE_AND_HEALING, 'souls', 'ownedItemIds')
+                        missing = {k: saved[k] for k in (*KDA, *DAMAGE_AND_HEALING, 'souls', 'ownedItemIds',
+                                  'purchaseHistory', 'loadout', 'nativeInvestment', 'estimatedInvestment',
+                                  'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds')
                                    if k in saved and (current.get(k) is None or k in KDA and reset or
                                        k == 'objectiveDamage' and number(current.get(k)) == 0 and (number(saved[k]) or 0) > 0)}
                         if 'healing' in missing:

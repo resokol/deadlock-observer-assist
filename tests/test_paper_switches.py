@@ -25,12 +25,19 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.9'
+    assert pkg.version == '1.1.10'
     values = packages.settings(pkg.id)
     assert OPTIONAL_SWITCHES.keys() <= values.keys()
     dialog = HudSettingsDialog(pkg, values, None)
     try:
         assert dialog.values() == values
+        for mask in (1, 2, 3, 0):
+            for i, button in enumerate(dialog.invert_logos):
+                button.setChecked(bool(mask & (1 << i)))
+            assert dialog.values()['teamLogoInversion'] == mask
+        packages.set_layout(pkg.id, {'score':[5,10,120],'feed':[0,0,100],'map':[0,0,0]})
+        assert packages.active(pkg.id)['layout'] == {'score':(5,10,120)}
+        assert 'layout' not in packages.active('battle-report-stock-8701')
         for field in pkg.fields:
             if field.kind == 'toggle':
                 assert isinstance(dialog._editors[field.key], HudElementSwitch)
@@ -212,3 +219,40 @@ def test_paper_transforms_windows_script_line_endings(tmp_path, monkeypatch):
     with ZipFile(archive) as hud:
         assert b"'hp-current'" in hud.read('overlay.js')
         assert b'paintMatchSurface(state);' in hud.read('paper.js')
+
+
+def test_damage_toggle_preserves_native_position_nodes_only_in_selective_mode(tmp_path):
+    import pytest
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Requires Node.js')
+    base = ROOT/'observer_assist/panorama'
+    harness = (ROOT/'tests/panorama_pause.test.cjs').read_text(encoding='utf-8')
+    harness = harness[harness.index('function panel('):harness.index("test('keeps the actual")]
+    run = tmp_path/'native.cjs'
+    for selective in (True, False):
+        for enabled in (True, False):
+            elements = {'showNativeDamageNumbers':enabled}
+            source = (base/'native_hud_elements.js').read_text() + '\n' + (base/'health_sampler.js').read_text()
+            source = source.replace('const wantsMinimapOnly = false;', 'const wantsMinimapOnly = '+json.dumps(selective)+';')
+            source = source.replace('const nativeHudOptions = null;', 'const nativeHudOptions = '+json.dumps({'elements':elements})+';')
+            script = add_stock_parts(source.encode(), elements).decode()
+            run.write_text("const vm=require('node:vm'),assert=require('node:assert/strict');\n"
+                           + 'const script='+json.dumps(script)+', enabled='+json.dumps(enabled)+', selective='+json.dumps(selective)+';\n'
+                           + harness + """
+const {mainSibling,tick}=spectatorHud([]);
+const bar=panel('UnitHealthbar'),container=panel('UnitHealthbarsContainer',[bar]);
+bar.className='UnitHealthbarContainer';
+const status=panel('UnitStatus',[panel('InfoHealthContainer',[container])]);
+const other=panel('Other'),world=panel('World',[status,other]);
+mainSibling.GetParent().replace(mainSibling,world);
+tick();
+if (selective && enabled) {
+    for(const n of [world,status,container]) assert.equal(n.style.opacity,'',n.id);
+    for(const n of [bar,other]) assert.equal(n.style.opacity,'0.0',n.id);
+} else {
+    assert.equal(world.style.opacity,selective?'0.0':'');
+    assert.equal(bar.style.opacity,'');
+}
+""",encoding='utf-8')
+            subprocess.run([node,run],check=True)

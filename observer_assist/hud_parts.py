@@ -9,7 +9,7 @@ OPTIONAL_SWITCHES = {
     'showBuffs': 'Усиления с моста',
     'showUrn': 'Урна и время переноса',
     'showStreaks': 'Серии убийств',
-    'showTournament': 'Подпись турнира',
+    'showTournament': 'Название турнира',
     'showEconomyLead': 'Преимущество по душам',
     'showStealth': 'Невидимость',
     'showRespawn': 'Таймер возрождения',
@@ -73,6 +73,29 @@ def add_stock_parts(script, elements):
                 # The sampler already retains the entire crosshair branch.
                 # Keeping individual descendants would hide their siblings.
                 if elements.get(option) is True and path[0] != 'crosshair']
+    # Damage particles can follow the victim's native healthbar position.
+    # Preserve the anchor chain only in the selective graphics package.
+    if elements.get('showNativeDamageNumbers') is True and b'const wantsMinimapOnly = true;' in script:
+        hook = b'const desired = new Set(hide);'
+        if script.count(hook) == 1:
+            script = script.replace(hook, b'''
+        if (wantsMinimapOnly) {
+            const anchors = new Set();
+            for (const bar of hud.FindChildrenWithClassTraverse?.('UnitHealthbarContainer') || []) {
+                if (!validPanel(bar) || bar.id !== 'UnitHealthbar') continue;
+                const anchor = bar.GetParent();
+                if (anchor?.id !== 'UnitHealthbarsContainer' || anchor.GetParent()?.id !== 'InfoHealthContainer' ||
+                    anchor.GetParent().GetParent()?.id !== 'UnitStatus' || anchors.has(anchor)) continue;
+                anchors.add(anchor);
+                show.push(anchor);
+                // Keep the hierarchy active without restoring overhead HP or shields.
+                for (let i=0; i<anchor.GetChildCount(); ++i) {
+                    const child = anchor.GetChild(i);
+                    if (validPanel(child)) hide.push(child);
+                }
+            }
+        }
+        ''' + hook, 1)
     if not selected and elements.get('showCrosshair') is not False:
         return script
     marker = b'function doaNativeHudPanels(hud, minimap, options) {'

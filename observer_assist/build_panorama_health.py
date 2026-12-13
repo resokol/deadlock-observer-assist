@@ -145,6 +145,18 @@ HERO_READER_HOOK = b'...selectedResources(minimap, hud),'
 
 
 def with_hero_reader(script):
+    directory = Path(__file__).parent / 'panorama'
+    start, end = b'function doaReadNativeObjectiveRow(', b'function doaUrnCarrierReader('
+    if script.count(start) == script.count(end) == 1 and script.index(start) < script.index(end):
+        native = (directory / 'native_objectives.js').read_bytes().replace(b'\r\n', b'\n')
+        script = script[:script.index(start)] + native[:native.index(end)] + script[script.index(end):]
+    hook = b'                ultimate,'
+    if script.count(hook) == 1 and b'function doaCardLoadout(' not in script and b'function playerRows(' in script:
+        reader = (directory / 'roster_loadout.js').read_bytes().replace(b'\r\n', b'\n')
+        # Maintain the 36-part transport contract even with very long nicknames.
+        script = script.replace(b'const payload = encode({...value,matchLifecycle,',
+                                b'const payload = doaRosterPacket(encode, 23400, {...value,matchLifecycle,')
+        script = reader + b'\n' + script.replace(hook, hook + b'\n                ...(spectating && !matchEnded ? doaCardLoadout(row, ultimate) : {}),')
     # Both prebuilt Windows packs and source builds use this exact frame hook.
     if script.count(HERO_READER_HOOK) != 1 or b'function doaHeroReadings(' in script:
         return script

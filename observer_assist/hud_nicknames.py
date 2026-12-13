@@ -53,10 +53,11 @@ def with_display_names(telemetry, aliases):
     return view
 
 
-def with_tournament_display_names(telemetry, aliases, history=None, identity_reference=None, *, nickname_draft=None):
+def with_tournament_display_names(telemetry, aliases, history=None, identity_reference=None, *, nickname_draft=None, directory=None):
     """Decorate labels and size overrides without exposing private match identities."""
     view = with_display_names(telemetry, aliases)
-    if view is None or history is None:
+    from .tournaments import _observed_account
+    if view is None or (history is None and not directory):
         return view
     reference = {team.get('side'): team.get('players', ()) for team in
                  (identity_reference or {}).get('teams', ())}
@@ -74,16 +75,20 @@ def with_tournament_display_names(telemetry, aliases, history=None, identity_ref
                               (not player.get('heroId') or raw.get('heroId') == player.get('heroId'))]
                 if len(candidates) == 1:
                     observed = candidates[0]
-            display = history.player_display_name(side, observed) or sheet.get((side,player.get('name')))
+            display = directory.get(_observed_account(observed)) if directory else None
+            if not display and history is not None:
+                display = history.player_display_name(side, observed) or sheet.get((side,player.get('name')))
             if display:
                 player['displayName'] = display
+            roster.append((side, player))
+            if history is None:
+                continue
             scale = (history.player_nickname_scale(side, observed, draft=nickname_draft) if nickname_draft
                      else history.player_nickname_scale(side, observed))
             if scale != 100:
                 player['nicknameScale'] = scale
             else:
                 player.pop('nicknameScale', None)
-            roster.append((side, player))
     selected = view.get('selected')
     if isinstance(selected, dict):
         selected = dict(selected)

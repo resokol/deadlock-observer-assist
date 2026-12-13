@@ -50,6 +50,8 @@ def test_first_visible_frame_has_data_and_initial_art(hud, route, monkeypatch):
         assert js(page, "getComputedStyle(document.body).visibility === 'visible' && !document.querySelector('main').hidden")
         if route in ('/stats/', '/hero-stats/'):
             assert js(page, "document.querySelectorAll('tbody tr').length === 12")
+            if route == '/stats/':
+                assert js(page, "Array.from(document.querySelectorAll('th:nth-child(8)')).every(e=>e.textContent==='Player DMG')")
         elif route == '/overview/':
             assert js(page, "document.querySelectorAll('.player-card').length === 12")
         elif route == '/fight-recap/':

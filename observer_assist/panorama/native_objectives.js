@@ -30,9 +30,20 @@ function doaReadNativeObjectiveRow(row) {
     const souls = gold && /^(?:\d+|\d{1,3}(?:[ ,\u00a0\u202f]\d{3})+)$/.test(gold)
         ? Number(gold.replace(/[ ,\u00a0\u202f]/g, '')) : null;
 
-    const actor = text(killer, 'killerInfo');
+    function player(panel, label, variable) {
+        if (!panel?.IsValid()) return null;
+        const name = text(panel, label);
+        if (name || typeof $ === 'undefined') return name;
+        // A spectator's hidden feed may carry dialog variables before the
+        // corresponding persona labels are laid out.
+        try {
+            const value = $.Localize?.(variable, row)?.trim();
+            return value && !/^\{[^}]+\}$/.test(value) ? value.slice(0,160) : null;
+        } catch (_) { return null; }
+    }
+    const actor = player(killer, 'killerInfo', '{s:killer_name}');
     if (kind !== 'kill' && !actor && !row.BHasClass('noKiller')) return null;
-    const target = text(victim, 'victimInfo');
+    const target = player(victim, 'victimInfo', '{s:victim_name}');
     // The native panel can exist for a layout frame before its labels are
     // populated. A player kill is not a confirmed event without the victim,
     // or without the killer unless the stock row explicitly reports no killer.

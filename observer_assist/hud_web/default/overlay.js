@@ -794,7 +794,7 @@ function renderPurchaseHistory(items, catalog, visible = Boolean(items.length), 
     const list = node('purchase-history-list');
     list.replaceChildren(...items.map(item => {
         const seconds = Math.floor(item.gameSeconds);
-        const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+        const time = (item.source === 'inventory' ? '≈' : '') + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
         const row = element('li', '');
         const caption = itemCaption(item, catalog);
         row.title = time + ' · ' + caption;

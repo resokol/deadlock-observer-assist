@@ -38,6 +38,7 @@ PORT = 53557
 STATS_READERS = {STATS_ROUTE: 'stats', HERO_STATS_ROUTE: 'hero_stats', FIGHT_RECAP_ROUTE: 'fight_recap', PLAYER_CARD_ROUTE: 'player_card', ANALYTICS_ROUTE: 'tournament_analytics'}
 WEB_FILES = {
     '/hud/': ('active.html', 'text/html; charset=utf-8'),
+    '/hud-layout.js': ('layout.js', 'text/javascript; charset=utf-8'),
     '/hud-active.js': ('active.js', 'text/javascript; charset=utf-8'),
     '/hud/graphics/': ('observer-graphics.html', 'text/html; charset=utf-8'),
     '/hud-observer-fade.js': ('observer-fade.js', 'text/javascript; charset=utf-8'),
@@ -159,6 +160,7 @@ class PanoramaTelemetryServer:
         self._hud_telemetry = None
         self.objective_status = {'reason': 'no-source'}
         self._player_aliases = {}
+        self._directory_names = {}
         self._nickname_scale_draft = None
         self._player_card_fields = tuple(PLAYER_CARD_FIELDS)
         self._hero_source = None
@@ -412,6 +414,16 @@ class PanoramaTelemetryServer:
                 self._revision += 1
                 self._updates.notify_all()
 
+    def set_directory_names(self, players):
+        # Resolve account IDs privately. Only the broadcast label reaches the HUD.
+        names = {p['accountId']: p['nickname'] for p in players
+                 if p.get('accountId') and p.get('nickname') and not p.get('archived')}
+        with self._updates:
+            if names != self._directory_names:
+                self._directory_names = names
+                self._revision += 1
+                self._updates.notify_all()
+
     def set_player_aliases(self, aliases):
         aliases = clean_aliases(aliases)
         with self._updates:
@@ -450,6 +462,7 @@ class PanoramaTelemetryServer:
         telemetry = (with_display_names(self._preview, self._player_aliases) if preview else
                      with_tournament_display_names(self._hud_telemetry, self._player_aliases,
                                                    self._tournament_history, self._hero_source,
+                                                   directory=self._directory_names,
                                                    nickname_draft=self._nickname_scale_draft if live_text else None))
         if telemetry is None:
             return None
@@ -513,9 +526,10 @@ class PanoramaTelemetryServer:
                                                      for p in (team.get('players') or [])]} for team in stats['teams']]}
 
     def _named_stats(self, source):
-        if self._player_aliases or self._tournament_history is not None:
+        if self._player_aliases or self._tournament_history is not None or self._directory_names:
             source = with_tournament_display_names(source, self._player_aliases,
-                                                   self._tournament_history, self._hero_source)
+                                                   self._tournament_history, self._hero_source,
+                                                   directory=self._directory_names)
         stats = self._rates(match_stats(source, self._broadcast_url))
         if self._prediction is not None:
             stats['winEstimate'] = self._prediction
@@ -615,6 +629,10 @@ class PanoramaTelemetryServer:
             aliases = self._player_aliases
             if not preview and self._tournament_history is not None:
                 aliases = {**aliases, **self._tournament_history.display_aliases(self._hero_source)}
+            if not preview and self._directory_names and self._hero_source:
+                named = with_tournament_display_names(self._hero_source, aliases, directory=self._directory_names)
+                aliases = {**aliases, **{p['name']:p['displayName'] for t in named.get('teams', [])
+                                         for p in t['players'] if p.get('displayName')}}
             result = self._recap_preview if preview else self._fight_recap.state(aliases)
             return {**result, **self._overlay_context(preview)}
 
@@ -924,6 +942,9 @@ class PanoramaTelemetryServer:
             'settings': settings, 'opacity': self.packages.opacity, **self._pov_state(),
         }
         package = self.packages.active(package_id)
+        if (package_id == 'battle-report-stock-8703' and not preview and self._observer_route == '/fight-recap/'
+                and 'feed' not in (package or {}).get('layout', {})):
+            state['settings'] = {**settings, 'reserveFightRecap': True}
         if package and package.get('studio'):
             state['studioRevision'] = package['revision']
         return state

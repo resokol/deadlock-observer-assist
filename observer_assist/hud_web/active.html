@@ -15,6 +15,7 @@ html, body { margin: 0; background: transparent; overflow: hidden; }
 #observer-layer { z-index: 1; pointer-events: none; }
 #overlay[hidden], #observer-layer[hidden] { visibility: hidden; pointer-events: none; }
 </style>
+<script defer src="/hud-layout.js"></script>
 <script defer src="/hud-active.js"></script>
 </head>
 <body><iframe id="overlay" title="Deadlock HUD" hidden></iframe><img id="terminal-minimap" alt="" aria-hidden="true" hidden><img id="editor-minimap" alt="Test minimap" hidden><iframe id="observer-layer" title="Observer graphics" hidden></iframe></body>

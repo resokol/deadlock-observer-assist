@@ -2658,6 +2658,14 @@ _DESK_TEXT = {
     'Игра':'Game', 'Табло матча':'Match scoreboard', 'Уровни способностей':'Ability ranks',
     'Серии убийств':'Kill streaks', 'Боезапас':'Ammo', 'Усиления с моста':'Bridge buffs',
     'Урна и время переноса':'Urn and carry time', 'Подпись турнира':'Tournament caption',
+    'Расположение':'Layout', 'Найти элемент':'Find an element',
+    'Смещение X':'X offset', 'Смещение Y':'Y offset', 'Масштаб':'Scale',
+    'Сбросить элемент':'Reset element', 'Сбросить всё':'Reset all',
+    'Инвертировать левый логотип':'Invert left logo', 'Инвертировать правый логотип':'Invert right logo',
+    'Перетащите блок в предпросмотре. Для точного выбора детали используйте список или Alt + перетаскивание.':
+        'Drag a block in the preview. To move a specific element, use the list or Alt + drag.',
+    'Смещения заданы для 1920 × 1080. Штатные элементы Deadlock остаются на своих местах.':
+        'Offsets use a 1920 × 1080 canvas. Native Deadlock elements stay in place.',
     'Преимущество по душам':'Soul lead', 'Уровни предметов':'Item tiers',
     'Таймер возрождения':'Respawn timer', 'Миникарта в окне захвата':'Minimap in capture window',
     'Кастомные элементы / штатная замена':'Custom blocks / native fallback',

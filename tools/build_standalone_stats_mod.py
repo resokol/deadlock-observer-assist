@@ -30,8 +30,12 @@ def build(destination):
     if source.count(mode) != 1:
         raise ValueError('Standalone roster entry point changed')
     source = source.replace(mode, 'const useHudMatchId = true;')
+    sampler = (MODULES / 'health_sampler.js').read_text(encoding='utf-8')
+    graph = sampler[sampler.index('    function nativeInvestment('):sampler.index('    function playerRows(')]
+    graph = graph.replace('validPanel(', 'valid(')
+    source = source.replace('    let previousFocus = null;', graph + '    let previousFocus = null;')
     script = '\n'.join([(MODULES / name).read_text(encoding='utf-8')
-                        for name in ('spectator_slots.js', 'hero_state.js')] + [source])
+                        for name in ('spectator_slots.js', 'hero_state.js', 'roster_loadout.js')] + [source])
     loader = (MODULES / 'external_loader.js').read_text(encoding='utf-8')
     script = loader + '\nif (!doaLoadExternalSession()) {\n' + script + '\n}\n'
     files[ADDON_SCRIPT] = write_resource(kind, {**blocks, b'DATA':script.encode('utf-8')})

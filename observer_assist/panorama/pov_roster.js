@@ -93,7 +93,9 @@
         }
     }
     function packet(value, marker) {
-        const payload = encode(value), size = 500, total = Math.ceil(payload.length/size);
+        const size = 500;
+        const payload = typeof doaRosterPacket === 'function' ? doaRosterPacket(encode, size*36, value) : encode(value);
+        const total = Math.ceil(payload.length/size);
         if (total > 36) return;
         sequence++;
         for (let index=0;index<total;index++)
@@ -121,7 +123,7 @@
             if (lastLive && (lastLive.hud !== hud || (matchId !== null && lastLive.matchId !== matchId))) lastLive = null;
             if (matchId === false || (!matchId && !useHudMatchId)) {candidate=null;state('waiting_match_id',now);return;}
             if (!top) {candidate=null;state('waiting_topbar',now);return;}
-            const focused=[];
+            const focused=[], loadoutCards=[];
             const teams=[[2,'Friendly'],[3,'Enemy']].map(([side,relation])=>{
                 const cards=doaSpectatorCards(top.FindChildTraverse?.('Team'+relation));
                 const players=[];
@@ -137,6 +139,7 @@
                         const unlocked = !!card.BHasClass?.('UltimateUnlocked');
                         details.ultimate = {unlocked, ready: unlocked && !!card.BHasClass?.('UltimateCooldownReady')};
                     }
+                    if (useHudMatchId) loadoutCards.push(card);
                     players.push({...details,name,cameraSlot: (side===2?0:6)+index+1,
                                   ...(Number.isFinite(coord)?{portraitX:coord}:{})});
                     if (card.BHasClass?.('SpectatorTarget')) focused.push({player:name,side});
@@ -162,6 +165,14 @@
                 packet({...roster,matchId}, '[DOA-POV-ROSTER-PART] ');
             }
             if (useHudMatchId) {
+                if (typeof doaCardLoadout === 'function') {
+                    const players = teams.flatMap(t=>t.players);
+                    for (const [i,card] of loadoutCards.entries()) {
+                        const p = players[i];
+                        Object.assign(p, doaCardLoadout(card,p.ultimate));
+                        try { p.nativeInvestment = nativeInvestment(card); } catch (_) {}
+                    }
+                }
                 const focus = focused.length === 1 ? JSON.stringify([shape,focused[0]]) : null;
                 if (focus && focus === previousFocus && typeof doaHeroReadings === 'function') {
                     const {player,side} = focused[0];

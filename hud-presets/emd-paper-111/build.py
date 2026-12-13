@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.9 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.10 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.9'
+NAME = 'EMD.ONE · Paper 1.1.10'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -28,6 +28,12 @@ def english(data, kind):
 def panel_data(data):
     panel = json.loads(data)
     panel['paperSwitches'] = list(OPTIONAL_SWITCHES)
+    # Reuse the slot of the obsolete, ignored damage meter. One bit per side
+    # keeps the ZIP readable by managers with a 64-field panel schema.
+    panel['fields'] = [f for f in panel['fields'] if f['key'] != 'showDamageMeters']
+    panel['fields'].append(dict(key='teamLogoInversion', group='Логотипы команд',
+                                label='Инверсия лого (0 — нет, 1 — слева, 2 — справа, 3 — оба)',
+                                type='number', min=0, max=3, default=0))
     defaults = {'leftName': 'TEAM 1', 'rightName': 'TEAM 2'}
     for field in panel['fields']:
         key = field['key']
@@ -69,8 +75,18 @@ def overlay_data(data):
         value.replaceChildren(element('strong', 'hp-current', current), element('span', 'hp-scale', scale));
     }""",
     )
+    data = replace_once(data, "    const locked = unlocked === false || level === 0;", """    const locked = unlocked === false || level === 0;
+    if (locked || !(unlocked === true || level > 0 || ready === true || cooldown > 0)) return null;""")
     data = replace_once(data, "const indicator = element('span', 'roster-ultimate', remaining ? String(remaining) : '');",
-                        "const indicator = element('span', 'roster-ultimate', locked ? 'LOCK' : available ? '' : remaining ? remaining + 's' : '–');")
+                        "const indicator = element('span', 'roster-ultimate', available ? '' : remaining ? remaining + 's' : '–');")
+    data = replace_once(data, "showHistory && history.length > 0", "showHistory")
+    data = replace_once(data, "    const list = node('purchase-history-list');", """    const list = node('purchase-history-list');
+    list.toggleAttribute('data-empty', !items.length);""")
+    data = replace_once(data, "            row.append(names);", """            row.append(names);
+            if (event.kind === 'urnPickup' || event.kind === 'urnDelivery') {
+                const awards = names.querySelector('.event-awards');
+                if (awards) row.append(awards);
+            }""")
     for side in ('left','right'):
         data = replace_once(data, f"catalog, settings.{side}Logo);",
                             f"catalog, settings.showTeamLogos === false ? null : settings.{side}Logo);")
@@ -155,7 +171,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.9')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.10')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()
@@ -215,6 +231,10 @@ def build(destination):
             extras = (ROOT.parents[1] / 'observer_assist' / 'hud_web' / 'match-extras.js').read_text(encoding='utf-8')
             extras = replace_once(extras, "const english = () => /^en(?:-|$)/i.test(document.documentElement.lang);",
                                   'const english = () => true;')
+            extras = replace_once(extras, "const notices = node('scoreboard')?.querySelector('.match-notices') || node('scoreboard');",
+                                  "const notices = seal.querySelector('.paper-objectives') || seal;")
+            extras = replace_once(extras, "    seal.append(objectiveMeter);", "    notices.prepend(objectiveMeter);")
+            extras = extras[:extras.index('    const meterBottom=')] + extras[extras.index('    const text = [...displayed.keys()]'):]
             # The stock fallback is a share of the build cost. Only the native meter
             # measures progress toward a complete ring.
             extras = replace_once(extras, "        const fill = element('i');\n", '')

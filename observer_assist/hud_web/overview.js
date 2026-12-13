@@ -70,8 +70,8 @@ function itemList(player, observed) {
     const seen = new Set();
     // Prefer real Panorama item identity over a replay slot; replay also includes
     // passive items which do not appear in the selected HUD's active slots.
-    const visible = [...(observed?.itemSlots ?? player.itemSlots ?? []), ...(observed?.passiveItemSlots ?? [])];
-    const ownership = observed?.ownedItemIds ?? player.ownedItemIds;
+    const visible = [...(observed?.itemSlots ?? player.itemSlots ?? []), ...(observed?.passiveItemSlots ?? player.passiveItemSlots ?? [])];
+    const ownership = observed?.ownedItemIds ?? player.ownedItemIds ?? player.ownedItems ?? player.visibleItemIds;
     const ids = Array.isArray(ownership) ? new Set(ownership.map(String)) : itemIds;
     const replay = (observed?.loadout ?? player.loadout ?? []).filter(item => ids.has(String(idOf(item))));
     if (Array.isArray(ownership)) replay.push(...ownership.map(id => ({id})));
@@ -127,7 +127,7 @@ function abilityList(player, observed) {
         const id = kit[index + 1];
         if (ambiguous.has(index) || !identity(id) || !catalog?.abilityIcons?.[id]) continue;
         const previous = slots.get(index);
-        if (!previous || !identity(idOf(previous))) slots.set(index, {id, catalogOnly: true});
+        if (!previous || !identity(idOf(previous))) slots.set(index, {...previous, id, catalogOnly: !previous});
     }
     return [...slots.entries()].sort(([a], [b]) => a - b).map(([, slot]) => slot);
 }
@@ -200,15 +200,21 @@ function progression(player, observed) {
     const known = categories.every(([key]) => Number.isFinite(estimates?.[key]) && estimates[key] >= 0);
     const total = known ? categories.reduce((sum, [key]) => sum + estimates[key], 0) : 0;
     root.setAttribute('aria-label', 'Оценка вложений по предметам');
-    root.title = 'Оценка вложений по текущему инвентарю; не расходы за весь матч';
+    const native = observed?.nativeInvestment ?? player.nativeInvestment;
+    const lower = observed?.estimatedInvestmentLowerBound ?? player.estimatedInvestmentLowerBound;
+    root.title = native ? 'Заполнение шкал в игре' : 'Оценка по текущему инвентарю';
     for (const [key, label, color] of categories) {
         const category = element('div', '');
         category.style.setProperty('--category', color);
-        category.append(element('b', '', label), element('span', '', known ? compact(estimates[key]) : '—'));
-        if (known) {
+        const basis = native?.[key];
+        const measured = Number.isInteger(basis) && basis >= 0 && basis <= 10000;
+        const value = measured ? (basis === 10000 ? 100 : Math.floor(basis/100)) + '%' :
+            known ? compact(estimates[key]) : Number.isFinite(lower?.[key]) ? '≥' + compact(lower[key]) : '—';
+        category.append(element('b', '', label), element('span', '', value));
+        if (known || measured) {
             const track = element('span', 'progress-track');
             const fill = element('div', 'progress-fill');
-            fill.style.width = (total > 0 ? 100 * estimates[key] / total : 0) + '%';
+            fill.style.width = (measured ? basis/100 : total > 0 ? 100 * estimates[key] / total : 0) + '%';
             track.append(fill);
             category.append(track);
         }
@@ -285,7 +291,7 @@ function render(snapshot) {
     const matches = teams.flatMap(team => (team.players ?? []).filter(player => player.name === selected?.player));
     const observed = matches.length === 1 ? selected : null;
     const signature = JSON.stringify([teams, snapshot.teamNames, snapshot.teamLogos, observed?.player, observed?.itemSlots, observed?.abilitySlots,
-        observed?.loadout, observed?.estimatedInvestment, observed?.ownedItemIds, observed?.passiveItemSlots]);
+        observed?.loadout, observed?.nativeInvestment, observed?.estimatedInvestmentLowerBound, observed?.estimatedInvestment, observed?.ownedItemIds, observed?.passiveItemSlots]);
     if (signature === lastTeams) return;
     lastTeams = signature;
     node('teams').replaceChildren(...[2, 3].map(side => teamSection(teams.find(team => team.side === side), side, observed, snapshot.teamLogos?.[side])));

@@ -1,4 +1,4 @@
-/* Paper 1.1.9. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.10. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top:16px; height:139px; --tower-offset:48px; }
 #hud.emd-paper .match-seal:not(:has(.hud-outlook:not([hidden]))) {
     height:100px; background-image:var(--paper-seal-compact); --tower-offset:9px;
@@ -40,39 +40,64 @@
 #hud.emd-paper .hud-structure-map { --tower-mark:6px; --tower-gap:3px; transform:none; }
 #hud.emd-paper .hud-structure-team[data-half="top"] .hud-structure-lanes {top:auto;bottom:4px;}
 #hud.emd-paper .hud-structure-team[data-half="bottom"] .hud-structure-lanes {bottom:auto;top:4px;}
-#hud.emd-paper #objectives {top:calc(100% + 106px);}
-#hud.emd-paper .match-seal:not(:has(.hud-structures:not([hidden]), .hud-objective-meters:not([hidden]))) #objectives {
-    top:calc(100% + 6px);
+#hud.emd-paper .paper-objectives {
+    position:absolute; inset:calc(100% + 6px) 0 auto; display:flex;
+    flex-direction:column; align-items:center; gap:5px; z-index:4;
 }
+#hud.emd-paper .match-seal:has(.hud-structures:not([hidden])) .paper-objectives {
+    top:calc(100% + 106px);
+}
+#hud.emd-paper .paper-objectives > * {
+    position:static; margin:0; transform:none; translate:none; max-width:100%;
+}
+#hud.emd-paper .paper-objectives #objectives {position:static; width:max-content;}
+#hud.emd-paper .paper-objectives :is(.hud-spawn-notice, #rift-warning) {
+    padding:5px 12px; color:var(--paper-cream); font:760 17px/1.1 var(--face);
+    text-align:center; background:#142729; border:1px solid #a48d63;
+}
+#hud.emd-paper .paper-objectives #rift-warning {border-color:#a88bba; background:#251f2b;}
 /* Keep the inward logo and outward charge count out of the team name box.
-   The logo plate stays in place while tournament artwork is loading. */
+   An absent logo gives the name its full width. */
 #hud.emd-paper [data-team-plates] .team {
     width:220px;
     --logo-width:clamp(54px, calc(48px * var(--team-logo-scale,1) + 10px), 86px);
     --outer:10px;
-    --inner:calc(var(--logo-width) + 14px);
+    --inner:10px;
+    overflow:visible; border-color:transparent; outline:none;
     padding:6px var(--inner) 14px var(--outer) !important;
 }
 #hud.emd-paper [data-team-plates] .team.right {padding-inline:var(--inner) var(--outer) !important;}
 #hud.emd-paper .team:has(.team-rejuvenator:not([hidden])) {--outer:39px;}
 html[data-hide-teamrejuvenators] #hud.emd-paper [data-team-plates] .team {--outer:10px;}
-html[data-hide-teamlogos] #hud.emd-paper [data-team-plates] .team {--inner:10px;}
+#hud.emd-paper [data-team-plates] .team:has(.team-logo:not([hidden])) {--inner:calc(var(--logo-width) + 8px);}
 #hud.emd-paper [data-team-plates] .team > b,
 #hud.emd-paper [data-team-plates] .team:has(.team-logo:not([hidden])) > b {
     min-width:0; max-width:100%; margin:0; padding:0 3px; text-align:center;
     font-size:calc(23px * var(--team-name-scale, 1));
 }
 #hud.emd-paper .team b.wrap-name {white-space:normal; word-break:normal; text-wrap:balance;}
-html:not([data-hide-teamlogos]) #hud.emd-paper [data-team-plates] .team::after {
-    content:""; position:absolute; inset:6px 6px 14px auto; width:var(--logo-width);
-    background:#15292b; box-shadow:inset 0 0 0 1px #867c64, inset 0 0 0 3px #15292b, inset 0 0 0 4px #655f50;
+/* Newspaper, dark backing, parchment, lettering and finally the fine brass rails. */
+#hud.emd-paper [data-team-plates] .team::before {inset:5px -8px 13px;}
+#hud.emd-paper [data-team-plates] .team::after {
+    content:""; position:absolute; inset:-2px; pointer-events:none; z-index:3;
+    border:1.5px solid var(--plate-line);
+    background:
+        linear-gradient(var(--plate-line),var(--plate-line)) 4px 3px / calc(100% - 8px) 1px,
+        linear-gradient(var(--plate-line),var(--plate-line)) 4px calc(100% - 3px) / calc(100% - 8px) 1px,
+        linear-gradient(var(--plate-line),var(--plate-line)) 4px 0 / 1px 100%,
+        linear-gradient(var(--plate-line),var(--plate-line)) calc(100% - 4px) 0 / 1px 100%;
+    background-repeat:no-repeat;
+    /* The paper overlaps both vertical rails halfway up, as on the original plate. */
+    mask:linear-gradient(black 0 7px, transparent 7px calc(100% - 15px), black calc(100% - 15px));
 }
 #hud.emd-paper [data-team-plates] .team .team-logo {
     position:absolute; inset:6px 6px 14px auto; z-index:1; transform:none;
-    width:var(--logo-width); height:52px; max-width:none; padding:clamp(4px, calc(26px - 21px * var(--team-logo-scale,1)), 16px) 5px;
+    width:var(--logo-width); height:52px; max-width:none;
+    padding:clamp(4px, calc(26px - 21px * var(--team-logo-scale,1)), 16px) 5px;
     object-fit:contain; border:0; background:none;
 }
-html:not([data-hide-teamlogos]) #hud.emd-paper [data-team-plates] .team.right::after,
+#hud.emd-paper[data-invert-left] .team.left .team-logo,
+#hud.emd-paper[data-invert-right] .team.right .team-logo {filter:invert(1);}
 #hud.emd-paper [data-team-plates] .team.right .team-logo { inset-inline:6px auto; }
 #hud.emd-paper .team-rejuvenator {
     position:absolute; inset:21px auto auto 7px; justify-content:center;
@@ -104,12 +129,13 @@ html:not([data-hide-teamlogos]) #hud.emd-paper [data-team-plates] .team.right::a
     content:""; width:26px; height:16px;
     background:url("ultimate-eye.svg") center / contain no-repeat;
 }
-#hud.emd-paper .roster-ultimate[data-state="locked"] { color:#b6b4aa; font-size:12px; border-color:#666354; }
 /* A newspaper clipping behind each duel, with its own torn reward stub. */
 #hud.emd-paper .match-notices {top:278px; width:377px;}
-#hud.emd-paper #event-feed {gap:8px; width:100%; max-width:100%; grid-template-columns:minmax(0,1fr);}
+#hud.emd-paper[data-recap] .match-notices {right:33%;}
+#hud.emd-paper #event-feed {justify-items:end;gap:8px; width:100%; max-width:100%; grid-template-columns:minmax(0,1fr);}
+#hud.emd-paper #event-feed > li {justify-self:end;}
 #hud.emd-paper #event-feed > li.kill-event {
-    justify-self:end; width:max-content; min-width:min(275px,100%); max-width:100%;
+    width:max-content; min-width:min(275px,100%); max-width:100%;
     padding:9px 10px 10px 0; min-height:0; border:0; background:none;
     isolation:isolate; filter:drop-shadow(0 2px 2px #100f0caf);
 }
@@ -171,7 +197,7 @@ html:not([data-hide-teamlogos]) #hud.emd-paper [data-team-plates] .team.right::a
         linear-gradient(#1b3030,#1b3030) center / 3px 100% no-repeat;
 }
 /* Contrast stays fixed at all fill levels, including 100% and critical. */
-#hud.emd-paper.paper-full .vitals-dock {bottom:132px;}
+#hud.emd-paper.paper-full .vitals-dock {bottom:118px;}
 #hud.emd-paper.paper-full .vitals-dock #health {overflow:visible;}
 #hud.emd-paper #health-bar:has(.arc-readout) .health-line {opacity:0;}
 #hud.emd-paper .arc-readout {
@@ -186,7 +212,7 @@ html[data-hide-regen] #hud.emd-paper .hp-regen {display:none;}
 #hud.emd-paper #health-effects {bottom:calc(100% + 15px); --effect-size:40px;}
 #hud.emd-paper #health-effects .effect-value {background:#0b1c20; color:#fff; font:700 16px/1.1 var(--face);padding:1px 4px;}
 html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden]) {
-    display:block;position:absolute;inset:auto 155px 100%; padding:2px; background:#112428;border:1px solid #a29171;
+    display:block;position:absolute;inset:71px 155px auto; padding:2px; background:#112428;border:1px solid #a29171;
 }
 #hud.emd-paper .stamina-bar {height:7px;}
 #hud.emd-paper .stamina-bar span[data-ready] {background:#ffe5a7;}
@@ -267,30 +293,39 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
 
 /* Objective notices use the same newspaper backing as the duel above. */
 #hud.emd-paper .match-notices {flex-direction:column;}
-#hud.emd-paper #event-feed > li:is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"]) {
+#hud.emd-paper #event-feed > li:is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"],[data-kind^="urn"]) {
     width:100%; min-height:0; padding:7px 9px; isolation:isolate;
     background:none; text-shadow:none; color:var(--paper-ink);
 }
-#hud.emd-paper #event-feed > li:is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"])::before,
+#hud.emd-paper #event-feed > li:is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"],[data-kind^="urn"])::before,
 #hud.emd-paper #purchase::before {
     content:""; position:absolute; inset:0; z-index:-1;
     background:linear-gradient(#fff0d3bd,#f8eacaad),url("newsprint.png") 32% 64% / 330px auto;
     mask:var(--paper-texture) center / 100% 100% no-repeat;
 }
-#hud.emd-paper #event-feed[data-portraits] :is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"]) .event-participants {
+#hud.emd-paper #event-feed[data-portraits] :is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"],[data-kind^="urn"]) .event-participants {
     flex-wrap:nowrap; justify-content:space-between; gap:0; min-height:40px;
     padding:4px 11px; color:var(--paper-cream); font:700 18px/1.05 var(--face);
 }
-#hud.emd-paper #event-feed :is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"]) .event-player {
+#hud.emd-paper #event-feed :is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"],[data-kind^="urn"]) .event-player {
     flex:1 1 0; gap:4px; padding-inline-end:10px;
 }
-#hud.emd-paper #event-feed :is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"]) .event-player-name {
+#hud.emd-paper #event-feed :is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"],[data-kind^="urn"]) .event-player-name {
     padding:0; min-height:0; font:760 18px/1.05 var(--face); color:var(--event-tint,var(--paper-cream));
     background:none; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
 }
-#hud.emd-paper #event-feed :is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"]) .event-objective {
+#hud.emd-paper #event-feed :is([data-kind="midBossKilled"],[data-kind="rejuvenatorClaimed"],[data-kind^="urn"]) .event-objective {
     background:none; color:var(--paper-cream); padding:0 0 0 12px;
     border-left:1px solid #827759; flex:none; min-height:23px; font-size:17px;
+}
+#hud.emd-paper #event-feed [data-kind^="urn"] .event-player {min-width:0; max-width:none;}
+#hud.emd-paper #event-feed [data-kind^="urn"] .event-player-name {min-width:0; overflow-wrap:anywhere;}
+#hud.emd-paper #event-feed [data-kind^="urn"] .event-objective {
+    max-width:58%; justify-content:flex-end; gap:4px;
+}
+#hud.emd-paper #event-feed li[data-kind^="urn"] > .event-awards {
+    display:block; text-align:center; font:750 15px/18px var(--face);
+    background:none; color:var(--paper-ink); padding:3px 4px 0;
 }
 #hud.emd-paper #event-feed .event-objective:only-child {border-left:0; margin:auto; padding:0;}
 #hud.emd-paper #event-feed li.hud-claims .rejuvenator-feed-title {
@@ -338,10 +373,18 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
 #hud.emd-paper #purchase-name {
     display:block; margin-top:3px; font:830 21px/1.06 var(--face); color:var(--paper-ink);
 }
-#hud.emd-paper .purchase-stack {inset:auto auto 114px 457px; width:208px; margin:0;}
+#hud.emd-paper .purchase-stack {inset:auto auto 8px 453px; width:163px; margin:0;}
 #hud.emd-paper #purchase-history {
-    height:auto; clip-path:none; padding:6px 9px; background:#142729f5;
-    border:1px solid #958563; font-family:var(--face); --purchase-row:29px;
+    height:auto; clip-path:none; padding:6px 7px; background:#142729f5;
+    border:1px solid #958563; font-family:var(--face); --purchase-row:35px;
 }
 #hud.emd-paper #purchase-history h2 {font-size:14px; min-height:20px; margin:0;}
-#hud.emd-paper #purchase-history li {grid-template-columns:25px minmax(0,1fr) auto; font-size:14px;}
+#hud.emd-paper #purchase-history li {grid-template-columns:26px minmax(0,1fr) auto; column-gap:4px; font-size:14px;}
+#hud.emd-paper #purchase-history h2 {white-space:nowrap; overflow:hidden; text-overflow:ellipsis; letter-spacing:.25px;}
+#hud.emd-paper #purchase-history .purchase-item-name {
+    min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    overflow:hidden; white-space:normal; overflow-wrap:anywhere; line-height:1.04;
+}
+#hud.emd-paper #purchase-history-list[data-empty]::after {
+    content:"No purchases recorded"; color:var(--paper-cream); font:650 14px/1.5 var(--face);
+}
