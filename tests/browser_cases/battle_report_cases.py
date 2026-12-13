@@ -1917,13 +1917,15 @@ def test_custom_objective_hp_only_during_verified_combat(hud,tmp_path,profile):
         server.telemetry={**sample,'objectiveFrame':True,'objectiveBars':[],'objectiveSelection':31,**extra}
         wait_for(lambda:js(page,f"document.querySelector('.hud-objective-meter[data-kind={kind}]')?.getAttribute('aria-valuenow')==='80'"))
         assert js(page,"document.querySelector('.hud-objective-value').textContent.includes('480 / 600 HP')")
-    # Four simultaneously active game widgets cannot stack or overlap the HUD.
+    # A Shrine now has a dedicated row. Other structures and the Mid
+    # Boss still defer to the active Patron, as before.
     server.telemetry={**sample, 'objectiveSelection':31,'objectiveBars':[
         {'kind':'walker','side':target,'percent':84},
         {'kind':'patron','side':target,'phase':1,'percent':26,'damaged':True},
         {'kind':'shield','side':target,'percent':55},
         {'kind':'midboss','percent':71}]}
-    wait_for(lambda:js(page,"document.querySelectorAll('.hud-objective-meter').length===1 && document.querySelector('.hud-objective-meter').getAttribute('aria-valuenow')==='26'"))
+    wait_for(lambda:js(page,"document.querySelectorAll('.hud-objective-meter').length===2 && document.querySelector('.hud-objective-meter').getAttribute('aria-valuenow')==='26'"))
+    assert js(page,"document.querySelector('.hud-objective-meter:last-child').dataset.kind==='shield'")
     packages.set_settings(profile,{**packages.settings(profile),
         'healthSegments':False,'healthGradient':False,'objectiveSegments':False,'objectiveGradient':False})
     wait_for(lambda:js(page,"document.documentElement.hasAttribute('data-objective-segments-off') && document.documentElement.hasAttribute('data-health-segments-off')"))
@@ -2319,7 +2321,7 @@ def test_spawn_announcements_use_their_own_countdown_positions(hud, tmp_path, pr
     packages.activate(profile)
     server.set_language('en')
     initial = {**sample, 'gameClock':'9:55', 'midBossTimer':'0:05', 'midBossRespawnAt':600,
-               'rift':{'id':'g:r1', 'phase':'warning', 'secondsUntil':5}}
+               'rift':{'id':'g:r1', 'phase':'warning', 'secondsUntil':5, 'estimated':True}}
     server.telemetry = initial
     # The fixture already displays Battle Report. Its old document may
     # consume the new telemetry before navigation commits, even for Paper.
@@ -2342,6 +2344,7 @@ def test_spawn_announcements_use_their_own_countdown_positions(hud, tmp_path, pr
                               "!!document.querySelector('link[href=\"/hud-match-extras.css\"]')?.sheet"))
     before = settled_layout_measure(page,script)
     assert all(before), before
+    assert before[1]['text'] == 'RIFT APPEARS IN 5 S', before
     stamp = int(time()*1000)
     spawned = {**initial, 'gameClock':'10:00','midBossTimer':None,'midBossRespawnAt':None,
                'midBossAvailable':True,'midBossSpawnedAt':stamp,
@@ -2368,3 +2371,112 @@ def test_spawn_announcements_use_their_own_countdown_positions(hud, tmp_path, pr
     server.telemetry = {**initial,'rift':{'id':'g:r2','phase':'warning','secondsUntil':12}}
     wait_for(lambda:js(page,"document.querySelector('#rift-warning:not([hidden])')?.textContent.includes('12')"))
     assert not js(page,"!!document.querySelector('[data-spawn]')")
+
+
+@pytest.mark.parametrize('profile', ['deadlock-default', 'battle-report', 'paper'])
+def test_timed_boss_and_patron_health_with_independent_shrine(hud, tmp_path, profile):
+    view, page, packages, server, sample = hud
+    if profile == 'paper':
+        archive = tmp_path / 'paper.zip'
+        run_path(str(ROOT / 'hud-presets/emd-paper-111/build.py'))['build'](archive)
+        profile = packages.install(archive).id
+    packages.activate(profile)
+    server.set_language('en')
+    url = server.url + '/hud/packages/' + profile + '/?case=objective-health'
+    view.setUrl(QUrl(url))
+    wait_for(lambda: js(page, f"location.href === {json.dumps(url)} && "
+                              "document.querySelector('#clock')?.textContent === '12:00' && "
+                              "!!document.querySelector('link[href=\"/hud-match-extras.css\"]')?.sheet"))
+    # Advance only the renderer's wall clock. The timer must also run when
+    # no new game frame or interaction arrives.
+    base = int(time()*1000)
+    js(page, f"window.testNow = {base}; Date.now = () => window.testNow")
+    step = 0
+
+    def send(ms, **fields):
+        nonlocal step
+        step += 1
+        clock = f'27:{step:02d}'
+        js(page, f"window.testNow = {base+ms}")
+        server.telemetry = {**sample, 'matchId':'153785496', 'gameClock':clock, 'sampledAt':base+ms,
+                            'selection':7, 'midBossAvailable':True, 'objectiveBars':[], **fields}
+        wait_for(lambda: js(page, f"document.querySelector('#clock').textContent === '{clock}'"))
+
+    def bars():
+        return json.loads(js(page, """JSON.stringify([...document.querySelectorAll(
+            '.hud-objective-meters:not([hidden]) .hud-objective-meter')].filter(e=>e.getClientRects().length)
+            .map(e=>[e.dataset.kind,e.dataset.side,e.innerText.replace(/\\s+/g,' ')]))"""))
+
+    def kinds():
+        return [(kind,side) for kind,side,_ in bars()]
+
+    king = {'2':{'phase':0,'current':11008,'maximum':13750}}
+    send(0, patronHealth=king)
+    assert kinds() == [('patron','2')]
+    send(6000, patronHealth=king, selection=8)
+    send(9999, patronHealth={'2':{'phase':0,'current':11200,'maximum':14000}})
+    assert kinds() == [('patron','2')]
+    send(10000, patronHealth=king)
+    assert not bars(), 'A partial reading and a changed maximum are not new damage'
+    send(11000, patronHealth={'2':{'phase':0,'percent':81}})
+    assert not bars()
+    send(12000, patronHealth=king)
+    assert not bars(), 'Switching HP sources must not fake a hit'
+    # Sub-percent damage, fresh frame with a repeated native on_damaged
+    # flag, two teams, and a shrine in the same game.
+    king['2']['current'] -= 1
+    queen = {'kind':'patron','side':3,'phase':1,'percent':97,'basisPoints':9704,'damaged':True}
+    send(13000, patronHealth=king, objectiveBars=[queen])
+    assert kinds() == [('patron','2'),('patron','3')]
+    assert '1/2' in bars()[0][2] and '2/2' in bars()[1][2]
+    send(16000, patronHealth=king, objectiveBars=[{**queen,'basisPoints':9703}])
+    send(23000, patronHealth=king, objectiveBars=[{**queen,'basisPoints':9703}])
+    assert kinds() == [('patron','3')]
+    send(26000, patronHealth=king, objectiveBars=[{**queen,'basisPoints':9703}])
+    assert not bars()
+    shrine = {'kind':'shield','side':3,'percent':28,'basisPoints':2812,'damaged':True}
+    king['2']['current'] -= 1
+    send(27000, patronHealth=king, objectiveBars=[shrine])
+    assert kinds() == [('patron','2'),('shield','3')]
+    assert 'SHRINE' in bars()[1][2] and '28%' in bars()[1][2]
+    if profile == 'deadlock-default':
+        assert js(page, """document.querySelector('.hud-objective-meters').getBoundingClientRect().top >=
+                           document.querySelector('#rosters').getBoundingClientRect().bottom""")
+    send(27500, objectiveBars=[shrine, {**shrine,'side':2,'percent':38,'basisPoints':3800}])
+    assert kinds() == [('shield','2'),('shield','3')]
+    assert '38%' in bars()[0][2] and '28%' in bars()[1][2]
+    send(28000, patronHealth={'2':{'phase':2,'unavailable':True}}, objectiveBars=[shrine])
+    assert kinds() == [('shield','3')]
+    send(29000, patronHealth={'2':{'phase':1,'percent':100}})
+    assert kinds() == [('patron','2')] and '2/2' in bars()[0][2]
+    send(30000, patronHealth={'2':{'phase':1,'unavailable':True}})
+    assert not bars()
+    boss = {'kind':'midboss','percent':75,'basisPoints':7500,'damaged':True}
+    send(31000, objectiveBars=[boss])
+    send(40000, objectiveBars=[boss])
+    assert kinds() == [('midboss','')]
+    js(page, f"window.testNow = {base+41000}")
+    wait_for(lambda: not bars())
+    send(42000, objectiveBars=[boss])
+    assert not bars()
+    send(43000, objectiveBars=[{**boss,'basisPoints':7499}])
+    assert kinds() == [('midboss','')]
+    send(43100, midBossAvailable=False)
+    assert not bars()
+    side = next(t['side'] for t in sample['teams'] if any(
+        p['name']==sample['selected']['player'] for p in t['players']))
+    contact = {'midBossHealth':{'current':6200,'maximum':13000},
+               'midBossEngagement':{'player':sample['selected']['player'],'side':side,
+                                    'selection':7,'expiresAt':base+46200}}
+    send(43200, **contact)
+    assert kinds() == [('midboss','')]
+    send(46500, **contact)
+    assert kinds() == [('midboss','')], 'The 3s contact is shorter than the HP timeout'
+    send(47000, **contact, selection=8)
+    assert not bars(), 'Discard selected-player HP as soon as the camera changes'
+    send(54000, **contact)
+    assert not bars()
+    send(55000, matchId='153785497', patronHealth=king)
+    assert kinds() == [('patron','2')]
+    send(55100, matchId='153785497', matchEnded=True, patronHealth=king)
+    assert not bars()

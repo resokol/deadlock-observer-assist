@@ -127,7 +127,8 @@ STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'overlay.css': 'battle-report-stock.css',
                         'index.html': 'battle-report-stock-index.html'}
 STOCK_SHARED = {
-    'overlay.js': (('a7f7369e1fb41e5f8e9da5cc72801a8c6960068d2fefff5bf572af1968a7d50f',
+    'overlay.js': (('467914b19dc8df5d0314742c50a0b5d40c16a404bea98a308b832d22d70d9c87',
+                     'a7f7369e1fb41e5f8e9da5cc72801a8c6960068d2fefff5bf572af1968a7d50f',
                     '706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca',
                      'bbd596b608cab1330243fa7386ea6d2a43d368ec5710988ffd27734c1014e77c',
                      '202b38cbe2fac731e3e2563c5f67203f77533f81f84311e280be808866855bff',
@@ -179,7 +180,11 @@ STOCK_EMD_PANEL_DIGESTS = {
 BATTLE_COPY_SLUG = re.compile(r'battle-report-stock(?:-[0-9]{1,8})?')
 BATTLE_COPY_NAME = 'Боевая сводка (стандартная копия)'
 EMD_ID = 'battle-report-emd'
-PAPER_1118_EXTRAS = 'e55fc2a8230157156467eb9d5f0bac2b20e99c6f33ea405b3a57bd5cce658101'
+STOCK_PAPER_OVERLAY = 'ffa4b290a5d4ed783acb119790f7fb492291c2758768a9bd702e14e875a4d53d'
+STOCK_PAPER_EXTRAS = {
+    '1.1.18': 'e55fc2a8230157156467eb9d5f0bac2b20e99c6f33ea405b3a57bd5cce658101',
+    '1.1.19': 'f87a77a38ea7f96b6fb61d47b74fc6a6940be3ea706b4735b35cac2ddefe0cac',
+}
 # Exact previously shipped EMD.ONE paint layers; refresh only known stock CSS.
 # Keep all operator-edited theme CSS byte-for-byte intact.
 STOCK_EMD_CSS_DIGESTS = frozenset((
@@ -728,13 +733,15 @@ class HudPackages:
             try:
                 with ZipFile(package.path) as archive:
                     payload = archive.read(name)
-                    # Refresh only the unedited Paper 1.1.18 renderer in memory.
+                    # Upgrade only the known unedited objective renderer in memory.
                     # Saved archives, local source edits and layouts stay intact.
-                    if (package_id == 'battle-report-stock-8703' and package.version == '1.1.18'
-                            and name == 'match-extras-en.js'
-                            and _source_digest(payload) == PAPER_1118_EXTRAS):
-                        from .hud_paper_assets import paper_match_extras
-                        return paper_match_extras()
+                    if package_id == 'battle-report-stock-8703' and package.version in STOCK_PAPER_EXTRAS:
+                        if name == 'match-extras-en.js' and _source_digest(payload) == STOCK_PAPER_EXTRAS[package.version]:
+                            from .hud_paper_assets import paper_match_extras
+                            return paper_match_extras()
+                        if name == 'overlay.js' and _source_digest(payload) == STOCK_PAPER_OVERLAY:
+                            return payload.replace("(current.estimated ? '≈ ' : '') + current.seconds".encode(),
+                                                   b'current.seconds', 1)
                     if (package_id == EMD_ID and name == 'emd.css'
                             and _source_digest(payload) in STOCK_EMD_CSS_DIGESTS):
                         return (WEB_ROOT / 'battle-report-emd.css').read_bytes()

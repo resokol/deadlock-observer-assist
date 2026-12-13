@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.19 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.20 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ from observer_assist.hud_paper_assets import paper_match_extras
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.19'
+NAME = 'EMD.ONE · Paper 1.1.20'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -211,7 +211,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.19')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.20')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()

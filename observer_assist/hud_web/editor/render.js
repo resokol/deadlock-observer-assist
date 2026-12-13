@@ -581,7 +581,7 @@ export function render(block, layer, telemetry, editing = false, onInspect, pov)
             const rift = telemetry?.rift;
             const remaining = seconds(rift?.secondsUntil);
             const location = typeof rift?.location === 'string' ? rift.location.trim() : '';
-            const countdown = remaining === null ? '' : (rift.estimated === true ? '≈ ' : '') + hudClock(remaining);
+            const countdown = remaining === null ? '' : hudClock(remaining);
             data = rift?.phase === 'spawned' ? null :
                 countdown ? [countdown, location].filter(Boolean).join(' · ') :
                 rift?.phase === 'warning' && location ? 'Рифт · ' + location : null;

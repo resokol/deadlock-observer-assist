@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 
+import pytest
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
@@ -25,7 +26,7 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.19'
+    assert pkg.version == '1.1.20'
     values = packages.settings(pkg.id)
     assert OPTIONAL_SWITCHES.keys() - {'showBuffs', 'showUrn'} <= values.keys()
     assert not {'showBuffs', 'showUrn', 'showProtection'}.intersection(values)
@@ -296,13 +297,16 @@ for (const r of rows.slice(0,-2)) assert.equal(r.style.opacity,enabled?'':'0.0',
             subprocess.run([node,run],check=True)
 
 
-def test_stock_paper_arrival_upgrade_preserves_local_scripts_and_layout(tmp_path, monkeypatch):
+@pytest.mark.parametrize('version', ['1.1.18', '1.1.19'])
+def test_stock_paper_upgrade_preserves_local_scripts_and_layout(tmp_path, monkeypatch, version):
     from zipfile import ZipFile, ZIP_DEFLATED
     from observer_assist import hud_packages
     from observer_assist.hud_paper_assets import paper_match_extras
 
     stock = b'// older English arrival renderer\n'
-    monkeypatch.setattr(hud_packages, 'PAPER_1118_EXTRAS', hud_packages._source_digest(stock))
+    warning = "value = (current.estimated ? '≈ ' : '') + current.seconds;".encode()
+    monkeypatch.setattr(hud_packages, 'STOCK_PAPER_OVERLAY', hud_packages._source_digest(warning))
+    monkeypatch.setitem(hud_packages.STOCK_PAPER_EXTRAS, version, hud_packages._source_digest(stock))
     fresh = tmp_path/'paper.zip'
     run_path(str(ROOT/'hud-presets'/'emd-paper-111'/'build.py'))['build'](fresh)
     packages = HudPackages(tmp_path/'huds')
@@ -313,16 +317,20 @@ def test_stock_paper_arrival_upgrade_preserves_local_scripts_and_layout(tmp_path
             for filename in source.namelist():
                 data = source.read(filename)
                 if filename == 'hud.json':
-                    data = json.dumps({**json.loads(data), 'version':'1.1.18'}).encode()
+                    data = json.dumps({**json.loads(data), 'version':version}).encode()
                 if filename == name:
                     data = script
+                if filename == 'overlay.js':
+                    data = warning if label == 'stock' else warning+b'// local edit'
                 out.writestr(filename, data)
         pkg = packages.install(archive)
         if label == 'stock':
             packages.set_layout(pkg.id, {'boss':[12,25,90], 'rift-notice':[-10,18,110]})
             assert packages.asset(pkg.id, name) == paper_match_extras()
+            assert packages.asset(pkg.id, 'overlay.js') == b'value = current.seconds;'
         else:
             assert packages.asset(pkg.id, name) == script
+            assert packages.asset(pkg.id, 'overlay.js') == warning+b'// local edit'
         assert pkg.path.read_bytes() == archive.read_bytes()
     pkg = packages.install(fresh)
     assert packages.active(pkg.id)['layout'] == {'boss':(12,25,90),'rift-notice':(-10,18,110)}

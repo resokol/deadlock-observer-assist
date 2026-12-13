@@ -316,7 +316,7 @@ def test_studio_renders_verified_resources_portraits_and_purchase_expiry(monkeyp
             drawSignal('purchase', demoMatch);
         ''')
         assert evaluate(main, "signalBlocks.ammo.textContent === '∞'") is True
-        assert evaluate(main, "signalBlocks.stamina.hidden && signalBlocks['rift-timer'].textContent === '≈ 0:12'") is True
+        assert evaluate(main, "signalBlocks.stamina.hidden && signalBlocks['rift-timer'].textContent === '0:12'") is True
         evaluate(main, "drawSignal('rift-timer', {rift: {phase: 'spawned', secondsUntil: 0}})")
         assert evaluate(main, "signalBlocks['rift-timer'].hidden") is True
         assert evaluate(main, "signalBlocks.purchase.textContent === 'Куплен · <b>Предмет</b>'") is True

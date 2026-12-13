@@ -35,7 +35,7 @@ let latestCatalog, latestAssets;
 let styleReady = false;
 let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
-let objectiveMeter, lastWorldMatch, worldInitialized = false;
+let objectiveMeter, defaultNotices, lastWorldMatch, worldInitialized = false;
 let lastSpawn = {}, displayed = new Map();
 let objectiveContext, lastObjectiveRows = [], objectiveMissingSince;
 // Keep the confirmed lane layout for the current match, but never turn
@@ -65,6 +65,7 @@ function attach() {
     objectiveMeter.hidden = true;
     seal.append(objectiveMeter);
     const score = seal.querySelector('.match-score');
+    if (!score) defaultNotices = node('scoreboard')?.querySelector(':scope > .match-notices');
     if (score) score.after(root);
     else seal.append(root);
     investment = element('aside', 'hud-investment');
@@ -286,6 +287,12 @@ function paintWorld(state) {
     const baseline = !worldInitialized || match !== lastWorldMatch || !enabled;
     if (baseline) displayed.clear();
     if (match !== lastWorldMatch) lastSpawn = {};
+    if (match !== lastWorldMatch || t?.matchEnded) objectiveActivity.clear();
+    if (t?.midBossAvailable === false) objectiveActivity.delete('midboss');
+    for (const side of [2,3]) {
+        const hp = t?.patronHealth?.[side];
+        if (hp?.unavailable || hp?.phase === 2) objectiveActivity.delete(side);
+    }
     const stamps = {boss: t?.midBossAvailable && t.midBossSpawnedAt, rift: t?.rift?.phase === 'spawned' && t.rift.spawnedAt};
     const now = Date.now();
     for (const [kind, stamp] of Object.entries(stamps)) {
@@ -294,11 +301,47 @@ function paintWorld(state) {
         if (!enabled || !allowed || !stamp) displayed.delete(kind);
         if (Number.isSafeInteger(stamp) && stamp > (lastSpawn[kind] || 0)) {
             lastSpawn[kind] = stamp;
+            if (kind === 'boss') objectiveActivity.delete('midboss');
             if (enabled && allowed && now >= stamp && now - stamp < 3000) displayed.set(kind, stamp);
         }
     }
     lastWorldMatch = match;
     worldInitialized = enabled;
+}
+
+// The same partial HP may be reported for minutes, across spectator cameras.
+// Only compare readings of the same living objective and phase. A native hit
+// flag is an edge, not a new hit every time the HUD repaints.
+const damageWindowMs = 10000;
+const objectiveActivity = new Map();
+function damageDeadline(row, reading, now) {
+    const key = row.kind === 'midboss' ? 'midboss' : row.side;
+    let last = objectiveActivity.get(key);
+    if (!last || last.phase !== row.phase) {
+        last = {phase:row.phase, until:now + damageWindowMs};
+        objectiveActivity.set(key, last);
+    }
+    // Keep independent baselines. Switching between rounded Panorama
+    // percentages and supplementary HP can otherwise resemble a hit.
+    const native = row.nativeDamage != null || !reading;
+    const points = row.basisPoints;
+    let loss = false;
+    if (native) {
+        if (Number.isFinite(points) && last.points != null) loss = points < last.points;
+        else if (last.percent != null) loss = row.percent < last.percent;
+        last.points = points;
+        last.percent = row.percent;
+    }
+    if (reading) {
+        if (!native && reading.maximum === last.maximum) loss = reading.current < last.current;
+        last.current = reading.current;
+        last.maximum = reading.maximum;
+    }
+    // Only a native false-to-true edge is a new hit. A supplementary
+    // reading carries no flag and cannot clear or re-arm the native one.
+    if (loss || (row.nativeDamage && last.damaged === false)) last.until = now + damageWindowMs;
+    if (row.nativeDamage != null) last.damaged = row.nativeDamage;
+    return last.until;
 }
 
 function paintObjectiveMeters(state, now) {
@@ -323,13 +366,14 @@ function paintObjectiveMeters(state, now) {
         (t.objectiveSelection == null || t.objectiveSelection===t.selection)
         ? t.objectiveBars.filter(r=>r.kind==='patron' ? [2,3].includes(r.side) &&
             (r.damaged || r.percent<100 || r.phase===1 || inEye && r.side===5-selectionSide) :
-            inEye && (r.kind==='midboss'||r.side===5-selectionSide)).slice(0,6).map(r=>({...r})) : [];
+            r.kind==='shield' ? [2,3].includes(r.side) :
+            inEye && (r.kind==='midboss'||r.side===5-selectionSide)).slice(0,6)
+            .map(r=>({...r, nativeDamage:r.damaged===true})) : [];
     const exact = value => Number.isFinite(value?.current) && Number.isFinite(value?.maximum) &&
         value.current > 0 && value.current <= value.maximum;
-    const match = marker => inEye && marker?.player === selected?.player &&
-        marker.side === (selected.side ?? selected.team ?? selectedRosterMember(selected,t.teams)?.side) &&
-        (marker.selection == null || marker.selection === t.selection) &&
-        Number.isFinite(marker.expiresAt) && marker.expiresAt > now;
+    const sameCamera = marker => inEye && marker?.player === selected.player &&
+        marker.side === selectionSide && (marker.selection == null || marker.selection === t.selection);
+    const match = marker => sameCamera(marker) && Number.isFinite(marker.expiresAt) && marker.expiresAt > now;
     // A hidden stock panel can report an empty objective frame while a
     // verified, clock-aligned selected-player damage event has exact HP.
     // Supplement only the missing kind/side, never draw the stock strip.
@@ -349,9 +393,13 @@ function paintObjectiveMeters(state, now) {
         if (Number.isFinite(percent)&&percent>0&&percent<=100)
             records.push({kind,side,phase,percent,target,damaged:true,...(exact(reading)?{current:reading.current,maximum:reading.maximum}:{})});
     };
+    const boss = sameCamera(t?.midBossEngagement) ? t.midBossHealth : null;
     if (valid) {
-        if (t.midBossAvailable!==false && match(t.midBossEngagement) && (exact(t.midBossHealth) || Number.isFinite(t.midBossPercent)))
-            supplement('midboss',undefined,undefined,t.midBossHealth,t.midBossPercent ?? 100*t.midBossHealth.current/t.midBossHealth.maximum);
+        // The relay engagement marker can end before the damage window.
+        // Never carry its selected-player measurement to another camera.
+        if (inEye && t.midBossAvailable!==false && (match(t.midBossEngagement) || objectiveActivity.has('midboss')) &&
+                (exact(boss) || Number.isFinite(t.midBossPercent)))
+            supplement('midboss',undefined,undefined,boss,t.midBossPercent ?? 100*boss.current/boss.maximum);
         const hit=t.patronEngagement, hp=t.patronHealth?.[hit?.targetSide];
         if (match(hit) && hit.targetSide===5-selectionSide && hp?.phase===hit.phase && !hp.unavailable && (exact(hp) || Number.isFinite(hp.percent)))
             supplement('patron',hit.targetSide,hit.phase,hp,hp.percent ?? 100*hp.current/hp.maximum);
@@ -370,7 +418,7 @@ function paintObjectiveMeters(state, now) {
                 structure.kind===health.kind && structure.target===health.target && exact(health))
             supplement(health.kind,health.side,undefined,health,100*health.current/health.maximum,health.target);
     }
-    const labels = english() ? {midboss:'Mid Boss',patron:'Patron',walker:'Walker',shield:'Shrine',guardian:'Guardian'} :
+    const labels = english() ? {midboss:'Mid Boss',patron:'Patron',walker:'Walker',shield:'SHRINE',guardian:'Guardian'} :
         {midboss:'Мид-босс',patron:'Трон',walker:'Ходок',shield:'Святилище',guardian:'Башня'};
     const confirmed = r => r.kind==='midboss' ? match(t?.midBossEngagement) :
         r.kind==='patron' ? match(t?.patronEngagement) && t.patronEngagement.targetSide===r.side &&
@@ -380,20 +428,35 @@ function paintObjectiveMeters(state, now) {
     // attack, otherwise retain the single-target priority for other types.
     const priority = r => (confirmed(r)?100:0)+(r.damaged?20:0)+
         ({patron:r.phase===1?8:5,midboss:6,walker:3,shield:2,guardian:1}[r.kind]||0);
-    const candidates=records.filter(r=>r.kind!=='patron' || (!t.patronHealth?.[r.side]?.unavailable &&
+    const candidates=records.filter(r=>r.kind!=='midboss' || t.midBossAvailable!==false)
+        .filter(r=>r.kind!=='patron' || (!t.patronHealth?.[r.side]?.unavailable &&
         (t.patronHealth?.[r.side]?.phase == null || t.patronHealth[r.side].phase===r.phase)))
         .filter(r=>labels[r?.kind] && Number.isFinite(r.percent) && r.percent>0 && r.percent<=100)
         .sort((a,b)=>priority(b)-priority(a));
-    const patrons = candidates.filter((r,i) => r.kind==='patron' &&
-        candidates.findIndex(p=>p.kind==='patron' && p.side===r.side)===i);
+    // Time the best reading for each objective even while another bar
+    // takes priority. A dormant Patron must not suppress a live Shrine.
+    const observed = new Set();
+    const active = candidates.filter(r => {
+        if (r.kind!=='patron' && r.kind!=='midboss') return true;
+        const key = r.kind==='midboss' ? 'midboss' : r.side;
+        if (observed.has(key)) return false;
+        observed.add(key);
+        const hp = r.kind==='midboss' ? boss : t.patronHealth?.[r.side];
+        const reading = exact(r) ? r : exact(hp) && Math.abs(100*hp.current/hp.maximum-r.percent)<=2 ? hp : null;
+        r.until = damageDeadline(r, reading, now);
+        return now < r.until;
+    });
+    const patrons = active.filter(r=>r.kind==='patron').sort((a,b)=>a.side-b.side);
+    const shrines = active.filter(r=>r.kind==='shield').sort((a,b)=>a.side-b.side);
+    const primary = patrons.length ? patrons : active.slice(0,1).filter(r=>r.kind!=='shield');
     const patronNames = english() ? {king:'Hidden King',archmother:'Archmother'} :
         {king:'Скрытый король',archmother:'Архиматерь'};
-    let rows = (patrons.length ? patrons.sort((a,b)=>a.side-b.side) : candidates.slice(0,1))
+    let rows = primary.concat(shrines)
         .map(r=>{
-            const reading=exact(r)?r:r.kind==='midboss'? t.midBossHealth : r.kind==='patron'?t.patronHealth?.[r.side]:null;
+            const reading=exact(r)?r:r.kind==='midboss'? boss : r.kind==='patron'?t.patronHealth?.[r.side]:null;
             const measured=exact(reading) && Math.abs(100*reading.current/reading.maximum-r.percent)<=2;
             const label = r.kind==='patron' ? patronNames[t.patronHealth?.[r.side]?.patron] ?? labels.patron : labels[r.kind];
-            return {kind:r.kind, side:r.side, phase:r.phase, target:r.target, label, percent:Number.isInteger(r.basisPoints) && r.basisPoints>0 && r.basisPoints<=10000 ? r.basisPoints/100 : r.percent,
+            return {kind:r.kind, side:r.side, phase:r.phase, target:r.target, until:r.until, label, percent:Number.isInteger(r.basisPoints) && r.basisPoints>0 && r.basisPoints<=10000 ? r.basisPoints/100 : r.percent,
                 text:measured ? numbers[language()].format(reading.current)+' / '+numbers[language()].format(reading.maximum)+' HP' : Math.round(r.percent)+'%'};
         });
     // Brief gaps in the same camera's held native frame must not remove
@@ -406,12 +469,20 @@ function paintObjectiveMeters(state, now) {
                 row.kind==='patron' && (t.patronHealth?.[row.side]?.unavailable===true ||
                 Number.isInteger(t.patronHealth?.[row.side]?.phase) && t.patronHealth[row.side].phase!==row.phase))) {
         objectiveMissingSince ??= now;
-        if (now-objectiveMissingSince<=450) rows=lastObjectiveRows;
+        if (now-objectiveMissingSince<=450)
+            rows=lastObjectiveRows.filter(row=>row.until==null || now<row.until);
     } else {
         lastObjectiveRows=[];objectiveMissingSince=undefined;
     }
     objectiveMeter.hidden = rows.length===0;
     if (!rows.length) return;
+    // Default stacks the full roster under the seal. Place the boss and
+    // Shrine rows below those portraits without moving other targets.
+    if (defaultNotices) {
+        const host = rows.some(r=>['patron','shield','midboss'].includes(r.kind))
+            ? defaultNotices : document.querySelector('.match-seal');
+        if (host && objectiveMeter.parentElement!==host) host.append(objectiveMeter);
+    }
     // Reuse the nodes between samples so the damage edge can ease down.
     rows.forEach((r,i)=>{
         let bar=objectiveMeter.children[i];
@@ -434,10 +505,16 @@ function paintObjectiveMeters(state, now) {
         bar.dataset.kind=r.kind;
         bar.dataset.side=String(r.side ?? '');
         bar.toggleAttribute('data-low',r.percent<=25);
-        bar.setAttribute('role','meter');bar.setAttribute('aria-label',r.label);
+        const stage = r.kind==='patron' && [0,1].includes(r.phase) ? (r.phase+1)+'/2' : '';
+        bar.setAttribute('role','meter');bar.setAttribute('aria-label',stage ? r.label+' '+stage : r.label);
         bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.setAttribute('aria-valuenow',String(r.percent));
         const text=r.label+' · '+r.text;
-        if (bar.lastElementChild.textContent!==text) bar.lastElementChild.textContent=text;
+        const value = bar.lastElementChild;
+        if (stage) {
+            if (value.firstElementChild?.textContent!==stage)
+                value.replaceChildren(element('span','hud-objective-stage',stage), document.createTextNode(text));
+            else if (value.lastChild.data!==text) value.lastChild.data=text;
+        } else if (value.textContent!==text || value.firstElementChild) value.textContent=text;
     });
     while(objectiveMeter.children.length>rows.length) objectiveMeter.lastElementChild.remove();
 }

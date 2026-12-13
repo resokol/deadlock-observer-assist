@@ -516,6 +516,42 @@ html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-lega
     white-space: nowrap;
 }
 
+/* Stage and HP must fit on one line at both broadcast sizes. */
+#hud .hud-objective-value:has(.hud-objective-stage) {
+    display:flex; align-items:center; justify-content:center; gap:.4em;
+    font-variant-numeric:tabular-nums;
+}
+#hud .hud-objective-stage {
+    display:inline-block; padding:.07em .28em; line-height:1;
+    color:#ffe7b0; background:#142324; border:1px solid #d5b177;
+    font-size:.84em; text-shadow:none; -webkit-text-stroke:0;
+}
+#hud:not(.emd-paper) .hud-objective-meter[data-kind="patron"] {
+    font-size:clamp(9px,.76vw,14px);
+}
+
+/* Straight counterpart to the player arc. Team trims stay outside the fill. */
+#hud.emd-paper .hud-objective-meters { width:352px; gap:7px; }
+#hud.emd-paper .hud-objective-meter:is([data-kind="patron"],[data-kind="shield"]) {
+    height:32px; box-sizing:border-box; border:1px solid #e8c17a;
+    background:#0f2325; outline:1px solid #101818; box-shadow:inset 0 0 0 2px #0e1718,inset 0 0 0 3px #ab956c;
+    font:800 18px/1 var(--face); color:#fff9ed;
+}
+#hud.emd-paper .hud-objective-meter:is([data-kind="patron"],[data-kind="shield"]) .hud-objective-fill {
+    inset:3px auto 3px 3px; width:calc(var(--objective-hp) * .98);
+    background:#56be98;
+}
+#hud.emd-paper .hud-objective-meter:is([data-kind="patron"],[data-kind="shield"])[data-low] .hud-objective-fill {background:#e45e66;}
+#hud.emd-paper .hud-objective-meter:is([data-kind="patron"],[data-kind="shield"])::after {inset:3px;}
+#hud.emd-paper .hud-objective-meter:is([data-kind="patron"],[data-kind="shield"]) .hud-objective-value {
+    text-shadow:0 1px 2px #071719,0 0 3px #071719;
+    -webkit-text-stroke:2px #0d2122; paint-order:stroke fill;
+}
+#hud.emd-paper .hud-objective-meter:is([data-kind="patron"],[data-kind="shield"])::before {
+    content:""; position:absolute; inset:6px auto 6px 6px; width:7px; z-index:2;
+    background:var(--objective-color); border:1px solid #172928;
+}
+#hud.emd-paper .hud-objective-meter:is([data-kind="patron"],[data-kind="shield"])[data-side="3"]::before {left:auto; right:6px;}
 /* End objective arrivals */
 
 /* Retain the former floating notice only for independently imported HUDs. */
@@ -544,6 +580,15 @@ html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-lega
 .hud-objective-meters { position:absolute; top:100%; left:50%; translate:-50% 0;
     margin-top:4px; width:clamp(150px,19vw,330px); display:grid; gap:3px; pointer-events:none; }
 .hud-objective-meters[hidden] { display:none; }
+.match-notices > .hud-objective-meters {
+    grid-column:2; grid-row:2; justify-self:center;
+    position:static; translate:none; margin:0;
+}
+html[data-hide-matchbar] .match-notices > .hud-objective-meters { display:none; }
+.match-notices:has(> .hud-objective-meters:not([hidden])) > #rift-warning { justify-self:center; }
+@media (max-width:620px) {
+    .match-notices > .hud-objective-meters { grid-column:1 / -1; grid-row:3; }
+}
 .match-seal { position:relative; }
 .hud-objective-meter { position:relative; overflow:hidden; isolation:isolate;
     height:clamp(17px,1.25vw,24px); border:1px solid #819795; background:#142324;
