@@ -53,7 +53,7 @@
 #hud.emd-paper .paper-objectives #objectives {
     position:static; width:max-content; max-width:790px; background:none; border:none; box-shadow:none;
 }
-#hud.emd-paper .paper-objectives :is(#boss-timer,#rift-status,.hud-spawn-notice,#rift-warning,.hud-rift-card) {
+#hud.emd-paper .paper-objectives :where(#boss-timer,#rift-status,.hud-spawn-notice,#rift-warning,.hud-rift-card) {
     position:relative; inset:auto; margin:0; width:max-content; max-width:790px; box-sizing:border-box;
     padding:13px 32px; color:#152628; font:800 51px/1.05 var(--face);
     text-align:center; text-transform:uppercase; white-space:normal; text-shadow:none;
@@ -67,7 +67,7 @@
     font:800 48px/1 var(--face);color:#ffe7b0;background:#162b2e;padding:3px 12px;
 }
 #hud.emd-paper .paper-objectives :is(#rift-warning,.hud-rift-card) {color:#452f58;}
-#hud.emd-paper .paper-objectives .hud-spawn-notice {white-space:pre-line; color:#842f1b;}
+#hud.emd-paper .match-seal .paper-objectives .hud-spawn-notice[role="status"] {white-space:pre-line; color:#842f1b;}
 /* Both event readers can see the same rift. Print one announcement. */
 #hud.emd-paper .paper-objectives:has(.hud-spawn-notice:not([hidden])) .hud-rift-floating {display:none;}
 #hud.emd-paper .roster .roster-ultimate.ultimate-sweep::after {
