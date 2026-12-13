@@ -86,6 +86,31 @@ VIDEO_FORMATS = ('video', 'mjpeg', 'iframe')
 _FOLLOW_RAW_TELEMETRY = object()
 
 
+def _with_patron_names(telemetry):
+    # The relay can supply exact HP without Panorama's localized name.
+    # Valve npc_units.vdata maps Amber to King and Sapphire to Mother.
+    # Use the actual game side, never the tournament's team or palette.
+    health = telemetry.get('patronHealth') or {}
+    patrons = {str(r['side']) for r in telemetry.get('objectiveBars') or ()
+               if r.get('kind') == 'patron' and r.get('side') in (2, 3)}
+    if not health and not patrons:
+        return telemetry
+    names = {'2': 'king', '3': 'archmother'}
+    for side, other in (('2', '3'), ('3', '2')):
+        observed = (health.get(side) or {}).get('patron')
+        if observed in ('king', 'archmother'):
+            names = {side: observed, other: 'king' if observed == 'archmother' else 'archmother'}
+            break
+    for side, name in names.items():
+        reading = health.get(side) or {}
+        if ((reading or side in patrons) and not reading.get('unavailable')
+                and reading.get('patron') not in ('king', 'archmother')):
+            health = {**health, side: {**reading, 'patron': name}}
+    if health is telemetry.get('patronHealth') or not health:
+        return telemetry
+    return {**telemetry, 'patronHealth': health}
+
+
 def _player_status(snapshot):
     if not snapshot or not isinstance(snapshot.get('selected'), dict):
         return snapshot
@@ -494,6 +519,7 @@ class PanoramaTelemetryServer:
             return None
         if not preview and self._fight_match:
             telemetry = {**telemetry, 'matchId': str(self._fight_match)}
+        telemetry = _with_patron_names(telemetry)
         forecast = win_estimate(telemetry) if preview else self._prediction
         return {**telemetry, 'winEstimate': forecast} if forecast is not None else telemetry
 
@@ -690,7 +716,11 @@ class PanoramaTelemetryServer:
         # This small native lifecycle stream is independent of roster/HP
         # publications, so an end cinematic cannot erase its own identity.
         with self._updates:
+            previous = (self._minimap_state or {}).get('ingameHudVisible') is True
             self._minimap_state = dict(state) if isinstance(state,dict) else None
+            if previous != ((self._minimap_state or {}).get('ingameHudVisible') is True):
+                self._revision += 1
+                self._updates.notify_all()
             if self._minimap_state is not None:
                 self._minimap_status_seen = True
 
@@ -701,6 +731,8 @@ class PanoramaTelemetryServer:
             match = self._fight_match
             aware = self._minimap_status_seen
         now = time_ns()//1_000_000
+        if status and status.get('ingameHudVisible') is True:
+            return None
         if snapshot and snapshot.get('matchEnded') is True:
             return None
         selected = (snapshot.get('selected') or {}).get('player') if snapshot else None
@@ -990,6 +1022,8 @@ class PanoramaTelemetryServer:
         state = {
             'preview': preview, 'telemetry': self._graphics_telemetry(preview, live_text=live_text),
             'settings': settings, 'opacity': self.packages.opacity, **self._pov_state(),
+            **({'ingameHudVisible': True} if not preview and
+               (self._minimap_state or {}).get('ingameHudVisible') is True else {}),
         }
         package = self.packages.active(package_id)
         if (package_id == 'battle-report-stock-8703' and not preview and self._observer_route == '/fight-recap/'

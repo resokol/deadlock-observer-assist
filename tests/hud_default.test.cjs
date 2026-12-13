@@ -269,3 +269,41 @@ test('rejuvenator chips preserve chronological capture order for shuffled and du
         assert.deepEqual(claims(frame(rows),1500).map(e=>e.id),[a.id,b.id,c.id]);
     }
 });
+
+test('short purchase follows a stable camera through a missing player packet without the Alt+5 list', async () => {
+    const {createPurchaseNotice} = await signals();
+    const item = {id:'153717662:purchase:108166:0',gameSeconds:1560.015625,itemId:2519598785};
+    const base = {matchId:'153717662',selection:149,gameClock:'25:57',
+        selected:{player:'kapten'},teams:[{side:2,players:[{name:'kapten'}]}]};
+    const returning = {...base, gameClock:'26:01', selected:{...base.selected,purchaseHistory:[item]}};
+    for (const selection of [149, undefined]) {
+        const observe = createPurchaseNotice();
+        assert.equal(observe(base, 0), null);
+        const missing = {...base, selection, selected:undefined, gameClock:'26:00',
+            teams:[{side:2,players:[{name:'kapten',purchaseHistory:[item]}]}]};
+        assert.equal(observe(missing, 1900), null);
+        assert.equal(observe(returning, 2900).id, item.id);
+        assert.equal(observe({...missing,gameClock:'26:01'},3100), null);
+        assert.deepEqual(observe({...returning,gameClock:'26:02'},3500), {...item,noticeMs:3400});
+        assert.equal(observe(returning, 3600), null); // rewind
+        assert.equal(observe({...returning,gameClock:'26:02'},3700), null);
+    }
+    const fractional = createPurchaseNotice();
+    fractional(base, 0);
+    assert.equal(fractional({...returning,gameClock:'26:00'},2000),null);
+    assert.equal(fractional(returning,2900).id,item.id);
+    assert.equal(fractional(returning,3000),null);
+    for (const override of [{selection:150},{matchId:'153717663'},{cameraSwitching:true},
+           {selected:{player:'B',purchaseHistory:[item]}},{matchEnded:true},{gameClock:'27:24'}]) {
+        const observe = createPurchaseNotice();
+        observe(base,0);
+        observe(returning,900);
+        observe({...returning,selected:undefined},1100);
+        assert.equal(observe({...returning,...override},1300),null);
+        assert.equal(observe(returning,1500),null);
+    }
+    const expired = createPurchaseNotice();
+    expired(base,0);
+    expired({...base,selected:undefined},1000);
+    assert.equal(expired({...returning,selected:{...returning.selected,itemPurchase:item}},4100),null);
+});

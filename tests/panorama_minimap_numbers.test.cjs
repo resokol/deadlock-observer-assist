@@ -59,7 +59,9 @@ function match(mode, streetBrawl = false) {
             FindChildrenWithClassTraverse: () => markers.slice().reverse(),
         },
     };
+    let stock = false;
     const root = {IsValid: () => true, FindChildTraverse: id => nodes[id],
+        GetAttributeString: (key, fallback) => key === 'doa_ingame_hud' && stock ? '1' : fallback,
         GetPositionWithinWindow: () => ({x: 0, y: 0}), actuallayoutwidth: 500, actuallayoutheight: 250};
     vm.runInNewContext(script.replace("const mode = 'off';", `const mode = '${mode}';`), {$: {
         GetContextPanel: () => root,
@@ -86,6 +88,8 @@ function match(mode, streetBrawl = false) {
             camera = cameraTarget ?? null;
         },
         observe(enabled) { observing = enabled; },
+        stock(enabled) { stock = enabled; },
+        visible(i) { return labels.get(markers[i])?.visible; },
         showMinimap(visible) { minimapVisible = visible; },
         moveMarker(nextPosition) { position = nextPosition; },
         frame() { if (next) next(); },
@@ -94,6 +98,19 @@ function match(mode, streetBrawl = false) {
         snapshots,
     };
 }
+
+test('native HUD restores the portrait and preserves the learned numeric slot', () => {
+    const g = match('replace');
+    g.select([4], [3]); g.frame(); g.frame();
+    assert.equal(g.icons[3].style.opacity, '0.0');
+    g.select([], []); g.stock(true); g.frame();
+    assert.equal(g.visible(3), false);
+    assert.equal(g.icons[3].style.opacity, '0.9');
+    g.stock(false); g.frame();
+    assert.equal(g.key(3), '5');
+    assert.equal(g.visible(3), true);
+    assert.equal(g.icons[3].style.opacity, '0.0');
+});
 
 test('learns native team slots without layout coordinates and retains the markers in free camera', () => {
     const game = match('overlay');

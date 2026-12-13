@@ -318,11 +318,16 @@ export function createClaimWindow() {
 // old histories, camera-switch replays, and repeated frames.
 export function createPurchaseNotice() {
     let match, clock, identity, started = false;
+    let lastTargetAt, lastTargetClock, lastSelection, gap = false, active;
     const seen = new Set();
     const valid = row => row && validEventId(row.id) &&
         (typeof row.name === 'string' && row.name.trim() || Number.isSafeInteger(row.itemId) && row.itemId > 0);
     return (telemetry, now = Date.now()) => {
-        if (!telemetry) { identity = undefined; return null; }
+        if (!telemetry) {
+            identity = active = undefined;
+            gap = false;
+            return null;
+        }
         const selected = telemetry.selected;
         const observed = selectedRosterMember(selected, telemetry.teams);
         const nextIdentity = selected?.player ? JSON.stringify(Number.isSafeInteger(telemetry.selection)
@@ -333,8 +338,27 @@ export function createPurchaseNotice() {
         const newMatch = started && nextMatch !== match;
         const rewind = started && !newMatch && seconds !== null && clock !== null && seconds < clock;
         if (newMatch) seen.clear();
+        // A brief frame without a selected player is common during shopping.
+        // Do not consume the purchase from the roster before its buyer returns.
+        const continuous = Number.isSafeInteger(lastSelection) && nextMatch === match &&
+            !rewind && !telemetry.cameraSwitching && !telemetry.matchEnded &&
+            now >= lastTargetAt && now - lastTargetAt < 4000 &&
+            (seconds === null || lastTargetClock === null || seconds - lastTargetClock <= 4);
+        if (!nextIdentity && identity && continuous &&
+                (telemetry.selection == null || telemetry.selection === lastSelection)) {
+            gap = true;
+            if (seconds !== null) clock = seconds;
+            return null;
+        }
         const switched = started && nextIdentity !== identity;
-        const seed = !started || newMatch || switched || rewind;
+        const resumed = gap && continuous && !switched;
+        const seed = !started || newMatch || switched || rewind || (gap && !resumed);
+        if (seed || !nextIdentity || telemetry.matchEnded || telemetry.cameraSwitching) active = undefined;
+        gap = false;
+        lastTargetAt = now;
+        lastTargetClock = seconds;
+        lastSelection = telemetry.selection;
+        const wasStarted = started;
         started = true;
         match = nextMatch; clock = seconds; identity = nextIdentity;
         const allRows = (telemetry.teams ?? []).flatMap(t => (t.players ?? []).flatMap(p => p.purchaseHistory ?? []));
@@ -346,13 +370,28 @@ export function createPurchaseNotice() {
             const reference = Number.isFinite(telemetry.sampledAt) && telemetry.sampledAt > 0 ? telemetry.sampledAt : now;
             return Number.isFinite(row.at) && reference - row.at >= 0 && reference - row.at < 4000;
         }).sort((a,b) => (a.gameSeconds ?? a.at ?? 0) - (b.gameSeconds ?? b.at ?? 0));
-        for (const row of [...allRows.filter(valid), ...rows]) seen.add(String(row.id));
+        for (const row of [...allRows.filter(valid), ...rows]) {
+            // A relay tick can be fractional while the HUD clock is integral.
+            // Let this same camera see it once the clock catches up.
+            if (!seed && seconds !== null && row.gameSeconds > seconds && row.gameSeconds < seconds + 1) continue;
+            seen.add(String(row.id));
+        }
         // Explicit current-purchase packets are allowed on initial attach
         // only if genuinely recent; histories cannot fire on attach/switch.
         const explicit = selected?.itemPurchase;
-        const initial = seed && !newMatch && !switched && !rewind && valid(explicit) &&
+        const initial = !wasStarted && valid(explicit) &&
             fresh.some(row => String(row.id) === String(explicit.id));
-        return nextIdentity && (!seed || initial) ? fresh.at(-1) ?? null : null;
+        if (!nextIdentity || telemetry.matchEnded || telemetry.cameraSwitching) return null;
+        const purchase = !seed || initial ? fresh.at(-1) : null;
+        if (purchase) {
+            active = {purchase, until: now + 4000, clock: seconds};
+            return purchase;
+        }
+        if (resumed && active && active.until > now &&
+                (seconds === null || active.clock === null || seconds - active.clock < 4)) {
+            return {...active.purchase, noticeMs: active.until - now};
+        }
+        return null;
     };
 }
 

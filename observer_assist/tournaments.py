@@ -2037,9 +2037,14 @@ class TournamentHistory:
                  if type(p.get('heroDamage')) in (int,float) and p['heroDamage']>=0 and
                     type(m.get('durationSeconds')) in (int,float) and m['durationSeconds']>0]
             complete=[p for _,p in finals if all(type(p.get(k)) in (int,float) and p[k]>=0 for k in ('kills','deaths','assists'))]
+            # Alt+2 uses action totals across the player's confirmed maps. Keep
+            # the real W/L rate separate for other reports and the team header.
+            actions = sum(p['kills'] + p['assists'] for p in complete)
+            deaths = sum(p['deaths'] for p in complete)
             confirmed_stats={'avgHeroDamage':final_avg('heroDamage'),'avgDps':mean(dps) if dps else None,
                 'avgHeroHealing':final_avg('heroHealing'),'avgObjectiveDamage':final_avg('objectiveDamage'),
-                'kda':(sum(p['kills']+p['assists'] for p in complete)/max(1,sum(p['deaths'] for p in complete))) if complete else None,
+                'kda': actions / max(1, deaths) if complete else None,
+                'kdaShare': actions / (actions + deaths) if actions + deaths else None,
                 'dpsSamples':len(dps),'kdaSamples':len(complete)}
             result[history_key(observed)] = {
                 'confirmedStats':confirmed_stats,

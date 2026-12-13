@@ -445,6 +445,7 @@ def _preview(stats):
                 'matches': 16 + 3 * index, 'winRate': (42 + 4 * index) / 100,
                 'avgHeroDamage': 19286 + 874 * index, 'soulsPerMinute': 1082 + 19 * index,
                 'confirmedStats': {'avgHeroDamage': 19286 + 874 * index, 'avgDps': 14 + index, 'kda': 3.5,
+                                   'kdaShare': (67 + 3 * index) / 100,
                                    'avgHeroHealing': 1120 + 30 * index, 'avgObjectiveDamage': 3150 + 100 * index},
                 'headshotRate': (12 + index) / 100, 'accuracy': (54 - index) / 100,
             }

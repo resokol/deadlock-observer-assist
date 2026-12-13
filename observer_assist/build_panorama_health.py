@@ -144,6 +144,15 @@ def _layout_resource(resource, xml):
 HERO_READER_HOOK = b'...selectedResources(minimap, hud),'
 
 
+def with_postgame_reader(script):
+    # The DB overlay survives the destruction of base_hud. Keep its original
+    # Match ID and logo handling, including the read-only Mod Manager variant.
+    if b'[DOA-POSTGAME-MVP]' in script:
+        return script
+    reader = Path(__file__).parent / 'panorama' / 'postgame_awards.js'
+    return script + b'\n' + reader.read_text(encoding='utf-8').encode()
+
+
 def with_hero_reader(script):
     directory = Path(__file__).parent / 'panorama'
     # Production templates predate the dialog-variable reader. Keep the
@@ -247,7 +256,7 @@ def build(citadel, output, minimap_only=False, numbers='off'):
         STOCK_LAYOUT: _layout_resource(resources[STOCK_LAYOUT], _include(xml, ADDON_SCRIPT)),
         OVERLAY_LAYOUT: _layout_resource(resources[OVERLAY_LAYOUT], _include(overlay, MATCH_SCRIPT)),
         ADDON_SCRIPT: write_resource(script_kind, {**script_blocks, b'DATA': script}),
-        MATCH_SCRIPT: write_resource(script_kind, {**script_blocks, b'DATA': overlay_script}),
+        MATCH_SCRIPT: write_resource(script_kind, {**script_blocks, b'DATA': with_postgame_reader(overlay_script)}),
         MINIMAP_BACKDROP: _layout_resource(
             resources[MINIMAP_SVG_TEMPLATE], (directory / 'minimap_surface.svg').read_bytes(),
         ),

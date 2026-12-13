@@ -172,6 +172,13 @@ window.DeadlockHUD = Object.freeze({
             if (window === window.top && Number.isFinite(state.opacity)) {
                 document.documentElement.style.opacity = state.opacity / 100;
             }
+            // Keep the live subscription, timers and selected player warm. The
+            // launch key changes neither the saved opacity nor editor previews.
+            if (!preview) {
+                if (state.ingameHudVisible === true) document.documentElement.style.setProperty('opacity', '0', 'important');
+                else if (latest?.ingameHudVisible === true && window !== window.top)
+                    document.documentElement.style.removeProperty('opacity');
+            }
             const serialized = JSON.stringify(state);
             if (serialized !== last) {
                 last = serialized;

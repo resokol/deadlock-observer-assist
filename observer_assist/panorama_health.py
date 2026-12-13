@@ -17,6 +17,7 @@ DIRECTOR_MAP_MARKER = '[DOA-DIRECTOR-MAP] '
 HOST_MARKER = '[HostStateManager] Host activate:'
 MATCH_MARKER = '[DOA-MATCH-ID]'
 SAMPLER_MARKER = '[DOA-PANORAMA] '
+POSTGAME_MVP_MARKER = '[DOA-POSTGAME-MVP] '
 POV_PART_MARKER = '[DOA-POV-ROSTER-PART] '
 POV_STATUS_MARKER = '[DOA-POV-STATUS] '
 MINIMAP_LIFETIME_MS = 600
@@ -667,7 +668,10 @@ class PanoramaHealthLog:
                     self._pending = b''
                 for line in lines:
                     text = line.decode('utf-8', errors='replace')
-                    if HOST_MARKER in text:
+                    if POSTGAME_MVP_MARKER in text:
+                        if include_telemetry:
+                            self._postgame_mvp(text.partition(POSTGAME_MVP_MARKER)[2])
+                    elif HOST_MARKER in text:
                         self.broadcast_url = _broadcast(text)
                         self._native_match = None
                         self._minimap = None
@@ -988,6 +992,9 @@ class PanoramaHealthLog:
             final['matchBinding']='native-lifecycle-v2'
         if previous is not None and {k:v for k,v in previous.items() if k!='sampledAt'}=={k:v for k,v in final.items() if k!='sampledAt'}:
             return
+        self._store_native_terminal(key, ident, final)
+
+    def _store_native_terminal(self, key, ident, final):
         self._lifecycle_ends[key]=final
         self._pending_native_finals[ident]=final
         # Bounded memory for long tournaments; persisted archive owns history.
@@ -995,6 +1002,50 @@ class PanoramaHealthLog:
             self._lifecycle_ends.pop(next(iter(self._lifecycle_ends)))
         if len(self._pending_native_finals)>64:
             self._pending_native_finals.pop(next(iter(self._pending_native_finals)))
+
+    def _postgame_mvp(self, raw):
+        """A later trophy can enrich one proved terminal roster, never end or switch a game."""
+        if len(raw) > 1600:
+            return
+        try:
+            award = json.loads(raw)
+        except (ValueError, RecursionError):
+            return
+        if not isinstance(award, dict) or type(award.get('version')) is not int or award['version'] != 1:
+            return
+        ident, stamp, name = award.get('matchId'), award.get('sampledAt'), award.get('name')
+        if (not isinstance(ident, str) or not re.fullmatch(r'[1-9][0-9]{7,19}', ident)
+                or not isinstance(name, str) or not name.strip() or len(name) > 160
+                or type(stamp) is not int or not -250 <= time.time_ns() // 1_000_000 - stamp <= 5000):
+            return
+        matches = [(key, final) for key, final in self._lifecycle_ends.items()
+                   if final.get('matchId') == ident and final.get('matchBinding') == 'native-lifecycle-v2'
+                   and final.get('finalEvidence') == 'native-visible-match-end'
+                   and type(final.get('terminalSampledAt')) is int
+                   and 0 <= stamp - final['terminalSampledAt'] <= 180_000]
+        if len(matches) != 1:
+            return
+        key, final = matches[0]
+        teams = final['teams']
+        # The spotlight has a name but no team. Require an unambiguous exact
+        # identity across *both* full rosters, never a partial or aliased name.
+        if (len(teams) != 2 or {t.get('side') for t in teams} != {2, 3}
+                or any(len(t.get('players') or []) != 6 for t in teams)):
+            return
+        players = [player for team in teams for player in team['players']]
+        if any(not isinstance(p, dict) or not p.get('name') or p.get('mvpRank') == 1 for p in players):
+            return
+        found = [p for p in players if p['name'] == name]
+        if len(found) != 1:
+            return
+        player = found[0]
+        if (player.get('mvpRank') or not player.get('heroId')
+                or 'heroId' in award and (type(award['heroId']) is not int or str(award['heroId']) != str(player['heroId']))):
+            return
+        ranked = {**player, 'mvpRank': 1, 'statisticsSources': {**(player.get('statisticsSources') or {}),
+                                                              'mvpRank': 'panorama'}}
+        teams = [{**team, 'players': [ranked if p is player else p for p in team['players']]} for team in teams]
+        self._store_native_terminal(key, ident, {**final, 'teams': teams, 'sampledAt': max(stamp, final['sampledAt'])})
 
     def _route_native_lifecycle(self, packet, stream, kind, now):
         generation=packet.get('matchLifecycle')
@@ -1089,6 +1140,8 @@ class PanoramaHealthLog:
             if generation < previous.get('generation',-1) or stamp < previous.get('sampledAt',-1):
                 return
             state = {key:packet[key] for key in ('stream','generation','sampledAt','enabled','visible','ended')}
+            if not state['ended'] and packet.get('ingameHudVisible') is True:
+                state['ingameHudVisible'] = True
             terminal = packet.get('terminalUntil')
             if (state['enabled'] and not state['ended'] and type(terminal) is int and
                     stamp < terminal <= stamp+8000 and terminal > wall):
@@ -1113,6 +1166,7 @@ class PanoramaHealthLog:
                 if self._minimap_state is not None:
                     self._minimap_state.update(ended=True,visible=False)
                     self._minimap_state.pop('terminalUntil',None)
+                    self._minimap_state.pop('ingameHudVisible', None)
                     self._minimap_state_time = now
             return
         if kind == 'rift':

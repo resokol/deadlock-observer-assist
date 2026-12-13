@@ -29,11 +29,17 @@
         return cards.length <= keys.length ? cards : [];
     }
 
+    function showPortraits(portraits, original) {
+        for (const {panel, opacity} of portraits) {
+            if (!panel.IsValid()) continue;
+            if (original && !opacity && panel.ClearPropertyFromCode) panel.ClearPropertyFromCode('opacity');
+            else panel.style.opacity = original ? opacity : '0.0';
+        }
+    }
+
     function remove(marker) {
         const {portraits, label} = bindings.get(marker);
-        for (const {panel, opacity} of portraits) {
-            if (panel.IsValid()) panel.style.opacity = opacity;
-        }
+        showPortraits(portraits, true);
         if (label && label.IsValid()) label.DeleteAsync(0);
         bindings.delete(marker);
     }
@@ -282,7 +288,16 @@
 
         publishPositions(map, slots);
         if (!local) {
-            for (const {identity, label} of bindings.values()) {
+            // Keep the learned marker/slot pairs and calibration even when
+            // the operator temporarily wants the original portraits.
+            const stock = root.GetAttributeString?.('doa_ingame_hud', '0') === '1';
+            for (const binding of bindings.values()) {
+                const {identity, label, portraits} = binding;
+                if (!!binding.stock !== stock) {
+                    label.visible = !stock;
+                    showPortraits(portraits, stock);
+                    binding.stock = stock;
+                }
                 const [key] = slots.get(identity);
                 if (label.text !== key) label.text = key;
             }

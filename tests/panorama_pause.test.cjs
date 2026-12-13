@@ -44,7 +44,7 @@ function panel(id, children = []) {
     return result;
 }
 
-function spectatorHud(pauseChildren) {
+function spectatorHud(pauseChildren, config = {}) {
     let now = 1000;
     const map = panel('minimap_persp');
     const pregamePause = panel('PausedGameContainer');
@@ -69,18 +69,84 @@ function spectatorHud(pauseChildren) {
         }
         return collect(hud);
     };
-    vm.runInNewContext(script, {Date: {now: () => now}, $: {
+    const snapshots = [], attributes = new Map(), bindings = [], diagnostics = [];
+    let menu = false, spectating = false;
+    root.SetAttributeString = (k, v) => attributes.set(k, v);
+    root.GetAttributeString = (k, d) => attributes.get(k) ?? d;
+    root.BHasClass = c => menu && c === 'InEscapeMenu';
+    map.BHasClass = c => spectating && c === 'TeamSpectator';
+    const code = config.key ? fs.readFileSync(path.join(__dirname, '../observer_assist/panorama/native_hud_elements.js'), 'utf8') +
+        '\n' + script.replace('const nativeHudOptions = null;', 'const nativeHudOptions = ' +
+            JSON.stringify({ingameHudKey:config.key, elements:{}}) + ';') : script;
+    vm.runInNewContext(code, {Date: {now: () => now}, $: {
         GetContextPanel: () => root,
         Schedule: (_, next) => { tick = next; },
-        Msg: () => {},
+        RegisterKeyBind: (...args) => { if (config.failed) return false; bindings.push(args); },
+        Msg: message => {
+            if (message.includes('diagnostic') || message.includes('key unavailable')) diagnostics.push(message);
+            const prefix = '[DOA-TELEMETRY-PART] ';
+            if (message.startsWith(prefix)) {
+                const packet = JSON.parse(message.slice(prefix.length));
+                if (packet.total === 1) snapshots.push(JSON.parse(packet.part));
+            }
+        },
     }});
-    return {hud, map, pauseParent, pregame, mainSibling, crosshair, alive, tick: () => {
+    return {hud, map, pauseParent, pregame, mainSibling, crosshair, alive, bindings, diagnostics,
+        state: () => snapshots.filter(p => p.kind === 'minimap-state').at(-1),
+        spectate: value => { spectating = value; }, menu: value => { menu = value; },
+        tick: () => {
         now += 250;
         const next = tick;
         tick = undefined;
         next();
     }, leave: () => { observedName = ''; }, enter: () => { observedName = 'Next match'; }};
 }
+
+test('Num 0 restores the original panels and returns to broadcast without changing camera', () => {
+    const g = spectatorHud([], {key:'key_pad_0'});
+    g.mainSibling.style.opacity = '0.72';
+    g.tick();
+    assert.equal(g.bindings.length, 0);
+    g.spectate(true);
+    g.tick();
+    assert.deepEqual(g.diagnostics, []);
+    assert.equal(g.bindings.length, 1);
+    const [context, key, press] = g.bindings[0];
+    assert.equal(context, '');
+    assert.equal(key, 'key_pad_0');
+    assert.equal(g.mainSibling.style.opacity, '0.0');
+    g.menu(true); press(); g.tick();
+    assert.equal(g.state().ingameHudVisible, undefined);
+    g.menu(false); press(); press(); g.tick();
+    assert.equal(g.state().ingameHudVisible, true);
+    assert.equal(g.mainSibling.style.opacity, '0.72');
+    assert.equal(g.crosshair.style.opacity, '');
+    g.enter(); g.tick();
+    assert.equal(g.state().ingameHudVisible, true);
+    press(); g.tick();
+    assert.equal(g.mainSibling.style.opacity, '0.0');
+    assert.equal(g.state().ingameHudVisible, undefined);
+    press(); g.tick();
+    const end = panel('MatchEnd');
+    end.paneltype = 'CitadelHudMatchEnd';
+    end.BHasClass = c => ['ShowMatchEnd','MatchFinished','Team1Victory'].includes(c);
+    g.hud.add(end); g.tick();
+    assert.equal(g.state().ended, true);
+    assert.equal(g.state().ingameHudVisible, undefined);
+    assert.equal(g.bindings.length, 1);
+    assert.deepEqual(g.diagnostics, []);
+});
+
+test('missing or unavailable game key leaves the existing broadcast mask active', () => {
+    for (const config of [{}, {key:'key_f9',failed:true}]) {
+        const g = spectatorHud([], config);
+        g.spectate(true); g.tick(); g.tick();
+        assert.equal(g.bindings.length, 0);
+        assert.equal(g.diagnostics.length, config.failed ? 1 : 0);
+        assert.equal(g.mainSibling.style.opacity, '0.0');
+        assert.equal(g.state().ingameHudVisible, undefined);
+    }
+});
 
 test('keeps the actual match pause and minimap with the stock duplicate countdown ID', () => {
     const nativePause = panel('PausedGameContainer');

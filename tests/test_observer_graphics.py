@@ -206,6 +206,37 @@ def test_capture_dialog_accepts_a_single_valid_pressed_combination():
         dialog.close()
 
 
+def test_ingame_key_capture_is_separate_from_windows_shortcuts(tmp_path):
+    from PySide6.QtCore import QSettings, QTimer, Qt
+    from PySide6.QtTest import QTest
+    from observer_assist.live_stats_panel import LiveStatsPanel
+    from observer_assist.observer_graphics import DEFAULT_BINDINGS
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    settings.setValue('observerGraphicsEnabled', False)
+    panel = LiveStatsPanel(settings, Mock())
+    try:
+        assert panel.ingame_hud.text().endswith('Num 0')
+        def choose():
+            dialog = app.activeModalWidget()
+            for mods in (Qt.KeyboardModifier.NoModifier,
+                         Qt.KeyboardModifier.KeypadModifier | Qt.KeyboardModifier.ControlModifier):
+                QTest.keyClick(dialog, Qt.Key.Key_4, mods)
+            QTest.keyClick(dialog, Qt.Key.Key_8, Qt.KeyboardModifier.KeypadModifier)
+        QTimer.singleShot(0, choose)
+        panel.ingame_hud.click()
+        assert panel.ingame_hud.text().endswith('Num 8')
+        assert settings.value('observerGraphicsBindings/ingameHud') == 'Num 8'
+        assert panel.graphics.configured_bindings == DEFAULT_BINDINGS
+        settings.setValue('observerGraphicsBindings/ingameHud', 'key_0')
+        assert panel.graphics.ingame_hud_key == 'Num 0'
+        panel._reset_hotkeys()
+        assert not settings.contains('observerGraphicsBindings/ingameHud')
+    finally:
+        panel.stop()
+        panel.close()
+
+
 def test_live_stats_quick_bind_persists_the_pressed_combination(tmp_path):
     from PySide6.QtCore import QSettings, QTimer, Qt
     from PySide6.QtTest import QTest

@@ -754,7 +754,7 @@ const nativeHudOptions = null;
                 hideWarning = remaining > 15 && remaining <= 20;
             }
         }
-        updateRiftWarningMarker(minimap, hideWarning);
+        updateRiftWarningMarker(minimap, !ingameHudVisible && hideWarning);
         if (changed || now - lastRiftPacket >= 500) {
             logJson('[DOA-TELEMETRY] ', {version:1,kind:'rift',stream:session,rift,matchLifecycle,
                 ...(identityPending ? {identityPending:true} : {}),...(matchIdentity ? {matchId:matchIdentity} : {})});
@@ -1430,9 +1430,12 @@ const nativeHudOptions = null;
     }
 
     function directorReady(top, selected, switching) {
-        if (!top || !selected?.player || switching || matchEnded) return false;
+        return !!top && !!selected?.player && !switching && !matchEnded && spectatorInputReady(top);
+    }
+
+    function spectatorInputReady(top) {
         // The native Escape/settings classes are on ancestors of the HUD.
-        // Never send camera keys while this local UI owns input.
+        // Leave typed input to the game and ignore both camera and HUD shortcuts here.
         for (let panel = top; validPanel(panel); panel = panel.GetParent?.()) {
             if (['InEscapeMenu','SettingsVisible','InHideout'].some(c => panel.BHasClass?.(c))) return false;
         }
@@ -1443,6 +1446,56 @@ const nativeHudOptions = null;
         if (validPanel(chat) && (chat.HasKeyFocus?.() || chat.HasDescendantKeyFocus?.() ||
                 chat.FindChildTraverse?.('ChatInput')?.HasKeyFocus?.())) return false;
         return true;
+    }
+
+    let ingameHudVisible = false;
+    let ingameHudLifecycle = 0;
+    let hudKeyRegistered = false;
+    let lastHudKey = -Infinity;
+
+    function setIngameHud(visible) {
+        ingameHudVisible = visible;
+        ingameHudLifecycle = matchLifecycle;
+        nextHudRefresh = nextMinimapUpdate = nextRiftCheck = 0;
+        // The numbers and the status logo are owned by separate Panorama scripts.
+        const value = visible ? '1' : '0';
+        root.SetAttributeString?.('doa_ingame_hud', value);
+        let common = root;
+        for (let i = 0; i < 12 && validPanel(common.GetParent?.()); i++) common = common.GetParent();
+        if (common !== root) common.SetAttributeString?.('doa_ingame_hud', value);
+    }
+
+    function toggleIngameHud(event) {
+        if (!validPanel(root) || matchEnded || !validPanel(matchMap) || !isSpectating(matchMap) ||
+                (root.GetAttributeString && root.GetAttributeString('doa_hud_key_owner', session) !== session) ||
+                !spectatorInputReady(matchMap)) return;
+        const now = Date.now();
+        if (activeMinimap(now) !== matchMap) return;
+        const repeat = event?.repeat === true || now - lastHudKey < 240;
+        lastHudKey = now;
+        if (repeat) return;
+        // The next sampler tick applies the original mask or restores the saved
+        // inline styles, and publishes the same choice to every live renderer.
+        setIngameHud(!ingameHudVisible);
+    }
+
+    function syncIngameHud(minimap) {
+        const key = nativeHudOptions?.ingameHudKey;
+        if (!key) return;
+        if (ingameHudVisible && (matchEnded || ingameHudLifecycle !== matchLifecycle)) setIngameHud(false);
+        if (hudKeyRegistered || !isSpectating(minimap) || matchEnded) return;
+        hudKeyRegistered = true;
+        try {
+            setIngameHud(false);
+            root.SetAttributeString?.('doa_hud_key_owner', session);
+            if (typeof $.RegisterKeyBind !== 'function' || $.RegisterKeyBind('', key, toggleIngameHud) === false) {
+                $.Msg('[DOA-PANORAMA] HUD key unavailable: ' + key);
+                return;
+            }
+            $.Msg('[DOA-PANORAMA] HUD key registered: ' + key);
+        } catch (error) {
+            $.Msg('[DOA-PANORAMA] HUD key unavailable: ' + String(error));
+        }
     }
 
     function publishFrame(top, selected, now, switching = false, hud = null) {
@@ -1494,6 +1547,7 @@ const nativeHudOptions = null;
     }
 
     function terminalMinimap(minimap, hud, top, end, now) {
+        syncIngameHud(minimap);
         const enabled = nativeHudOptions?.elements?.minimap !== false;
         const sameHud = matchHud === hud;
         const seconds = clockSeconds(labelText(top?.FindChildTraverse('GameTime')));
@@ -1514,7 +1568,7 @@ const nativeHudOptions = null;
                 terminalMapUntil = now + 8000;
             }
         }
-        if (!enabled || !sameHud || matchEnded || terminalMapUntil === null || now >= terminalMapUntil) {
+        if (ingameHudVisible || !enabled || !sameHud || matchEnded || terminalMapUntil === null || now >= terminalMapUntil) {
             restoreTerminalMap();
             if (matchEnded || now >= terminalMapUntil) terminalMapUntil = null;
             return minimap;
@@ -1548,7 +1602,8 @@ const nativeHudOptions = null;
         const visible = enabled && !matchEnded && renderedMinimap(minimap);
         const until = enabled && !matchEnded && terminalMapUntil !== null && now < terminalMapUntil
             ? terminalMapUntil : undefined;
-        const state = {generation:minimapGeneration,enabled,visible,ended:matchEnded,...(until ? {terminalUntil:until} : {})};
+        const state = {generation:minimapGeneration,enabled,visible,ended:matchEnded,
+            ...(ingameHudVisible ? {ingameHudVisible:true} : until ? {terminalUntil:until} : {})};
         const key = JSON.stringify(state);
         if (key === lastMinimapState && now-lastMinimapStateAt < 250) return;
         lastMinimapState = key;
@@ -1660,9 +1715,9 @@ const nativeHudOptions = null;
             publishMinimapState(minimap,now);
             updateNativeFeed(minimap, top, now);
             updateMidBoss(minimap, top, now);
-            updateSpectatorMinimap(minimap, now);
+            updateSpectatorMinimap(ingameHudVisible ? null : minimap, now);
             updateRift(minimap, top, now);
-            updateHud(minimap, !!player || nativeHudOptions && minimap?.IsValid() && (isSpectating(minimap) || terminalMapStyles.size > 0), now);
+            updateHud(ingameHudVisible ? null : minimap, !!player || nativeHudOptions && minimap?.IsValid() && (isSpectating(minimap) || terminalMapStyles.size > 0), now);
             const spectating = minimap?.IsValid() && isSpectating(minimap);
             // A disappearing target label alone is not a camera change while
             // the native roster still identifies the observed spectator target.

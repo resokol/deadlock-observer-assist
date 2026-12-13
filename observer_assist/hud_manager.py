@@ -37,7 +37,7 @@ from .observer_graphics import analytics_interval
 from .observer_fade import observer_fade_ms
 from .numeric_input import install_numeric_wheel_filter
 from .minimap_local import LocalMinimapOverlay
-from .native_hud_config import NATIVE_HUD_ELEMENTS, normalize_native_hud_options
+from .native_hud_config import INGAME_HUD_KEYS, NATIVE_HUD_ELEMENTS, normalize_native_hud_options
 from .panorama_health import PanoramaHealthLog
 from .panorama_mount import PanoramaConflict
 from .panorama_hud_mode import PanoramaTelemetryServer
@@ -1159,6 +1159,9 @@ class HudManager(QWidget):
         native_options = normalize_native_hud_options(native)
         if native_options or contour or selective or options.get('panorama_health') or options.get('minimap_numbers'):
             options['native_hud'] = {**(native_options or {}), 'customMinimapBackdrop': contour}
+            if (not self._json_only and options.get('panorama_health')
+                    and self.settings.value('observerGraphicsEnabled', True, type=bool)):
+                options['native_hud']['ingameHudKey'] = INGAME_HUD_KEYS[self.live_stats.graphics.ingame_hud_key]
         return selective, options
 
     def _native_controls(self):
@@ -1498,7 +1501,9 @@ class HudManager(QWidget):
         mode = 'off' if self._json_only else self.minimap_numbers.currentData()
         markers = ()
         if self._health_log is not None and mode != 'off' and self.minimap_for_observer.isChecked():
-            markers = self._health_log.minimap_markers()
+            state = self._health_log.minimap_state()
+            if not isinstance(state, dict) or state.get('ingameHudVisible') is not True:
+                markers = self._health_log.minimap_markers()
         message = ''
         try:
             if markers and self._local_minimap is None:

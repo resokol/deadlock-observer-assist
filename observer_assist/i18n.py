@@ -1269,6 +1269,11 @@ URL живого предпросмотра скопирован.	Live preview U
 Нет полного состава двух сторон текущего матча.	The current match does not have two complete rosters.
 Нет состава обеих сторон матча.	Rosters for both sides are required.
 Нужен локальный IPv4-адрес, не общий адрес сети или Интернет.	Enter a local IPv4 address, not a network or Internet address.
+Игровой HUD / Эфир	In-game HUD / Broadcast
+Нажмите Num 0–9 с включённым Num Lock или F1–F12 без модификаторов. Esc — отмена.	Press Num 0–9 with Num Lock on or F1–F12 without modifiers. Esc cancels.
+В Deadlock переключает игровой HUD и эфирный вид. Изменения действуют со следующего запуска игры.	Switch between the in-game HUD and the broadcast HUD in Deadlock. Changes apply on the next game launch.
+Клавиша игрового HUD сохранена. Изменения действуют со следующего запуска игры.	In-game HUD key saved. Changes apply on the next game launch.
+Некорректная клавиша игрового HUD.	Invalid in-game HUD key.
 Обновить графику	Refresh graphics
 Обновить графику · Alt+R	Refresh graphics · Alt+R
 Обновления	Updates
@@ -1681,6 +1686,7 @@ TEMPLATES.update({
     'Уменьшить · {name}': 'Decrease · {name}',
     'Увеличить · {name}': 'Increase · {name}',
     'Живой предпросмотр: {title}': 'Live preview: {title}',
+    'Игровой HUD / Эфир · {key}': 'In-game HUD / Broadcast · {key}',
     'Назначить горячую клавишу: {name}': 'Assign hotkey: {name}',
     'Матч #{id} сохранён в турнире.': 'Match #{id} saved in the tournament.',
     '{name} · {teams} команд · {matches} матчей': '{name} · {teams} teams · {matches} matches',

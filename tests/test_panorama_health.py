@@ -731,6 +731,33 @@ def test_minimap_lifecycle_packet_is_independent_of_roster_and_clears_at_native_
     assert reader.minimap_state() is None
 
 
+def test_ingame_hud_is_transient_and_does_not_depend_on_minimap_visibility(tmp_path, monkeypatch):
+    import observer_assist.panorama_health as ph
+    path = tmp_path / 'console.log'
+    path.touch()
+    tick = [1.]
+    monkeypatch.setattr(ph.time, 'monotonic', lambda: tick[0])
+    monkeypatch.setattr(ph.time, 'time_ns', lambda: 100000 * 1_000_000)
+    reader = PanoramaHealthLog(path)
+    def submit(**fields):
+        packet = dict(version=1, stream='s', kind='minimap-state', sampledAt=100000,
+                      generation=2, enabled=False, visible=False, ended=False, ingameHudVisible=True)
+        with path.open('a') as log:
+            log.write('[DOA-TELEMETRY] ' + json.dumps({**packet, **fields}) + '\n')
+        reader.poll()
+        return (reader.minimap_state() or {}).get('ingameHudVisible')
+    assert submit(sampledAt=98000) is None
+    assert submit(ingameHudVisible='true') is None
+    assert submit() is True
+    assert submit(generation=1, ingameHudVisible=False) is True
+    assert submit(ingameHudVisible=False) is None
+    assert submit() is True
+    assert submit(kind='match-end', matchEnded=True) is None
+    assert submit(generation=3) is True
+    tick[0] += 2
+    assert reader.minimap_state() is None
+
+
 def test_visible_terminal_winner_and_verified_live_roster_propagate(tmp_path):
     path=tmp_path/'console.log';path.touch();reader=PanoramaHealthLog(path)
     def append(kind, **values):

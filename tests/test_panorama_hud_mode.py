@@ -498,3 +498,42 @@ def test_editor_minimap_reference_is_preview_only_and_draft_options_change_pixel
         assert np.count_nonzero(transparent[:,:,3]) < np.count_nonzero(contour[:,:,3]) < np.count_nonzero(full[:,:,3])
         assert not np.array_equal(numbered,contour)
         with pytest.raises(HTTPError):urlopen(route,timeout=3)
+
+
+def test_graphics_uses_native_patron_names_without_manufacturing_hp():
+    from observer_assist.panorama_hud_mode import _with_patron_names
+    readings = {'2':{'phase':1,'current':11503,'maximum':12000}, '3':{'phase':0,'percent':66}}
+    state = {'patronHealth':readings}
+    result = _with_patron_names(state)
+    assert result['patronHealth'] == {'2':dict(readings['2'],patron='king'),
+                                       '3':dict(readings['3'],patron='archmother')}
+    assert all('patron' not in item for item in readings.values())
+    assert _with_patron_names(result) is result
+    reversed_sides = {'patronHealth':{'3':{'patron':'king','percent':55}},
+                      'objectiveBars':[{'side':2,'kind':'patron','percent':12}]}
+    assert _with_patron_names(reversed_sides)['patronHealth'] == {
+        '2':{'patron':'archmother'}, '3':{'patron':'king','percent':55}}
+    for unchanged in ({}, {'objectiveBars':[{'kind':'walker','side':2}]},
+                      {'patronHealth':{'2':{'unavailable':True}}}):
+        assert _with_patron_names(unchanged) is unchanged
+
+
+def test_native_toggle_changes_live_stream_only_and_preserves_settings(tmp_path):
+    from contextlib import closing
+    from observer_assist.hud_packages import HudPackages
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    packages = HudPackages(tmp_path/'packages')
+    with closing(PanoramaTelemetryServer(port=0, packages=packages)) as server:
+        before = server._state('deadlock-default', False)
+        initial = server._revision
+        server.set_minimap_state({'ingameHudVisible':True})
+        assert server._revision == initial + 1
+        assert server._state('deadlock-default', False)['ingameHudVisible'] is True
+        assert 'ingameHudVisible' not in server._state('deadlock-default', True)
+        server.set_minimap_state({'ingameHudVisible':True})
+        assert server._revision == initial + 1
+        server.set_minimap_state(None)
+        assert server._revision == initial + 2
+        after = server._state('deadlock-default', False)
+        assert 'ingameHudVisible' not in after
+        assert after['settings'] == before['settings']

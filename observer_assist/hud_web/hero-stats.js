@@ -10,7 +10,7 @@ const signed = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0, signDi
 const percentage = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 });
 const format = (value, formatter = number) => Number.isFinite(value) ? formatter.format(value) : '—';
 const historyColumns = [
-    ['Матчи', 'matches', number], ['Винрейт', 'winRate', percentage], ['Урон / матч', 'avgHeroDamage', number],
+    ['Матчи', 'matches', number], ['Винрейт', 'kdaShare', percentage], ['Урон / матч', 'avgHeroDamage', number],
     ['Души / мин', 'soulsPerMinute', number], ['Хедшоты', 'headshotRate', percentage],
     ['Точность', 'accuracy', percentage],
 ];
@@ -90,6 +90,13 @@ function teamTable(team, title) {
         row.insertCell().append(identity);
         for (const [, field, formatter] of historyColumns) {
             const cell = row.insertCell();
+            if (field === 'kdaShare') {
+                const stats = player.history?.confirmedStats;
+                cell.textContent = format(stats?.kdaShare, formatter);
+                cell.title = '(ΣK + ΣA) / (ΣK + ΣD + ΣA)' +
+                    (Number.isInteger(stats?.kdaSamples) ? ' · ' + stats.kdaSamples + '/' + player.history.matches : '');
+                continue;
+            }
             cell.textContent = format(player.history?.[field], formatter);
             if (player.history?.samples || player.history?.matches) {
                 const samples = field === 'soulsPerMinute' ? player.history.soulsSamples : player.history.shotSamples?.[field];

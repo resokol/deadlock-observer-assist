@@ -260,7 +260,7 @@ def test_manager_passes_the_selected_mode_and_remembers_it(app, settings, monkey
         assert not window.selective_hud.isChecked()
         window.selective_hud.click()
         window.launch_button.click()
-        start.assert_called_once_with(True, panorama_health=True, native_hud={'customMinimapBackdrop': False})  # The custom HUD renders structures from telemetry.
+        start.assert_called_once_with(True, panorama_health=True, native_hud={'customMinimapBackdrop': False, 'ingameHudKey': 'key_pad_0'})  # The custom HUD renders structures from telemetry.
         assert 'Steam' in window.status.text()
     finally:
         window.close()
@@ -270,6 +270,24 @@ def test_manager_passes_the_selected_mode_and_remembers_it(app, settings, monkey
         assert reopened.selective_hud.isChecked()
     finally:
         reopened.close()
+
+
+def test_ingame_hud_key_is_read_on_launch_only_in_graphics_mode(app, settings, tmp_path):
+    settings.setValue('observerGraphicsEnabled', False)
+    window = HudManager(settings, hud_directory=tmp_path / 'huds')
+    try:
+        assert 'ingameHudKey' not in window._full_launch_options()[1]['native_hud']
+        panel = window.live_stats
+        panel.graphics_enabled.setChecked(True)
+        assert window._full_launch_options()[1]['native_hud']['ingameHudKey'] == 'key_pad_0'
+        panel.graphics.set_binding('ingameHud', 'F9')
+        assert window._full_launch_options()[1]['native_hud']['ingameHudKey'] == 'key_f9'
+        panel._reset_hotkeys()
+        assert window._full_launch_options()[1]['native_hud']['ingameHudKey'] == 'key_pad_0'
+        window._json_only = True
+        assert 'ingameHudKey' not in window._full_launch_options()[1]['native_hud']
+    finally:
+        window.close()
 
 
 def test_manager_passes_battle_report_colors_to_panorama(app, settings, monkeypatch, tmp_path):
@@ -294,6 +312,7 @@ def test_manager_passes_battle_report_colors_to_panorama(app, settings, monkeypa
         manager.launch_button.click()
         start.assert_called_once_with(False, panorama_health=True, native_hud={
             'minimapBackground': True, 'elements': {}, 'customMinimapBackdrop': False,
+            'ingameHudKey': 'key_pad_0',
             'minimapTeamColors': {'left': '#da2222', 'right': '#266baa'}, 'nativeMinimapColors': True,
         })
         assert manager.minimap_colors.currentData() == 'native'
@@ -315,7 +334,7 @@ def test_manager_remembers_the_minimap_number_mode(app, settings, monkeypatch):
         window.minimap_numbers.setCurrentIndex(window.minimap_numbers.findData('replace'))
         window.minimap_for_observer.setChecked(False)
         window.launch_button.click()
-        start.assert_called_once_with(False, panorama_health=True, minimap_numbers='replace', native_hud={'customMinimapBackdrop': False})
+        start.assert_called_once_with(False, panorama_health=True, minimap_numbers='replace', native_hud={'customMinimapBackdrop': False, 'ingameHudKey': 'key_pad_0'})
     finally:
         window.close()
 
@@ -338,7 +357,7 @@ def test_manager_can_exclude_minimap_labels_from_broadcast(app, settings, monkey
         window.minimap_in_broadcast.setChecked(False)
         window.minimap_for_observer.setChecked(False)
         window.launch_button.click()
-        start.assert_called_once_with(False, panorama_health=True, minimap_numbers='local', native_hud={'customMinimapBackdrop': False})
+        start.assert_called_once_with(False, panorama_health=True, minimap_numbers='local', native_hud={'customMinimapBackdrop': False, 'ingameHudKey': 'key_pad_0'})
     finally:
         window.close()
 
@@ -1204,7 +1223,7 @@ def test_data_only_launch_uses_telemetry_pack_and_stock_minimap(app, settings, m
     game = tmp_path / 'game' / 'citadel'
     game.mkdir(parents=True)
     (game / 'gameinfo.gi').write_bytes(b'GameInfo { FileSystem { SearchPaths { Game citadel Game core } } }')
-    bundled = tmp_path / 'ModManager' / 'HUD-Player-Positions-and-Stats-r14.vpk'
+    bundled = tmp_path / 'ModManager' / 'HUD-Player-Positions-and-Stats-r15.vpk'
     build(bundled)
     monkeypatch.setattr(panorama_mount, 'standalone_pack', lambda: bundled, raising=False)
     monkeypatch.setattr(steam, 'sys', SimpleNamespace(platform='win32'))

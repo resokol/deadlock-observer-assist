@@ -1,5 +1,9 @@
 # HUD Manager data export — schema v1
 
+HUD 0.4.100 and Stat 1.0.92 also accept a late native trophy from the game's separate post-game page. Its own Match ID, full confirmed roster, unique exact name and any supplied hero ID must agree. The event only updates an existing final. It cannot change a winner, player counters or inventory. Both `mvp` exports use the whole row of the same selected player. An estimate can agree across both exports and still differ from the actual trophy. In the compact export, `matches[].winning_side` uses team numbers 1 and 2. `last_match.players[].side` and `mvp.side` use game sides 2 and 3.
+
+The optional Alt+2 display value `history.confirmedStats.kdaShare` uses summed kills and assists divided by total K+D+A across confirmed games with complete counters. Zero actions yield a missing percentage. The header and `history.winRate` keep the fraction of games won. This changes neither the stored statistics nor the public match, POV or Sheets schemas.
+
 HUD 0.4.99 and Stat 1.0.92 retain the optional integer `mvpRank` in the final player records inside `hud_game_finals.payload` and `hud_final_matches.payload`. The bound post-game board and coordinator metadata (`match_info.players[].mvp_rank`) can supply the award. Only a single Rank1 selects the official MVP. A missing or ambiguous award keeps the existing estimate until confirmation. Corrections apply to the same match and player. SQLite columns, the MVP dataset and Sheets columns stay unchanged.
 
 For urn delivery, `actor` and `actorSide` identify the confirmed carrier at delivery. An observed pickup can supply `durationSeconds`. Late label corrections retain the event ID and time. The spectator target is independent of the delivery. Events after a verified match end are excluded.

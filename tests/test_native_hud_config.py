@@ -152,3 +152,33 @@ if (wantsMinimapOnly) for (const panel of nativeHealth) desired.add(panel);
         code = read_resource(read_vpk(out,None)[ADDON_SCRIPT])[1][b'DATA']
         assert (b'show.push(panel)' in code) is stock
         assert (b'desired.add(panel)' in code) is not stock
+
+
+def test_ingame_key_allowlist_and_persistent_postgame_reader(tmp_path, monkeypatch):
+    from observer_assist import panorama_mount
+    from observer_assist.build_panorama_health import MATCH_SCRIPT, compose_sampler, with_postgame_reader
+    from observer_assist.native_hud_config import normalize_native_hud_options
+    from tools.build_standalone_stats_mod import build
+    for invalid in ['0', 'key_0', 'key_pad_10', 'key_f13', 'key_pad_0;echo', True, {}]:
+        with pytest.raises(ValueError):
+            normalize_native_hud_options({'ingameHudKey':invalid})
+    for key in ('key_pad_0','key_pad_9','key_f12'):
+        assert normalize_native_hud_options({'ingameHudKey':key})['ingameHudKey'] == key
+
+    monkeypatch.setattr(panorama_mount, '_configured_directory', lambda: tmp_path / 'cache')
+    source = tmp_path / 'stock.vpk'
+    write_vpk(source, {ADDON_SCRIPT: write_resource(8, {b'DATA':compose_sampler(True, 'overlay')}),
+                       MATCH_SCRIPT: write_resource(8, {b'DATA': b'// legacy overlay'})})
+    full = panorama_mount._configure_pack(source, {'ingameHudKey':'key_pad_0'}, None)
+    unbound = panorama_mount._configure_pack(source, None, None)
+    data = tmp_path / 'data.vpk'
+    build(data)
+    for path in (full, unbound, data):
+        files = read_vpk(path, None)
+        host = read_resource(files[MATCH_SCRIPT])[1][b'DATA']
+        assert host.count(b'[DOA-POSTGAME-MVP]') == 1
+        assert with_postgame_reader(host) == host
+        main = read_resource(files[ADDON_SCRIPT])[1][b'DATA']
+        assert (b'"ingameHudKey":"key_pad_0"' in main) == (path == full)
+        if path == data:
+            assert b'RegisterKeyBind' not in main and b'RegisterKeyBind' not in host

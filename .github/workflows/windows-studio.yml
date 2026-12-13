@@ -1,7 +1,7 @@
 name: Build and verify Windows HUD and Stat Managers
 on:
   push:
-    branches: [release/hud-0499-stat-1092]
+    branches: [release/hud-04100]
 permissions:
   contents: read
 jobs:
@@ -88,13 +88,14 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-HUD-0.4.99
+          name: Deadlock-HUD-0.4.100
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
   package-stat:
+    if: github.ref_name != 'release/hud-04100'
     runs-on: windows-2025
     timeout-minutes: 35
     steps:

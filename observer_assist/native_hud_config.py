@@ -16,14 +16,21 @@ NATIVE_HUD_ELEMENTS = (
     'minimap', 'topBar', 'health', 'abilities', 'items', 'stats', 'killFeed',
     'spectatorControls', 'announcements', 'chat', 'objectiveHealth', 'passiveItems', 'activeItems',
 )
+# Only these verified Panorama input names can enter a managed game pack.
+INGAME_HUD_KEYS = {**{f'Num {n}': f'key_pad_{n}' for n in range(10)},
+                   **{f'F{n}': f'key_f{n}' for n in range(1, 13)}}
+DEFAULT_HUD_KEY = 'Num 0'
 NATIVE_HUD_MARKER = b'const nativeHudOptions = null;'
 
 
 def normalize_native_hud_options(options):
     if options is None:
         return None
-    if not isinstance(options, dict) or options.keys() - {'minimapBackground', 'customMinimapBackdrop', 'elements', 'minimapTeamColors', 'nativeObjectives', 'suppressRiftAnnouncement', 'nativeMinimapColors','objectiveHealthEnabled'}:
+    if not isinstance(options, dict) or options.keys() - {'minimapBackground', 'customMinimapBackdrop', 'elements', 'minimapTeamColors', 'nativeObjectives', 'suppressRiftAnnouncement', 'nativeMinimapColors','objectiveHealthEnabled', 'ingameHudKey'}:
         raise ValueError('Некорректные настройки игрового HUD.')
+    key = options.get('ingameHudKey')
+    if key is not None and key not in INGAME_HUD_KEYS.values():
+        raise ValueError('Некорректная клавиша игрового HUD.')
     background = options.get('minimapBackground', True)
     custom_backdrop = options.get('customMinimapBackdrop', True)
     elements = options.get('elements', {})
@@ -40,10 +47,12 @@ def normalize_native_hud_options(options):
                                any(not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value)
                                    for value in colors.values())):
         raise ValueError('Некорректные цвета команд на миникарте.')
-    if background and custom_backdrop and not elements and colors is None and not objectives and not suppress_rift and not native_minimap_colors and objective_health:
+    if key is None and background and custom_backdrop and not elements and colors is None and not objectives and not suppress_rift and not native_minimap_colors and objective_health:
         return None
     normalized = {key: elements[key] for key in NATIVE_HUD_ELEMENTS + PART_KEYS if key in elements}
     result = {'minimapBackground': background, 'elements': normalized}
+    if key is not None:
+        result['ingameHudKey'] = key
     if not custom_backdrop:
         result['customMinimapBackdrop'] = False
     if not objective_health: result['objectiveHealthEnabled']=False
@@ -56,6 +65,39 @@ def normalize_native_hud_options(options):
     if colors is not None:
         result['minimapTeamColors'] = {side: value.lower() for side, value in colors.items()}
     return result
+
+
+def _with_ingame_key(script, resources):
+    """Update the corresponding blocks in prebuilt Windows graphics templates."""
+    from .build_panorama_health import MATCH_SCRIPT, read_resource, write_resource
+
+    directory = Path(__file__).parent / 'panorama'
+    def section(data, source, start, end, *, source_start=None):
+        first = data.index(start)
+        pos = source.index(source_start or start)
+        return data[:first] + source[pos:source.index(end, pos)] + data[data.index(end, first):]
+
+    if b'function toggleIngameHud(' not in script:
+        sampler = (directory / 'health_sampler.js').read_text(encoding='utf-8').encode()
+        # Leave the separate POV reader and the installed camera frame hook intact.
+        for start, end in ((b'function directorReady(', b'function publishFrame('),
+                           (b'function terminalMinimap(', b'function sample()'),
+                           (b'let hideWarning = false;', b'if (changed || now - lastRiftPacket'),
+                           (b'previousHud = hud;', b'const spectating = minimap?.IsValid()')):
+            script = section(script, sampler, start, end)
+    if b'function remove(marker)' in script and b'function showPortraits(' not in script:
+        numbers = (directory / 'minimap_numbers.js').read_text(encoding='utf-8').encode()
+        script = section(script, numbers, b'function remove(marker)', b'function bind(marker, card)',
+                         source_start=b'function showPortraits(')
+        script = section(script, numbers, b'publishPositions(map, slots);', b'function sample()')
+    if MATCH_SCRIPT in resources:
+        kind, blocks = read_resource(resources[MATCH_SCRIPT])
+        data = blocks[b'DATA']
+        if b'const hideDefaultLogo = true;' in data and b'function defaultLogo()' in data:
+            logo = (directory / 'match_id.js').read_text(encoding='utf-8').encode()
+            blocks[b'DATA'] = section(data, logo, b'function defaultLogo()', b'function sample()')
+            resources[MATCH_SCRIPT] = write_resource(kind, blocks)
+    return script
 
 
 def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_particle=None, upgrade_reader=False):
@@ -73,7 +115,7 @@ def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_part
     if ADDON_SCRIPT not in resources:
         raise ValueError('Пакет Panorama не поддерживает настройки игрового HUD.')
     kind, blocks = read_resource(resources[ADDON_SCRIPT])
-    from .build_panorama_health import with_hero_reader
+    from .build_panorama_health import MATCH_SCRIPT, with_hero_reader, with_postgame_reader
     script = with_hero_reader(blocks.get(b'DATA', b''))
     if script.count(NATIVE_HUD_MARKER) != 1:
         raise ValueError('Пакет Panorama не поддерживает настройки игрового HUD.')
@@ -93,11 +135,17 @@ def rewrite_native_hud_pack(source, output, options, *, outline=None, empty_part
             if script.count(hide) == script.count(hook) == 1 and b'const nativeHealth =' in script:
                 script = script.replace(hide, b'')
                 script = script.replace(hook, b'for (const panel of nativeHealth) if (!show.includes(panel)) show.push(panel);\n        ' + hook)
+        if normalized.get('ingameHudKey'):
+            script = _with_ingame_key(script, resources)
         script = add_stock_parts(script, normalized['elements'])
         body = json.dumps(normalized, separators=(',', ':'), sort_keys=True).encode('ascii')
         script = script.replace(NATIVE_HUD_MARKER, b'const nativeHudOptions = ' + body + b';', 1)
     blocks[b'DATA'] = script
     resources[ADDON_SCRIPT] = write_resource(kind, blocks)
+    if MATCH_SCRIPT in resources and b'function terminalPlayers(' in script:
+        kind, blocks = read_resource(resources[MATCH_SCRIPT])
+        blocks[b'DATA'] = with_postgame_reader(blocks[b'DATA'])
+        resources[MATCH_SCRIPT] = write_resource(kind, blocks)
     # Override only the damage effect in the temporary graphics pack. No
     # game files, cumulative damage settings or shared number textures change.
     if normalized and normalized['elements'].get('showNativeDamageNumbers') is False:

@@ -6,6 +6,9 @@
     let savedOpacity = '';
 
     function defaultLogo() {
+        let owner = root;
+        for (let i = 0; i < 12 && owner.GetParent?.()?.IsValid?.(); i++) owner = owner.GetParent();
+        if (owner.GetAttributeString?.('doa_ingame_hud', '0') === '1') return null;
         const status = root.FindChildTraverse('ClientStatus');
         const defaultStatus = status && status.FindChildTraverse('DefaultStatus');
         if (!defaultStatus) return null;
@@ -21,7 +24,10 @@
     function updateLogo() {
         const icon = defaultLogo();
         if (icon === hiddenLogo) return;
-        if (hiddenLogo && hiddenLogo.IsValid()) hiddenLogo.style.opacity = savedOpacity;
+        if (hiddenLogo && hiddenLogo.IsValid()) {
+            if (!savedOpacity && hiddenLogo.ClearPropertyFromCode) hiddenLogo.ClearPropertyFromCode('opacity');
+            else hiddenLogo.style.opacity = savedOpacity;
+        }
         hiddenLogo = icon;
         if (icon) {
             savedOpacity = icon.style.opacity || '';

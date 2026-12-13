@@ -190,3 +190,88 @@ def test_terminal_kda_from_panorama_survives_held_cards_and_delayed_relay(tmp_pa
             row=dict(zip(cols,rows[0]))
             assert (row['kills'],row['deaths'],row['assists'])==(11,1,14)
             assert (row['souls'],row['healing'])==(26010,2900)
+
+
+def _trophy_fixture(path, monkeypatch, *, duplicate=False, offset=0):
+    from observer_assist.panorama_health import POSTGAME_MVP_MARKER
+    mid, now = '153717662', 1_798_000_000_000
+    monkeypatch.setattr('observer_assist.panorama_health.time.time_ns', lambda: now * 1_000_000)
+    def award(**overrides):
+        return POSTGAME_MVP_MARKER + json.dumps({**dict(version=1, matchId=mid, sampledAt=now, name='sanya_sniper'),
+                                               **overrides})
+    path.touch()
+    reader = PanoramaHealthLog(path)
+    live = roster(mid, 1, '31:19', now - 2_000 - offset, 'A')
+    live['teams'] = [dict(side=side, players=[dict(name=f'other {side}-{i}', heroId=10*side+i, kills=1,
+                                    deaths=5, assists=3) for i in range(6)]) for side in (2, 3)]
+    live['teams'][1]['players'][0].update(name='empty dreams', heroId=4, hero='LADY GEIST', kills=9,
+        deaths=1, assists=15, heroDamage=39069, objectiveDamage=10674, healing=32389)
+    live['teams'][1]['players'][1].update(name='sanya_sniper', heroId=65, hero='VENATOR', kills=13, deaths=3,
+        assists=22, heroDamage=44217, objectiveDamage=8410, healing=6814, ownedItemIds=[1342610602, 1235347618],
+        inventoryGameSeconds=1879)
+    if duplicate:
+        live['teams'][0]['players'][0]['name'] = 'sanya_sniper'
+    append(path, '[DOA-MATCH-ID] ' + mid, live, award())
+    reader.poll()
+    assert reader.drain_final_matches() == []
+    append(path, payload('match-end', mid, 1, matchEnded=True, finalEvidence='native-visible-match-end',
+                         sampledAt=now-1_000-offset, winningSide=3, gameClock='31:19'))
+    reader.poll()
+    initial, = reader.drain_final_matches()
+    return mid, reader, initial, award, now
+
+
+def test_late_mvp_does_not_finalize_or_rewind_another_match(tmp_path, monkeypatch):
+    from contextlib import closing
+    from observer_assist.hud_match_backup import MatchBackup
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    from stat_manager.history import HistoryStore
+    from stat_manager.stat_manager import MatchState
+    from stat_manager.tournament_exports import compact_final_match_table
+
+    path = tmp_path / 'console.log'
+    mid, reader, initial, award, now = _trophy_fixture(path, monkeypatch)
+    new = '153717666'
+    append(path, '[DOA-MATCH-ID] ' + new, roster(new, 2, '00:13', now-100, 'next'),
+           award(matchId=new), award(name='sanya'), award(heroId=4), award(sampledAt=now-1001),
+           award(sampledAt=now+1000), award(sampledAt=now-7000), award(version=True), award(name=None))
+    reader.poll()
+    assert reader.drain_final_matches() == []
+    append(path, award(), award(), award(name='empty dreams'))
+    reader.poll()
+    corrected, = reader.drain_final_matches()
+    assert reader.match_id == new and reader.telemetry()['matchEnded'] is False
+    assert reader.telemetry()['teams'][0]['players'][0]['name'] == 'next'
+    assert corrected['matchId'] == mid and corrected['gameClock'] == '31:19' and corrected['winningSide'] == 3
+    assert corrected['terminalSampledAt'] == initial['terminalSampledAt']
+    original = initial['teams'][1]['players'][1]
+    assert 'mvpRank' not in original
+    assert corrected['teams'][1]['players'][1] == {**original, 'mvpRank': 1, 'statisticsSources': {'mvpRank':'panorama'}}
+    state = MatchState()
+    state.update(initial)
+    assert state.mvp()[1]['name'] == 'empty dreams'
+    with MatchBackup(tmp_path/'hud.db') as backup, closing(HistoryStore(tmp_path/'stat.db')) as stat, \
+            closing(PanoramaTelemetryServer(port=0, match_backup=backup, winner_metadata=lambda _: None)) as hud:
+        for record, expected in ((initial, 'empty dreams'), (corrected, 'sanya_sniper')):
+            hud.archive_match_final(record)
+            backup.flush()
+            records = backup.game_final_page()['records']
+            assert len(records) == 1
+            stat.ingest_game_final_matches(records)
+            state.apply_final_awards(records[0]['snapshot'])
+            assert state.mvp()[1]['name'] == expected
+            cols, rows = compact_final_match_table(stat, mid, 'mvp', stable=True)
+            result = dict(zip(cols, rows[0]))
+            assert result['name'] == expected
+        assert [result[k] for k in ('kills','deaths','assists','hero_damage')] == [13,3,22,44217]
+        assert json.loads(result['build_item_ids']) == [1342610602, 1235347618]
+        assert len(stat.matches()) == 1
+
+
+def test_ambiguous_names_and_unrelated_history_never_supply_an_mvp(tmp_path, monkeypatch):
+    for i, options in enumerate((dict(duplicate=True), dict(offset=181000), dict(offset=8000))):
+        path = tmp_path / f'{i}.log'
+        _, reader, _, award, now = _trophy_fixture(path, monkeypatch, **options)
+        append(path, award(sampledAt=now - (6000 if i == 2 else 0)))
+        reader.poll()
+        assert reader.drain_final_matches() == []

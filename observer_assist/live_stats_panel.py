@@ -47,14 +47,17 @@ def lan_interfaces():
 
 class HotkeyCaptureDialog(QDialog):
     """One chord, no text entry or extra confirmation."""
-    def __init__(self, title, parent=None):
+    def __init__(self, title, parent=None, *, ingame=False):
         super().__init__(parent)
         self.setWindowTitle('Назначить горячую клавишу')
         self.setModal(True)
         self.sequence = None
+        self.ingame = ingame
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(title))
         self.prompt = QLabel('Нажмите сочетание клавиш с Ctrl, Alt, Shift или Win. Esc — отмена.')
+        if ingame:
+            self.prompt.setText('Нажмите Num 0–9 с включённым Num Lock или F1–F12 без модификаторов. Esc — отмена.')
         self.prompt.setWordWrap(True)
         layout.addWidget(self.prompt)
         self.setMinimumWidth(320)
@@ -66,6 +69,21 @@ class HotkeyCaptureDialog(QDialog):
             return
         if event.isAutoRepeat() or key in (Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Shift,
                                            Qt.Key.Key_Meta, Qt.Key.Key_AltGr):
+            return
+        if self.ingame:
+            keypad = Qt.KeyboardModifier.KeypadModifier
+            if event.modifiers() & ~keypad:
+                return
+            vk = event.nativeVirtualKey()
+            if 0x60 <= vk <= 0x69:
+                self.sequence = f'Num {vk - 0x60}'
+            elif event.modifiers() & keypad and Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
+                self.sequence = 'Num ' + chr(key)
+            elif Qt.Key.Key_F1 <= key <= Qt.Key.Key_F12:
+                self.sequence = 'F' + str(key - Qt.Key.Key_F1 + 1)
+            else:
+                return
+            self.accept()
             return
         if Qt.Key.Key_F1 <= key <= Qt.Key.Key_F24:
             letter = 'F' + str(key - Qt.Key.Key_F1 + 1)
@@ -201,6 +219,11 @@ class LiveStatsPanel(QGroupBox):
         section.hide()
         advanced_layout.addWidget(disclosure)
         advanced_layout.addWidget(section)
+        hud_title = 'Игровой HUD / Эфир'
+        self.ingame_hud = QPushButton()
+        self.ingame_hud.setToolTip('В Deadlock переключает игровой HUD и эфирный вид. Изменения действуют со следующего запуска игры.')
+        self.ingame_hud.clicked.connect(lambda: self._capture_hotkey('ingameHud', hud_title))
+        self._add_hotkey_row(layout, self.ingame_hud, 'ingameHud', hud_title)
         refresh = QPushButton('Обновить графику · Alt+R')
         refresh.clicked.connect(lambda: self.graphics.handle('refresh'))
         self.graphics_buttons['refresh'] = (refresh, 'Обновить графику')
@@ -376,6 +399,7 @@ class LiveStatsPanel(QGroupBox):
             self._status('URL живого предпросмотра скопирован.')
 
     def _update_graphics_labels(self, enabled):
+        self.ingame_hud.setText(f'Игровой HUD / Эфир · {self.graphics.ingame_hud_key}')
         for route, (button, title) in self.graphics_buttons.items():
             active = self.graphics.bindings.get(route)
             configured = self.graphics.configured_bindings[route]
@@ -387,11 +411,12 @@ class LiveStatsPanel(QGroupBox):
     def _capture_hotkey(self, action, title):
         try:
             with self.graphics.capture_keys():
-                dialog = HotkeyCaptureDialog(title, self)
+                dialog = HotkeyCaptureDialog(title, self, ingame=action == 'ingameHud')
                 accepted = dialog.exec() == QDialog.DialogCode.Accepted
             if accepted:
                 self.graphics.set_binding(action, dialog.sequence)
-                self._status('Горячая клавиша сохранена.')
+                self._status('Клавиша игрового HUD сохранена. Изменения действуют со следующего запуска игры.'
+                             if action == 'ingameHud' else 'Горячая клавиша сохранена.')
         except (OSError, RuntimeError, ValueError) as error:
             self._status(f'Не удалось назначить клавишу. {error}')
         finally:

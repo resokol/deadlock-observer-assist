@@ -25,7 +25,7 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.17'
+    assert pkg.version == '1.1.18'
     values = packages.settings(pkg.id)
     assert OPTIONAL_SWITCHES.keys() - {'showBuffs', 'showUrn'} <= values.keys()
     assert not {'showBuffs', 'showUrn', 'showProtection'}.intersection(values)
@@ -181,7 +181,7 @@ def test_sight_geometry_survives_hero_changes_without_hiding_resources(tmp_path)
     panels = (base / 'native_hud_elements.js').read_bytes()
     # Use the same native lifecycle harness as the pause/observer tests.
     harness = (ROOT / 'tests/panorama_pause.test.cjs').read_text(encoding='utf-8')
-    harness = harness[harness.index('function panel('):harness.index("test('keeps the actual")]
+    harness = harness[harness.index('function panel('):harness.index("\ntest(")]
     run = tmp_path / 'sight.cjs'
     for selective in (True, False):
         for enabled in (True, False):
@@ -238,7 +238,7 @@ def test_damage_toggle_preserves_native_position_nodes_only_in_selective_mode(tm
         pytest.skip('Requires Node.js')
     base = ROOT/'observer_assist/panorama'
     harness = (ROOT/'tests/panorama_pause.test.cjs').read_text(encoding='utf-8')
-    harness = harness[harness.index('function panel('):harness.index("test('keeps the actual")]
+    harness = harness[harness.index('function panel('):harness.index("\ntest(")]
     run = tmp_path/'native.cjs'
     for selective in (True, False):
         for enabled in (True, False):

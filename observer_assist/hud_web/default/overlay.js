@@ -812,7 +812,7 @@ function renderPurchase(item, enabled, catalog, hero) {
         buyer.textContent = hero ?? '';
     }
     node('purchase').hidden = false;
-    purchaseTimer = setTimeout(hidePurchase, 4000);
+    purchaseTimer = setTimeout(hidePurchase, item.noticeMs ?? 4000);
 }
 
 function renderPurchaseHistory(items, catalog, visible = Boolean(items.length), hero, duration) {

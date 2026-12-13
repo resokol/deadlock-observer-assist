@@ -43,6 +43,9 @@ def test_stage_snapshot_averages_same_as_dsm_network_and_excludes_next_round(tmp
         assert row['confirmedStats']['avgDps']==15 and row['confirmedStats']['avgHeroDamage']==15000
         assert row['confirmedStats']['avgHeroHealing']==2000 and row['confirmedStats']['kda']==2
         assert row['winRate']==1 and row['matches']==2
+        # The Alt+2 row uses totals from both sides, not the mean of .75 and .60.
+        assert row['confirmedStats']['kdaShare'] == 12 / 18
+        assert row['confirmedStats']['kdaSamples'] == 2
         profiles=profile_rows(*tournament_table(db,season_export_id('Qualification')))
         aggregate=next(p for p in profiles if p['record_type']=='player' and p['section']=='aggregate' and p['account_id']=='1')
         assert aggregate['avg_dps']==15 and aggregate['dps_samples']==2

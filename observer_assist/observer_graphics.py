@@ -7,6 +7,7 @@ from time import monotonic
 from PySide6.QtCore import QAbstractNativeEventFilter, QObject
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from .native_hud_config import DEFAULT_HUD_KEY, INGAME_HUD_KEYS
 from .observer_fade import observer_fade_ms
 from .hotkeys import HotkeyManager, parse_hotkey
 from .hud_desktop import DesktopHud
@@ -115,7 +116,21 @@ class ObserverGraphics(QObject):
         self.bindings = self.hotkeys.register_available(self._alternatives(configured))
         return self.bindings
 
+    @property
+    def ingame_hud_key(self):
+        # A plain keypad key must reach Deadlock. Never register it as a
+        # Windows hotkey or reserve a number while another app has focus.
+        key = self.settings.value(binding_setting('ingameHud'), DEFAULT_HUD_KEY, type=str) if self.settings is not None else DEFAULT_HUD_KEY
+        return key if key in INGAME_HUD_KEYS else DEFAULT_HUD_KEY
+
     def set_binding(self, action, value):
+        if action == 'ingameHud':
+            if value not in INGAME_HUD_KEYS:
+                raise ValueError('Некорректная клавиша игрового HUD.')
+            if self.settings is not None:
+                self.settings.setValue(binding_setting(action), value)
+                self.settings.sync()
+            return self.bindings
         if action not in DEFAULT_BINDINGS:
             raise ValueError('Неизвестное действие.')
         key = canonical_hotkey(value)
