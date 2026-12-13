@@ -1,7 +1,7 @@
 name: Build and verify Windows HUD and Stat Managers
 on:
   push:
-    branches: [release/hud-04102]
+    branches: [release/hud-04103]
 permissions:
   contents: read
 jobs:
@@ -28,6 +28,8 @@ jobs:
           $env:QT_QPA_PLATFORM = 'offscreen'
           $env:QTWEBENGINE_DISABLE_SANDBOX = '1'
           python -m pytest -q --tb=short tests/browser_cases/battle_report_cases.py -k "spawn_announcements_use_their_own_countdown_positions or timed_boss_and_patron_health"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -q --tb=short tests/browser_cases/observer_overlay_cases.py -k "overview_localizes_both_team_headers"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m pytest -q --tb=short tests/browser_cases/tournament_analytics_cases.py -k "tournament_report_live_layout_and_empty_state or carousel_english_viewer_copy"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -96,14 +98,14 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-HUD-0.4.102
+          name: Deadlock-HUD-0.4.103
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
   package-stat:
-    if: github.ref_name != 'release/hud-04102'
+    if: github.ref_name != 'release/hud-04103'
     runs-on: windows-2025
     timeout-minutes: 35
     steps:

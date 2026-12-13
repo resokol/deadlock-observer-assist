@@ -14,6 +14,12 @@
 | Финал, сводки и статистика | `observer_assist/hud_match_backup.py#overlay_finals` → `observer_assist/tournaments.py#series_final_history` → `observer_assist/panorama_hud_mode.py#_refresh_overlay_history` | Приоритет имеет явно выбранная история Stat. В локальной истории полная запись заменяет командный результат. Промежуточный снимок не даёт победу. Не менять регистрации. `tests/test_hud_match_backup.py` |
 | POV, Stat и MVP | `observer_assist/pov_match_data.py#read_pov_snapshot` и `stat_manager/hud_feed.py#HudReader` → `stat_manager/history.py#HistoryStore` → `stat_manager/stat_manager.py#mvp` | Проверять порядок камер, одинаковые Match ID и время в двух клиентах. В экспорте сверять build_item_ids и item_1…item_12 с последним полным замером. `tests/test_panorama_two_readers.py`, `tests/test_stat_history.py` |
 
+## HUD 0.4.103 · Язык Alt+6
+
+- [Стабильный комплект до правки Alt+6](stable-2026-12-13.md) сохраняет версии, ссылки и контрольные суммы установщиков, мода r15 и Paper 1.1.20.
+- При запросе /overview/ и /overview/overview.js метод `observer_assist/panorama_hud_mode.py#_route` передаёт ресурсы в `observer_assist/hud_web_language.py#localize`. Словарь `observer_assist/hud_web_english.py#JS_COPY` ищет точные строковые литералы до выполнения JS. Подписи в `observer_assist/hud_web/overview.js#overviewColumns` и `observer_assist/hud_web/overview.js#playerCard` пишутся в UTF-8 без экранирования букв.
+- `tests/browser_cases/observer_overlay_cases.py#test_overview_localizes_both_team_headers_on_language_switch` проверяет обе команды, подсказки, сохранность кириллического ника и переключение EN → RU → EN в открытом окне. Изменены только подписи Alt+6. Телеметрия, данные для POV и Stat, схема БД, VPK и архив Paper прежние.
+
 ## HUD 0.4.102 и Paper 1.1.20
 
 - Здоровье целей. `observer_assist/panorama/native_objectives.js#doaVisibleObjectiveBars` и `observer_assist/panorama/native_objectives.js#doaPatronHealth` → `observer_assist/panorama_health.py#_patron_fields` → `observer_assist/hud_web/match-extras.js#paintObjectiveMeters`. Поле shield у активной панели is_shield_generator даёт отдельную полосу SHRINE с цветом стороны и реальной долей HP. У Hidden King и Archmother phase 0 означает 1/2, phase 1 означает 2/2. Во время превращения (phase 2) и при unavailable полосу убираем. Точные значения HP может дополнить `observer_assist/hud_kda.py#_patron_readings` при совпадении данных.
@@ -78,7 +84,7 @@
 | Alt+3 /player-card/ | `observer_assist/hero_stats.py#player_card` → `observer_assist/hud_web/player-card.js#render` | В live доля (K+A)/(K+D+A), прочерк при отсутствии действий, Matches показывает In match... В турнире остаётся доля побед. Проверить смену камеры и confirmedStats. Для средних брать только карты с замерами. `tests/test_alt3_qualification_rates.py` |
 | Alt+4 /fight-recap/ | `observer_assist/panorama_hud_mode.py#fight_recap` → `observer_assist/hud_web/fight-recap.js#render` | Сбитый порядок событий и завершение боя. `tests/test_fight_recap.py` |
 | Alt+5 /purchases/ | `observer_assist/hud_kda.py#_inventory` → `observer_assist/hud_web/default/overlay.js#renderPurchaseHistory` и `observer_assist/hud_web/purchases.js#render` | История и текущие вещи различаются при продаже и улучшении. Время первого наблюдения сохраняет источник inventory. `tests/test_hud_kda.py` |
-| Alt+6 /overview/ | `observer_assist/hud_kda.py#RosterObservations` → `observer_assist/hud_web/overview.js#render` | Сверить сборки 12 игроков и выбранного. `tests/test_hud_kda.py` |
+| Alt+6 /overview/ | `observer_assist/hud_kda.py#RosterObservations` → `observer_assist/hud_web/overview.js#render` | Сверить сборки 12 игроков и выбранного, язык заголовков обеих команд и подсказок. `tests/test_hud_kda.py` |
 | Alt+7 /tournament-analytics/ | `observer_assist/tournament_analytics.py#tournament_analytics` → `observer_assist/hud_web/tournament-analytics.js#cards` | Все зачтённые карты выбранного турнира. В рекордах records.kda.value ранжирует карты по (K+A)/max(1,D). На экран идут kills/deaths/assists и герой той же записи. В лидерах используется среднее участие в убийствах своей команды (killParticipation). Среднее по разным героям сохраняет отдельный portraitHero для иконки. Проверить обе формы показа. `tests/test_tournament_analytics.py` и `tests/test_tournament_analytics_browser.py` |
 
 ## Полосы HP и редактор

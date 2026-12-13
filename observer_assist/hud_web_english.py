@@ -4,6 +4,19 @@ Only source assets are localized: telemetry messages and user text are never pas
 """
 
 JS_COPY = {
+    # Alt+6 shares these exact source literals across both team sections.
+    "'Игрок / герой'": "'Player / Hero'",
+    "'Ур.'": "'Lv.'",
+    "'Объ.'": "'Obj.'",
+    "'Хил'": "'Healing'",
+    "'Вложения'": "'Investment'",
+    "'Урон по игрокам'": "'Hero damage'",
+    "'Урон по объектам'": "'Objective damage'",
+    "'Лечение'": "'Healing'",
+    "'Заполнение шкал в игре'": "'In-game investment meters'",
+    "'Оценка по текущему инвентарю'": "'Estimate based on current inventory'",
+    "'Последнее наблюдение · '": "'Last seen · '",
+
     "'Время'": "'Time'",
     "'Убийца'": "'Killer'",
     "'Жертва'": "'Victim'",

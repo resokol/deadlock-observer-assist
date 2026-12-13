@@ -37,7 +37,7 @@ $hud = Get-Content "$PSScriptRoot/dhm-client-config.json" -Raw | ConvertFrom-Jso
 & ./release/windows/build.ps1 -Python $python -Node "$nodeDir/node.exe" -Compiler $compiler -Assets $assets -LicensePublicKey $hud.licenseKey -UpdatePublicKey $hud.updateKey -Channel $hud.channel -Activation $hud.activation -WithoutActivation -SetupArchX64 -OutDir $out
 Compress-Archive -LiteralPath "$out/HUD-Player-Positions-and-Stats-r15.vpk" -DestinationPath "$out/HUD-Player-Positions-and-Stats-r15.zip"
 $products = @(
-    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.102.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
+    @{ Setup='Deadlock-HUD-Manager-Setup-0.4.103.exe'; App='DeadlockHUDManager.exe'; Dir='check-hud' }
 )
 foreach ($product in $products) {
     $dest = Join-Path $env:RUNNER_TEMP $product.Dir
@@ -47,8 +47,8 @@ foreach ($product in $products) {
     if ($smoke.ExitCode) { throw "$($product.App) startup check failed: $($smoke.ExitCode)" }
     Write-Host "STUDIO_INSTALLED $($product.Setup) $($product.App)"
 }
-$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.102'
-foreach ($resource in @('assets/hud-preview-battle-report-stock-8701.png', 'assets/hud-preview-battle-report-stock-8703.png', 'panorama/hero_state.js', 'panorama/health_sampler.js', 'panorama/match_id.js', 'panorama/postgame_awards.js', 'panorama/minimap_numbers.js', 'source_tv/player_upgrades.mjs', 'panorama/native_objectives.js', 'panorama/roster_loadout.js', 'panorama/spectator_slots.js', 'hud_web/layout.js', 'hud_web/default/overlay.js', 'hud_web/editor/render.js', 'hud_web/match-extras.js', 'hud_web/match-extras.css', 'hud_web/tournament-analytics.js', 'source_tv/control_catalog.mjs')) {
+$fullPackages = Join-Path $env:RUNNER_TEMP 'check-hud/Panorama/0.4.103'
+foreach ($resource in @('assets/hud-preview-battle-report-stock-8701.png', 'assets/hud-preview-battle-report-stock-8703.png', 'panorama/hero_state.js', 'panorama/health_sampler.js', 'panorama/match_id.js', 'panorama/postgame_awards.js', 'panorama/minimap_numbers.js', 'source_tv/player_upgrades.mjs', 'panorama/native_objectives.js', 'panorama/roster_loadout.js', 'panorama/spectator_slots.js', 'hud_web/layout.js', 'hud_web/default/overlay.js', 'hud_web/editor/render.js', 'hud_web/match-extras.js', 'hud_web/match-extras.css', 'hud_web/tournament-analytics.js', 'hud_web/overview.js', 'source_tv/control_catalog.mjs')) {
     $relative = "observer_assist/$resource"
     $installedResource = Join-Path $env:RUNNER_TEMP "check-hud/_internal/$relative"
     if (!(Test-Path -LiteralPath $installedResource) -or

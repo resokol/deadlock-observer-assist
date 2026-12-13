@@ -57,6 +57,54 @@ def test_purchase_overlay_shows_history_for_current_selected_player_and_tiers(hu
     wait_for(lambda: js(page, "document.querySelector('main')?.hidden"))
 
 
+def test_overview_localizes_both_team_headers_on_language_switch(hud):
+    view, page, _, server, sample = hud
+    sample = deepcopy(sample)
+    player = sample['teams'][0]['players'][0]
+    player['name'] = player['displayName'] = 'Игрок / герой'
+    player['nativeInvestment'] = {'weapon': 5800, 'vitality': 3900, 'spirit': 6300}
+    player['lastSeenInventory'] = {'gameSeconds': 84, 'items': []}
+    server.telemetry = sample
+    server.set_language('en')
+    view.resize(1280, 720)
+    view.setUrl(QUrl(server.url + '/overview/'))
+
+    def read(language):
+        wait_for(lambda: js(page, f"""
+            document.documentElement.lang === '{language}' &&
+            document.querySelectorAll('.team .player-card').length === 12
+        """))
+        return json.loads(js(page, """JSON.stringify([...document.querySelectorAll('.team')].map(team => ({
+            columns: [...team.querySelectorAll('.column-head span')].map(el => el.textContent),
+            metrics: [...team.querySelectorAll('.player-card:first-child .stats b')].map(el => el.textContent),
+            name: team.querySelector('.identity h3').textContent,
+            progress: team.querySelector('.progression').title,
+            items: team.querySelector('.inventory').title,
+        })))"""))
+
+    english = read('en')
+    assert len(english) == 2
+    for team in english:
+        assert team['columns'] == ['Player / Hero', 'K/D/A', 'Souls', 'Lv.', 'Damage', 'Obj.', 'Healing',
+                                   'Items', 'Abilities', 'Investment']
+        assert team['metrics'][-3:] == ['Hero damage', 'Objective damage', 'Healing']
+    assert english[0]['name'] == 'Игрок / герой'
+    assert english[0]['progress'] == 'In-game investment meters'
+    assert english[0]['items'] == 'Last seen · 1:24'
+
+    # Keep the source open, like an OBS browser source or the desktop overlay.
+    server.set_language('ru')
+    russian = read('ru')
+    assert len(russian) == 2
+    for team in russian:
+        assert team['columns'] == ['Игрок / герой', 'K/D/A', 'Души', 'Ур.', 'Урон', 'Объ.', 'Хил',
+                                   'Предметы', 'Способности', 'Вложения']
+        assert team['metrics'][-3:] == ['Урон по игрокам', 'Урон по объектам', 'Лечение']
+    assert russian[0]['name'] == english[0]['name']
+    server.set_language('en')
+    assert read('en') == english
+
+
 def test_fullscreen_overview_has_12_live_cards_and_never_invents_loadout_or_levels(hud, tmp_path):
     view, page, _, server, sample = hud
     items = list(range(123, 135))
