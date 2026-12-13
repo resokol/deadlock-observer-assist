@@ -72,6 +72,14 @@ def test_last_match_series_uses_bound_map_even_with_reversed_sides(tmp_path):
         assert last['series_winner'] == 'A' and last['best_of'] == 3
         assert last['teams'][0]['series_score_b'] == last['players'][0]['series_score_b'] == 2
         assert profile_rows(*graphics_table(doc))[0]['series_winner'] == 'A'
+        # Operator credit follows B despite the side swap. The actual
+        # game winner and its raw archive must not change.
+        series['winnerOverrides']={'123':'b-id'}
+        data['competition']['revision']=5
+        assert apply_hud_import(store,full_export(None,tournaments=[data]))['applied']
+        edited=graphics_document(store,f'graphics-{tid}',sections=('last_match',))['last_match']
+        assert edited['winner_team']=='A' and edited['series_winner']=='B'
+        assert (edited['series_score_a'],edited['series_score_b'])==(2,1)
 
 
 def test_last_match_binding_before_calendar_confirmation(tmp_path):

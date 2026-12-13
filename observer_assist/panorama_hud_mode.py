@@ -133,7 +133,8 @@ class PanoramaTelemetryServer:
     def __init__(self, port=PORT, packages=None, game_icons=None, minimap=None, *, match_backup=None, tournament_provider=None, winner_metadata=None):
         self._match_backup = match_backup
         self._final_winner = FinalWinnerLookup(winner_metadata or _match_metadata, self._save_final_winner,
-                                              on_completed_metadata=self._save_completed_metadata) if match_backup is not None else None
+                                              on_completed_metadata=self._save_completed_metadata,
+                                              on_counters=self._save_final_counters) if match_backup is not None else None
         self._tournament_provider = tournament_provider
         self._analytics = build_tournament_analytics(None)
         self._dsm_overlay_data = None
@@ -399,6 +400,19 @@ class PanoramaTelemetryServer:
                                     'finalEvidence': NATIVE_FINAL_EVIDENCE,
                                     **({'matchBinding': binding} if binding else {}),
                                     'winningSide': side}, match_id)
+
+    def _save_final_counters(self, match_id, document):
+        from stat_manager.final_queue import official_final
+        from .hud_match_backup import verified_counters
+        official=official_final(document,match_id)
+        if not official:
+            return
+        self._match_backup.flush()
+        record=self._match_backup.game_final_record(match_id)
+        if record and record.get('records'):
+            updated=verified_counters(record['records'][0]['snapshot'],official)
+            if updated:
+                self._match_backup.observe(updated,match_id)
 
     def _save_completed_metadata(self, match_id, duration, side):
         # Reconcile only an already persisted legacy native result. The store

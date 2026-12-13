@@ -417,6 +417,7 @@ test('selected soul resources and roster totals follow the current visible HUD o
             label('', 'SoulsValue', total),
         ], {paneltype: 'CitadelHudTopBarPlayer'});
         return new Panel('Hud', ['TeamSpectator'], [
+            panel('CitadelHudQuickbuy', [], [panel('QuickbuyNext', [], [label('ModName', '', 'Swift Striker')])]),
             panel('TopBar', [], [label('GameTime', '', '15:30'),
                 panel('TeamFriendly', [], [panel('PlayersContainer', [], [row])])]),
             panel('minimap_persp'),
@@ -458,6 +459,9 @@ test('selected soul resources and roster totals follow the current visible HUD o
     assert.equal(frame.selected.player, 'Shy');
     assert.equal(frame.selected.insecureSouls, 1720);
     assert.equal(frame.selected.spendableSouls, 1234);
+    assert.equal(frame.selected.quickBuy.name, 'Swift Striker');
+    root.children[1].FindChildTraverse('QuickbuyNext').visible = false;
+    assert.equal(tick().frame.selected.quickBuy, undefined);
     const balance = root.children[1].FindChildTraverse('CurrentGoldAmount').FindChildTraverse('hudCurGoldLabel');
     balance.text = '0';
     assert.equal(tick().frame.selected.spendableSouls, 0);
@@ -468,4 +472,28 @@ test('selected soul resources and roster totals follow the current visible HUD o
     assert.equal(tick().frame.selected.insecureSouls, undefined, 'missing value is not an invented zero');
     root.children[1].FindChildTraverse('gold_and_ap_container').FindChildrenWithClassTraverse('hudDeathGoldLabel')[0].text = '0';
     assert.equal(tick().frame.selected.insecureSouls, 0, 'confirmed zero remains available');
+});
+
+test('postgame counters require the matching scoreboard, ignore rounded damage and old match panels', () => {
+    const row = panel('', ['PlayerRow'], [
+        label('PlayerName','','test'),label('HeroName','','Pocket'),label('KillsValue','','11'),
+        label('DeathsValue','','1'),label('AssistsValue','','14'),label('PlayerDmgValue','','16k'),
+        label('ObjDmgValue','','11,028'),label('SoulsValue','','26k')
+    ]);
+    const scroll = panel('', ['ScoreboardScrollContainer'], [
+        panel('Team1', [], [panel('TeamPlayers', [], [row])]),panel('Team2', [], [])
+    ]);
+    const board = new Panel('', [], [scroll], {paneltype:'CitadelPostGameScoreboardNew'});
+    const root = panel('Hud', [], [board]);
+    let game='153644200';
+    const read = vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../observer_assist/panorama/spectator_slots.js'),'utf8')
+        + '\n' + script.slice(script.indexOf('function terminalPlayers('),script.indexOf('function selectedResources('))
+        + '\nterminalPlayers', {root,encode:JSON.stringify,visibleMap:()=>true,matchIdentity:game,
+            $:{Localize: token=>token==='{s:match_id}'?game:token}});
+    const [p]=read(null,game);
+    assert.deepEqual([p.kills,p.deaths,p.assists,p.objectiveDamage],[11,1,14,11028]);
+    assert.equal(p.heroDamage,undefined);
+    assert.equal(p.netWorth,undefined);
+    game='999';
+    assert.equal(read(null,'153644200'),undefined);
 });

@@ -1085,12 +1085,66 @@ const nativeHudOptions = null;
             !['charging', 'draining', 'disabled'].some(name => pip.BHasClass(name))).length;
     }
 
+    // A final board is a separate panel from the live top bar. Only attach
+    // counters from this match, never a previously opened history screen.
+    function terminalPlayers(top, identity) {
+        try {
+            if (identity && identity !== matchIdentity) return;
+            let tree = root;
+            for (let i=0; i<10 && tree.GetParent?.()?.IsValid(); i++) tree=tree.GetParent();
+            const boards = (tree.FindChildrenWithClassTraverse?.('ScoreboardScrollContainer') || [])
+                .filter(p => visibleMap(p) && p.GetParent()?.paneltype === 'CitadelPostGameScoreboardNew');
+            const board = boards.length === 1 ? boards[0] : null;
+            const boardId = board && (doaPlayerVariable(board.GetParent(), '{s:match_id}') ||
+                doaPlayerVariable(board.GetParent(), '{i:match_id}'));
+            const result = [];
+            for (const [side,team] of [[2,'TeamFriendly'],[3,'TeamEnemy']]) {
+                const post = board && boardId && boardId === matchIdentity;
+                const cards = post ? board.FindChildTraverse('Team'+(side-1))?.FindChildrenWithClassTraverse('PlayerRow')
+                    : doaSpectatorCards(top?.FindChildTraverse(team));
+                for (const card of cards || []) {
+                    if (!post) {
+                        const {hero, heroId, kills, deaths, assists} = doaCardStats(card);
+                        result.push({side,name:doaPlayerName(card),hero,heroId,kills,deaths,assists});
+                        continue;
+                    }
+                    const name = doaPanelField(card,'PlayerName') || doaPlayerVariable(card.GetParent(),'{s:player_name}');
+                    const row = {side,name,hero:doaPanelField(card,'HeroName')};
+                    const id = doaPlayerVariable(card.GetParent(),'{i:hero_id}');
+                    if (/^[1-9]\d{0,6}$/.test(id)) row.heroId=Number(id);
+                    for (const [key,label,token] of [['kills','KillsValue','player_kills'],['deaths','DeathsValue','player_deaths'],
+                        ['assists','AssistsValue','player_assists'],['heroDamage','PlayerDmgValue','player_dmg'],
+                        ['objectiveDamage','ObjDmgValue','obj_dmg'],['heroHealing','HealingValue','player_healing'],['netWorth','SoulsValue','net_worth']]) {
+                        const shown=doaPanelField(card,label);
+                        const bound=doaObjectiveInteger(doaPlayerVariable(card.GetParent(),'{i:'+token+'}'));
+                        const value=doaObjectiveInteger(shown) ?? (bound>0 ? bound : undefined);
+                        if (Number.isInteger(value)) row[key]=value;
+                    }
+                    result.push(row);
+                }
+            }
+            if (result.length && result.length<=12 && encode(result).length<18000) return result;
+        } catch (_) {} // Optional fields must never suppress the native end.
+    }
+
     function selectedResources(minimap, hud) {
         if (!minimap?.IsValid() || !isSpectating(minimap)) return {};
         const result = {};
         const gold = hud.FindChildTraverse('gold_and_ap_container');
         const balance = doaSpendableSouls(gold);
         if (balance !== undefined) result.spendableSouls = balance;
+        const next = hud.FindChildTraverse('CitadelHudQuickbuy')?.FindChildTraverse('QuickbuyNext');
+        if (next?.IsValid() && visibleMap(next)) {
+            const name = doaPanelField(next, 'ModName') || doaPlayerVariable(next, '{s:quickbuy_item_name}');
+            if (name && !/^[#{—-]/.test(name)) {
+                const icon = next.FindChildTraverse('ModIcon');
+                result.quickBuy = {name};
+                try {
+                    const image = icon?.GetImage?.() || icon?.src;
+                    if (typeof image === 'string' && image.length < 256) result.quickBuy.image=image;
+                } catch (_) {}
+            }
+        }
         const insecureText = soulLabel(gold, 'hudDeathGoldLabel')?.replace(/[\s\u00a0\u202f]/g, '');
         // Never use the spendable balance as unsecured or total souls.
         if (/^\d{1,9}$/.test(insecureText ?? '')) result.insecureSouls = Number(insecureText);
@@ -1501,7 +1555,7 @@ const nativeHudOptions = null;
                 lastEndPacket=now;
                 // Repeat while the actual end screen is visible, so a bounded
                 // console tail read cannot lose the only terminal event.
-                logTelemetry({version: 1, kind: 'match-end', stream: session,
+                logTelemetry({version: 1, kind: 'match-end', stream: session, terminalPlayers:terminalPlayers(top, observedIdentity),
                               sampledAt: now, gameClock:nativeClock, matchEnded: true,
                               finalEvidence:"native-visible-match-end",
                               ...(matchWinner !== null ? {winningSide:matchWinner} : {})});

@@ -6,6 +6,7 @@ from math import isfinite
 import re
 from observer_assist.dsm_overlay_history import lan_history_id,parse_lan_history_selection
 from .history import METRICS
+from .hero_names import hero_display_name
 from .export_profiles import export_side
 from .table_layout import global_cell
 
@@ -18,7 +19,7 @@ AVERAGES=tuple('avg_'+m for m in METRICS)
 TOTALS=tuple('total_'+m for m in METRICS if m!='souls_per_minute')
 PLAYER_FIELDS=('identity','account_id','name','team_names','matches','wins','result_samples','win_rate','kda_x100','avg_dps',*TOTALS,*AVERAGES)
 TEAM_FIELDS=('team_id','name','matches','wins','losses','result_samples','win_rate',*TOTALS,*AVERAGES)
-HERO_FIELDS=('hero_id','picks','wins','result_samples','win_rate','avg_dps',*AVERAGES)
+HERO_FIELDS=('hero_id','picks','wins','result_samples','win_rate','avg_dps',*AVERAGES,'hero_name')
 RECORD_FIELDS=('metric','value','match_id','identity','name','team_name','hero_id','samples')
 PERFORMANCE_FIELDS=('match_id','season','identity','account_id','name','team_name','hero_id','hero_name','won','kda','dps',*METRICS)
 SERIES_FIELDS=('series_id','title','season','team_a','team_b','best_of','score_a','score_b','status','winner_team','match_ids')
@@ -294,7 +295,10 @@ def _report_table(store,identifier):
     records=[]
     for hero,rows in sorted(groups.items(),key=lambda pair:str(pair[0])):
         known=[p['won'] for p in rows if p['won'] is not None]
-        r={'hero_id':hero,'picks':len(rows),'wins':sum(known),'result_samples':len(known),
+        name=next((p['hero_name'] for p in rows if p.get('hero_name')),None)
+        if not name and str(hero).isdecimal():
+            name=hero_display_name(int(hero))
+        r={'hero_id':hero,'hero_name':name,'picks':len(rows),'wins':sum(known),'result_samples':len(known),
            'win_rate':100*sum(known)/len(known) if known else None}
         for metric in (*METRICS,'dps'):
             observed=[p[metric] for p in rows if p.get(metric) is not None]

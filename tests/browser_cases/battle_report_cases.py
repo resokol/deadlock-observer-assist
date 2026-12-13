@@ -2148,6 +2148,8 @@ def test_paper_investment_sectors_and_simultaneous_events(hud, tmp_path):
     hero = sample['selected']
     hero['nativeInvestment'] = dict(weapon=10000, vitality=5000, spirit=9999)
     hero['purchaseHistory'] = [dict(id='old', name='Extra Health', gameSeconds=698)]
+    hero['quickBuy'] = dict(name='Extra Spirit')
+    server.toggle_purchase_history()
     server.telemetry = deepcopy(sample)
     view.setUrl(QUrl(server.url + '/hud/packages/' + package.id + '/'))
     wait_for(lambda: js(page, "!!document.querySelector('#hud.emd-paper .hud-investment-cell[data-complete]')"))
@@ -2162,7 +2164,10 @@ def test_paper_investment_sectors_and_simultaneous_events(hud, tmp_path):
         });
     })()""")
     now = int(time() * 1000)
+    assert js(page, "document.querySelector('#purchase-history-list .quick-buy time')?.textContent === ''")
     hero['purchaseHistory'].append(dict(id='recent', name='Extra Spirit', gameSeconds=720))
+    sample['events']=[dict(kind='kill',id='first',firstBlood=True,actor='A',actorSide=2,
+                           target='B',targetSide=3,at=now,gameSeconds=721)]
     hero.pop('nativeInvestment')
     hero['estimatedInvestment'] = dict(weapon=1500, vitality=0, spirit=0)
     sample.update(gameClock='12:01', sampledAt=now, midBoss={
@@ -2176,6 +2181,10 @@ def test_paper_investment_sectors_and_simultaneous_events(hud, tmp_path):
     assert js(page, """(() => {
         const rect = selector => document.querySelector(selector).getBoundingClientRect();
         const boss = rect('[data-kind="midBossKilled"]'), claims = rect('.hud-claims');
+        if (!document.querySelector('.kill-event.first-blood .first-blood-label') ||
+            document.querySelector('#purchase-history-list .quick-buy') ||
+            document.querySelectorAll('#purchase-history-list li').length > 3 ||
+            Math.abs(rect('#purchase-history').bottom - rect('.player').bottom) > 1) return false;
         return !document.querySelector('.hud-investment-cell[data-complete]') && !document.querySelector('.hud-investment-track[style]')
             && rect('#purchase').bottom < rect('.player-line').top
             && (boss.bottom < claims.top || claims.bottom < boss.top)

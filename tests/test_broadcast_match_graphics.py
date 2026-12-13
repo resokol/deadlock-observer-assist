@@ -602,3 +602,29 @@ def test_last_match_exact_souls_and_no_stale_totals(tmp_path):
         assert [p['souls'] for p in last['players'][:6]] == [25000,25171,25172,25173,25174,25175]
         assert last['teams'][0]['souls'] == 25000 + sum(range(25171,25176))
         assert not last['players'][7]['souls'] and not last['teams'][1]['souls']
+
+
+def test_hero_names_and_recent_inventory_persist_for_graphics_and_stat(tmp_path):
+    from stat_manager.tournament_exports import graphics_document
+    import json
+    teams=roster()
+    for t in teams:
+        for i,p in enumerate(t['players']):
+            p.pop('hero')
+            p.pop('ownedItems')
+            p['heroId']=(50,2,3,4,6,7)[i]
+            p['lastSeenInventory']={'ids':[4000000000,200+i],'gameSeconds':1033.625}
+    teams[0]['players'][0].update(kills=11,deaths=1,assists=14)
+    with closing(HistoryStore(tmp_path/'db')) as db:
+        cup=db.save_tournament('Cup')
+        db.save_team(cup,'A',['20'])
+        db.save_team(cup,'B',['30'])
+        db.record_match(dict(matchId='12000001',teams=teams,gameClock='17:48',matchEnded=True,winningSide=2),tournament_id=cup)
+    with closing(HistoryStore(tmp_path/'db')) as db:
+        data=graphics_document(db,f'graphics-{cup}',sections=['heroes','popular_heroes','winrate_leaders','mvp','last_match'])
+        for key in ('heroes','popular_heroes','winrate_leaders'):
+            assert all(p['hero_name'] for p in data[key])
+        assert all(json.loads(p['broadcast_build'])[0]==4000000000 for p in db.matches()[0]['players'])
+        assert data['mvp']['hero_name']=='Pocket' and data['mvp']['assists']==14
+        assert data['mvp']==data['last_match']['players'][0]
+        assert [p['item_2'] for p in data['last_match']['players']]==[200,201,202,203,204,205]*2

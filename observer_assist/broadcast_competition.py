@@ -93,6 +93,19 @@ def elimination_bracket(teams, best_of, double=False):
     return result
 
 
+def series_maps(series, matches, teams):
+    """Match ID -> (automatic winner, credited winner), in play order."""
+    results={}
+    for mid in series.get('matches',[]):
+        automatic=series.get('mapWinners',{}).get(mid)
+        m=matches.get(mid)
+        if automatic is None and m and {m['left'],m['right']}==set(teams):
+            automatic=m['left'] if m['winner']==2 else m['right']
+        if automatic in teams and automatic:
+            results[mid]=(automatic,series.get('winnerOverrides',{}).get(mid,automatic))
+    return results
+
+
 def resolve_series(tournament):
     """Resolve prerequisites, BYEs and scores without fabricating a game result."""
     plan=tournament.get('competition') or {}
@@ -108,14 +121,11 @@ def resolve_series(tournament):
         ready=lhs[0] and rhs[0]
         a,b=lhs[1],rhs[1]
         score=list(series['score'])
-        for ident in series.get('matches',[]):
-            m=matches.get(ident)
-            # Team-only wins already count in the base score, including on
-            # installations that predate mapWinners. Replace them on registration.
-            if ident in series.get('mapWinners', {}): continue
-            if not m or {m['left'],m['right']}!={a,b}: continue
-            winner=m['left'] if m['winner']==2 else m['right']
-            score[0 if winner==a else 1]+=1
+        for mid,(automatic,winner) in series_maps(series,matches,[a,b]).items():
+            if mid in series.get('mapWinners',{}):
+                score[0 if automatic==a else 1]-=1  # already credited in the base
+            if winner in (a,b):
+                score[0 if winner==a else 1]+=1
         blocked=bool(series.get('resetOf') and (series['resetOf'] not in resolved or
                        not resolved[series['resetOf']]['done']))
         cancelled=False
@@ -396,7 +406,7 @@ class CompetitionCalendar:
             self.store._write(data)
             return s['id']
 
-    def edit_series(self,tournament_id,ident,*,best_of,date,score,label,teams=None):
+    def edit_series(self,tournament_id,ident,*,best_of,date,score,label,teams=None,map_choices=None):
         with self.store._lock,self.store._db:
             data=self.store._require(tournament_id);p=_plan(data)
             original=next((s for s in p['series'] if s['id']==ident),None)
@@ -415,6 +425,29 @@ class CompetitionCalendar:
                 if original['group'] or original['bracket'] or original.get('swissRound') or original['matches'] or sum(original['score']) or p.get('active')==ident or len(set(teams))!=2 or not set(teams)<=eligible:
                     raise ValueError('Команды можно изменить только в ещё не начавшейся свободной серии.')
                 original['slots']=[direct(t) for t in teams]
+            if map_choices is not None:
+                games=series_maps(original,{m['id']:m for m in data['matches']},resolved['teams'])
+                if set(map_choices)!=set(games) or any(t is not None and t not in resolved['teams'] for t in map_choices.values()):
+                    raise ValueError('Состав карт изменился. Откройте серию заново.')
+                choices={mid:t for mid,t in map_choices.items() if t is not None}
+                if choices!=original.get('winnerOverrides',{}):
+                    running=list(score)
+                    for team in original.get('mapWinners',{}).values():
+                        running[resolved['teams'].index(team)]-=1
+                    for mid,(automatic,_) in games.items():
+                        if outcome(best_of,running) is not None:
+                            raise ValueError('После победы в серии остались сыгранные карты.')
+                        running[resolved['teams'].index(choices.get(mid,automatic))]+=1
+                    if choices:
+                        original['winnerOverrides']=choices
+                    else:
+                        original.pop('winnerOverrides',None)
+                    updated=next(s for s in resolve_series(data) if s['id']==ident)
+                    if updated['winner']!=resolved['winner'] and any(sum(s['score']) or s['matches'] or
+                            s['id'] in p['bindings'].values() or s['id']==p.get('active') for s in linked):
+                        raise ValueError('Результат уже используется в следующей серии.')
+                    if updated['done'] and p.get('active')==ident:
+                        p['active']=None
             original.update(bestOf=best_of,date=date,label=label,score=list(score))
             self.store._write(data)
 
@@ -556,6 +589,9 @@ def validate_competition(tournament):
         match_ids=row.get('matches')
         require(isinstance(match_ids,list) and len(match_ids)<=row['bestOf'] and all(isinstance(i,str) and i.isdecimal() and len(i)<=20 for i in match_ids))
         require(len(set(match_ids))==len(match_ids) and not linked.intersection(match_ids))
+        overrides=row.get('winnerOverrides',{})
+        require(isinstance(overrides,dict) and all(mid in match_ids and isinstance(team,str) and team in teams
+                                                for mid,team in overrides.items()))
         winners = row.get('mapWinners', {})
         require(isinstance(winners, dict) and all(mid in match_ids and bindings.get(mid) == row['id']
                 and isinstance(winner, str) and winner in teams for mid, winner in winners.items()))
@@ -564,8 +600,9 @@ def validate_competition(tournament):
         require(isinstance(ident,str) and ident.isdecimal() and len(ident)<=20 and isinstance(sid,str) and sid in known)
     require(plan.get('active') is None or isinstance(plan['active'],str) and plan['active'] in known)
 
-    if any(row.get('mapWinners') for row in plan['series']):
+    if any(row.get('mapWinners') or row.get('winnerOverrides') for row in plan['series']):
         for row in resolve_series(tournament):
+            require(all(t in row['teams'] for t in row.get('winnerOverrides',{}).values()))
             credits = Counter(row.get('mapWinners', {}).values())
             require(all(team in row['teams'] and n <= row['score'][row['teams'].index(team)]
                         for team, n in credits.items()))

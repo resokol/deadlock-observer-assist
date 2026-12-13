@@ -420,6 +420,16 @@ class MatchState:
                 updates = {key: value for key, value in incoming.items()
                            if value is not None and value != '' and not
                            (key in ('accountId','_accountId') and type(value) in (str,int) and str(value)=='0')}
+                if native_final and snapshot.get('matchBinding') != OFFICIAL_END:
+                    # Backfill can trail the scoreboard by half a minute. A
+                    # repeated end flag must not rewind the same player's KDA.
+                    sources=updates.get('statisticsSources') or {}
+                    for key in KDA:
+                        if (sources.get(key)=='sourcetv' and number(current.get(key)) is not None and
+                                number(updates.get(key)) is not None and number(current[key])>number(updates[key])):
+                            updates.pop(key)
+                            updates['statisticsSources']={**updates['statisticsSources'],key:
+                                (current.get('statisticsSources') or {}).get(key,'panorama')}
                 if (total := exact_souls(updates)) is not None:
                     updates['souls'] = total
                     updates.pop('lastSeenSouls', None)
@@ -432,7 +442,7 @@ class MatchState:
                         current.pop('lastSeenSouls', None)
                 if 'healing' not in updates and 'heroHealing' in updates:
                     updates['healing'] = updates['heroHealing']
-                if all(number(updates.get(key)) == 0 for key in KDA):
+                if snapshot.get('matchBinding') != OFFICIAL_END and all(number(updates.get(key)) == 0 for key in KDA):
                     if any((number(current.get(key)) or 0) > 0 for key in KDA):
                         for key in KDA:
                             updates.pop(key)

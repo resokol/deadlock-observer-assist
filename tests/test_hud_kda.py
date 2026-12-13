@@ -785,3 +785,15 @@ def test_first_item_on_empty_selected_slots_then_camera_change_and_restore():
     assert result['lastSeenInventory']['ids']==[234]
     assert result['purchaseHistory']==bought['purchaseHistory']
     assert 'lastSeenInventory' not in read(10,{})
+
+
+def test_first_blood_uses_single_credited_kill_not_first_row_on_connect():
+    from observer_assist.hud_kda import NativeDeaths
+    detector=NativeDeaths()
+    frame=dict(matchId='81',sampledAt=1000,teams=[
+        dict(side=2,kills=1,players=[dict(name='A')]),dict(side=3,kills=0,players=[dict(name='B')])],
+        events=[dict(id='first',kind='kill',actorSide=2,actor='A',target='B')])
+    assert detector.project(frame,15)['events'][0]['firstBlood']
+    frame['teams'][0]['kills']=2
+    assert detector.project(frame,16)['events'][0]['firstBlood']
+    assert not detector.project({**frame,'matchId':'82'},50)['events'][0].get('firstBlood')

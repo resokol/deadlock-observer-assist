@@ -28,9 +28,10 @@ def metadata_winner(document, match_id):
 
 class FinalWinnerLookup:
     """Single background worker; no external lookup while a match is running."""
-    def __init__(self, fetch, on_winner, *, on_completed_metadata=None, retry_delays=(5, 15, 30, 60, 120, 300)):
+    def __init__(self, fetch, on_winner, *, on_completed_metadata=None, on_counters=None, retry_delays=(5, 15, 30, 60, 120, 300)):
         self._fetch, self._on_winner = fetch, on_winner
         self._on_completed_metadata = on_completed_metadata
+        self._on_counters = on_counters
         self._delays = tuple(retry_delays) or (300,)
         # Keep the slow tail alive through a broadcast; a metadata upload may
         # take much longer than the first few attempts. Never query live games.
@@ -38,10 +39,12 @@ class FinalWinnerLookup:
         self._condition = Condition()
         self._pending = {}
         self._done = OrderedDict()
+        self._totals = set()
         self._worker = None
         self._closed = False
 
     def _remember(self, ident):
+        self._totals.discard(ident)
         self._done[ident] = None
         while len(self._done) > 512:
             self._done.popitem(last=False)
@@ -60,9 +63,16 @@ class FinalWinnerLookup:
         with self._condition:
             if self._closed:
                 return False
-            if not reconcile and type(snapshot.get('winningSide')) is int and snapshot['winningSide'] in (2, 3):
+            # A native winner can arrive before the last relay segment.
+            needs_totals = self._on_counters and snapshot.get('matchBinding')=='native-lifecycle-v2' and any(
+                isinstance(p,dict) and type(p.get('sourceTvAgeSeconds')) in (int,float) and p['sourceTvAgeSeconds']>2
+                for t in snapshot.get('teams',[]) for p in t.get('players',[]))
+            if needs_totals and ident not in self._done and (ident in self._pending or len(self._pending)<32):
+                self._totals.add(ident)
+            if not reconcile and ident not in self._totals and type(snapshot.get('winningSide')) is int and snapshot['winningSide'] in (2, 3):
                 self._pending.pop(ident, None)
-                self._remember(ident)
+                if not self._on_counters or snapshot.get('matchBinding')!='native-lifecycle-v2':
+                    self._remember(ident)
                 self._condition.notify()
                 return False
             pending = self._pending.get(ident)
@@ -92,7 +102,8 @@ class FinalWinnerLookup:
                     self._condition.wait(delay)
                     continue
             try:
-                result = metadata_completed_result(self._fetch(ident), ident)
+                document = self._fetch(ident)
+                result = metadata_completed_result(document, ident)
             except (OSError, ValueError, TypeError):
                 result = None
             with self._condition:
@@ -100,6 +111,7 @@ class FinalWinnerLookup:
                     return
                 if self._pending.get(ident, (None, None, None))[2] is not token:
                     continue
+                totals = ident in self._totals
                 if result is not None:
                     self._pending.pop(ident, None)
                     self._remember(ident)
@@ -117,6 +129,13 @@ class FinalWinnerLookup:
                     self._remember(ident)
                 else:
                     self._pending[ident] = (monotonic() + self._delays[min(attempt, len(self._delays) - 1)], attempt + 1, token, reconcile)
+
+            # Database work must not hold the condition used by the live feed.
+            if result is not None and totals and not reconcile:
+                try:
+                    self._on_counters(ident,document)
+                except (OSError,ValueError,TypeError):
+                    pass
 
     def close(self):
         with self._condition:

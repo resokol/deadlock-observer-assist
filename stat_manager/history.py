@@ -15,7 +15,7 @@ from observer_assist.match_analytics import exact_souls
 from observer_assist.tournament_result_sync import build_request
 
 from .stat_manager import number
-from .hero_names import panorama_hero_id
+from .hero_names import panorama_hero_id, hero_display_name
 from .database_editor import DatabaseEditor
 from .series_journal import SeriesJournal,SERIES_SCHEMA
 
@@ -421,6 +421,8 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 # source supplies only a terminal flag for the same match.
                 if old:
                     prior = json.loads(old['payload'])
+                    if prior.get('verifiedPlayerTotals') and not snapshot.get('verifiedPlayerTotals'):
+                        continue
                     stronger=bound_final(snapshot) and not bound_final(prior)
                     if bound_final(prior) and not bound_final(snapshot) or (
                             prior.get('finalEvidence')==VERIFIED_END and snapshot.get('finalEvidence')!=VERIFIED_END):
@@ -634,6 +636,10 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                                         (match_id,)).fetchone()
             if existing and existing['final'] and self._authoritative_match(match_id):
                 return 0
+            if existing and existing['final'] and not snapshot.get('verifiedPlayerTotals') and self._db.execute(
+                    "SELECT 1 FROM hud_final_matches WHERE match_id=? AND json_extract(payload,'$.verifiedPlayerTotals')=1",
+                    (match_id,)).fetchone():
+                return 0
             if not records and not (existing and final):
                 return 0
             from observer_assist.match_lifecycle import VERIFIED_END, BOUND_END, OFFICIAL_END, bound_final, resumes_legacy_final
@@ -790,7 +796,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 # correction of already observed cumulative counters.
                 kda=('kills','deaths','assists')
                 existing_player=next((r for r in prior if r['identity']==identity),None)
-                if existing_player and all(values[k]==0 for k in kda) and any((existing_player[k] or 0)>0 for k in kda):
+                if snapshot.get('matchBinding') != OFFICIAL_END and existing_player and all(values[k]==0 for k in kda) and any((existing_player[k] or 0)>0 for k in kda):
                     for k in kda: values[k]=None
                 # Retain an observed positive total on the same identified
                 # match/player when a reloaded native scoreboard reports zero.
@@ -851,11 +857,27 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                     self._db.execute('UPDATE player_results SET souls_game_seconds=? WHERE match_id=? AND identity=?',
                                      (None if stale_souls else measured_at, match_id, identity))
                 hero_name=player.get('heroName') or player.get('hero')
+                if not hero_name and hero_id and hero_id.isdecimal():
+                    hero_name=hero_display_name(int(hero_id))
                 if isinstance(hero_name,str) and hero_name.strip():
                     self._db.execute('''UPDATE player_results SET hero_name=?, hero_id=COALESCE(hero_id, ?)
                                          WHERE match_id=? AND identity=?''',
                                      (hero_name, panorama_hero_id(hero_name), match_id, identity))
                 items=player.get('ownedItemIds',player.get('ownedItems'))
+                if final:
+                    from observer_assist.tournaments import observed_build
+                    # Keep the timestamp and evidence in build_details. An older
+                    # terminal frame cannot turn a recent explicit sale into a buy.
+                    source = dict(player)
+                    if existing_player and existing_player['build_details']:
+                        saved=json.loads(existing_player['build_details'])
+                        if 'lastSeenInventory' in saved:
+                            source.setdefault('lastSeenInventory',saved['lastSeenInventory'])
+                        if items is None and existing_player['broadcast_build']:
+                            source['ownedItemIds']=json.loads(existing_player['broadcast_build'])
+                            if 'inventoryGameSeconds' in saved:
+                                source['inventoryGameSeconds']=saved['inventoryGameSeconds']
+                    items=observed_build(source,duration)
                 if isinstance(items,list) and len(items)<=128 and all(type(i) is int and i>0 for i in items):
                     self._db.execute('UPDATE player_results SET broadcast_build=? WHERE match_id=? AND identity=?',
                                      (json.dumps(items),match_id,identity))

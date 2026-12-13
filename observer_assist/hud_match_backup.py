@@ -119,6 +119,51 @@ def _retain_slot_accounts(previous, current):
     return result if result is not None else current
 
 
+def verified_counters(prior, official):
+    """Update delayed measurements only. Names, slots and the native result stay put."""
+    if (prior.get('matchBinding')!=BOUND_END or prior.get('finalEvidence')!=VERIFIED_END
+            or prior.get('matchId')!=official.get('matchId') or prior.get('winningSide')!=official.get('winningSide')):
+        return None
+    clock=_seconds(prior.get('terminalGameClock') or prior.get('gameClock'))
+    if clock is None or abs(clock-official['durationSeconds'])>5:
+        return None
+    def key(t,p):
+        return t['side'],player_account(p),str(p.get('heroId'))
+    exact={key(t,p):p for t in official['teams'] for p in t['players']}
+    result=deepcopy(prior)
+    seen=set()
+    for t in result['teams']:
+        for p in t['players']:
+            if not p:
+                return None
+            ident=key(t,p)
+            if ident in seen or ident not in exact:
+                return None
+            seen.add(ident)
+            sample=exact[ident]
+            sources=p.setdefault('statisticsSources',{})
+            for field in ('kills','deaths','assists','heroDamage','objectiveDamage','heroHealing',
+                          'selfHealing','accuracy','headshotRate','souls'):
+                if field not in sample or sources.get(field)=='panorama':
+                    continue
+                if field=='souls':
+                    p['netWorth']=sample[field]
+                    p['soulsPerMinute']=60*sample[field]/clock if clock else None
+                elif field=='heroHealing':
+                    p['healing']=sample[field]
+                elif p.get(field) is not None and sources.get(field)!='sourcetv':
+                    continue
+                p[field]=sample[field]
+                sources[field]='official'
+            if 'ownedItemIds' in sample:
+                p.update(ownedItemIds=sample['ownedItemIds'],inventoryGameSeconds=clock)
+        if all(type(p.get('kills')) is int for p in t['players']):
+            t['kills']=sum(p['kills'] for p in t['players'])
+    if seen!=set(exact) or not seen:
+        return None
+    return {**result,'matchBinding':OFFICIAL_END,'verifiedPlayerTotals':True}
+
+
 def _merge(previous, current):
     """Merge a real observation, retaining known roster slots and metrics.
 
@@ -127,6 +172,8 @@ def _merge(previous, current):
     """
     if previous is None:
         return current if current['teams'] else None
+    if previous.get('verifiedPlayerTotals') and not current.get('verifiedPlayerTotals'):
+        return previous
     if previous.get('final') and not previous.get('teams') and current.get('teams'):
         return {**current, 'final': True, 'winningSide': previous.get('winningSide')}
     if previous.get('final') and not current.get('final'):
@@ -195,7 +242,7 @@ def _game_final(previous, current, prior_live=None):
         merged = _merge(previous, candidate) or previous
         return {**merged, 'matchEnded': True, 'final': True, 'nativeMatchLive':False,
                 **({'gameClock':end_clock,'terminalGameClock':end_clock} if end_clock else {}),
-                **({'matchBinding':previous['matchBinding']} if bound_final(previous) else {}),
+                **({'matchBinding':previous['matchBinding']} if bound_final(previous) and not merged.get('verifiedPlayerTotals') else {}),
                 **({'finalEvidence':VERIFIED_END} if VERIFIED_END in (previous.get('finalEvidence'),candidate.get('finalEvidence')) else {}),
                 'winningSide': previous.get('winningSide') or (candidate.get('winningSide') if native else None)}
     if prior_live is not None:

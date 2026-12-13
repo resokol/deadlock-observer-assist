@@ -179,6 +179,12 @@ def with_hero_reader(script):
                        (b'function selectedResources(', b'function clockSeconds(')):
         if script.count(start) == script.count(end) == 1 and script.index(start) < script.index(end):
             script = script[:script.index(start)] + sampler[sampler.index(start):sampler.index(end)] + script[script.index(end):]
+    # Also upgrade existing full-mode Windows templates.
+    end_hook = b"logTelemetry({version: 1, kind: 'match-end', stream: session,"
+    if b'function terminalPlayers(' not in script and script.count(end_hook)==1 and b'const observedIdentity =' in script:
+        helper = sampler[sampler.index(b'function terminalPlayers('):sampler.index(b'function selectedResources(')]
+        script = script.replace(b'function selectedResources(',helper+b'function selectedResources(')
+        script = script.replace(end_hook,end_hook+b' terminalPlayers:terminalPlayers(top, observedIdentity),')
     hook = b'                ultimate,'
     if script.count(hook) == 1 and b'function doaCardLoadout(' not in script and b'function playerRows(' in script:
         reader = (directory / 'roster_loadout.js').read_bytes().replace(b'\r\n', b'\n')

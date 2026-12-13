@@ -14,6 +14,15 @@
 | Финал, сводки и статистика | `observer_assist/hud_match_backup.py#overlay_finals` → `observer_assist/tournaments.py#series_final_history` → `observer_assist/panorama_hud_mode.py#_refresh_overlay_history` | Приоритет имеет явно выбранная история Stat. В локальной истории полная запись заменяет командный результат. Промежуточный снимок не даёт победу. Не менять регистрации. `tests/test_hud_match_backup.py` |
 | POV, Stat и MVP | `observer_assist/pov_match_data.py#read_pov_snapshot` и `stat_manager/hud_feed.py#HudReader` → `stat_manager/history.py#HistoryStore` → `stat_manager/stat_manager.py#mvp` | Проверять порядок камер, одинаковые Match ID и время в двух клиентах. В экспорте сверять build_item_ids и item_1…item_12 с последним полным замером. `tests/test_panorama_two_readers.py`, `tests/test_stat_history.py` |
 
+## Атлас полей результатов и привязок
+
+| Данные | Путь | Правило |
+|---|---|---|
+| K/D/A, урон, лечение, души | `observer_assist/panorama/health_sampler.js#terminalPlayers` → `observer_assist/panorama_health.py#terminal_counters` → `observer_assist/hud_match_backup.py#verified_counters` → `stat_manager/history.py#record_match` | Последний состав того же матча, без замены составом экрана итогов. Для запоздавшего источника сверить Match ID, финальное время, победителя, сторону, аккаунт и героя. В hud_game_finals и hud_final_matches сохраняется снимок, в player_results поля kills, deaths, assists, hero_damage, objective_damage, healing, souls. Проверки в `tests/test_native_match_identity.py` и `tests/test_final_winner.py`. |
+| Сборки и имена | `stat_manager/final_queue.py#final_items` → `observer_assist/tournaments.py#observed_build` → `stat_manager/tournament_exports.py#compact_final_match_table` и `stat_manager/report_exports.py#report_table` | player_results.hero_id и hero_name, broadcast_build содержит JSON со списком ID. В build_details хранятся lastSeenInventory и время. При отсутствии финального списка допустим полный замер за последние 60 секунд без более поздней продажи. Проверять MVP и item_1…item_12 по строкам одной карты в `tests/test_broadcast_match_graphics.py`. |
+| Счёт карт | `observer_assist/broadcast_desk.py#SeriesDialog` → `observer_assist/broadcast_competition.py#series_maps` → `stat_manager/tournament_exports.py#_match_series` | competition.series[].winnerOverrides хранит Match ID → ID команды. Авто удаляет поправку. Поле mapWinners означает уже учтённые командные очки, total считается один раз. Первичный исход карты сохраняется. `tests/test_broadcast_competition.py` и `tests/test_hud_competition_reports.py`. |
+| Paper | `observer_assist/panorama/health_sampler.js#selectedResources` → `hud-presets/emd-paper-111/build.py#overlay_data` и `hud-presets/emd-paper-111/print.css` | selected.quickBuy существует только в выбранном кадре. event.firstBlood оформляется на строке убийства. Проверки в `tests/panorama_player_resources.test.cjs` и `tests/test_hud_kda.py`. |
+
 ## Экранные панели
 
 Назначения по умолчанию находятся в `observer_assist/observer_graphics.py#PANELS`. Оператор может их изменить.

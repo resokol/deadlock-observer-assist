@@ -205,6 +205,8 @@ def _relay_kills(source, current, snapshot):
         killer = _kill_person(row.get('killer'))
         if killer:
             event.update(actor=killer['name'], actorSide=killer['side'])
+            if row.get('firstBlood') is True:
+                event['firstBlood']=True
             if 'heroId' in killer:
                 event['actorHeroId'] = killer['heroId']
             known = {(killer['side'], killer['name']), (victim['side'], victim['name'])}
@@ -251,7 +253,7 @@ def _merge_feed(native, relay, memory=None, now=None):
     candidates = {i: [j for j, row in enumerate(relay) if _same_kill(event, row)]
                   for i, event in enumerate(native) if event.get('kind') == 'kill'}
     reverse = {j: [i for i, js in candidates.items() if j in js] for j in range(len(relay))}
-    fields = ('souls', 'assists', 'actorHeroId', 'targetHeroId', 'gameSeconds')
+    fields = ('souls', 'assists', 'actorHeroId', 'targetHeroId', 'gameSeconds', 'firstBlood')
 
     def remember(event, *other_ids):
         ident = event.get('id')
@@ -1025,8 +1027,9 @@ class NativeDeaths:
     def __init__(self):
         self.previous = None
         self.pending = {}
+        self.first_kill = None
 
-    def project(self, frame, clock):
+    def project(self, frame, clock, *, native_teams=None):
         match = str(frame.get('matchId') or '')
         now = frame.get('sampledAt')
         if (not match.isdecimal() or not int(match) or clock is None or type(now) is not int or
@@ -1062,6 +1065,21 @@ class NativeDeaths:
                     self.pending[ident] = dict(id=ident, at=now, kind='kill', gameSeconds=clock,
                         target=key[1], targetSide=key[0], source='panorama-respawn')
         events = frame.get('events') or []
+        if not previous:
+            self.first_kill=None
+        kills=[e for e in events if e.get('kind')=='kill']
+        # The first row after attaching mid-game is not evidence of first blood.
+        if not self.first_kill and len(kills)==1 and kills[0].get('actor'):
+            teams=native_teams if native_teams is not None else frame.get('teams',[])
+            counts=[t.get('kills') for t in teams]
+            if len(counts)==2 and all(type(n) is int and n>=0 for n in counts) and sum(counts)==1:
+                team=next(t for t in teams if t.get('kills')==1)
+                if kills[0].get('actorSide') in (None,team['side']) and any(
+                        _name(p.get('name'))==_name(kills[0]['actor']) for p in team['players']):
+                    self.first_kill=kills[0].get('id')
+        if self.first_kill and any(e.get('id')==self.first_kill for e in kills):
+            events=[{**e,'firstBlood':True} if e.get('id')==self.first_kill else e for e in events]
+            frame={**frame,'events':events}
         for ident, death in list(self.pending.items()):
             # A matching real event supersedes this fallback, even if the
             # death label was uppercased or appeared a frame later.
@@ -1481,7 +1499,7 @@ class BroadcastKda(QObject):
         result = fill_kda(snapshot, self.history, self._item_names, self._item_economy,
                         feed_memory=self._feed_memory, clock_anchor_ms=self._clock_anchor_ms,
                         interpolate_clock=self._clock_boundary_confirmed)
-        result = self._deaths.project(result, clock)
+        result = self._deaths.project(result, clock, native_teams=snapshot['teams'])
         result = self._observations.project(result, clock, self._item_names, self._lookups, self._item_economy)
         self.objective_status = {**objective_status(result, self.history, bool(source)),
                                  'decoder': self._relay_status}

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QTabWidget, QVBoxLayout, QWidget, QWizard, QWizardPage,
 )
 
-from .broadcast_competition import (CompetitionCalendar, resolve_series, standings, configure_plan, configure_swiss,
+from .broadcast_competition import (CompetitionCalendar, resolve_series, series_maps, standings, configure_plan, configure_swiss,
                                     swiss_standings, swiss_candidates, new_series, direct, _plan)
 from .broadcast_directory import BroadcastDirectory
 from .catalog_excel import HEADERS, load_excel, save_excel, load_round_pairs, load_tournament_setup
@@ -784,20 +784,47 @@ class SeriesDialog(QDialog):
         for i,c in enumerate((self.a,self.b)):
             c.setRange(0,9);c.setValue(series['score'][i] if series else 0);score.addWidget(c)
             if i==0:score.addWidget(QLabel(' : '))
+        self.map_boxes={}
         if series:
-            form.addRow('Счёт вручную',score)
+            form.addRow('Счёт серии' if series['matches'] else 'Счёт вручную',score)
             if series['matches']:
                 for c in (self.a,self.b,self.bo):c.setEnabled(False)
-                form.addRow(muted('Подтверждённые карты: '+', '.join(series['matches'])))
+                games=series_maps(series,{m['id']:m for m in data['matches']},resolved)
+                for i,mid in enumerate(series['matches'],1):
+                    box=QComboBox()
+                    if mid in games:
+                        automatic=games[mid][0]
+                        box.addItem(ui_text(self,'Авто')+' · '+names[automatic],None)
+                        for team in resolved:
+                            box.addItem(names[team],team)
+                        box.setCurrentIndex(max(0,box.findData(series.get('winnerOverrides',{}).get(mid))))
+                        self.map_boxes[mid]=box,automatic
+                        box.currentIndexChanged.connect(self.update_score)
+                    else:
+                        box.addItem('—')
+                        box.setEnabled(False)
+                    form.addRow(ui_text(self,'Карта')+f' {i} · {mid}',box)
+                self.update_score()
         self.error=muted();self.error.setObjectName('formError');layout.addWidget(self.error)
         bar=QHBoxLayout();bar.addStretch();bar.addWidget(action('Отмена',self.reject));bar.addWidget(primary('Сохранить',self.commit));layout.addLayout(bar)
+    def update_score(self):
+        score=list(self.series['score'])
+        for mid,(box,automatic) in self.map_boxes.items():
+            if mid in self.series.get('mapWinners',{}):
+                score[self.series['teams'].index(automatic)]-=1
+            score[self.series['teams'].index(box.currentData() or automatic)]+=1
+        self.a.setValue(score[0])
+        self.b.setValue(score[1])
+
     def commit(self):
         date=self.date.dateTime().toString(Qt.DateFormat.ISODate) if self.has_date.isChecked() else ''
         if self.series and date and self.date.dateTime()==self.original_date and self.series['date']:
             date=self.series['date']
         try:
             if self.series:
-                self.desk.calendar.edit_series(self.tid,self.series['id'],best_of=self.bo.currentData(),date=date,score=[self.a.value(),self.b.value()],label=self.label.text(),teams=[self.left.currentData(),self.right.currentData()])
+                self.desk.calendar.edit_series(self.tid,self.series['id'],best_of=self.bo.currentData(),date=date,score=self.series['score'] if self.series['matches'] else [self.a.value(),self.b.value()],
+                    label=self.label.text(),teams=[self.left.currentData(),self.right.currentData()],
+                    map_choices={mid:box.currentData() for mid,(box,_) in self.map_boxes.items()} if self.series['matches'] else None)
             else:
                 self.desk.calendar.add_series(self.tid,self.left.currentData(),self.right.currentData(),self.bo.currentData(),date,self.label.text())
         except (ValueError,OSError) as error:self.error.setText(str(error));return
@@ -1058,7 +1085,11 @@ class BroadcastDesk:
         series=next((s for s in resolve_series(data or {}) if s['id']==ident),None)
         if ident and not series:return
         dialog=SeriesDialog(self,tid,series,self.manager)
-        if dialog.exec()==QDialog.DialogCode.Accepted:self.refresh()
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            if tid==self.active_tournament():
+                self.manager.tournaments._refresh_local()
+                self.process_match()
+            self.refresh()
     def activate_series(self,tid,ident):
         if not self.can_edit():return
         series=self.calendar.activate(tid,ident)

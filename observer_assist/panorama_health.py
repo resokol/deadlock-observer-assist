@@ -470,6 +470,43 @@ class _SoulReadings:
         return packet
 
 
+def terminal_counters(teams, rows):
+    """Only enrich the existing native lifecycle. Never replace its roster."""
+    if not isinstance(rows,list) or not 1<=len(rows)<=12:
+        return teams
+    totals=('kills','deaths','assists')
+    def enrich(side,players,p):
+        if not isinstance(p,dict) or not p.get('name'):
+            return p
+        if sum(isinstance(q,dict) and q.get('name')==p['name'] for q in players)!=1:
+            return p
+        matches=[r for r in rows if isinstance(r,dict) and r.get('side')==side and r.get('name')==p['name']]
+        if len(matches)!=1:
+            return p
+        row=matches[0]
+        if p.get('heroId') and row.get('heroId'):
+            if str(p['heroId'])!=str(row['heroId']):
+                return p
+        elif not p.get('hero') or str(p['hero']).casefold()!=str(row.get('hero')).casefold():
+            return p
+        if not all(type(row.get(k)) is int and 0<=row[k]<=1000 and
+                   (type(p.get(k)) is not int or row[k]>=p[k]) for k in totals):
+            return p
+        if not any(row[k] for k in totals):
+            return p
+        fields={k:row[k] for k in (*totals,'netWorth','heroDamage','objectiveDamage','heroHealing')
+                if type(row.get(k)) is int and 0<=row[k]<=10**9 and
+                (type(p.get(k)) is not int or row[k]>=p[k])}
+        # Stat reads these aliases first, so keep the two representations
+        # of each exact terminal counter in sync.
+        for key,alias in (('netWorth','souls'),('heroHealing','healing')):
+            if key in fields:
+                fields[alias]=fields[key]
+        return {**p,**fields,'statisticsSources':{**p.get('statisticsSources',{}),**dict.fromkeys(fields,'panorama')}}
+    return [{**team,'players':[enrich(team.get('side'),team['players'],p) for p in team.get('players') or []]}
+            for team in teams]
+
+
 class PanoramaHealthLog:
     def __init__(self, path):
         self.path = Path(path)
@@ -736,6 +773,10 @@ class PanoramaHealthLog:
             snapshot={**snapshot,'matchId':self.match_id,'matchBinding':'native-lifecycle-v2'}
             terminal=self._lifecycle_ends.get(self._active_lifecycle)
             if snapshot.get('matchEnded') is True and terminal:
+                # Held end-screen cards drop K/D/A. Use the same frozen native
+                # rows as the durable archive before applying relay supplements.
+                if terminal.get('teams'):
+                    snapshot['teams']=terminal['teams']
                 if terminal.get('terminalGameClock'):
                     snapshot.update(gameClock=terminal['terminalGameClock'],terminalGameClock=terminal['terminalGameClock'])
                 snapshot['terminalSampledAt']=terminal.get('terminalSampledAt')
@@ -869,6 +910,8 @@ class PanoramaHealthLog:
             winner=side
         base=self._lifecycle_rosters.get(key) or prior or {}
         teams=(previous or {}).get('teams') or base.get('teams') or packet.get('teams') or []
+        if lifecycle is not None and packet.get('terminalPlayers'):
+            teams=terminal_counters(teams,packet['terminalPlayers'])
         # The end screen may reuse all twelve slots with different names and zero counters.
         # The last live roster belongs to this exact lifecycle; never substitute the end screen.
         final={'version':1,'matchId':ident,'matchEnded':True,'final':True,

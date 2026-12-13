@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.13 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.14 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from observer_assist.hud_parts import OPTIONAL_SWITCHES
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.13'
+NAME = 'EMD.ONE · Paper 1.1.14'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -61,7 +61,6 @@ def html_data(data):
         html = replace_once(html, '<div class="match-seal">', '<div class="match-seal">' + badge)
     html = replace_once(html, '<dl class="soul-counters">',
                         '<dl class="soul-counters"><div><dt>Available</dt><dd id="available-souls">—</dd></div>')
-    html = html.replace('<i class="team-emblem" aria-hidden="true"></i>', '')
     html = replace_once(html, '<div class="utility-dock"></div>',
                         '<div class="utility-dock"></div><div id="ammo" hidden>AMMO <b id="ammo-value"></b></div>')
     return replace_once(html, '<link rel="stylesheet" href="paper.css">',
@@ -86,6 +85,24 @@ def overlay_data(data):
     data = replace_once(data, "const indicator = element('span', 'roster-ultimate', remaining ? String(remaining) : '');",
                         "const indicator = element('span', 'roster-ultimate', available ? '' : remaining ? remaining + 's' : '–');")
     data = replace_once(data, "showHistory && history.length > 0", "showHistory")
+    data = replace_once(data, "    renderPurchaseHistory(history, catalog, showHistory,", """    const queue = selected.quickBuy;
+    const queuedId = itemId(queue, catalog, battleAssets?.itemAliases);
+    const queued = queue && (queuedId || queue.name) &&
+        ![...history,...bag].some(slot => slot && !slot.empty && (
+            (queuedId && String(itemId(slot,catalog,battleAssets?.itemAliases)) === String(queuedId)) ||
+            (queue.name && localizedKey(slot.name) === localizedKey(queue.name))));
+    const recent = queued ? [{...queue,itemId:queuedId,queued:true},...history] : history;
+    renderPurchaseHistory(recent.slice(0,3), catalog, showHistory,""")
+    data = replace_once(data, "        row.title = time + ' · ' + caption;", """        row.classList.toggle('quick-buy',Boolean(item.queued));
+        row.title = item.queued ? caption : time + ' · ' + caption;""")
+    data = replace_once(data, "element('time', '', time), element('span', 'purchase-item-name', caption)",
+                        "element('time', '', item.queued ? '' : time), element('span', 'purchase-item-name', caption)")
+    data = replace_once(data, "            row.classList.add('kill-event');", """            row.classList.add('kill-event');
+            if (event.firstBlood === true) {
+                row.classList.add('first-blood');
+                row.append(element('strong','first-blood-label','First Blood'));
+                row.setAttribute('aria-label','First Blood · ' + row.title);
+            }""")
     data = replace_once(data, "    const list = node('purchase-history-list');", """    const list = node('purchase-history-list');
     list.toggleAttribute('data-empty', !items.length);""")
     data = replace_once(data, "            row.append(names);", """            row.append(names);
@@ -178,7 +195,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.13')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.14')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()

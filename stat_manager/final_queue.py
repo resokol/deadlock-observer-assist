@@ -53,6 +53,24 @@ def public_names(accounts):
         return {}
 
 
+def final_items(player, duration):
+    """Coordinator item lifetimes, excluding sold or consumed components."""
+    items=player.get('items')
+    if not isinstance(items,list) or not items:
+        return None
+    owned=[]
+    for item in items:
+        if not isinstance(item,dict):
+            return None
+        ident,at,sold=(item.get(k) for k in ('item_id','game_time_s','sold_time_s'))
+        if (type(ident) is not int or not 0<ident<2**32 or type(at) is not int or
+                at>duration or type(sold) is not int or sold<0 or sold>duration):
+            return None
+        if not sold and ident not in owned:
+            owned.append(ident)
+    return owned if len(owned)<=12 else None
+
+
 def official_final(document,ident,*,names=None,decoder_names=None):
     """Exact coordinator result plus official terminal player counters, not EOF."""
     result=metadata_completed_result(document,ident)
@@ -107,6 +125,9 @@ def official_final(document,ident,*,names=None,decoder_names=None):
             kills=count(sample.get('kills'))
             if at is not None and at<=duration and kills is not None:
                 kill_samples.setdefault(at,{}).setdefault(account,set()).add(kills)
+        items=final_items(p,duration)
+        if items is not None:
+            row.update(ownedItemIds=items,inventoryGameSeconds=duration)
         row.update(rates.get((account,hero,side),{}))
         groups[side].append((slot,row))
     if not all(groups.values()) or any(len(x)>6 for x in groups.values()):

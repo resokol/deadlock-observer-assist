@@ -77,3 +77,40 @@ def test_swiss_16_teams_3_wins_3_losses_exact_33_series(tmp_path):
         assert len([r for r in swiss_standings(final) if r['status']=='eliminated'])==8
         calendar.start_playoff(tid)
         assert len([r for r in resolve_series(store.get(tid)) if r['bracket']=='upper'])==7
+
+
+def test_operator_per_map_winner_reopen_restore_and_side_swap(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from types import SimpleNamespace
+    from observer_assist.broadcast_desk import SeriesDialog
+    app=QApplication.instance() or QApplication([])
+    path=tmp_path/'cup.db'
+    with TournamentStore(path) as store:
+        tid=store.create('Cup')
+        a,b=[store.add_team(tid,n) for n in ('A','B')]
+        cal=CompetitionCalendar(store)
+        sid=cal.add_series(tid,a,b,3)
+        cal.activate(tid,sid)
+        for mid,left,right,w in [('101',a,b,2),('102',b,a,3)]:
+            assert cal.observe(tid,mid,left,right)
+            assert cal.record_team_result(tid,left,right,dict(matchId=mid,matchEnded=True,winningSide=w,
+                matchBinding='native-lifecycle-v2',finalEvidence='native-visible-match-end'))
+        series=resolve_series(store.get(tid))[0]
+        desk=SimpleNamespace(manager=SimpleNamespace(tournament_store=store),calendar=cal)
+        dialog=SeriesDialog(desk,tid,series)
+        box=dialog.map_boxes['102'][0]
+        box.setCurrentIndex(box.findData(b))
+        assert [dialog.a.value(),dialog.b.value()]==[1,1]
+        dialog.commit()
+        assert dialog.result()==1,dialog.error.text()
+    with TournamentStore(path) as store:
+        cal=CompetitionCalendar(store)
+        row=resolve_series(store.get(tid))[0]
+        assert row['total']==[1,1] and row['mapWinners']=={'101':a,'102':a}
+        assert row['status']=='live' and row['matches']==['101','102']
+        kwargs=dict(best_of=3,score=row['score'],label='',date='')
+        with pytest.raises(ValueError):
+            cal.edit_series(tid,sid,**kwargs,map_choices={'102':None})
+        cal.edit_series(tid,sid,**kwargs,map_choices={'101':None,'102':None})
+        restored=resolve_series(store.get(tid))[0]
+        assert restored['total']==[2,0] and restored['winner']==a and 'winnerOverrides' not in restored

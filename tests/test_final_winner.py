@@ -211,3 +211,48 @@ def test_bound_terminal_late_winner_preserves_first_end_clock(tmp_path):
         assert not backup.game_final_record('108575010')
     finally:
         server.close()
+
+
+def test_delayed_final_is_enriched_by_exact_account_side_hero_and_end_time(tmp_path):
+    from contextlib import closing
+    from observer_assist.hud_match_backup import MatchBackup, verified_counters
+    from observer_assist.panorama_hud_mode import PanoramaTelemetryServer
+    from stat_manager.final_queue import official_final
+    from stat_manager.history import HistoryStore
+    from stat_manager.tournament_exports import compact_final_match_table
+    import json
+    mid='153644200'
+    doc=response(mid,duration_s=1068,players=[
+        dict(account_id=team+11,team=team,hero_id=50+team,player_slot=team,
+             stats=[dict(time_stamp_s=1068,kills=11,deaths=1,assists=14,player_damage=16500,
+                         boss_damage=11020,net_worth=26010,player_healing=2900)],
+             items=[dict(item_id=100,game_time_s=3,sold_time_s=70),
+                    dict(item_id=4000000000,game_time_s=75,sold_time_s=0)])
+        for team in (0,1)])
+    native=final(mid,gameClock='17:48',terminalGameClock='17:48',matchBinding='native-lifecycle-v2',
+                 winningSide=2,teams=[dict(side=i+2,players=[dict(name='test'+str(i),_accountId=i+11,
+                 heroId=50+i,kills=11,deaths=1,assists=10,heroDamage=14190,objectiveDamage=8620,
+                 heroHealing=1510,healing=1510,souls='26k',sourceTvAgeSeconds=25.38,
+                 statisticsSources=dict.fromkeys(('kills','deaths','assists','heroDamage','heroHealing',
+                                                  'objectiveDamage'),'sourcetv'))]) for i in (0,1)])
+    for field,value in [('account_id',99),('team',1),('hero_id',9)]:
+        other=json.loads(json.dumps(doc))
+        other['match_info']['players'][0][field]=value
+        witness=official_final(other,mid)
+        assert not witness or not verified_counters(native,witness)
+    with MatchBackup(tmp_path/'hud') as backup, closing(HistoryStore(tmp_path/'stat')) as stat:
+        with closing(PanoramaTelemetryServer(port=0,match_backup=backup,winner_metadata=lambda _:doc)) as server:
+            server.archive_match_final({**native,'teams':[]})
+            server.publish(native,match_id=mid)
+            def updated():
+                backup.flush()
+                return backup.game_final_record(mid)['records'][0]['snapshot'].get('verifiedPlayerTotals')
+            until(updated)
+            backup.observe(native,mid)
+            backup.flush()
+            stat.ingest_game_final_matches(backup.game_final_page()['records'])
+            assert not stat.record_match(native)
+            cols,rows=compact_final_match_table(stat,mid,'mvp',stable=True)
+            row=dict(zip(cols,rows[0]))
+            assert [row[k] for k in ('kills','deaths','assists','hero_damage','objective_damage','healing','souls')]==[11,1,14,16500,11020,2900,26010]
+            assert json.loads(row['build_item_ids'])==[4000000000] and row['item_1']==4000000000

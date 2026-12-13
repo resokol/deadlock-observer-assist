@@ -138,3 +138,41 @@ def test_repair_wrong_unbound_final_with_known_winner_and_immediate_checkpoint(t
             dsm.ingest_game_final_matches(backup.game_final_page()['records'])
             assert dsm.matches()[0]['duration_seconds']==1812
         finally: bridge.close();dsm.close()
+
+
+def test_terminal_kda_from_panorama_survives_held_cards_and_delayed_relay(tmp_path):
+    from observer_assist.hud_kda import fill_kda
+    from observer_assist.hud_match_backup import MatchBackup
+    from stat_manager.history import HistoryStore
+    from stat_manager.tournament_exports import compact_final_match_table
+    from contextlib import closing
+    mid='153644200'
+    path=tmp_path/'console.log'
+    path.touch()
+    reader=PanoramaHealthLog(path)
+    live=roster(mid,1,'17:47',1000,'Test')
+    live['teams'][0]['players'][0].update(kills=11,deaths=1,assists=13,souls=25400,healing=1510)
+    end=payload('match-end',mid,1,matchEnded=True,gameClock='17:48',sampledAt=2000,
+            finalEvidence='native-visible-match-end',winningSide=2,
+            terminalPlayers=[dict(side=2,name='Test',heroId=1,kills=11,deaths=1,assists=14,
+                                  netWorth=26010,heroHealing=2900)])
+    append(path,'[DOA-MATCH-ID] '+mid,live,end,
+           {**end,'sampledAt':2100,'terminalPlayers':[dict(side=2,name='Test',heroId=2,kills=19,deaths=1,assists=30)]},
+           {**roster(mid,1,'00:00',2200,'Other'),'nativeMatchLive':False,'matchEnded':True})
+    reader.poll()
+    final,=reader.drain_final_matches()
+    assert final['teams'][0]['players'][0]['assists']==14
+    delayed=dict(team=2,accountId=11,name='Test',heroId=1,kills=11,deaths=1,assists=10)
+    held=fill_kda(reader.telemetry(),[dict(matchId=mid,gameSeconds=1042.62,players=[delayed])])
+    assert held['teams'][0]['players'][0]['assists']==14
+    with MatchBackup(tmp_path/'hud') as backup, closing(HistoryStore(tmp_path/'stat')) as stat:
+        backup.observe(final,mid)
+        backup.flush()
+        backup.observe(held,mid)
+        backup.flush()
+        stat.ingest_game_final_matches(backup.game_final_page()['records'])
+        for view in ('players','mvp'):
+            cols,rows=compact_final_match_table(stat,mid,view,stable=True)
+            row=dict(zip(cols,rows[0]))
+            assert (row['kills'],row['deaths'],row['assists'])==(11,1,14)
+            assert (row['souls'],row['healing'])==(26010,2900)
