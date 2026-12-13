@@ -71,7 +71,12 @@ function itemList(player, observed) {
     // Prefer real Panorama item identity over a replay slot; replay also includes
     // passive items which do not appear in the selected HUD's active slots.
     const visible = [...(observed?.itemSlots ?? player.itemSlots ?? []), ...(observed?.passiveItemSlots ?? player.passiveItemSlots ?? [])];
-    const ownership = observed?.ownedItemIds ?? player.ownedItemIds ?? player.ownedItems ?? player.visibleItemIds;
+    const previous = player.lastSeenInventory;
+    const current = [player.ownedItemIds, observed?.ownedItemIds, player.ownedItems]
+        .find(list => Array.isArray(list) && list.length);
+    const known = [...(player.visibleItemIds ?? []), ...(previous?.ids ?? [])];
+    const ownership = current ?? (known.length ? known : undefined);
+    if (!visible.some(s => s && !s.empty) && previous?.slots) visible.push(...previous.slots);
     const ids = Array.isArray(ownership) ? new Set(ownership.map(String)) : itemIds;
     const replay = (observed?.loadout ?? player.loadout ?? []).filter(item => ids.has(String(idOf(item))));
     if (Array.isArray(ownership)) replay.push(...ownership.map(id => ({id})));
@@ -247,8 +252,14 @@ function playerCard(player, observed) {
         chunk.append(element('p', 'loadout-label', title), contents);
         return chunk;
     };
+    const inventory = loadoutBlock('inventory', itemList(player, observed), itemSlot);
+    if (Number.isFinite(player.lastSeenInventory?.gameSeconds) && player.lastSeenInventory.gameSeconds >= 0) {
+        const seconds = Math.floor(player.lastSeenInventory.gameSeconds);
+        inventory.dataset.observedAt = seconds;
+        inventory.title = 'Последнее наблюдение · ' + Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0');
+    }
     card.append(summary,
-        group('row-items', 'Предметы', loadoutBlock('inventory', itemList(player, observed), itemSlot)),
+        group('row-items', 'Предметы', inventory),
         group('row-skills', 'Способности', loadoutBlock('abilities', abilityList(player, observed), abilitySlot)),
         group('row-investment', 'Оценка вложений по предметам', progression(player, observed)));
     return card;

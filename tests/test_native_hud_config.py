@@ -122,3 +122,16 @@ def test_native_damage_requires_valid_stock_effect_only_when_hidden(tmp_path, mo
         panorama_mount._configure_pack(source, {'elements': {'showNativeDamageNumbers': False}}, stock)
     assert not (tmp_path / 'cache').exists()
     assert panorama_mount._configure_pack(source, {'elements': {'showNativeDamageNumbers': True}}, stock).is_file()
+
+
+def test_old_windows_template_reads_dialog_names_in_both_card_readers():
+    from observer_assist.build_panorama_health import with_hero_reader
+    source = b"""function doaSpectatorCards(team) {}
+// Independent read-only spectator roster.
+function oldPov(card) { const name=playerName(card); }
+function playerRows(row) { const name = labelText(firstLabel(row, 'PlayerName')); }
+"""
+    upgraded = with_hero_reader(source)
+    assert b'const name=doaPlayerName(card);' in upgraded
+    assert b'const name = doaPlayerName(row);' in upgraded
+    assert upgraded.count(b'function doaPlayerName(')==1

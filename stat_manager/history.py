@@ -21,7 +21,7 @@ from .series_journal import SeriesJournal,SERIES_SCHEMA
 
 
 BUILD_FIELDS = ('purchaseHistory', 'loadout', 'nativeInvestment', 'estimatedInvestment',
-                'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds')
+                'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds', 'lastSeenInventory')
 METRICS = ('kills', 'deaths', 'assists', 'souls', 'hero_damage', 'objective_damage',
            'healing', 'souls_per_minute')
 PLAYER_FIELDS = {'hero_damage': 'heroDamage', 'objective_damage': 'objectiveDamage',
@@ -959,7 +959,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                         continue
                     key=(_account(p),team.get('side'),str(p['heroId']))
                     extras[key]={k:p[k] for k in ('heroName','accuracy','headshotRate','selfHealing',
-                        'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout', 'nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds') if p.get(k) is not None}
+                        'bestKillStreakObserved','ownedItems','purchaseHistory','lane','loadout', 'nativeInvestment', 'estimatedInvestment', 'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds', 'lastSeenInventory') if p.get(k) is not None}
         players=[]
         for p in match['players']:
             team=teams[left if p['side']==2 else right]

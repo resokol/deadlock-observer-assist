@@ -327,7 +327,8 @@ function paintObjectiveMeters(state, now) {
     const selectionSide=selected?.side ?? selected?.team ?? selectedRosterMember(selected,t?.teams)?.side;
     const records = valid && Array.isArray(t.objectiveBars) &&
         (t.objectiveSelection == null || t.objectiveSelection===t.selection)
-        ? t.objectiveBars.filter(r=>r.kind==='midboss'||r.side===5-selectionSide).slice(0,6).map(r=>({...r})) : [];
+        ? t.objectiveBars.filter(r=>r.kind==='midboss'||r.side===5-selectionSide ||
+            r.kind==='patron' && r.damaged && (r.side===2 || r.side===3)).slice(0,6).map(r=>({...r})) : [];
     const exact = value => Number.isFinite(value?.current) && Number.isFinite(value?.maximum) &&
         value.current > 0 && value.current <= value.maximum;
     const match = marker => marker?.player === selected?.player &&
@@ -359,6 +360,16 @@ function paintObjectiveMeters(state, now) {
         const hit=t.patronEngagement, hp=t.patronHealth?.[hit?.targetSide];
         if (match(hit) && hit.targetSide===5-selectionSide && hp?.phase===hit.phase && !hp.unavailable && (exact(hp) || Number.isFinite(hp.percent)))
             supplement('patron',hit.targetSide,hit.phase,hp,hp.percent ?? 100*hp.current/hp.maximum);
+        // The native spectator bar is itself evidence of an active Patron.
+        // Global relay health alone does not establish a visible encounter.
+        if (t.objectiveSelection == null || t.objectiveSelection === t.selection) {
+            for (const side of [2,3]) {
+                const native=t.patronHealth?.[side];
+                if (!native?.unavailable && [0,1].includes(native?.phase) && Number.isFinite(native.percent) &&
+                        native.percent > 0 && native.percent < 100 && !records.some(r=>r.kind==='patron' && r.side===side))
+                    supplement('patron',side,native.phase,native,native.percent);
+            }
+        }
         const structure=t.structureEngagement, health=t.structureHealth;
         if (match(structure) && structure.targetSide===5-selectionSide && health?.side===structure.targetSide &&
                 structure.kind===health.kind && structure.target===health.target && exact(health))
@@ -375,7 +386,9 @@ function paintObjectiveMeters(state, now) {
     // active candidate. Stable priorities avoid jumping between equal rows.
     const priority = r => (confirmed(r)?100:0)+(r.damaged?20:0)+
         ({patron:r.phase===1?8:5,midboss:6,walker:3,shield:2,guardian:1}[r.kind]||0);
-    const candidates=records.filter(r=>labels[r?.kind] && Number.isFinite(r.percent) && r.percent>0 && r.percent<=100)
+    const candidates=records.filter(r=>r.kind!=='patron' || (!t.patronHealth?.[r.side]?.unavailable &&
+        (t.patronHealth?.[r.side]?.phase == null || t.patronHealth[r.side].phase===r.phase)))
+        .filter(r=>labels[r?.kind] && Number.isFinite(r.percent) && r.percent>0 && r.percent<=100)
         .sort((a,b)=>priority(b)-priority(a));
     let rows = candidates.slice(0,1)
         .map(r=>{

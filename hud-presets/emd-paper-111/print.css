@@ -1,4 +1,4 @@
-/* Paper 1.1.10. All lengths are in the original 2048 × 1152 engraving. */
+/* Paper 1.1.11. All lengths are in the original 2048 × 1152 engraving. */
 #hud.emd-paper .match-seal { top:16px; height:139px; --tower-offset:48px; }
 #hud.emd-paper .match-seal:not(:has(.hud-outlook:not([hidden]))) {
     height:100px; background-image:var(--paper-seal-compact); --tower-offset:9px;
@@ -318,10 +318,16 @@ html:not([data-hide-stamina]) #hud.emd-paper .vitals-dock #stamina:not([hidden])
     background:none; color:var(--paper-cream); padding:0 0 0 12px;
     border-left:1px solid #827759; flex:none; min-height:23px; font-size:17px;
 }
-#hud.emd-paper #event-feed [data-kind^="urn"] .event-player {min-width:0; max-width:none;}
+#hud.emd-paper #event-feed > li[data-kind^="urn"] {
+    width:max-content; max-width:min(100%, 286px); min-width:0; justify-self:end;
+}
+#hud.emd-paper #event-feed[data-portraits] li[data-kind^="urn"] .event-participants {
+    min-height:32px; padding:4px 9px;
+}
+#hud.emd-paper #event-feed li[data-kind^="urn"] .event-player {flex:1 1 auto; min-width:0; max-width:none;}
 #hud.emd-paper #event-feed [data-kind^="urn"] .event-player-name {min-width:0; overflow-wrap:anywhere;}
 #hud.emd-paper #event-feed [data-kind^="urn"] .event-objective {
-    max-width:58%; justify-content:flex-end; gap:4px;
+    max-width:none; justify-content:flex-end; gap:4px;
 }
 #hud.emd-paper #event-feed li[data-kind^="urn"] > .event-awards {
     display:block; text-align:center; font:750 15px/18px var(--face);

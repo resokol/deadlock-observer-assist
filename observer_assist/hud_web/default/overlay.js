@@ -437,8 +437,9 @@ function renderSeries(settings) {
         bar.title = label;
         bar.setAttribute('aria-label', label);
         bar.toggleAttribute('data-unknown', wins == null);
-        bar.style.setProperty('--series-count', String(series.bestOf));
-        bar.replaceChildren(...Array.from({ length: series.bestOf }, (_, index) => {
+        const target = Math.floor(series.bestOf / 2) + 1;
+        bar.style.setProperty('--series-count', String(target));
+        bar.replaceChildren(...Array.from({ length: target }, (_, index) => {
             const segment = element('span', 'series-segment');
             segment.setAttribute('aria-hidden', 'true');
             segment.toggleAttribute('data-won', wins != null && index < wins);
@@ -650,6 +651,31 @@ function renderLoadout(selected, preview, player, catalog) {
         bag = purchaseOrder(items, selected.purchaseHistory ?? player?.purchaseHistory, battleAssets?.itemAliases, seen);
     }
     renderSlots(node('item-slots'), bag, 'item', elapsed, undefined, catalog);
+    return bag;
+}
+
+// Inventory proves ownership, not the time of a purchase. Keep these untimed
+// rows local to the list so a camera switch never generates a purchase alert.
+function withOwnedItems(history, bag, catalog) {
+    if (history.length >= 4) return history;
+    const known = new Set();
+    function remember(item, id) {
+        const name = localizedKey(itemCaption(item, catalog));
+        const duplicate = (id != null && known.has(String(id))) || (name && known.has(name));
+        if (id != null) known.add(String(id));
+        if (name) known.add(name);
+        return duplicate;
+    }
+    const result = [...history];
+    for (const event of history) remember(event, event.itemId);
+    for (const slot of [...bag].reverse()) {
+        if (!slot || slot.empty) continue;
+        const id = itemId(slot, catalog, battleAssets?.itemAliases);
+        if (remember(slot, id)) continue;
+        result.push({itemId:id, name:itemCaption(slot, catalog), image:slot.image, icon:slot.icon});
+        if (result.length === 4) break;
+    }
+    return result;
 }
 
 function clearHealthLoss(reset = false, fade = false) {
@@ -794,7 +820,7 @@ function renderPurchaseHistory(items, catalog, visible = Boolean(items.length), 
     const list = node('purchase-history-list');
     list.replaceChildren(...items.map(item => {
         const seconds = Math.floor(item.gameSeconds);
-        const time = (item.source === 'inventory' ? '≈' : '') + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+        const time = !Number.isFinite(seconds) ? '—' : (item.source === 'inventory' ? '≈' : '') + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
         const row = element('li', '');
         const caption = itemCaption(item, catalog);
         row.title = time + ' · ' + caption;
@@ -1012,9 +1038,11 @@ function renderPlayer(selected, teams, preview, catalog, selection, sampledAt, s
     }
     renderHealth({...selected, respawn:selected.respawn ?? player.respawn}, changed, identity, sampledAt);
     paintVitals(selected, identity, sampledAt);
-    renderLoadout(selected, preview, player, catalog);
+    const bag = renderLoadout(selected, preview, player, catalog);
     renderPurchase(purchaseNotice, settings.showItemPurchases !== false, catalog, player.hero);
-    const history = fixedPlayerLayout ? recentPlayerPurchases(selected, player) : recentPurchases(selected.purchaseHistory);
+    const history = fixedPlayerLayout
+        ? withOwnedItems(recentPlayerPurchases(selected, player), bag, catalog)
+        : recentPurchases(selected.purchaseHistory);
     const showHistory = settings.showPurchaseHistory === true;
     renderPurchaseHistory(history, catalog, showHistory && history.length > 0, player.hero, settings.observerFadeMs);
 }

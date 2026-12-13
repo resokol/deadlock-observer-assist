@@ -272,7 +272,7 @@ class HudManager(QWidget):
         self.tournament_store = TournamentStore(database_path)
         self.tournaments = TournamentPanel(self.tournament_store, self.settings,
                                            lambda: self._telemetry.tournament_match() if self._telemetry else None,
-                                           recover_match=self._recover_match)
+                                           recover_match=self._recover_match, recover_final=self._recover_final)
         self._series_pair = self._selected_series_pair()
         self.tournaments.changed.connect(self._tournament_changed)
         self.tournaments.dsm_history_changed.connect(self._dsm_history_changed)
@@ -647,6 +647,10 @@ class HudManager(QWidget):
         if self._match_backup is None:
             self._match_backup = MatchBackup(self._match_backup_path)
         return self._match_backup
+
+    def _recover_final(self, match_id):
+        record = self._match_backup.game_final_record(match_id) if self._match_backup else None
+        return record['records'][0]['snapshot'] if record else None
 
     def _recover_match(self, match_id=None):
         backup = self._ensure_match_backup()
@@ -1435,6 +1439,8 @@ class HudManager(QWidget):
                 if manual is None:
                     self._manual_source_snapshot=None
                     self._telemetry.publish(telemetry, broadcast, match_id=match_id,pov_value=pov_native,native_value=native)
+                    if telemetry and match_id:
+                        self._broadcast_kda.restore_inventory(self._telemetry.tournament_match)
             if manual is not None:
                 self._source_tv_updated(manual)
                 match_id=manual['matchId']

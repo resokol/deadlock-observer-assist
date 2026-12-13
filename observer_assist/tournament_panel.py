@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .tournaments import (LOGO_PREFIX, MAX_LOGO_BYTES, MAX_LOGO_DIMENSION, ArchivedRosterError,
-                          RosterTransferError, RosterIdentityError, TournamentHistory,
+                          RosterTransferError, RosterIdentityError, UnregisteredMatchPlayer, TournamentHistory,
                           DEFAULT_NICKNAME_SCALE, MIN_NICKNAME_SCALE, MAX_NICKNAME_SCALE,
                           can_import_match, import_match_issue, validate_team_logo, validate_tournament, _account, _name, _observed_account)
 from .steam_profiles import lookup_steam_nickname
@@ -68,10 +68,12 @@ class TournamentPanel(QWidget):
     profile_result = Signal(object)
     dsm_lan_result = Signal(object)
 
-    def __init__(self, store, settings, current_match, parent=None, *, recover_match=None):
+    def __init__(self, store, settings, current_match, parent=None, *, recover_match=None, recover_final=None):
         super().__init__(parent)
         self.store, self.settings, self.current_match = store, settings, current_match
         self.recover_match = recover_match
+        self.recover_final = recover_final
+        self._team_recorded = set()
         self._recovered = None
         self._slave = False
         self._remote = None
@@ -1020,7 +1022,11 @@ class TournamentPanel(QWidget):
             known=None
             if signature!=self._sheet_match_probe:
                 self._sheet_match_probe=signature
-                try:known=self.store.known_match_teams(self.history.data['id'],live)
+                try:
+                    known = self.store.known_match_teams(self.history.data['id'], live)
+                    if not known:
+                        from .broadcast_competition import active_series_sides
+                        known = active_series_sides(self.history.data, live)
                 except ValueError:pass
             if known:
                 left,right=known
@@ -1071,7 +1077,7 @@ class TournamentPanel(QWidget):
                     self._auto_pending[ident] = context
                     self.settings.setValue('tournament/autoPending', self._auto_pending)
         now = monotonic()
-        ready = ident in self._auto_pending and live.get('matchEnded') is True and bound_final(live) and type(live.get('winningSide')) is int and live['winningSide'] in (2,3)
+        ready = ident not in self._team_recorded and ident in self._auto_pending and live.get('matchEnded') is True and bound_final(live) and type(live.get('winningSide')) is int and live['winningSide'] in (2,3)
         if (now < self._auto_retry_at and not ready) or not self._auto_pending:
             return
         self._auto_retry_at = now + 5.0
@@ -1090,11 +1096,10 @@ class TournamentPanel(QWidget):
                     self._auto_pending.pop(match_id,None)
                     continue
                 final = live if ident == match_id else None
-                if final and final.get('matchEnded') is not True:
-                    continue
-                if not (final and final.get('winningSide') in (2,3) and bound_final(final)) and self.recover_match is not None:
+                recover = self.recover_final if final and final.get('matchEnded') is not True else self.recover_match
+                if not (final and final.get('winningSide') in (2,3) and bound_final(final)) and recover is not None:
                     try:
-                        final = self.recover_match(match_id)
+                        final = recover(match_id)
                     except (OSError,ValueError,sqlite3.Error):
                         continue
                 if (not isinstance(final,dict) or str(final.get('matchId')) != match_id
@@ -1105,6 +1110,20 @@ class TournamentPanel(QWidget):
                     # Record atomically, using the frozen side mapping and the
                     # exact game's final snapshot. Do not infer a missing winner.
                     self.store.record(tid,left,right,final['winningSide'],deepcopy(final))
+                except UnregisteredMatchPlayer as exc:
+                    # Keep retrying the complete record, without assigning a
+                    # substitute's statistics to another registered player.
+                    from .broadcast_competition import CompetitionCalendar
+                    try:
+                        changed = CompetitionCalendar(self.store).record_team_result(tid, left, right, final)
+                    except (OSError, ValueError, sqlite3.Error) as error:
+                        self.result_status.setText(str(error))
+                        continue
+                    self._team_recorded.add(match_id)
+                    if changed and self.tournament.currentData() == tid:
+                        self._refresh_local()
+                    self.result_status.setText(str(exc))
+                    continue
                 except (OSError,ValueError,sqlite3.Error) as exc:
                     self.result_status.setText(str(exc))
                     continue

@@ -110,6 +110,9 @@ def resolve_series(tournament):
         score=list(series['score'])
         for ident in series.get('matches',[]):
             m=matches.get(ident)
+            # Team-only wins already count in the base score, including on
+            # installations that predate mapWinners. Replace them on registration.
+            if ident in series.get('mapWinners', {}): continue
             if not m or {m['left'],m['right']}!={a,b}: continue
             winner=m['left'] if m['winner']==2 else m['right']
             score[0 if winner==a else 1]+=1
@@ -270,6 +273,63 @@ def configure_plan(data,groups,*,group_best_of,advancing,playoff_format,playoff_
         seeds=[t['id'] for t in data['teams'] if t['id'] in selected]
         p['series'].extend(elimination_bracket(seeds,playoff_best_of,playoff_format=='double'))
 
+def active_series_sides(data, live):
+    """Recognize the two sides of an operator-selected series, never player IDs."""
+    plan = data.get('competition') or {}
+    active = plan.get('active')
+    if not active or not live.get('nativeMatchLive') or live.get('matchEnded'):
+        return None
+    series = next((s for s in resolve_series(data) if s['id'] == active), None)
+    if not series or not series['ready'] or series['done']:
+        return None
+    from .tournaments import _live_rosters, _names
+    sides = _live_rosters(live)
+    players = [(team['id'], p) for team in data['teams'] if not team.get('archived')
+               for p in team['players'] if not p.get('archived')]
+    detected = []
+    for side in (2, 3):
+        roster = sides[side][1]
+        if len(roster) != 6:
+            return None
+        found = set()
+        for row in roster:
+            account = row['_accountId']
+            hits = [(tid, p['id']) for tid, p in players
+                    if (p.get('accountId') == account if account else row['name'].casefold() in _names(p))]
+            if len(hits) > 1 or (hits and hits[0] in found):
+                return None
+            found.update(hits)
+        teams = {tid for tid, _ in found}
+        if len(found) < 5 or len(teams) != 1:
+            return None
+        detected.append(teams.pop())
+    return tuple(detected) if set(detected) == set(series['teams']) else None
+
+
+def link_bound_map(data, ident, left, right, side, *, team_only=False):
+    """Attach a confirmed map once, never infer a series from the team names."""
+    plan = data.get('competition') or {}
+    binding = plan.get('bindings', {}).get(ident)
+    if not binding or type(side) is not int or side not in (2, 3) or left == right:
+        return False
+    if any(ident in row['matches'] for row in plan['series']):
+        return False
+    series = next((s for s in resolve_series(data) if s['id'] == binding), None)
+    if not series or series['done'] or not series['ready'] or set(series['teams']) != {left, right}:
+        return False
+    row = next(s for s in plan['series'] if s['id'] == binding)
+    if len(row['matches']) >= row['bestOf']:
+        return False
+    row['matches'].append(ident)
+    if team_only:
+        winner = left if side == 2 else right
+        row.setdefault('mapWinners', {})[ident] = winner
+        row['score'][series['teams'].index(winner)] += 1
+    if plan.get('active') == binding and next(s for s in resolve_series(data) if s['id'] == binding)['done']:
+        plan['active'] = None
+    return True
+
+
 class CompetitionCalendar:
     def __init__(self, store):
         self.store=store
@@ -394,23 +454,30 @@ class CompetitionCalendar:
             self.store._write(data)
             return True
 
+    def record_team_result(self, tournament_id, left, right, final):
+        """Keep a confirmed series win while a substitute needs registration."""
+        from .match_lifecycle import bound_final
+        if not bound_final(final) or final.get('matchEnded') is not True:
+            return False
+        ident = str(final.get('matchId') or '')
+        with self.store._lock, self.store._db:
+            data = self.store._require(tournament_id)
+            if any(m['id'] == ident for m in data['matches']):
+                return False
+            if not link_bound_map(data, ident, left, right, final.get('winningSide'), team_only=True):
+                return False
+            self.store._write(data)
+            return True
+
     def merge_results(self,tournament_id):
         if not tournament_id:return False
         with self.store._lock,self.store._db:
             data=self.store.get(tournament_id)
             if not data or not data.get('competition'):return False
-            p=data['competition'];changed=False
-            linked={ident for s in p['series'] for ident in s['matches']}
+            changed=False
             for match in data['matches']:
-                ident=match['id'];binding=p['bindings'].get(ident)
-                if ident in linked or not binding:continue
-                series=next((s for s in resolve_series(data) if s['id']==binding),None)
-                if not series or series['done'] or not series['ready'] or set(series['teams'])!={match['left'],match['right']}:continue
-                next(s for s in p['series'] if s['id']==binding)['matches'].append(ident)
-                changed=True
-                linked.add(ident)
-                if p['active']==binding and next(s for s in resolve_series(data) if s['id']==binding)['done']:
-                    p['active']=None
+                if link_bound_map(data, match['id'], match['left'], match['right'], match['winner']):
+                    changed=True
             if changed:self.store._write(data)
             return changed
 
@@ -489,7 +556,16 @@ def validate_competition(tournament):
         match_ids=row.get('matches')
         require(isinstance(match_ids,list) and len(match_ids)<=row['bestOf'] and all(isinstance(i,str) and i.isdecimal() and len(i)<=20 for i in match_ids))
         require(len(set(match_ids))==len(match_ids) and not linked.intersection(match_ids))
+        winners = row.get('mapWinners', {})
+        require(isinstance(winners, dict) and all(mid in match_ids and bindings.get(mid) == row['id']
+                and isinstance(winner, str) and winner in teams for mid, winner in winners.items()))
         known.add(row['id']);linked.update(match_ids)
     for ident,sid in bindings.items():
         require(isinstance(ident,str) and ident.isdecimal() and len(ident)<=20 and isinstance(sid,str) and sid in known)
     require(plan.get('active') is None or isinstance(plan['active'],str) and plan['active'] in known)
+
+    if any(row.get('mapWinners') for row in plan['series']):
+        for row in resolve_series(tournament):
+            credits = Counter(row.get('mapWinners', {}).values())
+            require(all(team in row['teams'] and n <= row['score'][row['teams'].index(team)]
+                        for team, n in credits.items()))

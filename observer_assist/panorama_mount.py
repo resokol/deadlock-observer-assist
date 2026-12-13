@@ -16,10 +16,12 @@ from .native_hud_config import EMPTY_PARTICLE, normalize_native_hud_options, rew
 from .panorama_outline import OUTLINE_RESOURCE, recolor_spectator_outlines
 
 
-STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r9.vpk'
+STANDALONE_NAME = 'HUD-Player-Positions-and-Stats-r10.vpk'
 # Exact public previous package, for existing DMM profiles and abandoned
 # manager-owned mounts even after a clean application installation.
-LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r8.vpk':
+LEGACY_STANDALONE = {'HUD-Player-Positions-and-Stats-r9.vpk':
+    (31907, '20e0c6b6fc988806e9d7e0253a1be42c82e8f6a7882485e3b9f60d2be8d58923'),
+    'HUD-Player-Positions-and-Stats-r8.vpk':
     (26339, 'f2759c842ee3ad192bacdd3d721de7da5c7c3c143543abb15d8e568d48de71b7'),
     'HUD-Player-Positions-and-Stats-r7.vpk':
     (22803, 'a2c8a429dbf14123444cfa850b811927250d4398fb74485fead897b3ce4c5556'),
@@ -75,7 +77,7 @@ def _release_directory():
 def packs():
     source = _paper_source_assets()
     if source:
-        for version in ('0.4.94', '0.4.93', '0.4.92', '0.4.91'):
+        for version in ('0.4.95', '0.4.94', '0.4.93', '0.4.92', '0.4.91'):
             directory = source / 'Panorama' / version
             if (directory / 'normal.vpk').is_file() and (directory / 'minimap.vpk').is_file():
                 return directory / 'normal.vpk', directory / 'minimap.vpk'
@@ -201,7 +203,7 @@ def _configure_pack(selected, options, stock_index):
             outline = recolor_spectator_outlines(resource, colors)
         except (IndexError, OSError, ValueError) as exc:
             logging.getLogger(__name__).warning('Could not apply Deadlock observer outline colors: %s', exc)
-    config = b'hero-state-v2' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
+    config = b'hero-state-v3' + _digest(selected) + json.dumps(options, sort_keys=True).encode('ascii')
     fingerprint = sha256(config + (outline or b'') + (empty_particle or b'')).hexdigest()
     target = _configured_directory() / fingerprint / selected.name
     return rewrite_native_hud_pack(selected, target, options, outline=outline, empty_particle=empty_particle, upgrade_reader=True)

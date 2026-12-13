@@ -25,7 +25,7 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.10'
+    assert pkg.version == '1.1.11'
     values = packages.settings(pkg.id)
     assert OPTIONAL_SWITCHES.keys() <= values.keys()
     dialog = HudSettingsDialog(pkg, values, None)
@@ -241,15 +241,22 @@ def test_damage_toggle_preserves_native_position_nodes_only_in_selective_mode(tm
                            + 'const script='+json.dumps(script)+', enabled='+json.dumps(enabled)+', selective='+json.dumps(selective)+';\n'
                            + harness + """
 const {mainSibling,tick}=spectatorHud([]);
-const bar=panel('UnitHealthbar'),container=panel('UnitHealthbarsContainer',[bar]);
+const inner=panel('UnitHealthbarInner'),lines=panel('UnitHealthbarLines'),shield=panel('UnitShieldbar');
+const bar=panel('UnitHealthbar',[inner,lines]),container=panel('UnitHealthbarsContainer',[bar,shield]);
 bar.className='UnitHealthbarContainer';
 const status=panel('UnitStatus',[panel('InfoHealthContainer',[container])]);
-const other=panel('Other'),world=panel('World',[status,other]);
+const digit=panel('DamageText'),badge=panel('heroBadge'),row=panel('Instance',[digit,badge]);
+digit.BHasClass=()=>false;
+const impact=panel('damage_impact',[panel('damageImpactInfo',[row])]);
+impact.paneltype='CitadelDamageImpact';
+impact.FindChildrenWithClassTraverse=()=>[row];
+row.BHasClass=()=>false;
+const other=panel('Other'),world=panel('World',[status,other,impact]);
 mainSibling.GetParent().replace(mainSibling,world);
 tick();
 if (selective && enabled) {
-    for(const n of [world,status,container]) assert.equal(n.style.opacity,'',n.id);
-    for(const n of [bar,other]) assert.equal(n.style.opacity,'0.0',n.id);
+    for(const n of [world,status,container,bar,impact,row,digit]) assert.equal(n.style.opacity,'',n.id);
+    for(const n of [inner,lines,shield,other,badge]) assert.equal(n.style.opacity,'0.0',n.id);
 } else {
     assert.equal(world.style.opacity,selective?'0.0':'');
     assert.equal(bar.style.opacity,'');

@@ -93,7 +93,11 @@ function doaCardStats(card, live = true) {
     }
     for (const [key,label] of [['level','HeroLevelLabel'], ['kills','kills'], ['deaths','deaths'], ['assists','assists']]) {
         if (!live && key !== 'level') continue;
-        const text = doaPanelField(card,label) ?? doaPlayerVariable(card, '{i:' + (key === 'level' ? 'player_level' : key) + '}');
+        let text = doaPanelField(card,label);
+        if (!text || text === '0') {
+            const bound = doaPlayerVariable(card, '{i:' + (key === 'level' ? 'player_level' : key) + '}');
+            if (/^\d{1,7}$/.test(bound)) text = bound;
+        }
         if (/^\d{1,7}$/.test(text)) result[key] = Number(text);
     }
     return result;

@@ -1007,12 +1007,12 @@ def test_segmented_series_and_high_resolution_inner_logos(hud, package_id, varia
         **read_settings(package, **kwargs), 'leftLogo': logo, 'rightLogo': logo})
     settings = read_settings(package_id)
     packages.set_settings(package_id, {**settings, 'leftName': 'COLLECTIVE', 'rightName': 'SAPPHIRE'})
-    for best_of, left, right in ((1, 0, 0), (3, 1, 0), (5, 2, 1), (9, 4, 3)):
+    for best_of, left, right in ((1, 0, 0), (2, 1, 1), (3, 1, 1), (3, 2, 1), (5, 2, 1), (7, 3, 3), (9, 4, 3)):
         server.set_series(best_of, left, right)
         wait_for(lambda: js(page, f"""(() => {{
             const bars = [...document.querySelectorAll('.team-series:not([hidden])')];
             return bars.length === 2 &&
-                bars.every(el => el.querySelectorAll('.series-segment').length === {best_of}) &&
+                bars.every(el => el.querySelectorAll('.series-segment').length === {best_of // 2 + 1}) &&
                 bars[0].querySelectorAll('.series-segment[data-won]').length === {left} &&
                 bars[1].querySelectorAll('.series-segment[data-won]').length === {right};
         }})()"""))
@@ -1075,7 +1075,7 @@ def test_legacy_stock_archives_render_the_graphic_series_after_upgrade(hud, tmp_
     wait_for(lambda: js(page, """(() => {
         const bars = [...document.querySelectorAll('.team-series:not([hidden])')];
         return bars.length === 2 && bars.every(b => b.getBoundingClientRect().height > 0)
-          && bars.every(b => b.querySelectorAll('.series-segment').length === 3)
+          && bars.every(b => b.querySelectorAll('.series-segment').length === 2)
           && bars[0].querySelectorAll('.series-segment[data-won]').length === 2
           && bars[1].querySelectorAll('.series-segment[data-won]').length === 0;
     })()"""))
@@ -1122,7 +1122,7 @@ def test_compatible_legacy_dom_uses_graphic_series_without_replacing_custom_sour
     assert loaded[-1]
     if expect_graphic:
         wait_for(lambda: js(page, """document.querySelector('.matchbar[data-legacy-team-plates][data-operator-edit]') !== null
-            && document.querySelectorAll('.team-series:not([hidden]) .series-segment').length === 6
+            && document.querySelectorAll('.team-series:not([hidden]) .series-segment').length === 4
             && document.querySelectorAll('.team-series:not([hidden]) .series-segment[data-won]').length === 2
             && document.querySelector('#series').hidden"""))
         assert js(page, "[...document.querySelectorAll('.series-segment')].every(e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)") is True
@@ -1320,10 +1320,10 @@ def test_team_logo_scale_preserves_both_team_labels_and_series(hud, package_id, 
         widths = []
         for scale in (50, 100, 180):
             packages.set_settings(package_id, {**settings, 'teamLogoScale': scale})
-            wait_for(lambda: js(page, f"getComputedStyle(document.documentElement).getPropertyValue('--team-logo-scale').trim() === {json.dumps(str(scale / 100).removesuffix('.0'))} && document.querySelectorAll('img.team-logo:not([hidden])').length === 2 && document.querySelectorAll('.team-series .series-segment').length === 6"))
+            wait_for(lambda: js(page, f"getComputedStyle(document.documentElement).getPropertyValue('--team-logo-scale').trim() === {json.dumps(str(scale / 100).removesuffix('.0'))} && document.querySelectorAll('img.team-logo:not([hidden])').length === 2 && document.querySelectorAll('.team-series .series-segment').length === 4"))
             results = settled_layout_measure(page, measure)
             assert len(results) == 2
-            assert all(r['inside'] and not r['intersects'] and r['above'] and r['nameWidth'] >= 35 and r['segments'] == 3 for r in results), (viewport, scale, results)
+            assert all(r['inside'] and not r['intersects'] and r['above'] and r['nameWidth'] >= 35 and r['segments'] == 2 for r in results), (viewport, scale, results)
             widths.append([r['size'] for r in results])
         assert all(a < b < c for a,b,c in zip(*widths)), (viewport, widths)
         assert all(c >= b * 1.2 for b,c in zip(widths[1], widths[2])), (viewport, widths)
@@ -1471,7 +1471,7 @@ def test_battle_team_plates_reach_safe_edges_without_moving_rosters(hud, profile
     view.setUrl(QUrl(server.url + f'/hud/packages/{profile}/'))
     wait_for(lambda: loaded and loaded[-1])
     wait_for(lambda: js(page, f"location.pathname === '/hud/packages/{profile}/' && " +
-        """document.querySelectorAll('[data-team-plates] .team .series-segment').length === 6
+        """document.querySelectorAll('[data-team-plates] .team .series-segment').length === 4
         && Array.from(document.styleSheets).some(s=>s.href?.endsWith('hud-match-extras.css'))"""))
     for width, height in ((1280,720), (1920,1080), (3440,1440)):
         wait_for_viewport(view, page, width, height)

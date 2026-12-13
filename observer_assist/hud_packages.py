@@ -127,7 +127,8 @@ STOCK_BATTLE_REFRESH = {'hud.json': 'battle-report-stock.json',
                         'overlay.css': 'battle-report-stock.css',
                         'index.html': 'battle-report-stock-index.html'}
 STOCK_SHARED = {
-    'overlay.js': (('706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca',
+    'overlay.js': (('a7f7369e1fb41e5f8e9da5cc72801a8c6960068d2fefff5bf572af1968a7d50f',
+                    '706e3b1ce3568588291658aa2453e83e835393707f7b6bb004baae3d12cb0eca',
                      'bbd596b608cab1330243fa7386ea6d2a43d368ec5710988ffd27734c1014e77c',
                      '202b38cbe2fac731e3e2563c5f67203f77533f81f84311e280be808866855bff',
                      'a76b5d66e415d5f371f889895736e9aa3d1579cc03ef39ae790662e93d544d7f',

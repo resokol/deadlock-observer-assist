@@ -62,6 +62,7 @@ def with_tournament_display_names(telemetry, aliases, history=None, identity_ref
     reference = {team.get('side'): team.get('players', ()) for team in
                  (identity_reference or {}).get('teams', ())}
     sheet=history.sheet_display_names(identity_reference or telemetry) if hasattr(history,'sheet_display_names') else {}
+    fallback = history.presentation_members(identity_reference or telemetry) if hasattr(history, 'presentation_members') else {}
     roster = []
     for team in view.get('teams', ()) or ():
         side = team.get('side')
@@ -75,6 +76,9 @@ def with_tournament_display_names(telemetry, aliases, history=None, identity_ref
                               (not player.get('heroId') or raw.get('heroId') == player.get('heroId'))]
                 if len(candidates) == 1:
                     observed = candidates[0]
+            member = fallback.get((side, player.get('name')))
+            if member and not _observed_account(observed):
+                observed = {**observed, '_accountId': member['accountId']}
             display = directory.get(_observed_account(observed)) if directory else None
             if not display and history is not None:
                 display = history.player_display_name(side, observed) or sheet.get((side,player.get('name')))

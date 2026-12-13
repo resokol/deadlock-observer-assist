@@ -1099,10 +1099,19 @@ class BroadcastDesk:
             updated=manager.tournament_store.get(tid)
             history=manager.tournaments.history
             manager.tournaments.history=TournamentHistory(updated,history.left,history.right)
-            planned=next((r for r in resolve_series(updated) if r['id']==updated['competition'].get('active') or ident and updated['competition']['bindings'].get(str(ident))==r['id']),None)
-            if planned and set(planned['teams'])=={history.left,history.right}:
-                a,b=planned['total']
-                if planned['teams'][0]!=history.left:a,b=b,a
-                manager._show_synced_series((planned['bestOf'],a,b))
+            data = updated
+        plan = data['competition']
+        series_id = plan.get('active') or plan['bindings'].get(str(ident))
+        planned = next((r for r in resolve_series(data) if r['id'] == series_id), None)
+        history = manager.tournaments.history
+        if planned and set(planned['teams']) == {history.left, history.right}:
+            a, b = planned['total']
+            if planned['teams'][0] != history.left:
+                a, b = b, a
+            score = planned['bestOf'], a, b
+            if manager._series != score:
+                manager._show_synced_series(score)
                 manager._change_series()
+                changed = True
+        if changed:
             self.refresh()

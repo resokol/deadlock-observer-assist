@@ -222,6 +222,13 @@ def confirmed_player_extras(player):
                 ranks.append({'index': index, 'level': slot['level']})
         if ranks:
             result['abilitySlots'] = ranks
+    prior = player.get('lastSeenInventory')
+    if isinstance(prior, dict):
+        ids = prior.get('ids')
+        at = _metric(prior.get('gameSeconds'))
+        if (at is not None and 0 <= at <= 86400 and isinstance(ids, list)
+                and 0 < len(ids) <= 128 and all(item_id(i) for i in ids)):
+            result['lastSeenInventory'] = dict(gameSeconds=at, ids=list(dict.fromkeys(ids)))
     visible = player.get('visibleItemIds')
     if isinstance(visible, list) and 0 < len(visible) <= 12 and all(item_id(v) for v in visible):
         result['visibleItemIds'] = visible
@@ -423,6 +430,10 @@ class RosterTransferError(ValueError):
 
     def __init__(self):
         super().__init__('Игроки текущей стороны зарегистрированы в разных командах.')
+
+
+class UnregisteredMatchPlayer(ValueError):
+    """Team outcome is known but a player has no unique registration."""
 
 
 class RosterIdentityError(ValueError):
@@ -1583,7 +1594,7 @@ class TournamentStore:
                                        (p.get('archived') or team.get('archived'))),None)
                     player = historic or self._bound_player(tournament_id,match_id,side,observed,team) or _resolve(team['players'], observed)
                     if player is None:
-                        raise ValueError(f"Игрок {observed.get('name', '—')} не найден в команде {team['name']}.")
+                        raise UnregisteredMatchPlayer(f"Игрок {observed.get('name', '—')} не найден в команде {team['name']}.")
                     if player['id'] in seen:
                         raise ValueError('Один игрок присутствует в матче дважды.')
                     seen.add(player['id'])
@@ -1603,6 +1614,17 @@ class TournamentStore:
             if metrics:
                 match['teamMetrics'] = metrics
             data['matches'].append(match)
+            for series in (data.get('competition') or {}).get('series', []):
+                if match_id in series.get('mapWinners', {}):
+                    from .broadcast_competition import resolve_series
+                    resolved = next(r for r in resolve_series(data) if r['id'] == series['id'])
+                    winner = series['mapWinners'].pop(match_id)
+                    index = resolved['teams'].index(winner)
+                    if series['score'][index] < 1:
+                        raise ValueError('Некорректный счёт серии.')
+                    series['score'][index] -= 1
+                    if not series['mapWinners']:
+                        del series['mapWinners']
             with self._db:
                 self._write(data)
                 if _receipt is not None:
@@ -1774,8 +1796,9 @@ def validate_tournament(data):
 
 
 class TournamentHistory:
-    def __init__(self, data, left=None, right=None):
+    def __init__(self, data, left=None, right=None, *, registrations=None):
         self.data = data
+        self._registrations = registrations
         active = {t['id'] for t in data['teams'] if not t.get('archived')} if data else set()
         self.left, self.right = (ident if ident in active else None for ident in (left, right))
         self._logos = {}
@@ -1818,6 +1841,53 @@ class TournamentHistory:
                 value = None
             self._logos[side] = (logo, value)
         return self._logos[side][1]
+
+    def presentation_members(self, stats):
+        """Temporary lookup for labels and overlay history only, never for writes.
+
+        A complete selected lineup can identify a missing ID by an exact game
+        name. Never use a DSM label, a duplicate, or a conflicting Steam ID.
+        """
+        local = self._registrations or self
+        if not local.left or not local.right or local.left == local.right:
+            return {}
+        sides = {t.get('side'): t.get('players') or [] for t in (stats or {}).get('teams', [])}
+        if any(len(sides.get(side, [])) != 6 for side in (2, 3)):
+            return {}
+        def key(p):
+            return str(p.get('name') or '').strip().casefold()
+        counts = Counter(key(p) for side in (2, 3) for p in sides[side] if isinstance(p, dict))
+        result = {}
+        for side in (2, 3):
+            members = (local._side_team(side) or {}).get('players', [])
+            claimed = set()
+            matches = {}
+            for raw in sides[side]:
+                if not isinstance(raw, dict):
+                    continue
+                try:
+                    account = _observed_account(raw, strict=True)
+                except ValueError:
+                    return {}
+                if account:
+                    person = _resolve(members, raw)
+                else:
+                    name = key(raw)
+                    if not name or counts[name] != 1:
+                        continue
+                    candidates = [m for m in members if name in _names(m)]
+                    person = candidates[0] if len(candidates) == 1 else None
+                if not person or person.get('archived') or not person.get('accountId'):
+                    continue
+                if person['id'] in claimed:
+                    return {}
+                claimed.add(person['id'])
+                if not account:
+                    matches[(side, raw['name'])] = person
+            if len(claimed) < 4:
+                return {}
+            result.update(matches)
+        return result
 
     def player_display_name(self, side, observed):
         team = self._side_team(side)
@@ -1866,19 +1936,24 @@ class TournamentHistory:
                   for p in team.get('players', ()) if isinstance(p, dict) and isinstance(p.get('name'), str)]
         counts = Counter(p['name'] for _, p in people)
         sheet=self.sheet_display_names(telemetry)
+        members = self.presentation_members(telemetry)
         return {p['name']: nickname for side, p in people if counts[p['name']] == 1
-                and (nickname := self.player_display_name(side, p) or sheet.get((side,p['name'])))}
+                and (nickname := self.player_display_name(side, p)
+                     or members.get((side, p['name']), {}).get('displayName') or sheet.get((side,p['name'])))}
 
     def _observed_history(self, stats):
         if not self.data:
             return
+        members = self.presentation_members(stats)
         for team in stats.get('teams', []):
             team_id = self.left if team.get('side') == 2 else self.right
             players = [p for t in self.data['teams'] if not t.get('archived') and (not team_id or t['id'] == team_id) for p in t['players']]
             for observed in team.get('players', []):
                 if not isinstance(observed, dict):
                     continue
-                player = _resolve(players, observed)
+                registered = members.get((team.get('side'), observed.get('name')))
+                lookup = {'_accountId': registered['accountId']} if registered else observed
+                player = _resolve(players, lookup)
                 if player is None:
                     continue
                 # Tournament totals follow the registered player, not their current hero.

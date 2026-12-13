@@ -161,3 +161,32 @@ test('read-only spectator skills and item images remain independent of selected 
     assert.equal(read(card,{unlocked:false}).ultimate,undefined);
     assert.equal(read(card,{ready:true}).ultimate,undefined);
 });
+
+test('neutral spectator death requires a player label and team on both sides', () => {
+    const row = feedRow([], {actor:{name:'A',classes:['team_1']},target:{name:'B',classes:['team_2']}});
+    assert.equal(read(row),null);
+    const lookup=row.FindChildTraverse.bind(row);
+    row.FindChildTraverse=id=>['KillerImage','VictimImage'].includes(id)?panel('Image',[]):lookup(id);
+    assert.equal(read(row).kind,'kill');
+    assert.equal(read(row).target,'B');
+    lookup('VictimContainer').BHasClass=name=>name==='team_1';
+    assert.equal(read(row),null);
+});
+
+test('both damaged base Patrons support a named spectator bar with no titan class', () => {
+    const source=fs.readFileSync(path.join(__dirname,'../observer_assist/panorama/native_objectives.js'),'utf8');
+    const read=vm.runInNewContext(source+'\ndoaPatronHealth');
+    const names=[];
+    const teams=['friendly','enemy'].map((team,i)=>{
+        const name=panel('Label',[],[],{id:'name',text:['Hidden King','Архиматерь'][i]});
+        names.push(name);
+        const hp=panel('ProgressBar',[],[],{id:'healthbar_progress',value:[0.6,0.45][i]});
+        const row=panel('Panel',['objective','on_damaged'],[name,hp]);
+        return panel('Panel',[],[panel('Panel',[],[row],{id:'base_boss_container'})],{id:'team_'+team+'_container'});
+    });
+    const hud=panel('Hud',[],[panel('TeamObjectiveHealthPanel',[],teams,{id:'objectives_health_friendly'})]);
+    assert.equal(read(hud)[2].percent,60);
+    assert.equal(read(hud)[3].percent,45);
+    names[0].text='Walker';
+    assert.equal(read(hud)[2],undefined);
+});

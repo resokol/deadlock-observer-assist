@@ -76,6 +76,25 @@ def add_stock_parts(script, elements):
     # Damage particles can follow the victim's native healthbar position.
     # Preserve the anchor chain only in the selective graphics package.
     if elements.get('showNativeDamageNumbers') is True and b'const wantsMinimapOnly = true;' in script:
+        # The stock critical-only mask also hides ordinary damage instances.
+        # Leave impact text at its native position, excluding stock badges.
+        begin = b'if (wantsMinimapOnly && validPanel(damageImpact)'
+        end = b'const nativeObjectives = updateNativeObjectives('
+        if script.count(begin) == script.count(end) == 1 and script.index(begin) < script.index(end):
+            script = script[:script.index(begin)] + b'''
+        if (wantsMinimapOnly && validPanel(damageImpact) && damageImpact.paneltype === 'CitadelDamageImpact') {
+            show.push(damageImpact);
+            for (const row of damageImpact.FindChildrenWithClassTraverse?.('damageImpactInstance') || []) {
+                if (!validPanel(row)) continue;
+                for (let i=0; i<row.GetChildCount(); ++i) {
+                    const child = row.GetChild(i);
+                    if (validPanel(child) && (['heroBadge', 'KillAssistContainer'].includes(child.id) ||
+                        ['healthBarContainer', 'bulletShieldBarContainer', 'techShieldBarContainer',
+                         'statusEffectDisplay'].some(cls => child.BHasClass(cls)))) hide.push(child);
+                }
+            }
+        }
+        ''' + script[script.index(end):]
         hook = b'const desired = new Set(hide);'
         if script.count(hook) == 1:
             script = script.replace(hook, b'''
@@ -87,11 +106,13 @@ def add_stock_parts(script, elements):
                 if (anchor?.id !== 'UnitHealthbarsContainer' || anchor.GetParent()?.id !== 'InfoHealthContainer' ||
                     anchor.GetParent().GetParent()?.id !== 'UnitStatus' || anchors.has(anchor)) continue;
                 anchors.add(anchor);
-                show.push(anchor);
-                // Keep the hierarchy active without restoring overhead HP or shields.
-                for (let i=0; i<anchor.GetChildCount(); ++i) {
-                    const child = anchor.GetChild(i);
-                    if (validPanel(child)) hide.push(child);
+                // Keep the actual attachment panel at native opacity. Its
+                // siblings (shields) are masked by the normal ancestor walk.
+                show.push(bar);
+                for (let i=0; i<bar.GetChildCount(); ++i) {
+                    const child = bar.GetChild(i);
+                    if (validPanel(child) && ['UnitHealthbarInner','UnitHealthbarLines'].includes(child.id))
+                        hide.push(child);
                 }
             }
         }

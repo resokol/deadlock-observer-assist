@@ -630,7 +630,8 @@ class PanoramaTelemetryServer:
             if not preview and self._tournament_history is not None:
                 aliases = {**aliases, **self._tournament_history.display_aliases(self._hero_source)}
             if not preview and self._directory_names and self._hero_source:
-                named = with_tournament_display_names(self._hero_source, aliases, directory=self._directory_names)
+                named = with_tournament_display_names(self._hero_source, aliases, self._tournament_history,
+                                                      directory=self._directory_names)
                 aliases = {**aliases, **{p['name']:p['displayName'] for t in named.get('teams', [])
                                          for p in t['players'] if p.get('displayName')}}
             result = self._recap_preview if preview else self._fight_recap.state(aliases)

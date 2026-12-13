@@ -59,7 +59,8 @@ def _match_series(store, match):
     tid, mid = match.get('tournament_id'), match['match_id']
     if not tid:
         return {}
-    tournament = store.hud_tournament_data(tid)
+    from .hud_competition_reports import calendar_data
+    tournament = calendar_data(store, tid)
     if tournament and tournament.get('competition'):
         plan = tournament['competition']
         # A recorded map takes precedence over an earlier live binding.

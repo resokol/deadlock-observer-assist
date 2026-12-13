@@ -15,7 +15,21 @@ from PySide6.QtWidgets import (
 )
 
 
-SOURCE_TV = Path(__file__).resolve().parent / 'source_tv'
+def _source_tv_directory():
+    source = Path(__file__).resolve().parent / 'source_tv'
+    if (source / 'node_modules' / '@deademx' / 'deadlock').is_dir():
+        return source
+    from .panorama_mount import _paper_source_assets
+    assets = _paper_source_assets()
+    if assets:
+        installed = assets / '_internal' / 'observer_assist' / 'source_tv'
+        if ((installed / 'node.exe').is_file() and (installed / 'reader.mjs').is_file()
+                and (installed / 'node_modules' / '@deademx' / 'deadlock').is_dir()):
+            return installed
+    return source
+
+
+SOURCE_TV = _source_tv_directory()
 
 
 def _display(value):

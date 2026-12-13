@@ -452,7 +452,7 @@ class MatchState:
                         reset = all(number(current.get(k)) == 0 for k in KDA)
                         missing = {k: saved[k] for k in (*KDA, *DAMAGE_AND_HEALING, 'souls', 'ownedItemIds',
                                   'purchaseHistory', 'loadout', 'nativeInvestment', 'estimatedInvestment',
-                                  'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds')
+                                  'estimatedInvestmentLowerBound', 'abilitySlots', 'visibleItemIds', 'lastSeenInventory')
                                    if k in saved and (current.get(k) is None or k in KDA and reset or
                                        k == 'objectiveDamage' and number(current.get(k)) == 0 and (number(saved[k]) or 0) > 0)}
                         if 'healing' in missing:

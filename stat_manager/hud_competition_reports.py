@@ -1,7 +1,7 @@
 """Use the authoritative HUD calendar for new tournament report bindings."""
 from collections import Counter, defaultdict
 
-from observer_assist.broadcast_competition import resolve_series, standings, swiss_standings
+from observer_assist.broadcast_competition import link_bound_map, resolve_series, standings, swiss_standings
 
 
 
@@ -14,9 +14,36 @@ def _stage_names(series,groups):
     return primary,names
 
 
+def calendar_data(store, tid):
+    """Project final DSM results into their exact HUD bindings, without editing Gold."""
+    with store._lock:
+        tournament = store.hud_tournament_data(tid)
+        plan = (tournament or {}).get('competition') or {}
+        pending = set(plan.get('bindings', {}))
+        for series in plan.get('series', []):
+            pending.difference_update(series['matches'])
+        if not pending:
+            return tournament
+        mapping = dict(store._db.execute(
+            'SELECT local_id,source_id FROM hud_gold_teams WHERE tournament_id=?', (tournament['id'],)))
+        where, values = store._filter(tournament_id=tid, match_ids=pending, require_assigned=True)
+        rows = store._db.execute(
+            'SELECT m.match_id,tm.amber_team_id,tm.sapphire_team_id,m.winning_side '
+            'FROM matches m JOIN tournament_matches tm USING(match_id) WHERE ' + where +
+            ' ORDER BY m.first_observed, m.match_id', values)
+        confirmed = {m['id']: m for m in tournament['matches']}
+        for mid, amber, sapphire, side in rows:
+            match = confirmed.get(mid)
+            if match:
+                link_bound_map(tournament, mid, match['left'], match['right'], match['winner'])
+            else:
+                link_bound_map(tournament, mid, mapping.get(amber), mapping.get(sapphire), side, team_only=True)
+        return tournament
+
+
 def calendar_stages(store,tid):
     """Expose the HUD's planned stages even before their first completed map."""
-    tournament=store.hud_tournament_data(tid)
+    tournament=calendar_data(store,tid)
     plan=(tournament or {}).get('competition') or {}
     groups={g['id']:g['name'] for g in plan.get('groups',[])}
     stages=defaultdict(set)
@@ -40,7 +67,7 @@ def calendar_scoped_matches(store,tid,season=None,**filters):
 
 
 def calendar_report(store,tid,season,selected):
-    tournament=store.hud_tournament_data(tid)
+    tournament=calendar_data(store,tid)
     if not tournament or not (plan:=tournament.get('competition')) or not plan.get('series'):
         return None
     mapping={row['source_id']:row['local_id'] for row in store._db.execute(

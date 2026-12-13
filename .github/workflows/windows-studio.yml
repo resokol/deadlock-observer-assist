@@ -1,7 +1,7 @@
 name: Build and verify Windows HUD and Stat Managers
 on:
   push:
-    branches: [release/hud-0494-stat-1087]
+    branches: [release/hud-0495-stat-1088]
 permissions:
   contents: read
 jobs:
@@ -88,7 +88,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-HUD-0.4.94
+          name: Deadlock-HUD-0.4.95
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error
@@ -122,7 +122,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-Stat-1.0.87
+          name: Deadlock-Stat-1.0.88
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error

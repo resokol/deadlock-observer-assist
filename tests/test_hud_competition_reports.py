@@ -89,3 +89,85 @@ def test_last_match_binding_before_calendar_confirmation(tmp_path):
         last = graphics_document(store, f'graphics-{tid}')['last_match']
         assert last['series_winner'] is None and last['winner_team'] == 'A'
         assert (last['series_score_a'], last['series_score_b']) == (1, 0)
+
+
+def test_bound_map_without_confirmed_roster_is_counted_once_in_calendar(tmp_path):
+    from test_hud_import import tournament
+    from stat_manager.hud_competition_reports import calendar_report
+    from stat_manager.tournament_exports import graphics_document
+    data = tournament()
+    configure_swiss(data,best_of=3,qualify=3,eliminate=3,playoff_format='single',playoff_best_of=3)
+    add_swiss_round(data,[('b-id','a-id')])
+    series = data['competition']['series'][0]
+    data['competition']['bindings']['123'] = series['id']
+    match = data['matches'].pop()
+    with closing(HistoryStore(tmp_path/'standin.db')) as store:
+        assert apply_hud_import(store,full_export(None,tournaments=[data]))['applied']
+        tid = store.tournaments()[0]['id']
+        teams = {t['name']:t['id'] for t in store.team_statuses(tid)}
+        store.record_match(dict(matchId='123',gameClock='30:44',final=True,winningSide=2,teams=[
+            dict(side=i,players=[dict(name=str(i),heroId=i,kills=2)]) for i in (2,3)]))
+        store.assign_matches(['123'],tid,amber_team_id=teams['A'],sapphire_team_id=teams['B'])
+        def check():
+            row=calendar_report(store,tid,None,None)[0][0]
+            assert (row['score_a'],row['score_b'],row['match_ids'])==(0,1,'123')
+            last=graphics_document(store,f'graphics-{tid}',sections=('last_match',))['last_match']
+            assert (last['series_score_a'],last['series_score_b'])==(0,1)
+        check()
+        assert not store.hud_tournament_data(tid)['competition']['series'][0]['matches']
+        series.update(matches=['123'],score=[0,1],mapWinners={'123':match['left']})
+        data['competition']['revision']=5
+        assert apply_hud_import(store,full_export(None,tournaments=[data]))['applied']
+        check()
+
+
+def test_hud_to_stat_sequential_series_on_same_teams_reversal_and_repeated_sync(tmp_path):
+    from observer_assist.broadcast_competition import CompetitionCalendar
+    from observer_assist.tournament_live_context import build_context
+    from observer_assist.tournaments import TournamentStore, TournamentHistory
+    from stat_manager.hud_competition_reports import calendar_report
+    from stat_manager.tournament_exports import graphics_document
+
+    with TournamentStore(tmp_path/'hud.sqlite') as hud, closing(HistoryStore(tmp_path/'stat.sqlite')) as stat:
+        cup = hud.create('Cup')
+        teams = {n:hud.add_team(cup,n) for n in ('A','B')}
+        calendar = CompetitionCalendar(hud)
+        first = calendar.add_series(cup,teams['A'],teams['B'],3,label='P1')
+        second = calendar.add_series(cup,teams['A'],teams['B'],2,label='P2')
+        for index, (sid, order, side, expected) in enumerate([
+            (first,'BA',2,(0,1)), (first,'BA',3,(1,1)), (first,'AB',3,(1,2)),
+            (second,'AB',2,(1,0)), (second,'BA',2,(1,1))
+        ]):
+            if index in (0,3):
+                calendar.activate(cup,sid)
+            mid = str(100+index)
+            left,right = [teams[n] for n in order]
+            assert calendar.observe(cup,mid,left,right)
+            snap = dict(matchId=mid,gameClock='24:50',teams=[
+                dict(side=s,players=[dict(name='Guest'+str(s),heroId=s,kills=2)]) for s in (2,3)])
+            def sync():
+                data=hud.get(cup)
+                doc=full_export(None,tournaments=[data])
+                doc['rows'].append(build_context(TournamentHistory(data,left,right),snap,mid))
+                apply_hud_import(stat,doc,live_context=True)
+            sync()
+            tid=stat.tournaments()[0]['id']
+            final=dict(snap,matchEnded=True,final=True,winningSide=side,
+                       finalEvidence='native-visible-match-end',matchBinding='native-lifecycle-v2')
+            stat.record_match(final)
+            def check():
+                last=graphics_document(stat,f'graphics-{tid}',sections=('last_match',))['last_match']
+                assert last['match_id']==mid and last['series_id']==sid
+                assert (last['series_score_a'], last['series_score_b']) == expected
+                assert last['winner_team']==order[side-2]
+                assert last['series_winner']==('B' if index==2 else None)
+                assert last['best_of']==(3 if index<3 else 2)
+            check()
+            assert calendar.record_team_result(cup,left,right,final)
+            assert not calendar.record_team_result(cup,left,right,final)
+            sync()
+            sync()
+            check()
+        rows=calendar_report(stat,tid,None,None)[0]
+        assert [(r['match_ids'],r['status']) for r in rows]==[
+            ('100 / 101 / 102','finished'),('103 / 104','finished')]

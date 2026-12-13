@@ -458,6 +458,10 @@ html[data-custom-entry] #hud .hud-structures {
    into the unused viewport margin: their inner edges and column gaps
    remain fixed, while names/logos and BO segments gain horizontal room.
    The stock/EMD entry marker excludes operator-customized legacy headers. */
+html[data-custom-entry] #hud:not(.emd-paper) .scoreboard:has(> .matchbar[data-team-plates]:not([data-legacy-team-plates])) {
+    width: 96.041667vw;
+    grid-template-columns: minmax(0, 183fr) minmax(0, 540fr) minmax(0, 338fr) minmax(0, 540fr) minmax(0, 183fr);
+}
 html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-legacy-team-plates]) {
     --team-edge-margin: clamp(6px, .45vw, 14px);
     --team-edge-extension: max(0px, calc(1.9791665vw - var(--team-edge-margin)));

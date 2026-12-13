@@ -146,10 +146,28 @@ HERO_READER_HOOK = b'...selectedResources(minimap, hud),'
 
 def with_hero_reader(script):
     directory = Path(__file__).parent / 'panorama'
+    # Production templates predate the dialog-variable reader. Keep the
+    # sampler and its lifecycle hooks, replace only the isolated card helpers.
+    cards, pov = b'function doaSpectatorCards(', b'// Independent read-only spectator roster.'
+    if script.count(cards) == script.count(pov) == 1 and script.index(cards) < script.index(pov):
+        helpers = (directory / 'spectator_slots.js').read_text(encoding='utf-8').encode()
+        script = script[:script.index(cards)] + helpers + b'\n' + script[script.index(pov):]
+        # Both readers must call the new helper. Older Windows templates
+        # bypassed it when a card only had a dialog variable.
+        script = script.replace(b'const name=playerName(card);', b'const name=doaPlayerName(card);')
+        script = script.replace(b"const name = labelText(firstLabel(row, 'PlayerName'));",
+                                b'const name = doaPlayerName(row);')
+        old = b"                assists: matchEnded ? undefined : readNumber(firstLabel(row, 'assists')),"
+        if old in script and b'...doaCardStats(row,' not in script:
+            script = script.replace(old, old + b'\n                ...doaCardStats(row, !matchEnded),')
     start, end = b'function doaReadNativeObjectiveRow(', b'function doaUrnCarrierReader('
     if script.count(start) == script.count(end) == 1 and script.index(start) < script.index(end):
         native = (directory / 'native_objectives.js').read_bytes().replace(b'\r\n', b'\n')
         script = script[:script.index(start)] + native[:native.index(end)] + script[script.index(end):]
+        bars, last = b'function doaObjectiveBasisPoints(', b'function doaVisibleObjectiveBars('
+        if script.count(bars) == script.count(last) == 1 and script.index(bars) < script.index(last):
+            tail = script.index(b'\n}', script.index(last)) + 2
+            script = script[:script.index(bars)] + native[native.index(bars):] + script[tail:]
     hook = b'                ultimate,'
     if script.count(hook) == 1 and b'function doaCardLoadout(' not in script and b'function playerRows(' in script:
         reader = (directory / 'roster_loadout.js').read_bytes().replace(b'\r\n', b'\n')

@@ -1,16 +1,18 @@
 function doaReadNativeObjectiveRow(row) {
-    if (!row?.IsValid() || row.visible === false || row.paneltype !== 'CitadelHudInfoFeed') return null;
+    if (!row?.IsValid() || row.paneltype !== 'CitadelHudInfoFeed') return null;
 
     let kind;
     if (row.BHasClass('IdolPickedUp')) kind = 'urnPickup';
     else if (row.BHasClass('IdolReturned')) kind = 'urnDelivery';
     else if (['enemyDied', 'teammateDied', 'killedSelf'].some(name => row.BHasClass(name))) kind = 'kill';
+    else if (!['bossDied','SoulBagPickup','noKiller'].some(name=>row.BHasClass(name)) &&
+             row.FindChildTraverse('KillerImage') && row.FindChildTraverse('VictimImage')) kind = 'duel';
     else return null;
 
     function text(panel, className) {
         if (!panel?.IsValid()) return null;
         const labels = panel.FindChildrenWithClassTraverse(className).filter(child =>
-            child.IsValid() && child.visible !== false && child.paneltype === 'Label');
+            child.IsValid() && child.paneltype === 'Label');
         if (labels.length !== 1 || typeof labels[0].text !== 'string') return null;
         const value = labels[0].text.trim();
         return value && !/^\{[^}]+\}$/.test(value) ? value.slice(0, 160) : null;
@@ -25,7 +27,7 @@ function doaReadNativeObjectiveRow(row) {
 
     const killer = row.BHasClass('noKiller') || row.BHasClass('killedSelf')
         ? null : row.FindChildTraverse('KillerContainer');
-    const victim = kind === 'kill' ? row.FindChildTraverse('VictimContainer') : null;
+    const victim = kind === 'kill' || kind === 'duel' ? row.FindChildTraverse('VictimContainer') : null;
     const gold = row.BHasClass('hasGold') ? text(killer, 'gold') : null;
     const souls = gold && /^(?:\d+|\d{1,3}(?:[ ,\u00a0\u202f]\d{3})+)$/.test(gold)
         ? Number(gold.replace(/[ ,\u00a0\u202f]/g, '')) : null;
@@ -44,6 +46,12 @@ function doaReadNativeObjectiveRow(row) {
     const actor = player(killer, 'killerInfo', '{s:killer_name}');
     if (kind !== 'kill' && !actor && !row.BHasClass('noKiller')) return null;
     const target = player(victim, 'victimInfo', '{s:victim_name}');
+    // A neutral spectator may have no "enemy" or "teammate" class.
+    // Require two distinct native teams and both persona labels.
+    if (kind === 'duel') {
+        if (!actor || !target || !side(killer) || !side(victim) || side(killer) === side(victim)) return null;
+        kind = 'kill';
+    }
     // The native panel can exist for a layout frame before its labels are
     // populated. A player kill is not a confirmed event without the victim,
     // or without the killer unless the stock row explicitly reports no killer.
@@ -90,11 +98,17 @@ function doaMidBossPercent(hud) {
 
 function doaObjectiveBasisPoints(objective) {
     const bar = objective.FindChildTraverse('healthbar_progress');
-    if (!bar?.IsValid() || bar.paneltype !== 'ProgressBarWithMiddle' || bar.visible === false) return null;
+    if (!bar?.IsValid() || !['ProgressBarWithMiddle','ProgressBar'].includes(bar.paneltype) || bar.visible === false) return null;
     const min=bar.min, max=bar.max, value=bar.value;
     if ([min,max,value].every(Number.isFinite) && max>min && value>min && value<=max)
         return Math.max(1,Math.round(10000*(value-min)/(max-min)));
+    if (min == null && max == null && Number.isFinite(value) && value > 0 && value <= 1)
+        return Math.max(1, Math.round(10000 * value));
     const filled = bar.FindChildrenWithClassTraverse('ProgressBarLeft');
+    if (!filled.length) {
+        const left = bar.FindChildTraverse('ProgressBarLeft');
+        if (left?.IsValid()) filled.push(left);
+    }
     const width = bar.actuallayoutwidth, current = filled.length === 1 ? filled[0].actuallayoutwidth : null;
     if (!Number.isFinite(width) || !Number.isFinite(current) || width <= 0 || current <= 0 || current > width) return null;
     return Math.max(1, Math.round(10000 * current / width));
@@ -115,9 +129,18 @@ function doaPatronHealth(hud) {
     if (!panel?.IsValid() || panel.paneltype !== 'TeamObjectiveHealthPanel') return result;
     for (const [side,relation] of [[2,'friendly'],[3,'enemy']]) {
         const group = panel.FindChildTraverse('team_' + relation + '_container')?.FindChildTraverse('base_boss_container');
-        const patrons = group?.FindChildrenWithClassTraverse('objective').filter(p => p.IsValid() &&
-            p.BHasClass('is_titan') && (p.BHasClass('is_active') || p.BHasClass('is_dead') ||
-                p.BHasClass('is_transforming') || p.BHasClass('ObjectiveInvulnerable')));
+        const patrons = group?.FindChildrenWithClassTraverse('objective').filter(p => {
+            if (!p.IsValid() || p.BHasClass('is_shield_generator') || p.BHasClass('is_tier2') ||
+                    p.BHasClass('is_tier1')) return false;
+            if (!p.BHasClass('is_titan')) {
+                const label = p.FindChildTraverse('name')?.text?.trim().toLowerCase();
+                const names = side === 2 ? ['#npc_male_patron','hidden king','the hidden king','скрытый король']
+                                         : ['#npc_female_patron','archmother','the archmother','архиматерь'];
+                if (!names.includes(label)) return false;
+            }
+            return p.BHasClass('is_active') || p.BHasClass('on_damaged') || p.BHasClass('is_dead') ||
+                p.BHasClass('is_transforming') || p.BHasClass('ObjectiveInvulnerable');
+        });
         if (patrons?.length !== 1) continue;
         const patron = patrons[0];
         const phase = patron.BHasClass('is_transforming') ? 2 : patron.BHasClass('is_weakened') ? 1 : 0;

@@ -398,3 +398,90 @@ def test_header_shows_selected_teams_without_clipping_modes(manager, app):
     assert manager.header_matchup.height() > 2 * manager.header_matchup.fontMetrics().height()
     manager.desk.set_tournament(cup)
     assert manager.header_matchup.text() == 'Матч: —'
+
+
+def test_bound_series_survives_substitution_delayed_final_and_reconciliation(manager):
+    store = manager.tournament_store
+    tid = store.create('Cup')
+    a, b = [store.add_team(tid, name) for name in ('A','B')]
+    store.add_player(tid,a,'Alpha')
+    store.add_player(tid,b,'Beta')
+    sid = manager.desk.calendar.add_series(tid,a,b,3)
+    manager.desk.activate_series(tid,sid)
+    panel = manager.tournaments
+    live = dict(matchId='12345',gameClock='30:44',nativeMatchLive=True,matchEnded=False,
+                teams=[dict(side=2,players=[dict(name='Beta',heroId=2)]),
+                       dict(side=3,players=[dict(name='Alpha',heroId=1),dict(name='Stand-in',heroId=3)])])
+    panel.current_match=lambda:live
+    from unittest.mock import Mock
+    manager._telemetry=Mock()
+    manager._telemetry.tournament_match.return_value=live
+    try:
+        panel._refresh_match()
+        assert store.get(tid)['competition']['bindings']=={'12345':sid}
+        final=dict(live,matchEnded=True,nativeMatchLive=False,winningSide=2,
+                   finalEvidence='native-visible-match-end',matchBinding='native-lifecycle-v2')
+        panel.recover_match=lambda mid:final if mid=='12345' else None
+        live.update(matchId='12346')
+        panel._auto_retry_at=0
+        panel._refresh_match()
+        data=store.get(tid)
+        assert not data['matches']
+        assert resolve_series(data)[0]['total']==[0,1]
+        assert manager._series==(3,1,0)
+        assert '12345' in panel._auto_pending
+        store.add_player(tid,a,'Stand-in')
+        panel._auto_retry_at=0
+        panel._refresh_match()
+        data=store.get(tid)
+        assert len(data['matches'])==1 and resolve_series(data)[0]['total']==[0,1]
+        assert 'mapWinners' not in data['competition']['series'][0]
+        assert manager._series==(3,1,0)
+    finally:
+        manager._telemetry=None
+
+
+@pytest.mark.parametrize('bo,sequence', [(2,'AB'),(3,'ABA'),(3,'BB'),(5,'ABABA'),(7,'ABABABB'),(9,'ABABABABA')])
+def test_wins_follow_series_teams_without_steam_ids(manager, bo, sequence):
+    from unittest.mock import Mock
+    store = manager.tournament_store
+    tid = store.create('Series')
+    teams = {name:store.add_team(tid, name) for name in 'AB'}
+    for idx, (name, team) in enumerate(teams.items()):
+        for slot in range(6):
+            store.add_player(tid,team,name+str(slot),100+idx*6+slot)
+    data = store.get(tid)
+    for t in data['teams']:
+        for p in t['players']:
+            p['accountOnly'] = True
+    with store._db:
+        store._write(data)
+    sid = manager.desk.calendar.add_series(tid,teams['A'],teams['B'],bo)
+    manager.desk.activate_series(tid,sid)
+    panel = manager.tournaments
+    manager._telemetry = Mock()
+    live = {}
+    panel.current_match = lambda: live
+    manager._telemetry.tournament_match.return_value = live
+    panel.recover_match = lambda mid: None
+    try:
+        for i, winner in enumerate(sequence):
+            order = 'BA' if i%2 else 'AB'
+            live.clear()
+            live.update(matchId=str(500+i),gameClock='24:00',nativeMatchLive=True,matchEnded=False,
+                        teams=[dict(side=j+2,players=[dict(name=n+str(k),heroId=10*j+k+1)
+                                                      for k in range(6)]) for j,n in enumerate(order)])
+            panel._refresh_match()
+            assert store.get(tid)['competition']['bindings'][str(500+i)] == sid
+            live.update(matchEnded=True,nativeMatchLive=False,winningSide=2+order.index(winner),
+                        finalEvidence='native-visible-match-end',matchBinding='native-lifecycle-v2')
+            panel._refresh_match()
+            panel._refresh_match()
+            row = resolve_series(store.get(tid))[0]
+            assert row['total'] == [sequence[:i+1].count(n) for n in 'AB']
+            assert manager._series == (bo, *(sequence[:i+1].count(n) for n in order))
+            assert row['done'] == (i+1 == len(sequence))
+            assert len(row['matches']) == i+1
+        assert not store.get(tid)['matches']
+    finally:
+        manager._telemetry = None

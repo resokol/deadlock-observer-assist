@@ -73,7 +73,7 @@ def reporting_history(data, local):
         return None
     # Account-only matching across the tournament works even when different
     # matches have different side order, or local team UIDs are unrelated.
-    return TournamentHistory(data)
+    return TournamentHistory(data, registrations=local)
 
 
 def filter_qualified_teams(data, team_ids):

@@ -118,3 +118,23 @@ def test_clear_tournament_results_keeps_rosters(tmp_path):
         assert after['teams']==before['teams'] and not after['matches']
         store.record(tid,left,right,2,frame('102'))
         assert len(store.get(tid)['matches'])==1
+
+
+def test_complete_lineup_label_is_shared_by_the_recap_without_writing_identity():
+    from observer_assist.hud_nicknames import with_tournament_display_names
+    teams = [dict(id=str(n),name=str(n),players=[
+        dict(name=f'Alias{n}{i}',id=f'{n}{i}',accountId=10*n+i,accountOnly=True,
+             displayName=f'Alias{n}{i}',gameNames=[f'Game{n}{i}']) for i in range(6)]) for n in (2,3)]
+    history=TournamentHistory(dict(teams=teams,matches=[]),'2','3')
+    players=[dict(side=n,players=[dict(name=f'Game{n}{i}') for i in range(6)]) for n in (2,3)]
+    live=dict(teams=players,selected=dict(side=2,player='Game20'))
+    named=with_tournament_display_names(live,{},history,directory={20:'Editor'})
+    assert named['selected']['displayName']=='Editor'
+    assert history.display_aliases(live)['Game20']=='Alias20'
+    assert '_accountId' not in named['teams'][0]['players'][0]
+    assert players[0]['players'][0]==dict(name='Game20')
+    players[0]['players'][0]['_accountId']=999
+    assert 'Game20' not in history.display_aliases(live)
+    players[0]['players'][0].pop('_accountId')
+    players[1]['players'][2]['name']='Game20'
+    assert 'Game20' not in history.display_aliases(live)

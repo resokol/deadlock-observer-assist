@@ -713,3 +713,75 @@ def test_card_inventory_delta_never_replays_first_frame_or_delayed_confirmation(
         final=read(clock,['a','b'],purchaseHistory=confirmation)['selected']['purchaseHistory']
         assert len(final)==1 and final[0]['id']==second[0]['id'] and final[0]['gameSeconds']==6.9
     assert 'purchaseHistory' not in read(4,['a','b'])['selected']
+
+
+def test_delayed_builds_timers_and_recap_stay_on_the_matching_map():
+    from observer_assist.hud_kda import RosterObservations
+    obs=RosterObservations()
+    frame=dict(matchId='123',gameClock='02:00',teams=[
+        dict(side=s,players=[dict(name=f'{s}-{i}',heroId=10*s+i,
+             ultimate=dict(unlocked=True,ready=False)) for i in range(6)]) for s in (2,3)])
+    kill=dict(kind='kill',id='123:kill:12',gameSeconds=85)
+    source=dict(matchId='123',gameSeconds=86,events=[kill,dict(kill,id='124:kill:12')],
+        players=[dict(team=t['side'],heroId=p['heroId'],accountId=100+p['heroId'],name=p['name'],
+                 ownedItems=[1234],ultimate=dict(cooldown=90)) for t in frame['teams'] for p in t['players']])
+    def read(clock, relay=True):
+        frame['gameClock']=f'{clock//60}:{clock%60:02}'
+        return obs.project(fill_kda(frame,[source] if relay else []),clock,{}, {}, {})
+    value=read(120)
+    assert not value.get('events') and value['_fightSource']['events']==[kill]
+    players=[p for t in value['teams'] for p in t['players']]
+    assert len(players)==12 and all(p['ultimate']['cooldown']==56 and p.get('_accountId')==100+p['heroId']
+        and p['lastSeenInventory']==dict(gameSeconds=86,ids=[1234]) and 'ownedItemIds' not in p for p in players)
+    frame['selected']=dict(side=2,player='2-0',abilitySlots=[dict(key='4',cooldown=31)])
+    assert read(121)['teams'][0]['players'][0]['ultimate']['cooldown']==31
+    frame['selected']=dict(side=2,player='2-1')
+    assert read(122)['teams'][0]['players'][0]['ultimate']['cooldown']==30
+    frame['teams'][0]['players'][0]['ultimate']['ready']=True
+    assert 'cooldown' not in read(123)['teams'][0]['players'][0]['ultimate']
+    frame['teams'][0]['players'][0]['ultimate']['ready']=False
+    assert 'cooldown' not in read(124)['teams'][0]['players'][0]['ultimate']
+    frame['matchId']='124'
+    other=read(125)
+    assert '_fightSource' not in other
+    assert all('cooldown' not in p['ultimate'] and 'lastSeenInventory' not in p
+               for t in other['teams'] for p in t['players'])
+
+
+def test_native_death_deduplicates_late_kill_and_ignores_short_revive():
+    from observer_assist.hud_kda import NativeDeaths
+    obs=NativeDeaths()
+    def read(clock,respawn,events=(),mid='20'):
+        return obs.project(dict(matchId=mid,sampledAt=clock*1000,events=list(events),
+            teams=[dict(side=3,players=[dict(name='Guest',hpPercent=0 if respawn else 95,
+                                             respawn=str(respawn))])]),clock)['events']
+    assert read(1,0)==read(2,3)==read(3,0)==[]
+    death,=read(4,70)
+    assert death['target']=='Guest' and 'actor' not in death
+    real=dict(kind='kill',target='Guest',targetSide=3,actor='Actual',at=4500)
+    assert read(5,69,[real])==[real]
+    assert not read(6,68)
+    assert not read(7,0) and not read(8,50,mid='21')
+
+
+def test_first_item_on_empty_selected_slots_then_camera_change_and_restore():
+    from observer_assist.hud_kda import RosterObservations
+    obs=RosterObservations()
+    def read(clock,selected):
+        frame=dict(matchId='456',teams=[dict(side=2,players=[dict(name='A'),dict(name='B')])],
+                   selected=selected)
+        return obs.project(frame,clock,{234:'Test'}, {}, {})['teams'][0]['players'][0]
+    active=dict(player='A',side=2,itemSlots=[dict(empty=True)],passiveItemSlots=[])
+    assert not read(30,active).get('purchaseHistory')
+    active['itemSlots']=[dict(itemId=234)]
+    bought=read(31,active)
+    assert [r['itemId'] for r in bought['purchaseHistory']]==[234]
+    saved=read(32,dict(player='B',side=2))
+    assert saved['lastSeenInventory']['ids']==[234]
+    obs=RosterObservations()
+    read(35,{})
+    obs.restore(dict(matchId='456',gameClock='0:32',teams=[dict(side=2,players=[saved])]))
+    result=read(36,{})
+    assert result['lastSeenInventory']['ids']==[234]
+    assert result['purchaseHistory']==bought['purchaseHistory']
+    assert 'lastSeenInventory' not in read(10,{})
