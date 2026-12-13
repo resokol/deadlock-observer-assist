@@ -473,6 +473,52 @@ html[data-custom-entry] .scoreboard > .matchbar[data-team-plates]:not([data-lega
     margin-right: calc(-1 * var(--team-edge-extension));
 }
 
+/* Begin objective arrivals */
+/* Switch the content of each existing countdown without moving its anchor.
+   Only the short witnessed arrival uses the red highlight. */
+#hud :is(#boss-timer,#rift-warning,.hud-boss-clock)[data-spawn] {
+    color: #fff3d8;
+    background: #88251d;
+    border-color: #ff8c70;
+    box-shadow: inset 0 0 0 1px #ffbf92, 0 0 5px 1px #ff3828, 0 0 15px 3px #f51a13aa;
+    text-transform: uppercase;
+    text-shadow: 0 1px 2px #4c0907;
+    pointer-events: none;
+}
+#hud #boss-timer[data-spawn] > span { display: none; }
+#hud #boss-timer[data-spawn] #boss-time {
+    color: inherit;
+    text-transform: uppercase;
+    background: none;
+}
+/* Put the paper cut on the ink, so the mask cannot clip the outer glow. */
+#hud.emd-paper .paper-objectives :is(#boss-timer,#rift-warning)[data-spawn] {
+    isolation: isolate;
+    position: relative;
+    mask: none;
+    background: none;
+    box-shadow: none;
+    color: #fff1ce;
+    filter: drop-shadow(0 0 2px #ff331b) drop-shadow(0 0 7px #ff2615);
+}
+#hud.emd-paper .paper-objectives :is(#boss-timer,#rift-warning)[data-spawn]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(175deg, #ae291eef, #74150ff5), var(--arrival-paper, #9b2017);
+    mask: var(--paper-texture) center / 100% 100% no-repeat;
+    box-shadow: inset 0 0 0 3px #ffb26b, inset 0 0 0 5px #70150c, inset 0 0 0 6px #f8b86f;
+}
+#hud.emd-paper .paper-objectives #boss-timer[data-spawn] #boss-time {
+    background: none;
+    color: inherit;
+    white-space: nowrap;
+}
+
+/* End objective arrivals */
+
+/* Retain the former floating notice only for independently imported HUDs. */
 .hud-spawn-notice[hidden] { display: none; }
 .hud-spawn-notice {
     position: fixed;

@@ -35,7 +35,7 @@ let latestCatalog, latestAssets;
 let styleReady = false;
 let root, outlook, structures, investment, ownTimer;
 let lastStructures, lastInvestment;
-let spawnNotice, objectiveMeter, lastWorldMatch, worldInitialized = false;
+let objectiveMeter, lastWorldMatch, worldInitialized = false;
 let lastSpawn = {}, displayed = new Map();
 let objectiveContext, lastObjectiveRows = [], objectiveMissingSince;
 // Keep the confirmed lane layout for the current match, but never turn
@@ -60,11 +60,7 @@ function attach() {
     ownTimer = element('div', 'hud-boss-clock');
     ownTimer.hidden = true;
     root.append(outlook, structures, ownTimer);
-    spawnNotice = element('aside', 'hud-spawn-notice');
-    spawnNotice.setAttribute('role', 'status');
-    spawnNotice.hidden = true;
-    const notices = node('scoreboard')?.querySelector('.match-notices') || node('scoreboard');
-    notices?.append(spawnNotice);
+    (node('boss-timer') || ownTimer).setAttribute('role', 'status');
     objectiveMeter = element('aside', 'hud-objective-meters');
     objectiveMeter.hidden = true;
     seal.append(objectiveMeter);
@@ -303,8 +299,6 @@ function paintWorld(state) {
     }
     lastWorldMatch = match;
     worldInitialized = enabled;
-    paintObjectiveMeters(state, now);
-    paintSpawn(now);
 }
 
 function paintObjectiveMeters(state, now) {
@@ -450,16 +444,19 @@ function paintObjectiveMeters(state, now) {
 
 function paintSpawn(now) {
     for (const [kind, stamp] of displayed) if (now - stamp >= 3000) displayed.delete(kind);
-    spawnNotice.hidden = !displayed.size;
-    if (!displayed.size) return;
-    const meterBottom=objectiveMeter && !objectiveMeter.hidden?objectiveMeter.getBoundingClientRect().bottom:0;
-    const extrasBottom=root && !root.hidden ? root.getBoundingClientRect().bottom : 0;
-    const scoreBottom=node('scoreboard')?.getBoundingClientRect().bottom || 0;
-    spawnNotice.style.top=Math.max(innerHeight*.24,meterBottom+8,extrasBottom+8,scoreBottom+8)+'px';
-    const text = [...displayed.keys()].map(kind => kind === 'boss'
-        ? (english() ? 'Mid Boss spawned' : 'Появился Мид-босс')
-        : (english() ? 'Rift opened' : 'Рифт открыт')).join(' · ');
-    if (spawnNotice.textContent !== text) spawnNotice.textContent = text;
+    // Keep each announcement in the actual countdown node, including its
+    // operator-defined layout. The two clocks can reach zero independently.
+    const warning = node('rift-warning');
+    if (warning && displayed.has('rift')) {
+        const message = english() ? 'Rift opened' : 'Рифт открыт';
+        if (warning.textContent !== message) warning.textContent = message;
+        warning.dataset.spawn = 'rift';
+        warning.hidden = false;
+    } else if (warning?.hasAttribute('data-spawn')) {
+        warning.removeAttribute('data-spawn');
+        // renderRiftWarning has already painted a possible new countdown.
+        if (latest.telemetry?.rift?.phase !== 'warning') warning.hidden = true;
+    }
 }
 function updateTimer() {
     if (!root || !latest || !styleReady) return;
@@ -467,17 +464,19 @@ function updateTimer() {
     paintObjectiveMeters(latest, now);
     paintSpawn(now);
     const enabled = latest.settings?.showObjectives !== false && latest.settings?.showMidBossTimer !== false;
-    const text = enabled ? visibleBossCountdown(clock.text()) : null;
+    const spawned = displayed.has('boss');
+    const text = spawned ? (english() ? 'Mid-Boss spawned' : 'Появился Мид-босс') :
+        enabled ? visibleBossCountdown(clock.text()) : null;
     const existing = node('boss-time');
-    if (existing) {
-        node('boss-timer').hidden = !text;
-        if (text && existing.textContent !== text) existing.textContent = text;
-        const objectives = node('objectives');
-        if (objectives) objectives.hidden = [...objectives.children].every(child => child.hidden);
-    } else {
-        ownTimer.hidden = !text;
-        if (text) ownTimer.textContent = wordsFor().boss + ' · ' + text;
-    }
+    const timer = existing ? node('boss-timer') : ownTimer;
+    const label = existing || ownTimer;
+    if (spawned) timer.dataset.spawn = 'boss';
+    else timer.removeAttribute('data-spawn');
+    timer.hidden = !text;
+    const value = existing || spawned ? text : wordsFor().boss + ' · ' + text;
+    if (text && label.textContent !== value) label.textContent = value;
+    const objectives = node('objectives');
+    if (objectives) objectives.hidden = [...objectives.children].every(child => child.hidden);
     root.hidden = [outlook, structures, ownTimer].every(e => e.hidden);
 }
 export function renderMatchExtras(state, catalog, assets) {

@@ -25,7 +25,7 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         run_path(str(ROOT/'hud-presets'/folder/'build.py'))['build'](archive)
         pkg = packages.install(archive)
     assert packages.get('battle-report-stock-8701').version == '1.1.0'
-    assert pkg.version == '1.1.18'
+    assert pkg.version == '1.1.19'
     values = packages.settings(pkg.id)
     assert OPTIONAL_SWITCHES.keys() - {'showBuffs', 'showUrn'} <= values.keys()
     assert not {'showBuffs', 'showUrn', 'showProtection'}.intersection(values)
@@ -38,6 +38,10 @@ def test_import_paper_and_toggle_independent_parts(tmp_path):
         assert all(key not in html for key in (b'health-effects', b'player-buffs', b'urn-status', b'shield-status'))
         assert b'renderPlayerEffects' not in js and b'paintUrnCarrier' not in js
         assert b'Carrier unknown' not in js and b'urnDelivery' in js
+        extras = paper.read('match-extras-en.js')
+        assert b'Mid-Boss spawned' in extras and b'Rift opened' in extras
+        assert b'spawnNotice.style.top' not in extras and b'--spawn-gap' not in paper.read('print.css')
+        assert b'#boss-timer[data-spawn] > span' in paper.read('print.css')
     dialog = HudSettingsDialog(pkg, values, None)
     try:
         assert dialog.values() == values
@@ -290,3 +294,35 @@ if (selective && enabled) {
 for (const r of rows.slice(0,-2)) assert.equal(r.style.opacity,enabled?'':'0.0',r.id);
 """,encoding='utf-8')
             subprocess.run([node,run],check=True)
+
+
+def test_stock_paper_arrival_upgrade_preserves_local_scripts_and_layout(tmp_path, monkeypatch):
+    from zipfile import ZipFile, ZIP_DEFLATED
+    from observer_assist import hud_packages
+    from observer_assist.hud_paper_assets import paper_match_extras
+
+    stock = b'// older English arrival renderer\n'
+    monkeypatch.setattr(hud_packages, 'PAPER_1118_EXTRAS', hud_packages._source_digest(stock))
+    fresh = tmp_path/'paper.zip'
+    run_path(str(ROOT/'hud-presets'/'emd-paper-111'/'build.py'))['build'](fresh)
+    packages = HudPackages(tmp_path/'huds')
+    name = 'match-extras-en.js'
+    for label, script in (('stock', stock), ('custom', stock+b'// local edit\n')):
+        archive = tmp_path/(label+'.zip')
+        with ZipFile(fresh) as source, ZipFile(archive,'w',compression=ZIP_DEFLATED) as out:
+            for filename in source.namelist():
+                data = source.read(filename)
+                if filename == 'hud.json':
+                    data = json.dumps({**json.loads(data), 'version':'1.1.18'}).encode()
+                if filename == name:
+                    data = script
+                out.writestr(filename, data)
+        pkg = packages.install(archive)
+        if label == 'stock':
+            packages.set_layout(pkg.id, {'boss':[12,25,90], 'rift-notice':[-10,18,110]})
+            assert packages.asset(pkg.id, name) == paper_match_extras()
+        else:
+            assert packages.asset(pkg.id, name) == script
+        assert pkg.path.read_bytes() == archive.read_bytes()
+    pkg = packages.install(fresh)
+    assert packages.active(pkg.id)['layout'] == {'boss':(12,25,90),'rift-notice':(-10,18,110)}

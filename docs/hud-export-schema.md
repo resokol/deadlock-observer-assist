@@ -1,5 +1,7 @@
 # HUD Manager data export — schema v1
 
+HUD 0.4.101 adds kills, deaths and assists to the optional `records.kda` object in `tournament-analytics`. They belong to the same player and match as the numeric `value`, which remains (kills + assists) / max(1, deaths). The Alt+7 match record displays the original K/D/A. Its performance panel uses the existing mean `leaders.killParticipation`. No database migration or POV slot changes are required.
+
 HUD 0.4.100 and Stat 1.0.92 also accept a late native trophy from the game's separate post-game page. Its own Match ID, full confirmed roster, unique exact name and any supplied hero ID must agree. The event only updates an existing final. It cannot change a winner, player counters or inventory. Both `mvp` exports use the whole row of the same selected player. An estimate can agree across both exports and still differ from the actual trophy. In the compact export, `matches[].winning_side` uses team numbers 1 and 2. `last_match.players[].side` and `mvp.side` use game sides 2 and 3.
 
 The optional Alt+2 display value `history.confirmedStats.kdaShare` uses summed kills and assists divided by total K+D+A across confirmed games with complete counters. Zero actions yield a missing percentage. The header and `history.winRate` keep the fraction of games won. This changes neither the stored statistics nor the public match, POV or Sheets schemas.

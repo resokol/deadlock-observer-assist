@@ -375,3 +375,23 @@ def test_prepared_graphical_layer_keeps_above_base_without_reloading(monkeypatch
         view.activateWindow.assert_not_called()
     finally:
         overlay.close()
+
+
+def test_desktop_display_capture_survives_focus_change_and_recreated_window(monkeypatch):
+    owner, view, _, api, game = overlay_fixture(monkeypatch)
+    overlay = hud_desktop.DesktopHud('http://127.0.0.1:53557', owner, api=api, exclude_capture=False)
+    try:
+        overlay.start()
+        api.foreground_snapshot.return_value = None
+        overlay.refresh()
+        api.foreground_snapshot.return_value = game
+        view.winId.return_value = 31
+        overlay.refresh()
+        overlay.reassert_layer()
+        api.reassert_overlay.assert_called_with(31)
+        api.exclude_overlay.assert_not_called()
+        api.overlay_is_excluded.assert_not_called()
+        view.activateWindow.assert_not_called()
+        assert view.setUrl.call_count == 1
+    finally:
+        overlay.close()

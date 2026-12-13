@@ -90,7 +90,7 @@ def _release_directory():
 def packs():
     source = _paper_source_assets()
     if source:
-        for version in ('0.4.100', '0.4.99', '0.4.98', '0.4.97', '0.4.96', '0.4.95', '0.4.94', '0.4.93', '0.4.92', '0.4.91'):
+        for version in ('0.4.101', '0.4.100', '0.4.99', '0.4.98', '0.4.97', '0.4.96', '0.4.95', '0.4.94', '0.4.93', '0.4.92', '0.4.91'):
             directory = source / 'Panorama' / version
             if (directory / 'normal.vpk').is_file() and (directory / 'minimap.vpk').is_file():
                 return directory / 'normal.vpk', directory / 'minimap.vpk'

@@ -18,7 +18,8 @@ SETUP_INSTRUCTIONS = """
 <code>pak88_dir.vpk</code> с выбранными настройками миникарты. До запуска виден предпросмотр.
 В игре HUD показывает данные открытого матча. Кнопка «Открыть HUD оверлей» открывает
 одно отдельное окно захвата для OBS поверх остальных окон. Флажок «Оверлей на рабочем столе»
-включает отдельный оверлей с привязкой к экрану: не включайте оба на одном мониторе.
+включает HUD на выбранном мониторе. В OBS используйте «Захват экрана» этого монитора.
+«Захват игры» захватывает только игру. Чтобы HUD не дублировался, используйте один источник.
 Окно захвата не перехватывает мышь и клавиатуру. Если HUD пуст, проверьте данные Panorama на вкладке «Данные»,
 активный HUD, экран оверлея и оконный режим без рамки.</p>
 <h3>Запуск через Deadlock Mod Manager</h3>
@@ -56,7 +57,8 @@ Enable LAN access under Data and copy the individual URLs for POV Manager and St
 <p>Select a HUD, a monitor and the desktop overlay. Use borderless windowed mode for Deadlock.
 A managed launch mounts <code>pak88_dir.vpk</code> with your selected minimap options until the game exits.
 The desktop preview switches to real match data when the game window opens.
-Open HUD overlay opens one independent, always-on-top, click-through OBS capture window. The desktop overlay checkbox creates a separate screen-attached overlay; do not enable both on the same monitor.
+Open HUD overlay opens one independent, always-on-top, click-through OBS capture window. Desktop overlay shows the HUD on the selected monitor.
+Use Display Capture in OBS for that monitor. Game Capture only captures the game. Use one HUD source to avoid showing it twice.
 If the HUD is blank, check Panorama data, the active HUD, monitor and borderless windowed mode.</p>
 <h3>External launch with Deadlock Mod Manager</h3>
 <p>Import <code>HUD-Player-Positions-and-Stats-r15.vpk</code> from your HUD Manager installation's

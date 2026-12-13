@@ -199,7 +199,7 @@ class HudLibrary(QGroupBox):
         layout.addLayout(capture_row)
 
         self.desktop_overlay = HudElementSwitch('Оверлей на рабочем столе')
-        self.desktop_overlay.setToolTip('Показывает активный HUD поверх игры и на рабочем столе.')
+        self.desktop_overlay.setToolTip('Показывает HUD поверх игры. В OBS выберите «Захват экрана» для этого монитора.')
 
         monitor_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.desktop_monitor_row=monitor_row

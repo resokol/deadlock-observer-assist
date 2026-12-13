@@ -157,7 +157,7 @@ HUD Manager закроется после отвязки. Для активац�
 Выбранный экран отключён	The selected display is disconnected
 Непрозрачность HUD	HUD opacity
 &Непрозрачность HUD	HUD &opacity
-Показывает активный HUD поверх игры и на рабочем столе.	Shows the active HUD over the game and on the desktop.
+Показывает HUD поверх игры. В OBS выберите «Захват экрана» для этого монитора.	Shows the HUD over the game. In OBS, use Display Capture for this monitor.
 Импорт ZIP…	Import ZIP…
 Импорт HUD	Import HUD
 Пакеты HUD (*.zip)	HUD packages (*.zip)

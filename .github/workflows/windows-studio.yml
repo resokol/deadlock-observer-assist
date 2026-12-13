@@ -1,7 +1,7 @@
 name: Build and verify Windows HUD and Stat Managers
 on:
   push:
-    branches: [release/hud-04100]
+    branches: [release/hud-04101]
 permissions:
   contents: read
 jobs:
@@ -42,7 +42,7 @@ jobs:
           # not Qt's synthetic offscreen window IDs.
           $env:QT_QPA_PLATFORM = 'windows'
           $env:QTWEBENGINE_DISABLE_SANDBOX = '1'
-          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant"
+          python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "open_overlay_renders_selected_variant or desktop_display_capture"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m pytest -q --tb=short tests/browser_cases/observer_ready_cases.py -k "capture_and_manager_views_share_http_connections"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -53,7 +53,9 @@ jobs:
         run: |
           $env:QT_QPA_PLATFORM = 'offscreen'
           $env:QTWEBENGINE_DISABLE_SANDBOX = '1'
-          python -m pytest -q --tb=short tests/browser_cases/battle_report_cases.py -k "adaptive_names or nickname_size or all_roster_names"
+          python -m pytest -q --tb=short tests/browser_cases/battle_report_cases.py -k "adaptive_names or nickname_size or all_roster_names or spawn_announcements_use_their_own_countdown_positions"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -q --tb=short tests/browser_cases/tournament_analytics_cases.py -k "tournament_report_live_layout_and_empty_state or carousel_english_viewer_copy"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify Panorama scripts
         run: |
@@ -88,14 +90,14 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Deadlock-HUD-0.4.100
+          name: Deadlock-HUD-0.4.101
           path: build/studio-packages/*
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
   package-stat:
-    if: github.ref_name != 'release/hud-04100'
+    if: github.ref_name != 'release/hud-04101'
     runs-on: windows-2025
     timeout-minutes: 35
     steps:

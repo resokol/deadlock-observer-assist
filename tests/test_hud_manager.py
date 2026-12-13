@@ -499,7 +499,8 @@ def test_desktop_overlay_toggle_closes_window_and_remembers_preference(app, sett
         checkbox = window.hud_library.desktop_overlay
         assert not checkbox.isChecked()
         checkbox.setChecked(True)
-        factory.assert_called_once_with(server.url, window, monitor_id='', live_available=server.hud_live_available)
+        factory.assert_called_once_with(server.url, window, exclude_capture=False, monitor_id='',
+                                        live_available=server.hud_live_available)
         factory.return_value.start.assert_called_once()
         checkbox.setChecked(False)
         factory.return_value.close.assert_called_once()

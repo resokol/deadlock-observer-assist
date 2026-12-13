@@ -1857,18 +1857,18 @@ def test_mid_boss_hp_and_witnessed_spawn_banners(hud):
     marker={'player':sample['selected']['player'],'side':side,'expiresAt':int(time()*1000)+3000}
     server.telemetry={**sample,'midBossAvailable':True,'midBossHealth':{'current':6200,'maximum':13000},
                       'midBossEngagement':marker,'midBossSpawnedAt':int(time()*1000)}
-    wait_for(lambda:js(page,"!document.querySelector('.hud-spawn-notice')?.hidden"))
-    assert js(page,"document.querySelector('.hud-spawn-notice').textContent.includes('Мид-босс')")
-    assert js(page,"getComputedStyle(document.querySelector('.hud-spawn-notice')).textTransform==='uppercase'")
+    wait_for(lambda:js(page,"!!document.querySelector('#boss-timer[data-spawn=boss]:not([hidden])')"))
+    assert js(page,"document.querySelector('#boss-time').textContent.includes('Появился Мид-босс')")
+    assert js(page,"getComputedStyle(document.querySelector('#boss-time')).textTransform==='uppercase'")
     assert js(page,"!!document.querySelector('.hud-objective-meter[data-kind=midboss]')")
     server.telemetry={**sample,'rift':{'id':'game:spawn:1','phase':'warning','secondsUntil':10}}
     wait_for(lambda:js(page,"!document.querySelector('#rift-warning').hidden"))
     assert js(page,"getComputedStyle(document.querySelector('#rift-warning')).textTransform==='uppercase'")
     server.telemetry={**sample,'rift':{'id':'game:spawn:1','phase':'spawned','spawnedAt':int(time()*1000)}}
-    wait_for(lambda:js(page,"!document.querySelector('.hud-spawn-notice').hidden && document.querySelector('.hud-spawn-notice').textContent.includes('Рифт')"))
-    assert js(page,"document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden")
+    wait_for(lambda:js(page,"document.querySelector('#rift-warning[data-spawn=rift]')?.textContent === 'Рифт открыт'"))
+    assert js(page,"!document.querySelector('#rift-warning').hidden && document.querySelector('#rift-status').hidden")
     server.telemetry={**sample,'matchEnded':True}
-    wait_for(lambda:js(page,"document.querySelector('.hud-spawn-notice').hidden"))
+    wait_for(lambda:js(page,"!document.querySelector('[data-spawn]')"))
 
 
 @pytest.mark.parametrize('profile',['battle-report','battle-report-emd'])
@@ -2307,3 +2307,49 @@ def test_paper_wide_rosters_stay_fixed_when_names_change(hud, tmp_path):
     wait_for(lambda: js(page, "document.querySelector('.roster .name')?.textContent.endsWith('…')"))
     after = settled_layout_measure(page, measure)
     assert after['fits'] and before['cards'] == after['cards'] and before['fixed'] == after['fixed']
+
+
+@pytest.mark.parametrize('profile', ['deadlock-default', 'battle-report', 'paper'])
+def test_spawn_announcements_use_their_own_countdown_positions(hud, tmp_path, profile):
+    view, page, packages, server, sample = hud
+    if profile == 'paper':
+        archive = tmp_path/'paper.zip'
+        run_path(str(ROOT/'hud-presets'/'emd-paper-111'/'build.py'))['build'](archive)
+        profile = packages.install(archive).id
+    packages.activate(profile)
+    server.set_language('en')
+    initial = {**sample, 'gameClock':'9:55', 'midBossTimer':'0:05', 'midBossRespawnAt':600,
+               'rift':{'id':'g:r1', 'phase':'warning', 'secondsUntil':5}}
+    server.telemetry = initial
+    view.setUrl(QUrl(server.url + '/hud/packages/' + profile + '/'))
+    boss = '.hud-boss-clock' if profile == 'deadlock-default' else '#boss-timer'
+    script = """JSON.stringify([%s,'#rift-warning'].map(selector => {
+        const node = document.querySelector(selector);
+        if (!node || !node.getClientRects().length) return null;
+        const r = node.getBoundingClientRect(), style = getComputedStyle(node);
+        return {x:r.x+r.width/2,y:r.y+r.height/2, text:node.innerText.trim(), height:r.height,
+                glow:style.filter.includes('drop-shadow') || style.boxShadow !== 'none'};
+    }))""" % json.dumps(boss)
+    wait_for(lambda:js(page, "!!document.querySelector('#rift-warning:not([hidden])') && "
+                             f"!!document.querySelector('{boss}:not([hidden])')"))
+    before = settled_layout_measure(page,script)
+    stamp = int(time()*1000)
+    spawned = {**initial, 'gameClock':'10:00','midBossTimer':None,'midBossRespawnAt':None,
+               'midBossAvailable':True,'midBossSpawnedAt':stamp,
+               'rift':{'id':'g:r1','phase':'spawned','spawnedAt':stamp}}
+    server.telemetry = spawned
+    wait_for(lambda: js(page, "document.querySelectorAll('[data-spawn]:not([hidden])').length === 2"))
+    after = json.loads(js(page, script))
+    assert [r['text'] for r in after] == ['MID-BOSS SPAWNED','RIFT OPENED'], after
+    assert all(r['glow'] for r in after)
+    for start, finish in zip(before, after):
+        assert abs(start['x'] - finish['x']) <= 1 and abs(start['y'] - finish['y']) <= 1, (before,after)
+    # Older messages time out without the next roster. The same stamps
+    # cannot replay them, and a later countdown regains the usual paint.
+    wait_for(lambda: js(page,"!document.querySelector('[data-spawn]')"))
+    server.telemetry = {**spawned, 'gameClock':'10:04'}
+    wait_for(lambda:js(page,"document.querySelector('#clock').textContent.trim()==='10:04'"))
+    assert not js(page,"!!document.querySelector('[data-spawn],.hud-spawn-notice:not([hidden])')")
+    server.telemetry = {**initial,'rift':{'id':'g:r2','phase':'warning','secondsUntil':12}}
+    wait_for(lambda:js(page,"document.querySelector('#rift-warning:not([hidden])')?.textContent.includes('12')"))
+    assert not js(page,"!!document.querySelector('[data-spawn]')")

@@ -1,4 +1,4 @@
-// Run one built sampler against two successive spectator matches.
+// Run a built sampler through a final and two in-progress browser broadcasts.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -104,3 +104,8 @@ if (explicit) debug.text = 'Match ID 150779938';
 slots[0].variables['{s:player_name}'] = 'Next player';
 clock.text = '00:01'; tick(); tick();
 clock.text = '00:04'; tick(); tick(); save('next');
+// Leave via the match browser before the second game ends. No new HUD
+// panels or terminal event, and in HUD-only mode no ID within the sampler.
+if (explicit) debug.text = 'Match ID 150779939';
+slots.forEach((card, i) => {card.variables['{s:player_name}'] = 'Browser ' + (i + 1);});
+clock.text = '18:39'; tick(); tick(); save('browser');

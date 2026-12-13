@@ -109,9 +109,9 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
         stat, state = HudReader(), MatchState()
         subprocess.run([node, fixture, tmp_path, entry, session, identity], check=True)
         history = []
-        for step in ('live', 'end', 'winner', 'next'):
-            mid = '150779938' if step == 'next' else '150779937'
-            if step == 'next':
+        for step in ('live', 'end', 'winner', 'next', 'browser'):
+            mid = {'next':'150779938', 'browser':'150779939'}.get(step, '150779937')
+            if step in ('next', 'browser'):
                 hud.publish(None, match_id=mid)
                 pending = stat.read('hud', get_json(panorama_endpoints(lan.url)['hud']))
                 assert pending == {'matchId':mid, 'status':'waiting', 'teams':[]}
@@ -119,7 +119,10 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
                 positions = get_json(lan.pov_url)
                 assert positions['panorama_match_id']==mid and positions['status']!='live'
             with log.open('a', encoding='utf-8') as console:
-                if step in ('live', 'next'):
+                if step == 'browser':
+                    print('[HostStateManager] Host activate: Loading (dl_hideout)', file=console)
+                    print(f'[HostStateManager] Host activate: Playing Broadcast (http://dist1-ord1.steamcontent.com/tv/{mid}_1448222760)', file=console)
+                if step in ('live', 'next', 'browser'):
                     print('[DOA-MATCH-ID]', mid, file=console)
                 console.write((tmp_path/(step + '.log')).read_text(encoding='utf-8'))
             sampler.poll()
@@ -136,7 +139,7 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
             frame = fill_kda({**native, 'matchId':sampler.match_id}, history)
             hud.publish(frame, match_id=sampler.match_id, pov_value=sampler.pov_telemetry())
             backup.flush()
-            if step in ('live', 'next'):
+            if step in ('live', 'next', 'browser'):
                 # DSM's production reader uses the atomic endpoint derived
                 # from the copied (tokenless) stats URL, and may fall back to
                 # the individual routes, including POV, without a key.
@@ -162,8 +165,10 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
                 assert frame['matchId'] == pov.match_id == mid
                 names = tuple(p['name'] for team in frame['teams'] for p in team['players'])
                 assert names == pov.names and len(names) == 12
-                assert names[0] == ('Player 1' if step == 'live' else 'Next player')
-                assert frame['gameClock'] == ('24:17' if step == 'live' else '00:04')
+                assert names[0] == {'live':'Player 1', 'next':'Next player', 'browser':'Browser 1'}[step]
+                if step == 'browser':
+                    assert names == tuple(f'Browser {i+1}' for i in range(12))
+                assert frame['gameClock'] == {'live':'24:17', 'next':'00:04', 'browser':'18:39'}[step]
                 for team in frame['teams']:
                     for slot, player in enumerate(team['players']):
                         if step == 'live':
@@ -184,4 +189,6 @@ def test_two_readers_record_the_same_spectator_matches(tmp_path, mode, identity,
             assert bool(first['final']) == (step != 'live')
             winner = 2 if identity == 'explicit' else 3
             assert first['winning_side'] == (None if step in ('live', 'end') else winner)
-        assert len(recorded) == 2 and len(recorded['150779938']['players']) == 12
+        assert len(recorded) == 3
+        for mid in ('150779938', '150779939'):
+            assert len(recorded[mid]['players']) == 12 and not recorded[mid]['final']

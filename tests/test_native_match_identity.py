@@ -275,3 +275,132 @@ def test_ambiguous_names_and_unrelated_history_never_supply_an_mvp(tmp_path, mon
         append(path, award(sampledAt=now - (6000 if i == 2 else 0)))
         reader.poll()
         assert reader.drain_final_matches() == []
+
+
+def _broadcast_header(ident):
+    return f'[HostStateManager] Host activate: Playing Broadcast (http://dist1-ord1.steamcontent.com/tv/{ident}_1448222760)'
+
+
+def _browser_team(prefix, clock, stamp):
+    # The match browser keeps the same Panorama sampler and generation, even
+    # after leaving a live broadcast. The ID is only present in the host log.
+    return payload('roster', None, 2, gameClock=clock, sampledAt=stamp, identityPending=True,
+                   matchEnded=False, nativeMatchLive=True, teams=[
+                       {'side':side, 'players':[{'name':f'{prefix}-{side}-{n}', 'heroId':n+1}
+                                               for n in range(6)]} for side in (2,3)])
+
+
+def _browser_camera(name, clock, stamp, selection):
+    return payload('frame',None,2,gameClock=clock,sampledAt=stamp,identityPending=True,
+                   matchEnded=False,selection=selection,selected={'player':name,'hp':410,'maxHp':600})
+
+
+def test_match_browser_reuses_stream_and_generation_across_live_hosts(tmp_path):
+    path=tmp_path/'console.log'
+    path.touch()
+    reader=PanoramaHealthLog(path)
+    old='153745740'
+    append(path,_broadcast_header(old),roster(None,1,'15:47',1000,'original'),
+           payload('match-end',None,1,matchEnded=True,finalEvidence='native-visible-match-end',
+                   gameClock='15:48',sampledAt=1100,winningSide=2))
+    reader.poll()
+    assert [r['matchId'] for r in reader.drain_final_matches()]==[old]
+    for index,(mid,clock) in enumerate([('153752944','4:05'),('153760034','18:39'),
+                                        ('153752944','32:45'),('153767483','6:41')]):
+        start=3000+index*1000
+        append(path,'[HostStateManager] Host activate: Loading (dl_hideout)',
+               '[DOA-MATCH-ID] ',_broadcast_header(mid),'[DOA-MATCH-ID] '+mid)
+        reader.poll()
+        assert reader.match_id==mid and reader.telemetry() is None
+        assert reader.pov_telemetry() is None
+        team=_browser_team(mid,clock,start)
+        append(path,team)
+        for i,side in enumerate((2,3)):
+            name=f'{mid}-{side}-{i}'
+            append(path,_browser_camera(name,clock,start+50+i,40+index*2+i))
+            reader.poll()
+            snapshot=reader.telemetry()
+            assert snapshot and snapshot['matchId']==mid and snapshot['matchEnded'] is False
+            assert snapshot['selected']['player']==name and snapshot['gameClock']==clock
+            assert snapshot['teams']==team['teams'] and reader.pov_telemetry()['teams']==team['teams']
+            assert reader.pov_telemetry()['selected']['player']==name
+        assert not reader.drain_final_matches()
+    # Delayed packets for a known different ID, older samples from this same
+    # stream, and an earlier generation must not take over the new camera.
+    append(path,{**_browser_team('other','32:50',7000),'matchId':'153752944'},
+           roster(None,1,'15:49',7001,'original'),
+           _browser_camera('old-camera','32:50',5200,11),
+           payload('match-end',None,2,matchEnded=True,finalEvidence='native-visible-match-end',
+                   gameClock='32:51',sampledAt=5400,winningSide=3))
+    reader.poll()
+    assert reader.match_id=='153767483'
+    assert reader.telemetry()['selected']['player']=='153767483-3-1'
+    assert not reader.telemetry()['matchEnded'] and not reader.drain_final_matches()
+
+
+def test_match_browser_adopts_pending_roster_when_manager_starts_mid_broadcast(tmp_path):
+    path=tmp_path/'console.log'
+    mid='153767483'
+    append(path,_broadcast_header(mid),'[DOA-MATCH-ID] '+mid)
+    reader=PanoramaHealthLog(path)
+    append(path,_browser_team('live','6:42',10000),_browser_camera('live-2-1','6:42',10010,235))
+    reader.poll()
+    assert reader.telemetry()['matchId']==mid
+    assert reader.telemetry()['selected']['player']=='live-2-1'
+
+
+def test_reused_lifecycle_never_merges_finals_or_binds_rewind_to_previous_host(tmp_path):
+    path=tmp_path/'console.log'
+    path.touch()
+    reader=PanoramaHealthLog(path)
+    old,mid,new='148000001','148000002','148000003'
+    def end(stamp,side):
+        return payload('match-end',None,2,matchEnded=True,finalEvidence='native-visible-match-end',
+                       gameClock='21:31',sampledAt=stamp,winningSide=side)
+    append(path,_broadcast_header(old),roster(None,1,'33:33',1000,'old'),
+           _browser_team('next','0:01',1200))
+    reader.poll()
+    assert reader.telemetry()['teams'][0]['players'][0]['name']=='old'
+    append(path,_broadcast_header(mid),_browser_team('A','21:30',2000),end(2100,2),
+           _broadcast_header(new),_browser_team('B','21:30',3000),end(3100,3))
+    reader.poll()
+    finals=reader.drain_final_matches()
+    assert [(r['matchId'],r['winningSide'],r['teams'][0]['players'][0]['name'])
+            for r in finals]==[(mid,2,'A-2-0'),(new,3,'B-2-0')]
+    assert reader.telemetry()['winningSide']==3
+
+
+def test_old_explicit_roster_cannot_reclaim_browser_host_before_first_new_packet(tmp_path):
+    path=tmp_path/'console.log'
+    path.touch()
+    reader=PanoramaHealthLog(path)
+    old,new='153752944','153760034'
+    append(path,_broadcast_header(old),roster(old,1,'31:14',2000,'old'))
+    reader.poll()
+    append(path,_broadcast_header(new),roster(old,1,'31:15',2200,'old'))
+    reader.poll()
+    assert reader.match_id==new and not reader.telemetry()
+    append(path,roster(None,1,'18:39',3000,'new'))
+    reader.poll()
+    assert reader.telemetry()['matchId']==new
+    assert reader.telemetry()['teams'][0]['players'][0]['name']=='new'
+
+
+def test_reused_sampler_with_only_debug_id_after_menu_and_old_packets(tmp_path):
+    path=tmp_path/'console.log'
+    path.touch()
+    reader=PanoramaHealthLog(path)
+    old,new='153752944','153760034'
+    append(path,'[DOA-MATCH-ID] '+old,roster(None,1,'31:14',1000,'old'),
+           _browser_camera('old','31:14',1100,1) | {'matchLifecycle':1,'identityPending':False})
+    reader.poll()
+    assert reader.telemetry()['selected']['player']=='old'
+    append(path,'[HostStateManager] Host activate: Loading (dl_hideout)',
+           roster(None,1,'31:14',1200,'old'),
+           '[DOA-MATCH-ID] '+new)
+    reader.poll()
+    assert reader.match_id==new and reader.telemetry() is None
+    append(path,roster(None,1,'18:39',2000,'new'))
+    reader.poll()
+    assert reader.telemetry()['matchId']==new and reader.telemetry()['selected']=={}
+    assert reader.telemetry()['teams'][0]['players'][0]['name']=='new'

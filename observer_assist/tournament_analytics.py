@@ -172,8 +172,12 @@ def tournament_analytics(data):
             record_row = {**person, **match_context, 'teamId': historical_team['id'],
                           'teamName': historical_team['name'], 'hero': hero if _identity(hero) else None,
                           **({'provisional':True} if provisional else {})}
-            for field in ('heroDamage', 'heroHealing', 'objectiveDamage', 'heroDps', 'kills', 'kda'):
+            for field in ('heroDamage', 'heroHealing', 'objectiveDamage', 'heroDps', 'kills'):
                 _record(records, field, measurements[field], record_row)
+            # Keep the numeric ranking for API consumers. The broadcast shows
+            # the three real counters from the winning sample, including D=0.
+            if kda is not None:
+                _record(records, 'kda', kda, {**record_row, 'kills': kills, 'deaths': deaths, 'assists': assists})
             _record(records, 'souls', souls, record_row)
 
             if not _identity(hero):

@@ -1,4 +1,4 @@
-"""Build the EMD.ONE Paper 1.1.18 HUD from Paper 1.1.0 as a separate import."""
+"""Build the EMD.ONE Paper 1.1.19 HUD from Paper 1.1.0 as a separate import."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -8,10 +8,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from observer_assist.hud_web_language import localize
 from observer_assist.hud_parts import OPTIONAL_SWITCHES
+from observer_assist.hud_paper_assets import paper_match_extras
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = 'EMD.ONE · Paper 1.1.18'
+NAME = 'EMD.ONE · Paper 1.1.19'
 PACKAGE_ID = 'battle-report-stock-8703'
 
 
@@ -210,7 +211,7 @@ def build(destination):
                     data = data.replace(b'\r\n', b'\n')
                 if name == 'hud.json':
                     manifest = json.loads(data)
-                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.18')
+                    manifest.update(id=PACKAGE_ID, name=NAME, version='1.1.19')
                     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
                 elif name == 'panel.json':
                     data = panel_data(data).encode()
@@ -268,26 +269,15 @@ def build(destination):
 """ + s[end:]
                     data = s.encode()
                 out.writestr(name, data)
-            for name in ('print.css', 'surface.js', 'roster-names.js', 'ultimate-eye.svg'):
+            # A ZIP may be imported before updating the manager. Include the
+            # same arrival styles so an older shared sheet cannot show two labels.
+            styles = (ROOT.parents[1] / 'observer_assist' / 'hud_web' / 'match-extras.css').read_text(encoding='utf-8')
+            start = styles.index('/* Begin objective arrivals */')
+            end = styles.index('/* End objective arrivals */', start)
+            out.writestr('print.css', (ROOT / 'print.css').read_text(encoding='utf-8') + '\n' + styles[start:end])
+            for name in ('surface.js', 'roster-names.js', 'ultimate-eye.svg'):
                 out.write(ROOT / name, name)
-            extras = (ROOT.parents[1] / 'observer_assist' / 'hud_web' / 'match-extras.js').read_text(encoding='utf-8')
-            extras = replace_once(extras, "const english = () => /^en(?:-|$)/i.test(document.documentElement.lang);",
-                                  'const english = () => true;')
-            extras = replace_once(extras, "const notices = node('scoreboard')?.querySelector('.match-notices') || node('scoreboard');",
-                                  "const notices = seal.querySelector('.paper-objectives') || seal;")
-            extras = replace_once(extras, "    seal.append(objectiveMeter);", "    notices.prepend(objectiveMeter);")
-            extras = extras[:extras.index('    const meterBottom=')] + extras[extras.index('    const text = [...displayed.keys()]'):]
-            # The stock fallback is a share of the build cost. Only the native meter
-            # measures progress toward a complete ring.
-            extras = replace_once(extras, "        const fill = element('i');\n", '')
-            extras = replace_once(extras, """        fill.style.height = (percent ?? (partial ? Math.round(100 * minimum / lowerTotal) : 0)) + '%';
-        track.append(fill);""", """        const progress = native[index];
-        if (progress === 10000) cell.setAttribute('data-complete', '');
-        if (progress !== null) track.style.setProperty('--progress', progress / 100 + '%');""")
-            extras = extras.replace("Math.round(percent)+'%'", "percent+'%'")
-            extras = replace_once(extras, """: (english() ? 'Rift opened' : 'Рифт открыт')).join(' · ');""",
-                                  r""": (english() ? 'Rift opened' : 'Рифт открыт')).join('\n');""")
-            out.writestr('match-extras-en.js', extras.encode())
+            out.writestr('match-extras-en.js', paper_match_extras())
 
 
 if __name__ == '__main__':

@@ -43,12 +43,10 @@
 #hud.emd-paper .paper-objectives {
     position:absolute; inset:calc(100% + 6px) 0 auto; display:flex;
     flex-direction:column; align-items:center; gap:5px; z-index:4;
-    /* Reserve the same clear line below all top-bar variants. Each visible
-       timer or HP bar pushes the arrival message farther down. */
-    --spawn-gap:calc(206px - var(--tower-offset));
+    --arrival-paper:url("newsprint.png") 32% 64% / 425px auto;
 }
 #hud.emd-paper .match-seal:has(.hud-structures:not([hidden])) .paper-objectives {
-    top:calc(100% + 106px); --spawn-gap:calc(106px - var(--tower-offset));
+    top:calc(100% + 106px);
 }
 #hud.emd-paper .paper-objectives > * {
     position:static; margin:0; transform:none; translate:none; max-width:100%;
@@ -56,7 +54,7 @@
 #hud.emd-paper .paper-objectives #objectives {
     position:static; width:max-content; max-width:395px; background:none; border:none; box-shadow:none;
 }
-#hud.emd-paper .paper-objectives :where(#boss-timer,#rift-status,.hud-spawn-notice,#rift-warning,.hud-rift-card) {
+#hud.emd-paper .paper-objectives :where(#boss-timer,#rift-status,#rift-warning,.hud-rift-card) {
     position:relative; inset:auto; margin:0; width:max-content; max-width:395px; box-sizing:border-box;
     padding:6.5px 16px; color:#152628; font:800 25.5px/1.05 var(--face);
     text-align:center; text-transform:uppercase; white-space:normal; text-shadow:none;
@@ -70,12 +68,7 @@
     font:800 24px/1 var(--face);color:#ffe7b0;background:#162b2e;padding:1.5px 6px;
 }
 #hud.emd-paper .paper-objectives :is(#rift-warning,.hud-rift-card) {color:#452f58;}
-#hud.emd-paper .match-seal .paper-objectives .hud-spawn-notice[role="status"] {
-    white-space:pre-line; color:#842f1b; margin-top:var(--spawn-gap);
-}
-#hud.emd-paper .match-seal .paper-objectives .hud-rift-floating {margin-top:var(--spawn-gap);}
-/* Both event readers can see the same rift. Print one announcement. */
-#hud.emd-paper .paper-objectives:has(.hud-spawn-notice:not([hidden])) .hud-rift-floating {display:none;}
+#hud.emd-paper .paper-objectives:has(#rift-warning:not([hidden])) .hud-rift-floating {display:none;}
 #hud.emd-paper .roster .roster-ultimate.ultimate-sweep::after {
     content:''; width:15px; height:15px; border-radius:50%;
     background:conic-gradient(#f7da99 var(--sweep),#526164 0);

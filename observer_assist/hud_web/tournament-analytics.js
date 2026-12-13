@@ -9,7 +9,10 @@ const tr = (ru, en) => english ? en : ru;
 const fmt = new Intl.NumberFormat(english ? "en-US" : "ru-RU", {maximumFractionDigits: 0});
 const integer = value => Number.isFinite(value) ? fmt.format(value) : '—';
 const percent = value => Number.isFinite(value) ? integer(value * 100) + '%' : '—';
-const ratio = new Intl.NumberFormat(english ? "en-US" : "ru-RU", {maximumFractionDigits: 1});
+function recordKda(row) {
+    const counts = [row.kills, row.deaths, row.assists];
+    return counts.every(n => Number.isSafeInteger(n) && n >= 0) ? counts.join('/') : '—';
+}
 const names = new Intl.DateTimeFormat(english ? "en-US" : "ru-RU", {day: "numeric", month: "short", timeZone: "UTC"});
 const matchesText = count => integer(count) + ' ' + tr(count % 10 === 1 && count % 100 !== 11 ? "матч" :
     count % 10 >= 2 && count % 10 <= 4 && !(count % 100 >= 12 && count % 100 <= 14) ? "матча" : "матчей",
@@ -41,7 +44,6 @@ const metricNames = {
     longestMatch: tr("Самый длинный матч", "Longest match"),
 };
 const displayMetric = (name, value) => ['killParticipation', 'winRate'].includes(name) ? percent(value) :
-    name === 'kda' ? (Number.isFinite(value) ? ratio.format(value) : '—') :
     ['shortestMatch', 'longestMatch'].includes(name) ? clock(value) : integer(value);
 const limit = carousel ? 8 : 4;
 let catalog = null, baked = null, latest = null, serialized = null, slideIndex = 0;
@@ -204,8 +206,7 @@ function cards(data) {
         tr("Победы–поражения", "Wins–losses") + ' · ' + integer(row.wins) + '–' + integer(row.losses),
         rate(row), played(row), teamLogo(row)));
 
-    const leaderKeys = carousel ? ['kda', 'heroDamage', 'heroDps','soulsPerMinute', 'heroHealing', 'killParticipation'] :
-        ['kda', 'heroDamage', 'heroDps','soulsPerMinute', 'heroHealing'];
+    const leaderKeys = ['killParticipation', 'heroDamage', 'heroDps', 'soulsPerMinute', 'heroHealing'];
     const leaders = leaderKeys.map(metric => {
         const top = data.leaders?.[metric]?.[0];
         return entry(metricNames[metric], top ? [top.name, top.teamName].filter(Boolean).join(' · ') :
@@ -234,7 +235,8 @@ function cards(data) {
             row.leftTeamName + ' — ' + row.rightTeamName : '';
         const detail = row ? ([row.name, row.teamName].filter(Boolean).join(' · ') || matchName ||
             tr("Турнирный матч", "Tournament match")) : tr("Пока нет данных", "No results yet");
-        return entry(metricNames[key], detail, row ? displayMetric(key,row.value) : '—',
+        const value = !row ? '—' : key === 'kda' ? recordKda(row) : displayMetric(key, row.value);
+        return entry(metricNames[key], detail, value,
             row?.provisional ? tr("Промежуточный результат","Intermediate result") : recordedDate(row?.recordedAt), row ? playerArt(data, row) : null);
     });
     const laneNames = {1: tr("Жёлтая линия","Yellow lane"), 4: tr("Синяя линия","Blue lane"), 6: tr("Зелёная линия","Green lane")};

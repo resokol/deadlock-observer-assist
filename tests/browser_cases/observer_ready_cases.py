@@ -213,7 +213,7 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
         for surface in (capture.page,desktop_page):
             wait_for(lambda:js(surface,"""(() => {
                 const d=document.querySelector('#overlay').contentDocument;
-                return !d.querySelector('.hud-spawn-notice')?.hidden && !d.querySelector('.hud-boss-hp,.hud-boss-meter') &&
+                return !!d.querySelector('[data-spawn=boss]:not([hidden])') && !d.querySelector('.hud-boss-hp,.hud-boss-meter') &&
                     !d.querySelector('.hud-patron-pair');
             })()"""))
         sample=deepcopy(sample)
@@ -246,7 +246,7 @@ def test_obs_capture_window_renders_readable_structures_even_when_native_data_dr
         for surface in (capture.page,desktop_page):
             wait_for(lambda:js(surface,"""(() => {
                 const d=document.querySelector('#overlay').contentDocument;
-                return !d.querySelector('.hud-boss-hp,.hud-boss-meter') && d.querySelector('.hud-spawn-notice')?.hidden;
+                return !d.querySelector('.hud-boss-hp,.hud-boss-meter') && !d.querySelector('[data-spawn]');
             })()"""))
         # Test the actual window capture surface, not just the standalone URL.
         wait_for(lambda: js(capture.page, "document.querySelector('#observer-layer')?.contentDocument?.querySelector('[data-graphic=\"/overview/\"]')?.contentDocument?.documentElement?.dataset.graphicReady === '1'"))
@@ -796,3 +796,59 @@ def test_capture_and_manager_views_share_http_connections(hud, monkeypatch, tmp_
             view.close()
             view.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize('package_id', ['deadlock-default', 'battle-report'])
+def test_desktop_display_capture_and_rejoined_camera(hud, package_id):
+    """Use the actual click-through desktop window on the native Windows job."""
+    import sys
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from observer_assist.hud_desktop import DesktopHud
+
+    owner, _, packages, server, sample = hud
+    packages.activate(package_id)
+    for team in sample['teams']:
+        for player in team['players']:
+            player.pop('displayName', None)
+    sample['selected'].pop('displayName', None)
+    sample.update(matchEnded=False, nativeMatchLive=True)
+    mid = '153760034'
+    server.publish(deepcopy(sample), match_id=mid)
+    overlay = DesktopHud(server.url, owner, exclude_capture=False, live_available=server.hud_live_available)
+    overlay.start()
+    try:
+        def visible_player():
+            return js(overlay.page, """(() => {
+                const child = document.querySelector('#overlay:not([hidden])')?.contentDocument;
+                return child?.querySelector('#player:not([hidden]) #player-name')?.textContent?.trim();
+            })()""")
+        wait_for(lambda: (visible_player() or '').startswith('Начало'))
+        assert js(overlay.page, "location.search === '?desktop=1'")
+        def check_capture():
+            if sys.platform == 'win32':
+                from ctypes import byref, wintypes
+                from PySide6.QtGui import QGuiApplication
+                if QGuiApplication.platformName() != 'windows':
+                    return
+                handle = int(overlay.view.winId())
+                flags = wintypes.DWORD(0xffffffff)
+                assert overlay.api.u.GetWindowDisplayAffinity(handle, byref(flags))
+                assert flags.value == 0, 'Display Capture needs WDA_NONE for the desktop HUD'
+                style = overlay.api.u.GetWindowLongW(handle, -20)
+                assert style & 0x20 and style & 0x08000000  # click-through, no activation
+        check_capture()
+        overlay.view.hide()
+        overlay.refresh()
+        overlay.reassert_layer()
+        check_capture()
+        server.publish(None, match_id='153767483')
+        for index, name in enumerate(('AmberPlayer', 'SapphirePlayer')):
+            sample['teams'][index]['players'][1]['name'] = name
+            sample['selected'].update(player=name, side=index+2)
+            sample.update(gameClock='6:4'+str(index+1),selection=235+index)
+            server.publish(deepcopy(sample), match_id='153767483')
+            wait_for(lambda: visible_player() == name)
+        check_capture()
+    finally:
+        overlay.close()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)

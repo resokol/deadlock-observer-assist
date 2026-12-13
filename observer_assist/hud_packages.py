@@ -179,6 +179,7 @@ STOCK_EMD_PANEL_DIGESTS = {
 BATTLE_COPY_SLUG = re.compile(r'battle-report-stock(?:-[0-9]{1,8})?')
 BATTLE_COPY_NAME = 'Боевая сводка (стандартная копия)'
 EMD_ID = 'battle-report-emd'
+PAPER_1118_EXTRAS = 'e55fc2a8230157156467eb9d5f0bac2b20e99c6f33ea405b3a57bd5cce658101'
 # Exact previously shipped EMD.ONE paint layers; refresh only known stock CSS.
 # Keep all operator-edited theme CSS byte-for-byte intact.
 STOCK_EMD_CSS_DIGESTS = frozenset((
@@ -727,6 +728,13 @@ class HudPackages:
             try:
                 with ZipFile(package.path) as archive:
                     payload = archive.read(name)
+                    # Refresh only the unedited Paper 1.1.18 renderer in memory.
+                    # Saved archives, local source edits and layouts stay intact.
+                    if (package_id == 'battle-report-stock-8703' and package.version == '1.1.18'
+                            and name == 'match-extras-en.js'
+                            and _source_digest(payload) == PAPER_1118_EXTRAS):
+                        from .hud_paper_assets import paper_match_extras
+                        return paper_match_extras()
                     if (package_id == EMD_ID and name == 'emd.css'
                             and _source_digest(payload) in STOCK_EMD_CSS_DIGESTS):
                         return (WEB_ROOT / 'battle-report-emd.css').read_bytes()

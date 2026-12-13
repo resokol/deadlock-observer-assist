@@ -1081,7 +1081,7 @@ class HudManager(QWidget):
         if enabled and self._desktop_hud is None:
             try:
                 server = self._start_overlay_server()
-                self._desktop_hud = DesktopHud(server.url, self,
+                self._desktop_hud = DesktopHud(server.url, self, exclude_capture=False,
                                                monitor_id=self.hud_library.desktop_monitor.currentData() or '',
                                                live_available=server.hud_live_available)
                 self._desktop_hud.start()

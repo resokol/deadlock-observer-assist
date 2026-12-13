@@ -134,7 +134,14 @@ def test_kda_context_is_scoped_to_observations_and_match():
     assert report['leaders']['winRate'][0]['n'] == 2
     best = report['records']['kda']
     assert (best['value'], best['hero'], best['heroName'], best['name'], best['teamName']) == (7, 1, 'Haze', 'A.D.A', 'Alpha')
+    assert [best[f] for f in ('kills','deaths','assists')] == [3,0,4]
     assert best['recordedAt'] == one['recordedAt']
+    two['players'][0].update(kills=11, deaths=1, assists=14)
+    record = tournament_analytics(data)['records']['kda']
+    assert (record['value'], record['hero'], record['matchId']) == (25,9,two['id'])
+    assert [record[f] for f in ('kills','deaths','assists')] == [11,1,14]
+    del two['players'][0]['assists']
+    assert tournament_analytics(data)['records']['kda'] == best | {'n':1}
     duration = report['records']['longestMatch']
     assert (duration['leftTeamName'], duration['rightTeamName'], duration['recordedAt']) == ('Beta', 'Alpha', None)
 

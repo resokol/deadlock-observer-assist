@@ -587,7 +587,9 @@ class PanoramaHealthLog:
         self._native_match_missing = False
         # Session lifecycle bindings survive _clear at a host transition.
         # The pending native terminal outbox is separate from live telemetry.
-        self._lifecycle_ids = {}
+        self._lifecycle_ids = {}  # (stream, generation) -> latest confirmed ID
+        self._rebound_since = {}  # reject older anonymous samples after browser switches
+        # Rosters and terminal events also include the exact ID in their key.
         self._lifecycle_rosters = {}
         self._lifecycle_ends = {}
         self._pending_native_finals = {}
@@ -688,7 +690,9 @@ class PanoramaHealthLog:
                         # Only a different valid ID proves a new match. The
                         # native debug label itself may temporarily be blank
                         # while health and roster packets remain active.
-                        if current and self._native_match and current != self._native_match and not self.broadcast_url:
+                        bound = self._active_lifecycle[2] if self._active_lifecycle else self._legacy_live_match
+                        previous = self._native_match or bound
+                        if current and previous and current != previous and not self.broadcast_url:
                             self._clear()
                             self._minimap = None
                         if not current and self._native_match and not self.broadcast_url and self._recent_native_data(now):
@@ -834,7 +838,7 @@ class PanoramaHealthLog:
             stamp = self._roster.get('sampledAt')
             snapshot = {**snapshot,'nativeMatchLive':True,'matchEnded':False,
                         **({'sampledAt':max(stamp,snapshot.get('sampledAt') or 0)} if type(stamp) is int else {})}
-        if snapshot and self._active_lifecycle and self._lifecycle_ids.get(self._active_lifecycle)==self.match_id and self.match_id:
+        if snapshot and self._active_lifecycle and self._active_lifecycle[2]==self.match_id and self.match_id:
             snapshot={**snapshot,'matchId':self.match_id,'matchBinding':'native-lifecycle-v2'}
             terminal=self._lifecycle_ends.get(self._active_lifecycle)
             if snapshot.get('matchEnded') is True and terminal:
@@ -911,7 +915,7 @@ class PanoramaHealthLog:
                 or roster.get('matchEnded') is not False
                 or roster.get('nativeMatchLive') is not True):
             return None
-        bound = (self._lifecycle_ids.get(self._active_lifecycle) if self._active_lifecycle
+        bound = (self._active_lifecycle[2] if self._active_lifecycle
                  else self._legacy_live_match)
         if bound != match:
             return None
@@ -1059,36 +1063,65 @@ class PanoramaHealthLog:
             if (kind=='match-end' and self.match_id and self._legacy_live_match==self.match_id):
                 self._native_terminal(self.match_id,None,packet,self._roster)
             return True,None
-        key=(stream,generation)
-        ident=self._lifecycle_ids.get(key)
+        source=(stream,generation)
+        bound=self._lifecycle_ids.get(source)
         if explicit is not None and (not isinstance(explicit,str) or not re.fullmatch(r'[1-9][0-9]{7,19}',explicit)):
-            return False,key
-        if ident and explicit and ident!=explicit:
-            return False,key
-        live=kind=='roster' and packet.get('nativeMatchLive') is True and packet.get('matchEnded') is False
-        if ident is None and explicit:
-            ident=explicit
-        if ident is None and live and self.match_id:
+            return False,None
+        current=self.match_id
+        live=(kind=='roster' and packet.get('nativeMatchLive') is True
+              and packet.get('matchEnded') is False and isinstance(packet.get('teams'),list))
+        stamp=packet.get('sampledAt')
+        floor=self._rebound_since.get(source)
+        if floor is not None and type(stamp) is int and stamp<floor and (not explicit or explicit==bound):
+            return False,None
+
+        # The match browser reuses a HUD tree, stream AND generation when
+        # switching between unfinished broadcasts. A host/debug-ID change
+        # clears the active view. Only a fresh live roster can bind it again.
+        if bound and current and bound!=current and live and (not explicit or explicit==current):
+            prior=self._lifecycle_rosters.get((*source,bound),{})
+            last=prior.get('sampledAt')
+            if ((self._active_lifecycle and self._active_lifecycle[:2]!=source)
+                    or any(s==stream and g>generation for s,g in self._lifecycle_ids)
+                    or type(stamp) is not int or type(last) is int and stamp<=last
+                    or not any(isinstance(t,dict) and t.get('players') for t in packet['teams'])):
+                return False,None
+            # A menu packet can follow the host reset but precede the new
+            # ID. Do not retain that camera, roster or world event journal.
+            if self._active_lifecycle:
+                self._clear()
+            self._rebound_since[source]=stamp
+            bound=current
+        if bound and explicit and bound!=explicit:
+            # Late, explicitly identified end packets can enrich their own
+            # archive only. Never let them reclaim a reused live stream.
+            old=(*source,explicit)
+            if old in self._lifecycle_rosters:
+                self._native_terminal(explicit,old,packet)
+            return False,old
+        ident=bound or explicit
+        if ident is None and live and current:
             previous=self._lifecycle_ids.get((stream,generation-1))
-            # First live packet of a rewound lifecycle cannot bind to the
-            # previous match while its host label has not changed yet.
-            if packet.get('identityPending') is not True or previous and self.match_id!=previous:
-                ident=self.match_id
+            # Pending protects a rewind while the old ID remains visible.
+            # A reader attached mid-broadcast has no previous generation.
+            if packet.get('identityPending') is not True or previous!=current:
+                ident=current
+        key=(*source,ident)
         if ident:
-            self._lifecycle_ids[key]=ident
+            self._lifecycle_ids[source]=ident
             if len(self._lifecycle_ids)>64:
-                old=next(iter(self._lifecycle_ids));self._lifecycle_ids.pop(old,None);self._lifecycle_rosters.pop(old,None)
-        if live and ident:
-            self._lifecycle_rosters[key]=packet
+                old=next(iter(self._lifecycle_ids))
+                self._lifecycle_ids.pop(old)
+                self._rebound_since.pop(old,None)
         if ident and kind in ('match-end','frame','roster'):
             self._native_terminal(ident,key,packet)
-        current=self.match_id
         if ident and current and ident!=current:
             # Exact fresh roster may arrive before the independently sampled
             # debug label, but delayed packets from a known older lifecycle
             # are only archived for their own match, never shown as current.
-            newer=live and explicit and generation>max((k[1] for k,v in self._lifecycle_ids.items()
-                                                        if k[0]==stream and v==current),default=0)
+            newer=(live and explicit and key not in self._lifecycle_rosters and
+                   generation>max((k[1] for k,v in self._lifecycle_ids.items()
+                                   if k[0]==stream and v==current),default=0))
             if not newer:
                 return False,key
             self.broadcast_url=None
@@ -1101,9 +1134,13 @@ class PanoramaHealthLog:
             # ID to a new pending lifecycle or accept its terminal flag.
             if current and packet.get('identityPending') is True:
                 return False,key
-        if self._active_lifecycle and self._active_lifecycle!=key:
+        if self._active_lifecycle and self._active_lifecycle[:2]!=source:
             # Do not leak held roster/terminal state across native generations.
             self._clear()
+        if live and ident:
+            self._lifecycle_rosters[key]=packet
+            if len(self._lifecycle_rosters)>64:
+                self._lifecycle_rosters.pop(next(iter(self._lifecycle_rosters)))
         self._active_lifecycle=key
         return True,key
 

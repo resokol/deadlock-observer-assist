@@ -30,6 +30,7 @@ def data(title='Winter Cup'):
             {'id': 'B', 'name': 'Beta', 'players': [{'id': 'b', 'name': 'Ben'}]},
         ],
         'matches': [{'id': '1', 'left': 'A', 'right': 'B', 'winner': 2, 'durationSeconds': 600,
+                     'teamMetrics': {'2':{'kills':20}},
                      'players': [
                          {'playerId': 'a', 'side': 2, 'hero': 1, 'heroName': 'Haze',
                           'souls': 15000, 'heroDamage': 8000, 'kills': 9, 'deaths': 2, 'assists': 5,
@@ -49,7 +50,10 @@ def test_tournament_report_live_layout_and_empty_state(hud):
     assert js(page, "document.querySelector('#report').textContent.includes('Винрейт команд')")
     assert js(page, "document.querySelector('#report').textContent.includes('Лучшие герои')")
     assert js(page, "document.querySelector('#report').textContent.includes('Лучшие сборки')")
-    assert js(page, "document.querySelector('#report').textContent.includes('Лучший K/D/A')")
+    assert js(page, "document.querySelector('#report').textContent.split('Лучший K/D/A').length") == 2
+    assert js(page, "document.querySelector('[data-category=records]').textContent.includes('9/2/5')")
+    assert js(page, "document.querySelector('[data-category=leaders]').textContent.includes('Участие в убийствах')")
+    assert js(page, "document.querySelector('[data-category=leaders] .value strong').textContent") == '70%'
     assert js(page, "document.querySelector('#report').textContent.includes('Alpha — Beta')")
     assert js(page, "document.querySelector('.team-logo')?.src.startsWith('data:image/png;base64,')")
     wait_for(lambda: js(page, "document.documentElement.dataset.graphicReady === '1' && "
@@ -94,6 +98,9 @@ def test_carousel_english_viewer_copy(hud):
     assert js(page, "document.documentElement.lang") == 'en'
     assert js(page, "document.querySelectorAll('.section:not([hidden])').length") == 1
     assert js(page, "document.querySelector('#report').innerText.includes('Team win rates')")
+    assert js(page, "document.querySelector('#report').textContent.split('Best K/D/A').length") == 2
+    assert js(page, "document.querySelector('[data-category=records]').textContent.includes('9/2/5')")
+    assert js(page, "document.querySelector('[data-category=leaders]').textContent.split('Kill participation').length") == 2
     wait_for(lambda: js(page, "document.querySelector('#report').innerText.includes('Best performance')"))
     assert not js(page, "(/n=|samples|inventory matches/i).test(document.querySelector('#report').innerText)")
 
