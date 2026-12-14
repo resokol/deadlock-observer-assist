@@ -658,7 +658,8 @@ def _supplement_souls(fields, player, snapshot, source, age, worth):
 
 
 def _objective_placeholder(player, replay, snapshot, source):
-    return (number(player.get('objectiveDamage')) == 0
+    return ('objectiveDamage' not in player.get('postgameFields', ())
+            and number(player.get('objectiveDamage')) == 0
             and type(replay.get('objectiveDamage')) is int and replay['objectiveDamage'] > 0
             and bool(snapshot.get('matchId')) and str(snapshot['matchId']) == str(source.get('matchId')))
 
@@ -743,7 +744,7 @@ def _cumulative_backfill(snapshot, history, current, item_names=None, item_econo
                 players.append(player)
                 continue
             fields = {}
-            reset = all(number(player.get(k)) == 0 for k in STATS)
+            reset = 'kills' not in player.get('postgameFields', ()) and all(number(player.get(k)) == 0 for k in STATS)
             for field in (*STATS, 'heroDamage', 'heroHealing', 'selfHealing', 'objectiveDamage'):
                 value = replay.get(field)
                 native = number(player.get(field))
@@ -882,7 +883,8 @@ def fill_kda(snapshot, history, item_names=None, item_economy=None, *, feed_memo
             replay = identities[team['side'], _name(player.get('name'))]
             # Confirmed native counters win, including a genuine zero once
             # there is evidence that the native scoreboard is populated.
-            native_populated = any(number(player.get(field)) not in (None, 0) for field in STATS)
+            native_populated = ('kills' in player.get('postgameFields', ()) or
+                                any(number(player.get(field)) not in (None, 0) for field in STATS))
             stats = {field: (player[field] if type(player.get(field)) is int and
                              (native_populated or player[field] > 0) else replay[field])
                      for field in STATS}

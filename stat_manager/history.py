@@ -796,7 +796,9 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 # correction of already observed cumulative counters.
                 kda=('kills','deaths','assists')
                 existing_player=next((r for r in prior if r['identity']==identity),None)
-                if snapshot.get('matchBinding') != OFFICIAL_END and existing_player and all(values[k]==0 for k in kda) and any((existing_player[k] or 0)>0 for k in kda):
+                confirmed = player.get('postgameFields', ()) if final else ()
+                if ('kills' not in confirmed and snapshot.get('matchBinding') != OFFICIAL_END and existing_player
+                        and all(values[k]==0 for k in kda) and any((existing_player[k] or 0)>0 for k in kda)):
                     for k in kda: values[k]=None
                 # Retain an observed positive total on the same identified
                 # match/player when a reloaded native scoreboard reports zero.
@@ -804,7 +806,7 @@ class HistoryStore(DatabaseEditor,SeriesJournal):
                 prior_objective=existing_player or resolved
                 if (prior_objective is not None and (account or prior_objective in compatible) and
                         snapshot.get('matchBinding') != OFFICIAL_END and
-                        values['objective_damage'] == 0 and (prior_objective['objective_damage'] or 0) > 0):
+                        'objectiveDamage' not in confirmed and values['objective_damage'] == 0 and (prior_objective['objective_damage'] or 0) > 0):
                     values['objective_damage']=prior_objective['objective_damage']
                 if values['healing'] is None:
                     values['healing'] = _numeric(player.get('heroHealing'))

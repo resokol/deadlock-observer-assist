@@ -442,6 +442,18 @@ class MatchState:
                 updates = {key: value for key, value in incoming.items()
                            if value is not None and value != '' and not
                            (key in ('accountId','_accountId') and type(value) in (str,int) and str(value)=='0')}
+                # A repeated end packet may fall back to the spectator cards.
+                # Preserve only counters actually read from the matched board.
+                if (self.final and native_final and snapshot.get('matchBinding') != OFFICIAL_END
+                        and current.get('postgameFields')):
+                    prior = set(current['postgameFields']).intersection((*KDA, 'objectiveDamage'))
+                    incoming_board = set(updates.get('postgameFields', ())).intersection((*KDA, 'objectiveDamage'))
+                    sources = {**(current.get('statisticsSources') or {}), **(updates.get('statisticsSources') or {})}
+                    for key in prior - incoming_board:
+                        updates.pop(key, None)
+                        sources[key] = 'panorama'
+                    updates['statisticsSources'] = sources
+                    updates['postgameFields'] = sorted(prior | incoming_board)
                 if native_final and snapshot.get('matchBinding') != OFFICIAL_END:
                     # Backfill can trail the scoreboard by half a minute. A
                     # repeated end flag must not rewind the same player's KDA.
@@ -464,14 +476,16 @@ class MatchState:
                         current.pop('lastSeenSouls', None)
                 if 'healing' not in updates and 'heroHealing' in updates:
                     updates['healing'] = updates['heroHealing']
-                if snapshot.get('matchBinding') != OFFICIAL_END and all(number(updates.get(key)) == 0 for key in KDA):
+                confirmed = updates.get('postgameFields', ()) if native_final else ()
+                if ('kills' not in confirmed and snapshot.get('matchBinding') != OFFICIAL_END and
+                        all(number(updates.get(key)) == 0 for key in KDA)):
                     if any((number(current.get(key)) or 0) > 0 for key in KDA):
                         for key in KDA:
                             updates.pop(key)
                 # A transient empty scoreboard cannot erase measured cumulative
                 # objective damage in this match. Official final corrections may.
                 if (self.match_id and snapshot.get('matchBinding') != OFFICIAL_END and
-                        number(updates.get('objectiveDamage')) == 0 and
+                        'objectiveDamage' not in confirmed and number(updates.get('objectiveDamage')) == 0 and
                         (number(current.get('objectiveDamage')) or 0) > 0):
                     updates.pop('objectiveDamage', None)
                 peak = [v for v in (current.get('bestKillStreakObserved'), updates.get('bestKillStreakObserved'))

@@ -551,13 +551,32 @@ def terminal_counters(teams, rows, match_id=None):
                         q.get('mvpRank') == rank for q in rows) == 1):
             # The award can be visible before the numeric labels resolve.
             p = {**p, 'mvpRank': rank, 'statisticsSources': {**p.get('statisticsSources', {}), 'mvpRank': 'panorama'}}
+        # A matched postgame board can correct live estimates downwards.
+        # Treat blank/initializing rows as missing. Never mix partial K/D/A.
+        board = bool(match_id and row.get('boardMatchId') == match_id)
+        populated = any(type(row.get(k)) is int and 0 < row[k] <= limit
+                        for k, limit in [('kills',1000),('deaths',1000),('assists',1000),
+                                         ('heroDamage',10**9),('netWorth',10**9),
+                                         ('objectiveDamage',10**9),('heroHealing',10**9)])
+        confirmed = set(p.get('postgameFields', ()))
+        if board and populated:
+            exact = {}
+            if all(type(row.get(k)) is int and 0 <= row[k] <= 1000 for k in totals):
+                exact.update((k,row[k]) for k in totals)
+            damage = row.get('objectiveDamage')
+            if type(damage) is int and 0 <= damage <= 10**9:
+                exact['objectiveDamage'] = damage
+            if exact:
+                confirmed.update(exact)
+                p = {**p, **exact, 'postgameFields': sorted(confirmed),
+                     'statisticsSources': {**p.get('statisticsSources',{}), **dict.fromkeys(exact,'panorama')}}
         if not all(type(row.get(k)) is int and 0<=row[k]<=1000 and
                    (type(p.get(k)) is not int or row[k]>=p[k]) for k in totals):
             return p
         if not any(row[k] for k in totals):
             return p
         fields={k:row[k] for k in (*totals,'netWorth','heroDamage','objectiveDamage','heroHealing')
-                if type(row.get(k)) is int and 0<=row[k]<=10**9 and
+                if k not in confirmed and type(row.get(k)) is int and 0<=row[k]<=10**9 and
                 (type(p.get(k)) is not int or row[k]>=p[k])}
         # Stat reads these aliases first, so keep the two representations
         # of each exact terminal counter in sync.

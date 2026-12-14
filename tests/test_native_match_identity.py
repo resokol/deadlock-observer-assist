@@ -404,3 +404,64 @@ def test_reused_sampler_with_only_debug_id_after_menu_and_old_packets(tmp_path):
     reader.poll()
     assert reader.telemetry()['matchId']==new and reader.telemetry()['selected']=={}
     assert reader.telemetry()['teams'][0]['players'][0]['name']=='new'
+
+
+def test_postgame_corrections_survive_stat_history(tmp_path):
+    from observer_assist.panorama_health import terminal_counters
+    from observer_assist.hud_match_backup import MatchBackup
+    from stat_manager.history import HistoryStore
+    from stat_manager.hud_feed import merge_player_fields
+    from contextlib import closing
+    mid = '153644200'
+    live = roster(mid, 1, '17:47', 1000, 'Test')
+    player = live['teams'][0]['players'][0]
+    player.update(kills=11, deaths=2, assists=13, objectiveDamage=850, heroDamage=4500)
+    board = dict(side=2, name='Test', heroId=1, boardMatchId=mid, kills=9,
+                 deaths=1, assists=14, objectiveDamage=600, heroDamage=4500)
+    def read(row, teams=live['teams']):
+        return terminal_counters(teams, [row], mid)[0]['players'][0]
+    assert read(dict(board, boardMatchId='153644201')) == player
+    assert read(dict(board, heroId=2)) == player
+    assert read(dict(board, kills=0, deaths=0, assists=0, objectiveDamage=0, heroDamage=0)) == player
+    assert read(dict(board, assists=None))['objectiveDamage'] == 600
+    assert read(dict(board, assists=None))['kills'] == 11
+    corrected = read(board)
+    assert [corrected[k] for k in ('kills','deaths','assists','objectiveDamage')] == [9,1,14,600]
+    assert read(dict(board, boardMatchId=mid, kills=0, deaths=0, assists=0))['kills'] == 0
+    fallback = dict(player, side=2)
+    assert read(fallback, [dict(side=2, players=[corrected])]) == corrected
+    zero = read(dict(board, kills=0, deaths=0, assists=0, objectiveDamage=0))
+    merge_player_fields(zero, player, same_tick=True)
+    end = dict(live, matchEnded=True, final=True, nativeMatchLive=False, sampledAt=2000,
+               winningSide=2, finalEvidence='native-visible-match-end', matchBinding='native-lifecycle-v2',
+               teams=[dict(side=2, players=[zero])])
+    with MatchBackup(tmp_path/'hud') as backup, closing(HistoryStore(tmp_path/'stat')) as stat:
+        assert stat.record_match(live)
+        backup.observe(live, mid)
+        backup.flush()
+        backup.observe(end, mid)
+        backup.flush()
+        stat.ingest_game_final_matches(backup.game_final_page()['records'])
+        row = stat._db.execute('SELECT kills,deaths,assists,objective_damage,hero_damage FROM player_results').fetchone()
+        assert tuple(row) == (0,0,0,0,4500)
+
+
+def test_repeated_end_cards_cannot_replace_postgame_counters():
+    from observer_assist.panorama_health import terminal_counters
+    from stat_manager.stat_manager import MatchState
+    mid = '153644200'
+    state = MatchState()
+    packet = roster(mid, 1, '17:47', 1000, 'Test')
+    packet.update(matchEnded=True, final=True, nativeMatchLive=False,
+                  matchBinding='native-lifecycle-v2', finalEvidence='native-visible-match-end')
+    player = packet['teams'][0]['players'][0]
+    player.update(kills=11, deaths=2, assists=13, objectiveDamage=850)
+    board = dict(player, side=2, boardMatchId=mid, kills=9, objectiveDamage=600)
+    def observe(stamp, row):
+        teams = terminal_counters(packet['teams'], [row], mid) if row else packet['teams']
+        assert state.update(dict(packet, sampledAt=stamp, teams=teams))
+        saved = state.players[2][0]
+        return saved['kills'], saved['objectiveDamage']
+    assert observe(1000, board) == (9, 600)
+    assert observe(1100, None) == (9, 600)
+    assert observe(1200, dict(board, kills=10, objectiveDamage=620)) == (10, 620)
